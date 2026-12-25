@@ -92,6 +92,7 @@ interface MapViewProps {
   /** When true, the next map tap drops a pin. */
   pinMode: boolean
   onDropPin: (position: Position) => void
+  /** A feature was tapped: one of My Data's, or a built-in layer's pin (its id starts `ref:`). */
   onEditFeature: (id: string) => void
   onNotify: (message: string, isError?: boolean) => void
   /** Hands out the map instance once it exists (null after it's removed). */
@@ -434,8 +435,9 @@ export default function MapView({
       updateGrid(map, showGridRef.current)
     })
 
-    // Tap priority: measuring > dropping a pin > editing a My Data feature
-    // (drawn or imported) > info popups for live fires.
+    // Tap priority: measuring > dropping a pin > opening a My Data feature
+    // (drawn or imported) or a built-in layer's pin (`ref-` layers,
+    // reference-layers.ts; My Data is on top) > info popups for live fires.
     map.on('click', (e) => {
       if (measureModeRef.current) {
         setMeasurePoints((prev) => [...prev, [e.lngLat.lng, e.lngLat.lat]])
@@ -450,11 +452,11 @@ export default function MapView({
         .queryRenderedFeatures(e.point)
         .find(
           (f) =>
-            (f.layer.id.startsWith('live-') || f.layer.id.startsWith('uf-')) &&
+            (f.layer.id.startsWith('live-') || f.layer.id.startsWith('uf-') || f.layer.id.startsWith('ref-')) &&
             !f.layer.id.endsWith('-label'),
         )
       if (!rendered) return
-      if (rendered.layer.id.startsWith('uf-')) {
+      if (rendered.layer.id.startsWith('uf-') || rendered.layer.id.startsWith('ref-')) {
         onEditFeatureRef.current(String(rendered.properties?.id))
         return
       }

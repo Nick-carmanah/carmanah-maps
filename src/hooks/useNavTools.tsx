@@ -29,6 +29,7 @@ import { getNavSettings } from '../lib/nav-settings'
 import { readOwnerPref, writeOwnerPref } from '../lib/storage/prefs'
 import { formatDistance } from '../lib/units'
 import { drawNav, removeNav, type NavDrawing } from '../map/nav-layers'
+import { REFERENCE_PIN_LAYERS } from '../map/reference-layers'
 import { useNavigation } from './useNavigation'
 import type { ToolEntry } from './useGpsTools'
 
@@ -48,6 +49,8 @@ export interface NavToolsDeps {
   onBeforeTool: () => void
   /** Close the feature sheet (its navigation buttons were used). */
   onCloseFeature: () => void
+  /** A pin on the map that isn't in `features` (a built-in layer's), by id. */
+  otherPin?: (id: string) => { name: string; position: Position } | undefined
 }
 
 /** Per person, like the units: the route being navigated survives the app being closed. */
@@ -55,8 +58,8 @@ const SESSION_PREF = 'nav-session'
 const DRAFT_PREF = 'nav-route-draft'
 /** Map taps within this many pixels of a placemark pick the placemark (gloves). */
 const TAP_SLOP_PX = 20
-/** The map's placemark layers (MapView: plain dots and symbols). */
-const PIN_LAYERS = ['uf-pts', 'uf-sym']
+/** The map's placemark layers: My Data's (MapView: plain dots and symbols) and the built-in layers'. */
+const PIN_LAYERS = ['uf-pts', 'uf-sym', ...REFERENCE_PIN_LAYERS]
 
 const newId = () => crypto.randomUUID()
 
@@ -210,6 +213,12 @@ export function useNavTools(deps: NavToolsDeps) {
     [start],
   )
 
+  /** Go to a point that isn't one of My Data's features (a built-in layer's pin). */
+  const goToPoint = useCallback(
+    (name: string, position: Position) => start([{ id: newId(), name: name || 'Placemark', position }]),
+    [start],
+  )
+
   const followLine = useCallback(
     (f: UserFeature) => {
       const wps = waypointsFromLine(f, newId)
@@ -252,7 +261,9 @@ export function useNavTools(deps: NavToolsDeps) {
         if (!best || d < best.d) best = { id, d }
       }
       const f = best ? depsRef.current.features.find((x) => x.id === best.id) : undefined
+      const other = best && !f ? depsRef.current.otherPin?.(best.id) : undefined
       if (f) addToDraft({ name: f.name || 'Placemark', position: navTargetPosition(f), featureId: f.id })
+      else if (other) addToDraft({ name: other.name || 'Placemark', position: other.position })
       else addToDraft({ position: [e.lngLat.lng, e.lngLat.lat] })
     }
     map.on('click', onClick)
@@ -371,6 +382,22 @@ export function useNavTools(deps: NavToolsDeps) {
     </div>
   )
 
+  /** Navigation buttons for a point that isn't one of My Data's features (a built-in layer's pin). */
+  const pointActions = (name: string, position: Position): ReactNode => (
+    <div className="sheet-row nav-feature-actions">
+      <button
+        className="btn"
+        onClick={() => {
+          deps.onCloseFeature()
+          addToDraft({ name: name || 'Placemark', position })
+          openRoute()
+        }}
+      >
+        ＋ Add to route
+      </button>
+    </div>
+  )
+
   const savePoint = (p: ProjectedPoint) => {
     setOpen(null)
     deps.createFeature('pin', p.position, `Projected ${p.description}`, { label: 'Projected' })
@@ -475,6 +502,8 @@ export function useNavTools(deps: NavToolsDeps) {
     view,
     navLine,
     goToFeature,
+    goToPoint,
+    pointActions,
     /** True while planning a route: the map tap was a route point, not "open this feature". */
     onFeatureTap: (_id: string) => open === 'route',
     featureActions,

@@ -5,6 +5,10 @@ interface ImportMetaEnv {
   readonly VITE_SATELLITE_PMTILES_URL?: string
 }
 
+/** Index files of the built-in layers this build has, relative to
+ * public/reference/, in merge order (build/reference.ts). Not set in the tests. */
+declare const __REFERENCE_INDEXES__: string[] | undefined
+
 // pdf.js ships no types for its worker bundle (imported by src/lib/pdfjs-worker.ts).
 declare module 'pdfjs-dist/legacy/build/pdf.worker.min.mjs' {
   export const WorkerMessageHandler: unknown
