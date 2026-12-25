@@ -153,6 +153,15 @@ release with a new `CACHE_NAME`.
 - **Getting back:** the page has no browser chrome in the store app, so the
   embedded build shows a **‹ Home** link in its top bar that goes to `/`. Tell
   us if Home should go somewhere else.
+- **Android's back button** closes what is open (a sheet, a tool), then goes
+  from the map to My Maps, then leaves the maps page. It uses the page's own
+  history: one entry per open thing (`history.state.carmanahOpen`). Capacitor
+  goes back in the web view's history by itself while it can. If your app
+  listens to `backButton` from `@capacitor/app`, that turns the default off,
+  so on this page the listener has to call `window.history.back()` while
+  `canGoBack` is true. Not yet tried on an Android phone.
+- **Android's font size setting** makes text in a web view bigger. The page
+  allows for it (up to 2×), so please leave the web view's text zoom alone.
 
 ## 5. The hand-off: `carmanah.mapsContext.v1`
 

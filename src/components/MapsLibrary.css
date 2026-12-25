@@ -663,3 +663,19 @@
 .base-offline .map-meta {
   margin-left: 6px;
 }
+
+/* A narrow phone: Streets / Satellite under the text, not squeezing it. */
+@media (max-width: 400px) {
+  .base-row .map-row-main {
+    flex-wrap: wrap;
+  }
+  .base-row .map-text {
+    flex: 1 1 calc(100% - 80px);
+  }
+  .base-row .seg {
+    flex: 1 1 100%;
+  }
+  .base-row .seg button {
+    flex: 1;
+  }
+}

@@ -170,6 +170,12 @@
   white-space: nowrap;
 }
 
+@media (max-width: 350px) {
+  .nav-big {
+    font-size: 19px;
+  }
+}
+
 .nav-mid {
   font-size: 15px;
   font-weight: 600;

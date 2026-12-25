@@ -127,8 +127,17 @@
     gap: 6px;
     padding-left: 8px;
   }
+  .coord-main .icon {
+    width: 18px;
+    height: 18px;
+  }
   .coord-text {
+    font-size: calc(min(16px * var(--text-scale, 1), 4.5vw) / var(--text-scale, 1));
     letter-spacing: -0.2px;
+  }
+  .coord-bar .coord-format {
+    min-width: 50px;
+    padding: 0 6px;
   }
 }
 
@@ -594,6 +603,14 @@
 
 .my-maps .map-name {
   font-size: 15px;
+}
+
+.my-maps .base-offline {
+  min-height: 44px;
+}
+
+.layer-sheet :is(.sheet-stat, .layer-field, .attr-title) {
+  color: #c4c4c4;
 }
 
 .my-maps .maps-folder-header {

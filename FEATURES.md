@@ -28,7 +28,7 @@ Legend: ✅ done · 🟡 partial · ⬜ todo · ➕ ours (no Avenza equivalent)
 
 | Feature | Avenza tier | Status | Notes |
 |---|---|---|---|
-| Real-time GPS position on map | Free | ✅ | Geolocate control w/ tracking |
+| Real-time GPS position on map | Free | ✅ | Locate button (56 px): finding, following, no fix and off all look different; if location is off, a tap says how to turn it on |
 | Record GPS tracks (distance/time/speed/elevation) | Free | ✅ | Foreground recording w/ wake lock, live stats chip; background tracking needs Capacitor (v2) |
 | Pause / resume a track | Free | ✅ | Pause leaves a gap (no straight jump); distance, time, speed and climb leave the gap out. Saved as one track with segments: gx:MultiTrack in KML, one `<trkseg>` per segment in GPX, read back as one track |
 | GPS info panel | Free | ✅ | Tools → GPS info: position in the chosen format, accuracy, altitude ± accuracy, speed, heading, time of last fix; all in the unit settings |
@@ -39,11 +39,11 @@ Legend: ✅ done · 🟡 partial · ⬜ todo · ➕ ours (no Avenza equivalent)
 | Routes (ordered waypoints, leg by leg) | Free | ✅ | Plan a route: tap placemarks or the map, add the crosshair, your position or a placemark from a list; ▲▼✕ buttons (no drag), reverse, save as a line. Follow it leg by leg, advancing on arrival; Back / Skip / edit while navigating |
 | Project a point (bearing + distance) | Free | ✅ | From you, the crosshair or a placemark; bearing in the angle unit and north reference (quadrant like N45E too), distance in m/km/ft/mi/NM/chains; previews on the map; save as a placemark, go to it, or add it to the route |
 | Arrival and approach alerts | Free | ✅ | Arrival radius and an approach heads-up (Settings → Navigation); message + vibration (Android) + beep (Web Audio, offline) + notification when in the background; each alert once per waypoint |
-| Map rotation & compass | Free | ✅ | Compass button (48 px): north-up ↔ course-up. Course-up turns the map to the phone's compass (DeviceOrientation, iOS asks once from the tap), else the GPS course while moving; GPS course wins above 18 km/h. Heading cone on the location dot |
+| Map rotation & compass | Free | ✅ | Compass button (56 px): north-up ↔ course-up. Course-up turns the map to the phone's compass (DeviceOrientation, iOS asks once from the tap), else the GPS course while moving; GPS course wins above 18 km/h. Heading cone on the location dot |
 | Map orientation lock | Pro | 🟡 | Course-up locks turning gestures while on; north-up is a tap on the compass. Screen orientation lock is the phone's own |
-| Coordinate search (go to coordinates) | Free | ✅ | Accepts DD, DDM, DMS (symbols or spaces, hemisphere before/after, signed), UTM (with or without band), MGRS and BC Albers, whatever the display setting; flies + drops marker |
+| Coordinate search (go to coordinates) | Free | ✅ | Accepts DD, DDM, DMS (symbols or spaces, hemisphere before/after, signed), UTM (with or without band), MGRS and BC Albers, whatever the display setting. Tap the coordinate bar: a box per part with number keys, N/S and E/W buttons, paste (Avenza, Google Maps link, a texted position), read-back in the other formats, preview on the map, recent ones; then Go to, Drop pin or Navigate |
 | Map feature search (POI) | Free | ✅ | Universal search: My Data + imported KML features + live fires; dropdown for multi-match. Place-name gazetteer later |
-| Coordinate formats: DD/DMS/UTM | Free | ✅ | Live center readout w/ crosshair; DDM default (BCWS standard), DD/DDM/DMS/UTM/MGRS/BC Albers (EPSG:3005), set in ⚙ or cycled on the pill |
+| Coordinate formats: DD/DMS/UTM | Free | ✅ | Live center readout w/ crosshair; DDM default (BCWS standard), DD/DDM/DMS/UTM/MGRS/BC Albers (EPSG:3005), set in ⚙ or cycled on the coordinate bar |
 | MGRS / BNG grids | Pro | ✅ | MGRS done (UTM math verified ±1 m vs mgrs lib); BNG skipped (UK-only) |
 | what3words | Free | ⬜ | Optional; API-based, defer |
 | Measurement units switching | Free | ✅ | Avenza-style per-metric units in ⚙: distance (metric/imperial/nautical/chains), area (ha/m²/km²/ac/mi²), coordinates, speed (km/h/mph/kn/m/s), angle (°/mils, true/magnetic north via offline WMM2025), altitude (m/ft), pace (min/km, min/mi). Applies to readout, measure, tracks, navigation, feature sheet (incl. pin elevation from terrain tiles), grid and scale bar |
