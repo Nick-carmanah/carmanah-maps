@@ -93,6 +93,46 @@ describe('readAttributes', () => {
     ])
   })
 
+  it('leaves out what Avenza’s place search adds, except the address', () => {
+    const searched = pin({
+      attributes: [
+        { k: 'Type', v: 'bus_stop' },
+        { k: 'Address', v: '100 Example Road, Testville' },
+        { k: 'PlaceId', v: 'TEST-PLACE-0001' },
+        { k: 'Beds', v: '12' },
+      ],
+    })
+    const shown = [
+      { name: 'Beds', value: '12' },
+      { name: 'Address', value: '100 Example Road, Testville' },
+    ]
+    expect(readAttributes(layer(), searched)).toEqual(shown)
+    // The same for a pin with no layer (a built-in pin), in the pin's own order.
+    expect(readAttributes(undefined, searched)).toEqual([shown[1], shown[0]])
+    // And when the layer's schema lists the three fields, as an Avenza export does.
+    const avenza = layer({
+      source: { kind: 'import', fileName: 'Test clinics .kml', importedAt: 0 },
+      schema: [
+        { name: 'Type', type: 'string' },
+        { name: 'Address', type: 'string' },
+        { name: 'PlaceId', type: 'string' },
+      ],
+    })
+    expect(readAttributes(avenza, searched)).toEqual([shown[1], shown[0]])
+    // Nothing is taken off the pin: the form and an export still have all four.
+    expect(searched.attributes).toHaveLength(4)
+  })
+
+  it('keeps a Type that did not come from a place search', () => {
+    // Typed in by a person, or a GPX waypoint's <type>: no PlaceId beside it.
+    expect(readAttributes(undefined, pin({ attributes: [{ k: 'Type', v: 'First aid post' }] }))).toEqual([
+      { name: 'Type', value: 'First aid post' },
+    ])
+    expect(
+      readAttributes(undefined, pin({ attributes: [{ k: 'Type', v: 'Helispot' }, { k: 'PlaceId', v: ' ' }] })),
+    ).toEqual([{ name: 'Type', value: 'Helispot' }])
+  })
+
   it('works for a feature whose layer is not known', () => {
     const f = pin({ attributes: [{ k: 'Phone', v: '250-555-0142' }, { k: 'Fax', v: '' }] })
     expect(readAttributes(undefined, f)).toEqual([{ name: 'Phone', value: '250-555-0142' }])

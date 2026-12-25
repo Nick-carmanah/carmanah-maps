@@ -38,7 +38,8 @@ interface SheetProps {
   onNavigate?: (id: string) => void
   /** More navigation actions (add to route, project from here, follow a line). */
   navigation?: ReactNode
-  /** Read view only: extra buttons, next to "View in Google Maps". */
+  /** Read view only: extra main actions, as buttons next to "Navigate" in
+   * the row that stays in view while the rest scrolls. */
   actions?: ReactNode
   /** Read view only: an extra line along the bottom of the sheet, e.g. where
    * a built-in pin's details come from. It stays in view while the rest

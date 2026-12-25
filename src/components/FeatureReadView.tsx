@@ -29,10 +29,11 @@ export interface FeatureReadViewProps {
   onNavigate?: (id: string) => void
   /** More navigation actions (add to route, project from here, follow a line). */
   navigation?: ReactNode
-  /** Extra buttons, next to "View in Google Maps". */
+  /** Extra main actions: buttons next to "Navigate", in the row that stays
+   * in view while the rest scrolls. */
   actions?: ReactNode
   /** An extra line along the bottom of the sheet, e.g. where a built-in
-   * pin's details come from. It stays in view while the rest scrolls. */
+   * pin's details come from. It stays in view too. */
   footer?: ReactNode
 }
 
@@ -117,31 +118,31 @@ export default function FeatureReadView({
 
         <div className="feature-links">
           <GoogleMapsButton position={navTargetPosition(feature)} />
-          {actions}
         </div>
 
         {navigation}
-
-        {(onNavigate || onDelete) && (
-          <div className="sheet-row read-actions">
-            {onNavigate && (
-              <button className="btn primary" onClick={() => onNavigate(feature.id)}>
-                🧭 Navigate
-              </button>
-            )}
-            {onDelete && (
-              <button
-                className="btn danger"
-                onClick={() => (armed ? onDelete(feature.id) : setArmed(true))}
-              >
-                {armed ? 'Tap again to delete' : 'Delete'}
-              </button>
-            )}
-          </div>
-        )}
       </div>
 
-      {/* Under the scrolling part, so it shows however long the notes are. */}
+      {/* The main actions and the footer line sit under the scrolling part,
+          so they are in reach and in view however long the notes are. */}
+      {(onNavigate || actions || onDelete) && (
+        <div className="sheet-row read-actions">
+          {onNavigate && (
+            <button className="btn primary" onClick={() => onNavigate(feature.id)}>
+              🧭 Navigate
+            </button>
+          )}
+          {actions}
+          {onDelete && (
+            <button
+              className="btn danger"
+              onClick={() => (armed ? onDelete(feature.id) : setArmed(true))}
+            >
+              {armed ? 'Tap again to delete' : 'Delete'}
+            </button>
+          )}
+        </div>
+      )}
       {footer && <div className="read-footer">{footer}</div>}
 
       {viewPhoto && (

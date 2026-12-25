@@ -370,11 +370,36 @@ export function sheetSchema(layer: Layer | undefined, feature: UserFeature): Att
   )
 }
 
+// ---- Avenza's place-search fields ----
+
+/** The field Avenza Maps' place search keeps its own id for a place in. */
+const PLACE_SEARCH_ID = 'PlaceId'
+
 /**
- * A feature's attributes as the pin sheet's read view lists them: only those
- * with a value, the layer's fields first (in schema order), then the
- * feature's own. A yes/no field reads "Yes" or "No". (Avenza's photo fields
- * need no special case here: they show when filled, like any other.)
+ * Avenza Maps' place search fills three fields on a pin it places: `Type`
+ * (the search's category for the place, often wrong: "bus_stop" on a
+ * hospital), `Address`, and `PlaceId` (the search's id for it). The address
+ * is worth reading. The other two are noise to someone reading the pin, so
+ * the read view leaves them out.
+ *
+ * A pin is one of these if it has a `PlaceId` value. A `Type` on any other
+ * pin (typed in by a person, or a GPX waypoint's <type>) is theirs and is
+ * shown. Nothing is removed from the pin: the edit form lists both fields
+ * and an export writes them back.
+ */
+const PLACE_SEARCH_NOISE: ReadonlySet<string> = new Set([PLACE_SEARCH_ID, 'Type'])
+
+function fromPlaceSearch(feature: UserFeature): boolean {
+  return !!feature.attributes?.some((a) => a.k === PLACE_SEARCH_ID && a.v.trim() !== '')
+}
+
+/**
+ * The attributes the read view lists for a feature, in order: the layer's
+ * fields first (as its schema orders them), then any the feature has of its
+ * own. Only those with a value, a yes/no field as "Yes" or "No", and without
+ * the place-search noise above. A feature with no layer (a built-in pin)
+ * gets the same treatment. (Avenza's photo fields need no special case
+ * here: they show when filled, like any other.)
  */
 export function readAttributes(
   layer: Layer | undefined,
@@ -383,15 +408,18 @@ export function readAttributes(
   const values = feature.attributes ?? []
   const schema = layer?.schema ?? []
   const inSchema = new Set(schema.map((f) => f.name))
+  const placed = fromPlaceSearch(feature)
+  const hidden = (name: string) => placed && PLACE_SEARCH_NOISE.has(name)
   const out: { name: string; value: string }[] = []
   for (const field of schema) {
+    if (hidden(field.name)) continue
     const v = values.find((a) => a.k === field.name)?.v.trim() ?? ''
     if (v === '') continue
     const yes = field.type === 'boolean' ? parseBool(v) : undefined
     out.push({ name: field.name, value: yes === undefined ? v : yes ? 'Yes' : 'No' })
   }
   for (const a of values) {
-    if (inSchema.has(a.k) || a.v.trim() === '') continue
+    if (inSchema.has(a.k) || a.v.trim() === '' || hidden(a.k)) continue
     out.push({ name: a.k, value: a.v.trim() })
   }
   return out

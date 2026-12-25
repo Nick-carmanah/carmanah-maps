@@ -25,9 +25,15 @@
   flex: none;
 }
 
-/* More of the sheet for reading than the edit form takes. */
+/* The header, the action row and the footer line always show, so on a short
+   screen (a small phone held sideways) it is the scrolling part that gives
+   way, not the top of the sheet. */
+.feature-read {
+  max-height: 100%;
+}
+
 .feature-read .sheet-scroll {
-  max-height: 52vh;
+  min-height: 0;
   gap: 10px;
 }
 
@@ -115,6 +121,19 @@
   background: #1e3a8a;
 }
 
+/* A seven-digit number: the number, and under it why it may not connect. */
+.tel-link .tel-lines {
+  display: inline-flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.tel-link .tel-note {
+  font-size: 11px;
+  font-weight: 600;
+  color: #fcd34d;
+}
+
 .read-attrs {
   display: flex;
   flex-direction: column;
@@ -164,6 +183,16 @@
   font-size: 13px;
   padding: 8px 12px;
   align-self: auto;
+}
+
+/* Under the scrolling part: Navigate and any extra actions from the left,
+   Delete out of the way on the right. The row wraps on a narrow phone. */
+.feature-read .read-actions {
+  justify-content: flex-start;
+}
+
+.feature-read .read-actions .btn.danger {
+  margin-left: auto;
 }
 
 /* Under the scrolling part of the sheet: always in view. */

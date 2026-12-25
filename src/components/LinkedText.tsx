@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react'
 import { splitPhoneLinks } from '../lib/phone-links'
 
 /**
@@ -5,23 +6,44 @@ import { splitPhoneLinks } from '../lib/phone-links'
  * number is decided in src/lib/phone-links.ts (when in doubt, no link).
  * `phoneField`: the text is the value of a field that holds phone numbers.
  * Line breaks are kept by the box it sits in (white-space: pre-wrap).
+ *
+ * A seven-digit number says "no area code" on its link: it dials as written,
+ * which does not connect where ten digits are needed, and the caller should
+ * know why before tapping.
+ *
+ * The text is looked through once, not on every draw of the sheet around it.
  */
-export default function LinkedText({ text, phoneField }: { text: string; phoneField?: boolean }) {
+function LinkedText({ text, phoneField }: { text: string; phoneField?: boolean }) {
+  const parts = useMemo(() => splitPhoneLinks(text, { phoneField }), [text, phoneField])
   return (
     <>
-      {splitPhoneLinks(text, { phoneField }).map((part, i) =>
+      {parts.map((part, i) =>
         typeof part === 'string' ? (
           part
         ) : (
-          <a key={i} className="tel-link" href={part.href} aria-label={`Call ${part.text}`}>
+          <a
+            key={i}
+            className={part.local ? 'tel-link tel-local' : 'tel-link'}
+            href={part.href}
+            aria-label={part.local ? `Call ${part.text}, no area code` : `Call ${part.text}`}
+          >
             <PhoneIcon />
-            <span className="tel-number">{part.text}</span>
+            {part.local ? (
+              <span className="tel-lines">
+                <span className="tel-number">{part.text}</span>
+                <span className="tel-note">no area code</span>
+              </span>
+            ) : (
+              <span className="tel-number">{part.text}</span>
+            )}
           </a>
         ),
       )}
     </>
   )
 }
+
+export default memo(LinkedText)
 
 /** A handset, drawn in the link's own colour (the phone emoji is black on
  * both iPhone and Android, which is lost on a dark sheet). */
