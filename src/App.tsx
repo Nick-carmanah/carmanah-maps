@@ -14,7 +14,8 @@ import MyMaps, { CurrentMapSection } from './components/MapsLibrary'
 import { ImportChip, PagePicker } from './components/PagePicker'
 import { buildExport, shareOrDownload, type ExportOptions } from './lib/export'
 import { DEFAULT_LAYERS, featuresToGeoJSON, type UserFeature } from './lib/features'
-import { fetchImportFromUrl, parseImportedFile } from './lib/importers'
+import { fetchFileFromUrl, isPdfFile, parseImportedFile, withPdfName } from './lib/importers'
+import { importAccept } from './lib/import-accept'
 import {
   childLayers,
   DEFAULT_LAYER_COLOR,
@@ -46,6 +47,7 @@ import {
 import { useGpsTools } from './hooks/useGpsTools'
 import { conventionActive, buildConventionName, getProfile, saveProfile } from './lib/naming'
 import { readMapsContext } from './lib/storage/owner'
+import { BASE_MAP } from './lib/library/viewer'
 import { EMBEDDED } from './lib/embedded'
 import { useNavTools } from './hooks/useNavTools'
 import NavigationSettings from './components/NavigationSettings'
@@ -73,6 +75,9 @@ import type { LngLatBoundsLike } from 'maplibre-gl'
 const LIVE_CACHE_KEY = 'livefires'
 const LIVE_ENABLED_KEY = 'carmanah-live-enabled'
 const LIVE_STALE_MS = 15 * 60 * 1000
+/** Which files the import picker offers. It differs on iPhone and Android, where
+ * the plain extension list greys out map files (src/lib/import-accept.ts). */
+const IMPORT_ACCEPT = importAccept(navigator)
 
 interface Toast {
   message: string
@@ -153,8 +158,16 @@ export default function App() {
     [],
   )
   const viewer = useMapViewer(maps, fitMap, (m, e) => showToastRef.current(m, e))
+  const viewerRef = useRef(viewer)
+  viewerRef.current = viewer
   // Anything that flies the map somewhere (an import, a feature) shows the map.
   const showViewer = viewer.showMap
+  /** Back to My Maps. A pin or layer sheet left open belongs to the map: close it. */
+  const showMyMaps = useCallback(() => {
+    setEditingId(null)
+    setEditingLayerId(null)
+    viewerRef.current.showList()
+  }, [])
   useEffect(() => {
     if (focusRequest && !focusRequest.instant) showViewer()
   }, [focusRequest, showViewer])
@@ -179,8 +192,8 @@ export default function App() {
           history.replaceState(null, '', location.pathname)
           if (data.layers.some((l) => l.source?.url === kmlParam)) return
           showToast('Downloading map…')
-          fetchImportFromUrl(kmlParam)
-            .then((result) => handleImport(result))
+          fetchFileFromUrl(kmlParam)
+            .then((file) => importFileRef.current(file, kmlParam))
             .catch((err) => showToast((err as Error).message, true))
         }
       })
@@ -274,7 +287,12 @@ export default function App() {
       setUserFeatures((prev) => [...prev, ...result.features])
       const feats = result.features
       const bounds = feats.length ? boundsOf(featuresToGeoJSON(feats)) : null
-      if (bounds) setFocusRequest({ id: result.layers[0]?.id ?? '', nonce: Date.now(), bounds })
+      if (bounds) {
+        // Imported from My Maps: the map that was open last may be a GeoPDF of
+        // somewhere else, so show the new layers on the base map.
+        if (viewerRef.current.screen === 'list') viewerRef.current.open(BASE_MAP)
+        setFocusRequest({ id: result.layers[0]?.id ?? '', nonce: Date.now(), bounds })
+      }
       const extras = [
         result.photos.length && `${result.photos.length} photo${result.photos.length === 1 ? '' : 's'}`,
         result.layers.length > 1 && `${result.layers.length} layers`,
@@ -300,22 +318,33 @@ export default function App() {
     [maps, viewer],
   )
 
+  /**
+   * One picked, dropped or downloaded file: a GeoPDF goes to My Maps, anything
+   * else to layers. A phone's picker lets any file through and names don't
+   * always carry an extension, so a PDF is known by its content too.
+   */
+  const importFile = useCallback(
+    async (file: File, url?: string) => {
+      if (await isPdfFile(file)) await handlePdfImport(withPdfName(file))
+      else await handleImport(await parseImportedFile(file, url))
+    },
+    [handleImport, handlePdfImport],
+  )
+  const importFileRef = useRef(importFile)
+  importFileRef.current = importFile
+
   const handleFiles = useCallback(
     async (files: FileList | null) => {
       if (!files?.length) return
       for (const file of Array.from(files)) {
         try {
-          if (file.name.toLowerCase().endsWith('.pdf')) {
-            await handlePdfImport(file)
-          } else {
-            await handleImport(await parseImportedFile(file))
-          }
+          await importFile(file)
         } catch (err) {
-          showToast(`${file.name}: ${(err as Error).message}`, true)
+          showToast(`${file.name.trim()}: ${(err as Error).message}`, true)
         }
       }
     },
-    [handleImport, handlePdfImport, showToast],
+    [importFile, showToast],
   )
 
   /** A link from a QR code or typed on My Maps: a GeoPDF goes to My Maps, anything else to layers. */
@@ -327,22 +356,12 @@ export default function App() {
       }
       showToast('Downloading map…')
       try {
-        const path = new URL(text).pathname
-        if (/\.pdf$/i.test(path)) {
-          const response = await fetch(text).catch(() => {
-            throw new Error('Could not download from that link — download the PDF in your browser and import it instead.')
-          })
-          if (!response.ok) throw new Error(`Download failed (HTTP ${response.status})`)
-          const name = decodeURIComponent(path.split('/').pop() || 'map.pdf')
-          await handlePdfImport(new File([await response.blob()], name, { type: 'application/pdf' }))
-        } else {
-          await handleImport(await fetchImportFromUrl(text))
-        }
+        await importFile(await fetchFileFromUrl(text), text)
       } catch (err) {
         showToast((err as Error).message, true)
       }
     },
-    [handleImport, handlePdfImport, showToast],
+    [importFile, showToast],
   )
 
   const handleQrResult = useCallback(
@@ -696,7 +715,7 @@ export default function App() {
             ‹ Home
           </a>
         )}
-        <button className="btn maps-back" onClick={viewer.showList} aria-label="My Maps">
+        <button className="btn maps-back" onClick={showMyMaps} aria-label="My Maps">
           ‹ Maps
         </button>
         <h1 className="map-title" title={viewer.title}>
@@ -708,7 +727,7 @@ export default function App() {
         <input
           ref={fileInputRef}
           type="file"
-          accept=".kml,.kmz,.gpx,.zip,.shp,.csv,.geojson,.json,.pdf"
+          accept={IMPORT_ACCEPT}
           multiple
           hidden
           onChange={(e) => {
@@ -776,7 +795,7 @@ export default function App() {
                   onUpdate={maps.updateMap}
                   onChangeMap={() => {
                     setLayersOpen(false)
-                    viewer.showList()
+                    showMyMaps()
                   }}
                 />
               }
@@ -857,6 +876,7 @@ export default function App() {
             satelliteOk={satelliteOk}
             onSetBasemap={chooseBasemap}
             onOpen={viewer.open}
+            myData={{ features: userFeatures.length, layers: layers.length }}
             onImportFiles={() => fileInputRef.current?.click()}
             onScanQr={() => setScanning(true)}
             onImportUrl={handleLinkImport}

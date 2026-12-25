@@ -1,4 +1,5 @@
 import type { Feature, FeatureCollection, Position } from 'geojson'
+import { displaySymbol } from './avenza-icons'
 import { formatCoord } from './coords'
 import { pathLengthMeters, ringAreaSqMeters } from './measure'
 import { segmentedDurationMs, segmentedLengthM, splitSegments } from './track'
@@ -30,7 +31,9 @@ export interface UserFeature {
    * Empty/undefined = plain dot. */
   symbol?: string
   /** Remote icon URL kept from an import (e.g. Avenza's own pin icons) so a
-   * re-export shows the same icon there. Never fetched by us. */
+   * re-export shows the same icon there. Never fetched by us. A few of
+   * Avenza's built-in icons are drawn as one of our symbols while `symbol`
+   * is empty (avenza-icons.ts, displaySymbol). */
   iconHref?: string
   /** Owning layer id (layers.ts). */
   layerId: string
@@ -175,7 +178,7 @@ export function featuresToGeoJSON(features: UserFeature[]): FeatureCollection {
         name: f.name,
         notes: f.notes,
         color: f.color,
-        symbol: f.symbol ?? '',
+        symbol: displaySymbol(f) ?? '',
         width: f.width ?? DEFAULT_LINE_WIDTH,
         fill: f.fill ?? f.color,
         fillOpacity: f.fillOpacity ?? DEFAULT_FILL_OPACITY,

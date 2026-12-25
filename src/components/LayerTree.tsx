@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { featureStat, KIND_ICONS, type UserFeature } from '../lib/features'
-import { layerTree, subtreeIds, type Layer } from '../lib/layers'
+import { featureStat, type UserFeature } from '../lib/features'
+import { layerTree, listedSchema, subtreeIds, type Layer } from '../lib/layers'
+import FeatureIcon from './FeatureIcon'
 
 interface LayerTreeProps {
   layers: Layer[]
@@ -64,6 +65,8 @@ export default function LayerTree({
         const open = toggled.has(layer.id) ? !defaultOpen : defaultOpen
         const dimmed = layer.visible && hiddenLayerIds.has(layer.id)
         const count = total(layer.id)
+        // Avenza's empty photo fields aren't attributes anyone filled in.
+        const attributeCount = listedSchema(layer).length
         return (
           <div key={layer.id}>
             <div
@@ -99,12 +102,11 @@ export default function LayerTree({
               >
                 {layer.name}
                 <span className="meta"> · {count}</span>
-                {(layer.source || layer.schema.length > 0) && (
+                {(layer.source || attributeCount > 0) && (
                   <div className="meta">
                     {[
                       layer.source?.format && `${layer.source.format.toUpperCase()} import`,
-                      layer.schema.length > 0 &&
-                        `${layer.schema.length} attribute${layer.schema.length === 1 ? '' : 's'}`,
+                      attributeCount > 0 && `${attributeCount} attribute${attributeCount === 1 ? '' : 's'}`,
                     ]
                       .filter(Boolean)
                       .join(' · ')}
@@ -128,9 +130,7 @@ export default function LayerTree({
             {open &&
               own.map((f) => (
                 <div className="layer-row sub-row" key={f.id} style={{ paddingLeft: 28 + depth * 16 }}>
-                  <span className="kind-icon" style={{ color: f.color }}>
-                    {KIND_ICONS[f.kind]}
-                  </span>
+                  <FeatureIcon feature={f} />
                   <span
                     className="name"
                     onClick={() => onFocusFeature(f.id)}
