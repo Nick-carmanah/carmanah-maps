@@ -1,0 +1,206 @@
+/* "Send by QR": the sender's full-screen code and the receiving progress in
+   the scanner. Builds on .btn and .scanner-* in index.css. */
+
+/* ---- Sender ---- */
+.qr-send {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: #161616;
+  color: #eee;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+    max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+}
+
+.qr-send-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.qr-send-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.qr-send-title strong {
+  font-size: 15px;
+}
+
+.qr-send-title span {
+  color: #aaa;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Takes whatever height is left; the code is the largest square that fits. */
+.qr-send-stage {
+  flex: 1 1 0;
+  min-height: 160px;
+  position: relative;
+  overflow: hidden;
+}
+
+/* White, and nothing but white, behind and around the code: the camera
+   sets its exposure by it. */
+.qr-send-code {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: #fff;
+  border-radius: 6px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #444;
+  font-size: 14px;
+}
+
+.qr-send-code canvas {
+  display: block;
+  image-rendering: pixelated;
+}
+
+.qr-send-info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.qr-send-stats {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.qr-send-hint {
+  color: #aaa;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.qr-send-hint b {
+  color: #ddd;
+  font-weight: 600;
+}
+
+.qr-send-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.qr-send-row > span {
+  width: 58px;
+  color: #aaa;
+  font-size: 12px;
+}
+
+.qr-send-row .btn.small {
+  align-self: center;
+}
+
+.qr-send-row label {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.qr-send-refused {
+  margin: auto 0;
+  padding: 16px;
+  border: 1px solid #b45309;
+  border-radius: 10px;
+  background: rgba(180, 83, 9, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+/* Sideways: code on the left, words and buttons beside it. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .qr-send {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-content: stretch;
+  }
+  .qr-send-header {
+    width: 100%;
+  }
+  .qr-send-stage {
+    flex: 1 1 45%;
+    min-height: 0;
+    height: calc(100% - 52px);
+  }
+  .qr-send-info,
+  .qr-send-refused {
+    flex: 1 1 45%;
+    align-self: center;
+  }
+}
+
+/* ---- Receiving (in the scanner overlay) ---- */
+.scanner-overlay .scanner-frame.qr-receiving {
+  border-color: #4ade80;
+}
+
+.qr-receive {
+  position: absolute;
+  left: 50%;
+  bottom: calc(max(24px, env(safe-area-inset-bottom)) + 52px);
+  transform: translateX(-50%);
+  width: min(320px, calc(100vw - 32px));
+  background: rgba(20, 20, 20, 0.88);
+  border: 1px solid #3a3a3a;
+  border-radius: 12px;
+  padding: 10px 14px 12px;
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: center;
+}
+
+.qr-receive-count {
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.qr-receive-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: #3a3a3a;
+  overflow: hidden;
+}
+
+.qr-receive-bar > div {
+  height: 100%;
+  background: #4ade80;
+  transition: width 0.12s linear;
+}
+
+.qr-receive-hint {
+  font-size: 13px;
+  color: #ddd;
+}
+
+.qr-receive-note {
+  font-size: 13px;
+  color: #fbbf24;
+}
