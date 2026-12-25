@@ -345,6 +345,25 @@ describe('loading a pack', () => {
     ])
   })
 
+  it('draws Avenza’s first-aid icon as the medical symbol when the index names none; the index’s symbol wins', async () => {
+    const s = server({
+      '/reference/index.json': indexOf(
+        entry('as-filed', { file: 'pack.kml' }),
+        entry('renamed', { file: 'pack.kml', symbol: 'helispot' }),
+      ),
+      '/reference/pack.kml': SAMPLE_KML,
+    })
+    const library = new ReferenceLibrary({ baseUrl: '/', indexes: ['index.json'], fetch: s.fetch })
+    const [asFiled, renamed] = await library.loadIndex()
+    // The pin keeps Avenza's icon link and gets no symbol of its own…
+    const filed = await library.loadPack(asFiled)
+    expect(filed[0].symbol).toBe('')
+    expect(filed[0].iconHref).toMatch(/pdfmaps_icons\/FirstAid\.png$/)
+    // …and the map draws it as the app's medical symbol, like an imported pin.
+    expect(referenceGeoJSON(filed).features.map((f) => f.properties?.symbol)).toEqual(Array(6).fill('medical'))
+    expect(referenceGeoJSON(await library.loadPack(renamed)).features[0].properties?.symbol).toBe('helispot')
+  })
+
   it('fails for a pack whose file is missing or has no placemarks, and tries again next time', async () => {
     const s = server({ '/reference/index.json': indexOf(entry('late'), entry('empty')) })
     const library = new ReferenceLibrary({ baseUrl: '/', indexes: ['index.json'], fetch: s.fetch })

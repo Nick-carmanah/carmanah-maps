@@ -23,6 +23,7 @@ import { navTargetPosition } from '../hooks/useNavigation'
 import FeatureIcon from './FeatureIcon'
 import GoogleMapsButton from './GoogleMapsButton'
 import type { ReactNode } from 'react'
+import './FeatureSheetReadOnly.css'
 
 export interface PhotoThumb {
   id: string
@@ -43,6 +44,13 @@ interface FeatureSheetProps {
   onClose: () => void
   /** More navigation actions (add to route, project from here, follow a line). */
   navigation?: ReactNode
+  /**
+   * Show the feature without any way to change it (a built-in layer's pin):
+   * no inputs, no symbol, layer, geofence, photo or colour controls, no
+   * Delete. `notice` is a line under the details; `actions` are extra buttons
+   * beside Navigate. The edit callbacks are never called in this mode.
+   */
+  readOnly?: { notice?: ReactNode; actions?: ReactNode }
 }
 
 /** Bottom sheet for editing a pin/line/area: name, notes, color, symbol,
@@ -60,6 +68,7 @@ export default function FeatureSheet({
   onDeletePhoto,
   onClose,
   navigation,
+  readOnly,
 }: FeatureSheetProps) {
   const update = (patch: Partial<UserFeature>) =>
     onChange({ ...feature, ...patch, updatedAt: Date.now() })
@@ -147,6 +156,63 @@ export default function FeatureSheet({
   const autoLayer = (name: string) => (isAutoLayer(layer) ? { layerId: onEnsureLayer(name) } : {})
 
   const iconUrl = useImportedIconUrl(feature.symbol)
+
+  // Read-only mode, all of it in this one block (styles:
+  // FeatureSheetReadOnly.css) so it can be swapped for the read-first pin
+  // view. The same sheet, with text where the inputs are.
+  if (readOnly) {
+    // Terrain elevation as in the editable sheet; without it (no signal and
+    // no saved area there) the elevation the file gave the pin.
+    const fileAltitude = feature.kind === 'pin' ? (feature.coordinates as Position)[2] : undefined
+    const shownElevation =
+      elevation ?? (typeof fileAltitude === 'number' && Number.isFinite(fileAltitude) ? fileAltitude : null)
+    const fields = attributes.filter((a) => a.v.trim() !== '')
+    return (
+      <div className="feature-sheet read-only">
+        <div className="sheet-header">
+          <FeatureIcon feature={feature} />
+          <span className="name-static">{feature.name || 'No name'}</span>
+          <button className="btn" onClick={onClose}>
+            Done
+          </button>
+        </div>
+        <div className="sheet-scroll">
+          <div className="sheet-stat">
+            {[...featureDetails(feature), shownElevation != null ? `elev ${formatAltitude(shownElevation)}` : null]
+              .filter(Boolean)
+              .join(' · ')}
+          </div>
+          {feature.notes.trim() !== '' && <div className="notes-static">{feature.notes.trim()}</div>}
+          {fields.length > 0 && (
+            <div className="attr-section">
+              {fields.map((a, i) => (
+                <div className="attr-row" key={i}>
+                  <span className="attr-label" title={a.k}>
+                    {a.k}
+                  </span>
+                  <span className="attr-value">{a.v}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {readOnly.notice && <div className="sheet-notice">{readOnly.notice}</div>}
+          <div className="feature-links">
+            <GoogleMapsButton position={navTargetPosition(feature)} />
+          </div>
+          {navigation}
+        </div>
+        {/* Under the scrolling details, so the actions are always in reach. */}
+        <div className="sheet-row">
+          <span className="sheet-actions">
+            <button className="btn" onClick={() => onNavigate(feature.id)}>
+              🧭 Navigate
+            </button>
+            {readOnly.actions}
+          </span>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="feature-sheet">

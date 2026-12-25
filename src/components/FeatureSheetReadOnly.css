@@ -1,0 +1,65 @@
+/* ---- The pin sheet in read-only mode (FeatureSheet.tsx, `readOnly`) ----
+   The sheet's own styles are in index.css; only what read-only adds is here:
+   text where the inputs are. Text can be selected, so a phone number can be
+   copied. */
+
+.feature-sheet .name-static {
+  flex: 1;
+  min-width: 0;
+  color: #eee;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* The whole note, however long: the sheet scrolls, not the note. Line breaks
+   are kept; runs of spaces (Avenza notes have them) are not. */
+.feature-sheet .notes-static {
+  background: #2a2a2a;
+  border: 1px solid #444;
+  border-radius: 8px;
+  color: #eee;
+  font-size: 13px;
+  line-height: 1.4;
+  padding: 8px 10px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.feature-sheet.read-only .attr-row {
+  align-items: baseline;
+}
+
+.feature-sheet .attr-row .attr-value {
+  flex: 1;
+  min-width: 0;
+  color: #eee;
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* "Built-in layer · information as of … · confirm before relying on it" */
+.feature-sheet .sheet-notice {
+  color: #facc15;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* The action row sits under the scrolling details, so those get a little
+   less height than in the editable sheet (45vh). */
+.feature-sheet.read-only .sheet-scroll {
+  max-height: 40vh;
+}
+
+/* Navigate and the extra actions share the row, and wrap on a narrow phone. */
+.feature-sheet.read-only .sheet-actions {
+  flex-wrap: wrap;
+}

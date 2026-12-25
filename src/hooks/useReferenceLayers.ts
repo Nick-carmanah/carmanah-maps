@@ -47,7 +47,7 @@ const KML_MIME = 'application/vnd.google-earth.kml+xml'
  *
  * Nothing here touches My Data: the pins stay in this hook's memory.
  */
-export function useReferenceLayers(map: MlMap | null) {
+export function useReferenceLayers(map: MlMap | null, notify: (message: string, isError?: boolean) => void) {
   const library = useMemo(referenceLibrary, [])
   const [packs, setPacks] = useState<ReferencePack[]>([])
   const [off, setOff] = useState<Set<string>>(loadReferenceOff)
@@ -150,13 +150,13 @@ export function useReferenceLayers(map: MlMap | null) {
     [packs, apply],
   )
 
-  /** A built-in pin by id (from a map tap), if its pack is loaded. */
+  /** A built-in pin by id (from a map tap), if it's on the map: its pack is on and loaded. */
   const feature = useCallback(
-    (id: string): ReferenceFeature | undefined => {
-      const packId = referencePackId(id)
-      return packId ? loaded.get(packId)?.find((f) => f.id === id) : undefined
+    (id: string | null): ReferenceFeature | undefined => {
+      const packId = id ? referencePackId(id) : null
+      return packId && !off.has(packId) ? loaded.get(packId)?.find((f) => f.id === id) : undefined
     },
-    [loaded],
+    [loaded, off],
   )
 
   const pack = useCallback((packId: string) => packs.find((p) => p.id === packId), [packs])
@@ -170,8 +170,15 @@ export function useReferenceLayers(map: MlMap | null) {
 
   /** Hand the pack's original file, unchanged, to the share sheet (or download it). */
   const share = useCallback(
-    async (p: ReferencePack) => shareOrDownload(p.file, KML_MIME, await library.fetchFile(p)),
-    [library],
+    async (p: ReferencePack) => {
+      try {
+        const how = await shareOrDownload(p.file, KML_MIME, await library.fetchFile(p))
+        if (how !== 'cancelled') notify(how === 'shared' ? `Shared ${p.title}` : `Downloaded ${p.file}`)
+      } catch (err) {
+        notify(`Could not share ${p.title}: ${(err as Error).message}`, true)
+      }
+    },
+    [library, notify],
   )
 
   return { groups, togglePack, toggleGroup, feature, pack, bounds, share }

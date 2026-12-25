@@ -1,5 +1,6 @@
 import type { GeoJSONSource, LayerSpecification, Map as MlMap } from 'maplibre-gl'
 import type { FeatureCollection } from 'geojson'
+import { displaySymbol } from '../lib/avenza-icons'
 import type { ReferenceFeature } from '../lib/reference-layers'
 
 /**
@@ -25,7 +26,7 @@ export const REFERENCE_LABEL_MIN_ZOOM = 9
 const ABOVE = 'uf-fill'
 
 const LAYER_SPECS: LayerSpecification[] = [
-  // A plain dot for a pack with no symbol…
+  // A plain dot for a pin with no symbol…
   {
     id: 'ref-pts',
     type: 'circle',
@@ -38,7 +39,7 @@ const LAYER_SPECS: LayerSpecification[] = [
       'circle-stroke-color': '#ffffff',
     },
   },
-  // …the pack's symbol otherwise.
+  // …its symbol otherwise.
   {
     id: 'ref-sym',
     type: 'symbol',
@@ -77,7 +78,9 @@ export function referenceGeoJSON(features: ReferenceFeature[]): FeatureCollectio
     type: 'FeatureCollection',
     features: features.map((f) => ({
       type: 'Feature',
-      properties: { id: f.id, name: f.name, symbol: f.symbol ?? '', color: f.color },
+      // The index's symbol if it gave one, else the file's own: Avenza's
+      // first-aid icon draws as our medical symbol (avenza-icons.ts).
+      properties: { id: f.id, name: f.name, symbol: displaySymbol(f) ?? '', color: f.color },
       geometry: { type: 'Point', coordinates: f.coordinates },
     })),
   }
