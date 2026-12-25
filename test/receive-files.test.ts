@@ -368,6 +368,8 @@ describe('a copy saved on the device', () => {
       { name: 'perimeter.kml', reason: "isn't a file on this device. For a web link, use My Maps → + → From a link." },
     ])
     expect(t.errors()).toHaveLength(1)
+    // No "Opening…" first for something that was never going to be opened.
+    expect(t.messages).toHaveLength(1)
   })
 
   it('refuses web links in the store app too', async () => {
@@ -381,6 +383,7 @@ describe('a copy saved on the device', () => {
       expect(t.fetched).toEqual([])
       expect(result.accepted).toEqual([])
       expect(result.rejected).toHaveLength(3)
+      expect(t.messages).toHaveLength(1)
     }
   })
 

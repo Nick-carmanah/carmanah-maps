@@ -375,12 +375,15 @@ How each line below was checked:
 
 - **Documented**: read in Apple's, Android's or Capacitor's own documentation
   or source, linked.
+- **Simulator**: seen in the iOS simulator with the dev harness (§11.8).
 - **To verify on a device**: not written down there, or it depends on what
   the sending app does.
 
-Nothing in this section has been run on a phone or in a simulator. The
-page's half is covered by unit tests with stand-ins for the plugins
-(`test/receive-files.test.ts`, `test/receive-files-import.test.ts`).
+Nothing in this section has been run on a phone, and nothing on Android at
+all. The iPhone half was run in the iOS simulator as far as it goes without
+the share sheet, AirDrop or WhatsApp (§11.8). The page's half is covered by
+unit tests with stand-ins for the plugins (`test/receive-files.test.ts`,
+`test/receive-files-import.test.ts`).
 
 ### 11.1 What the page does
 
@@ -497,6 +500,12 @@ What the page decides for itself:
   format). The third entry is optional: leave it out if that's too much, and
   those files are still importable from Files.
 
+  Simulator: with exactly these declarations iOS opened KML, KMZ, GPX,
+  GeoJSON and CSV files in the app when asked to open each by its address. A
+  PDF asked for the same way went to the system's own viewer, which is what
+  `Alternate` is for: for a PDF the person picks Carmanah in the share sheet.
+  The share sheet itself wasn't looked at.
+
 - [ ] **Declare KML, KMZ and GPX as imported types.** Apple's system doesn't
   define them (not found among its system-declared types), so an app that
   opens them declares them itself, with the owner's identifier. Documented:
@@ -543,10 +552,11 @@ What the page decides for itself:
   </array>
   ```
 
-  To verify on a device: that these three conformances are the ones that
-  make the files show up (KMZ's is our choice; Apple documents only that a
-  type should conform to `public.data`, and to `public.content` to be shared
-  over AirDrop).
+  Simulator: with these three declarations `.kml`, `.kmz` and `.gpx` files
+  were recognised and opened in the app. To verify on a device: that they
+  also put Carmanah in the share sheet's app row and AirDrop's list (KMZ's
+  conformance is our choice; Apple documents only that a type should conform
+  to `public.data`, and to `public.content` to be shared over AirDrop).
 
 - [ ] **Ask for a copy, not the original**: `LSSupportsOpeningDocumentsInPlace`
   set to `NO`. With `YES` the app gets the original file under a
@@ -557,8 +567,10 @@ What the page decides for itself:
   ([Apple](https://developer.apple.com/documentation/uikit/uiapplicationdelegate/application(_:open:sourceapplication:annotation:))),
   where the app may read and delete but not write
   ([File System Programming Guide](https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemOverview/FileSystemOverview.html)).
-  To verify on a device: that with `NO` every route (AirDrop, WhatsApp, Mail,
-  Files) hands over an Inbox copy. To verify at upload: App Store Connect is
+  Simulator: with `NO`, each file opened in the app arrived as a copy at
+  `Documents/Inbox/<the sender's file name>`, with "open in place" false.
+  To verify on a device: that every route (AirDrop, WhatsApp, Mail, Files)
+  does the same. To verify at upload: App Store Connect is
   reported to warn (ITMS-90737) when document types are declared and this
   key is missing altogether; that's from developer forums, not Apple's
   reference.
@@ -575,6 +587,10 @@ What the page decides for itself:
   Documented in Capacitor's source (8.7.2): the proxy posts
   `capacitorOpenURL`, and the App plugin turns it into `appUrlOpen` with the
   address as text, kept until the first listener is added.
+  Simulator: the first file launched the app and its address was in
+  `connectionOptions.urlContexts`; later ones arrived in
+  `scene(_:openURLContexts:)` while it ran. The harness has no App plugin, so
+  the `appUrlOpen` event itself wasn't seen.
 
 - [ ] **@capacitor/app is in the app**, and the crew pages listen (§11.4).
 
@@ -588,9 +604,10 @@ To verify on a device, all of it, and these in particular:
   documentation.
 - Carmanah appears from WhatsApp: tap the document, then the share button
   (WhatsApp's own steps aren't documented anywhere we can cite).
-- The web view can fetch an Inbox copy through
-  `Capacitor.convertFileSrc(url)`, and Filesystem `deleteFile` removes it.
-- A file that launches the app from cold reaches the listener.
+- Carmanah is in the share sheet's app row for a PDF, where it isn't the
+  default.
+- A file that launches the app from cold reaches the `appUrlOpen` listener
+  (the simulator showed it reaching the scene delegate).
 
 ### 11.3 Android checklist
 
@@ -748,15 +765,52 @@ While a saved copy is being read the page shows `Opening "North flank.kmz"…`.
   working offline, for a test website, when the store app gets proper intent
   filters instead. Save the file and pick it with + → Files.
 
-### 11.8 Not proved
+### 11.8 What was run in the iOS simulator
+
+Setup, 2026-12-25: a throwaway iPhone 17 simulator on iOS 27.2 with the dev
+harness in [`native-harness/`](../native-harness/) (Capacitor 8.6.0,
+Filesystem 8.1.5, as the crew app pins them). The harness's `Info.plist`
+carries exactly the declarations in §11.2, and its scene delegate also writes
+down what iOS hands it. Six synthetic files sat in the Files app's storage.
+Each was opened by its address from the Mac
+(`xcrun simctl openurl <udid> file://…`), which asks iOS to open the file in
+whichever app it picks. Then the harness's `inbox` page ran the page's real
+receiver (`installFileReceiver` from `src/lib/receive-files.ts`) with a
+stand-in that records what the importer would be given.
+
+| Check | Result |
+|---|---|
+| KML, KMZ, GPX, GeoJSON and CSV opened by address | iOS opened each in the harness app |
+| What the app was handed | A copy at `file://…/Documents/Inbox/<name>` under the sender's file name (spaces as `%20`), "open in place" false. The first launched the app; the rest arrived while it was running. |
+| A PDF opened by address | Went to the system's viewer, not the app (rank `Alternate`) |
+| Copies left in `carmanah.mapsIncoming.v1` with `remove: true`, and one reported the way `appUrlOpen` reports it | Each was fetched at `capacitor://localhost/_capacitor_file_/…/Documents/Inbox/<name>`, the page's own scheme and host, and handed on under its own name with its bytes intact (sizes and first bytes compared) |
+| A PDF and a non-map file placed in `Documents/Inbox` from the Mac | The PDF was handed on as `application/pdf`. The other got `"Test photo.jpg" isn't a map file Carmanah Maps can open. …` |
+| Clean-up | Filesystem `deleteFile` with the full `file://` address removed every copy, the refused one too. `Documents/Inbox` was empty afterwards. |
+| A web link handed to `importFiles` | Refused with its message, no request made |
+
+Not shown by this run:
+
+- The share sheet's app row, AirDrop and WhatsApp. The simulator has no
+  AirDrop or WhatsApp, and the run was driven from the command line only.
+- iOS handing a PDF to the app (the PDF copy was put in the Inbox by hand).
+- The App plugin's `appUrlOpen` event: the harness doesn't include
+  @capacitor/app, so the receiver was told directly.
+- The import itself. The stand-in only records the files; reading them is
+  the unit tests' job (`test/receive-files-import.test.ts` runs the real
+  parsers on files with no usable name or type).
+
+To run it again: [`native-harness/README.md`](../native-harness/README.md#receiving-files-from-other-apps).
+
+### 11.9 Not proved
 
 - Everything in §11.2 and §11.3 on a real phone: AirDrop, WhatsApp, Mail,
   Files, Quick Share.
-- That the web view reads an Inbox copy (iOS) and a cache copy (Android)
-  through `convertFileSrc`, and that Filesystem `deleteFile` removes them.
-  Both follow from Capacitor's documentation
+- On Android, that the web view reads a cache copy through `convertFileSrc`
+  and that Filesystem `deleteFile` removes it. Both follow from Capacitor's
+  documentation
   ([Filesystem](https://capacitorjs.com/docs/v8/apis/filesystem): "full
-  `file://` paths" with no directory).
+  `file://` paths" with no directory). On iPhone the simulator showed both
+  (§11.8).
 - Memory for a very large PDF: the copy is read in one piece, as a file
   picked from Files is.
 - "Open with" on a computer with the website installed.

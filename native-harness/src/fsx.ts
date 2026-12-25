@@ -143,7 +143,7 @@ export function fmtBytes(n: number): string {
 // args.mapsContext stands in for the crew app's hand-off: an object is
 // written to carmanah.mapsContext.v1 (same origin as the maps page), null
 // removes it. args.localStorage sets other keys (same origin too).
-export interface Command { page: 'index' | 'tools' | 'storage' | 'maps'; action: string; args?: Record<string, unknown> }
+export interface Command { page: 'index' | 'tools' | 'storage' | 'inbox' | 'maps'; action: string; args?: Record<string, unknown> }
 
 export async function takeCommand(page: Command['page']): Promise<Command | null> {
   const p = `${HARNESS}/command.json`

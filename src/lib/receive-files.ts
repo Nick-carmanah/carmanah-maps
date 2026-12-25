@@ -453,8 +453,8 @@ export class FileReceiver {
     const items: unknown[] = Array.isArray(input) ? input : single ? [input] : []
     if (!items.length) result.rejected.push({ name: FALLBACK_NAME, reason: NOT_A_FILE })
 
-    // Reading a saved copy can take a moment: say so at once.
-    if (items.some(isUrlItem)) {
+    // Reading a saved copy can take a moment: say so at once (not for an address we will refuse).
+    if (items.some((item) => isUrlItem(item) && this.isLocal(item.url))) {
       target.notify(items.length === 1 ? `Opening "${labelOf(items[0])}"…` : `Opening ${items.length} files…`)
     }
 
@@ -516,6 +516,15 @@ export class FileReceiver {
     const blob = await response.blob()
     if (remove && fileUri) await this.removeCopy(fileUri)
     return blob
+  }
+
+  private isLocal(raw: string): boolean {
+    try {
+      this.localAddress(raw.trim())
+      return true
+    } catch {
+      return false
+    }
   }
 
   private localAddress(raw: string): { fetchUrl: string; fileUri: string | null } {
