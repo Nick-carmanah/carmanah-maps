@@ -496,6 +496,12 @@
 }
 
 @media (max-width: 350px) {
+  .app .feature-read .read-name {
+    font-size: 16px;
+  }
+  .feature-sheet .sheet-header {
+    gap: 6px;
+  }
   .topbar {
     gap: 6px;
   }
@@ -571,26 +577,27 @@
 }
 
 /* ---- Targets and fields in the sheets ---- */
-.app
-  :is(.gps-sheet, .offline-sheet, .send-area-sheet, .settings-sheet, .layer-sheet, .my-maps, .track-chip, .map-picker)
-  .btn {
+.app :is(.feature-sheet, .offline-sheet, .my-maps, .track-chip, .map-picker, .qr-send) .btn {
   min-height: 44px;
+  min-width: 44px;
+  justify-content: center;
   font-size: 14px;
 }
 
-.app :is(.gps-sheet, .offline-sheet, .send-area-sheet, .settings-sheet, .layer-sheet, .my-maps) :is(input, select):not(
-    [type='checkbox'],
-    [type='range']
-  ) {
+.app :is(.feature-sheet, .offline-sheet, .my-maps) :is(input, select, textarea):not([type='checkbox'], [type='range']) {
   min-height: 44px;
   font-size: 16px; /* and Safari doesn't zoom in on the field */
 }
 
-.app :is(.gps-sheet, .offline-sheet, .send-area-sheet, .settings-sheet, .layer-sheet, .my-maps, .layer-panel) input[type='checkbox'] {
+.app :is(.feature-sheet, .offline-sheet, .my-maps, .qr-send) input[type='checkbox'] {
   width: 24px;
   height: 24px;
   flex: none;
   accent-color: #facc15;
+}
+
+.app .feature-sheet .sheet-title {
+  font-size: 17px;
 }
 
 .my-maps .seg button {
@@ -604,10 +611,6 @@
 
 .my-maps .base-offline {
   min-height: 44px;
-}
-
-.layer-sheet :is(.sheet-stat, .layer-field, .attr-title) {
-  color: #c4c4c4;
 }
 
 .my-maps .maps-folder-header {
@@ -624,15 +627,6 @@
   min-width: 84px;
 }
 
-.layer-sheet .swatch {
-  width: 36px;
-  height: 36px;
-}
-
-.layer-sheet .color-swatches {
-  flex-wrap: wrap;
-}
-
 .layer-more {
   margin: 8px 12px;
   min-height: 44px;
@@ -647,6 +641,52 @@
   color: #ccc;
 }
 
+/* ---- A pin's form, and Export ---- */
+.app :is(.feature-edit, .export-sheet) .sheet-scroll {
+  max-height: 60vh;
+}
+
+.app :is(.sheet-actions, .read-actions, .export-actions) .btn {
+  font-size: 15px;
+}
+
+.nav-feature-actions .btn {
+  flex: 1 1 auto; /* two to a row, also on the smallest phone */
+  padding: 0 8px;
+}
+
+.export-actions .btn {
+  flex: 1 1 230px;
+  justify-content: center;
+  min-height: 48px;
+}
+
+/* Name above value: side by side, neither can be read at phone width. */
+@media (max-width: 599px) {
+  .feature-edit .attr-section {
+    gap: 12px;
+  }
+  .feature-edit .attr-row {
+    flex-wrap: wrap;
+    gap: 4px 6px;
+  }
+  .feature-edit .attr-row .attr-label {
+    flex: 1 1 100%;
+  }
+  .feature-edit .attr-row input:first-child {
+    flex: 1 1 60%;
+    background: none;
+    color: #c4c4c4;
+  }
+  .feature-edit .attr-row button {
+    order: 1;
+  }
+  .feature-edit .attr-row input + input {
+    order: 2;
+    flex: 1 1 100%;
+  }
+}
+
 /* While that list is open, only the map buttons that still matter. */
 .map-container.docked .map-chrome {
   padding-bottom: 8px;
@@ -658,6 +698,19 @@
 
 /* ---- Landscape and other short screens ---- */
 @media (max-height: 480px) {
+  .layer-panel {
+    max-height: 100%;
+  }
+
+  /* As tall as fits under the top bar, whatever it holds. */
+  .app .feature-sheet {
+    max-height: calc(100% - 52px - env(safe-area-inset-top));
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  .app .feature-sheet .sheet-scroll {
+    max-height: none;
+  }
+
   .map-rail.left {
     width: auto;
     flex-direction: row;
@@ -701,4 +754,8 @@ html.keyboard-open .map-container.docked .map-rails {
 /* A small phone with the keyboard up: room for the field and its button first. */
 html.keyboard-short .topbar {
   display: none;
+}
+
+html.keyboard-short .app .feature-sheet {
+  max-height: 100%;
 }

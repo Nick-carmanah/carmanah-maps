@@ -22,6 +22,8 @@ import FeatureIcon from './FeatureIcon'
 import FeatureReadView, { type PhotoThumb } from './FeatureReadView'
 import FeatureStatLine from './FeatureStatLine'
 import GoogleMapsButton from './GoogleMapsButton'
+import PhotoViewer from './PhotoViewer'
+import { useBackLayer } from '../hooks/useBackLayer'
 import type { ReactNode } from 'react'
 
 export type { PhotoThumb }
@@ -98,6 +100,8 @@ function SheetForFeature(props: FeatureSheetProps) {
   useEffect(() => {
     if (startInEdit) setEditing(true)
   }, [startInEdit])
+  // Back from the form, like Done, returns to the read view it came from.
+  useBackLayer(editing && !startInEdit, () => setEditing(false))
   const { feature, layers, photos, onClose, onNavigate, navigation, actions, footer } = props
 
   if (props.readOnly || !editing) {
@@ -150,6 +154,13 @@ function FeatureEditForm({
   }, [armed])
 
   const [viewPhoto, setViewPhoto] = useState<string | null>(null)
+  // The same two taps for a photo: it can't be brought back either.
+  const [armedPhoto, setArmedPhoto] = useState<string | null>(null)
+  useEffect(() => {
+    if (!armedPhoto) return
+    const t = setTimeout(() => setArmedPhoto(null), 4000)
+    return () => clearTimeout(t)
+  }, [armedPhoto])
   const photoInputRef = useRef<HTMLInputElement>(null)
   const [nwcgOpen, setNwcgOpen] = useState(false)
   const [symbolSearch, setSymbolSearch] = useState('')
@@ -208,7 +219,7 @@ function FeatureEditForm({
   const iconUrl = useImportedIconUrl(feature.symbol)
 
   return (
-    <div className="feature-sheet">
+    <div className="feature-sheet feature-edit">
       <div className="sheet-header">
         <FeatureIcon feature={feature} />
         <input
@@ -453,7 +464,7 @@ function FeatureEditForm({
                 onClick={() =>
                   update({ attributes: attributes.filter((_, j) => j !== i) })
                 }
-                title="Remove field"
+                aria-label={`Remove the field ${a.k}`}
               >
                 ✕
               </button>
@@ -471,8 +482,12 @@ function FeatureEditForm({
           {photos.map((p) => (
             <span className="photo-thumb" key={p.id}>
               <img src={p.url} alt="" onClick={() => setViewPhoto(p.url)} />
-              <button onClick={() => onDeletePhoto(p.id)} title="Delete photo">
-                ✕
+              <button
+                className={armedPhoto === p.id ? 'armed' : ''}
+                onClick={() => (armedPhoto === p.id ? onDeletePhoto(p.id) : setArmedPhoto(p.id))}
+                aria-label={armedPhoto === p.id ? 'Tap again to delete the photo' : 'Delete photo'}
+              >
+                {armedPhoto === p.id ? 'Delete?' : '✕'}
               </button>
             </span>
           ))}
@@ -527,11 +542,7 @@ function FeatureEditForm({
         </div>
       </div>
 
-      {viewPhoto && (
-        <div className="photo-viewer" onClick={() => setViewPhoto(null)}>
-          <img src={viewPhoto} alt="" />
-        </div>
-      )}
+      {viewPhoto && <PhotoViewer url={viewPhoto} onClose={() => setViewPhoto(null)} />}
     </div>
   )
 }

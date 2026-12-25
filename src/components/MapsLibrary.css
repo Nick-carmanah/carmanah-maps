@@ -183,7 +183,7 @@
 .import-menu {
   position: absolute;
   top: calc(max(8px, env(safe-area-inset-top)) + 46px);
-  right: 10px;
+  right: max(10px, env(safe-area-inset-right));
   z-index: 2;
   width: min(330px, calc(100vw - 20px));
   background: #1f1f1f;
@@ -191,14 +191,17 @@
   border-radius: 12px;
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6);
   padding: 6px 0;
+  max-height: calc(100% - max(8px, env(safe-area-inset-top)) - 56px);
+  overflow-y: auto;
 }
 
 .import-menu .tool-row {
   border: none;
   border-radius: 0;
   background: none;
-  font-size: 14px;
+  font-size: 16px;
   padding: 11px 14px;
+  min-height: 48px;
 }
 
 .import-menu .tool-row:active {
@@ -207,8 +210,8 @@
 
 .import-menu .tool-row small {
   display: block;
-  color: #bdbdbd;
-  font-size: 13px;
+  color: #c4c4c4;
+  font-size: 14px;
   font-weight: 400;
   margin-top: 2px;
 }
@@ -240,7 +243,7 @@
 
 .current-map-change {
   color: #facc15;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   white-space: nowrap;
 }

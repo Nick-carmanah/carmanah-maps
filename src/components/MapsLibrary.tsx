@@ -13,6 +13,7 @@ import type { FileStore } from '../lib/storage/files'
 import { EMBEDDED } from '../lib/embedded'
 import { packRegistry } from '../lib/packs/registry'
 import { installFileReceiver, saveFirstHint } from '../lib/receive-files'
+import { useBackLayer } from '../hooks/useBackLayer'
 import { formatMB } from '../lib/packs/format'
 import './MapsLibrary.css'
 
@@ -361,6 +362,7 @@ function ImportMenu({
 }) {
   const [linkOpen, setLinkOpen] = useState(false)
   const [url, setUrl] = useState('')
+  useBackLayer(true, onClose)
   const valid = /^https?:\/\/\S+$/i.test(url.trim())
   // Where another app can't hand a file to Carmanah: how to get it in anyway.
   const saveFirst = saveFirstHint(navigator, installFileReceiver())

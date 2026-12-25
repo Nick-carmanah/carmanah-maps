@@ -100,6 +100,9 @@ point. Send those on their own, or send fewer layers at a time.
 
 ### The controls on the sender
 
+**Not catching?** opens the first three; until then the screen shows how to
+hold the phones.
+
 - **Speed:** Slow (4 codes a second), Normal (8), Fast (12). Slow helps an
   older phone whose camera or processor can't keep up.
 - **Squares:** Big, Normal, Small, Tiny. Bigger squares are easier to read

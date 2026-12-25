@@ -93,7 +93,7 @@ export default function LayerPanel({
                   : 'not loaded yet'}
             </div>
           </span>
-          <button onClick={onRefreshLive} disabled={liveRefreshing} title="Refresh live fires">
+          <button onClick={onRefreshLive} disabled={liveRefreshing} aria-label="Refresh live fires">
             ↻
           </button>
         </div>

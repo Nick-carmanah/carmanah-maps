@@ -8,6 +8,7 @@ import FeatureIcon from './FeatureIcon'
 import FeatureStatLine from './FeatureStatLine'
 import GoogleMapsButton from './GoogleMapsButton'
 import LinkedText from './LinkedText'
+import PhotoViewer from './PhotoViewer'
 import './FeatureReadView.css'
 
 export interface PhotoThumb {
@@ -145,11 +146,7 @@ export default function FeatureReadView({
       )}
       {footer && <div className="read-footer">{footer}</div>}
 
-      {viewPhoto && (
-        <div className="photo-viewer" onClick={() => setViewPhoto(null)}>
-          <img src={viewPhoto} alt="" />
-        </div>
-      )}
+      {viewPhoto && <PhotoViewer url={viewPhoto} onClose={() => setViewPhoto(null)} />}
     </div>
   )
 }

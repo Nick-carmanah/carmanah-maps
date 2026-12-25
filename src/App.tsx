@@ -793,6 +793,7 @@ export default function App() {
   useBackLayer(editingId != null, () => setEditingId(null))
   useBackLayer(editingLayerId != null, () => setEditingLayerId(null))
   useBackLayer(exportLayerIds != null, () => setExportLayerIds(null))
+  useBackLayer(qrSendFile != null, () => setQrSendFile(null))
   useBackLayer(settingsOpen, () => setSettingsOpen(false))
   useBackLayer(scanning, () => setScanning(false))
   useBackLayer(maps.pendingPick != null, () => maps.pendingPick?.resolve(null))

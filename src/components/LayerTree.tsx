@@ -128,7 +128,7 @@ export default function LayerTree({
                     Share
                   </button>
                 )}
-                <button onClick={() => onEditLayer(layer.id)} title="Edit layer">
+                <button onClick={() => onEditLayer(layer.id)} aria-label={`Edit the layer ${layer.name}`}>
                   ✎
                 </button>
               </span>
@@ -146,7 +146,7 @@ export default function LayerTree({
                     {f.name}
                     <div className="meta">{featureStat(f)}</div>
                   </span>
-                  <button onClick={() => onEditFeature(f.id)} title="Edit">
+                  <button onClick={() => onEditFeature(f.id)} aria-label={`Edit ${f.name}`}>
                     ✎
                   </button>
                 </div>
