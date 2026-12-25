@@ -370,6 +370,33 @@ export function sheetSchema(layer: Layer | undefined, feature: UserFeature): Att
   )
 }
 
+/**
+ * A feature's attributes as the pin sheet's read view lists them: only those
+ * with a value, the layer's fields first (in schema order), then the
+ * feature's own. A yes/no field reads "Yes" or "No". (Avenza's photo fields
+ * need no special case here: they show when filled, like any other.)
+ */
+export function readAttributes(
+  layer: Layer | undefined,
+  feature: UserFeature,
+): { name: string; value: string }[] {
+  const values = feature.attributes ?? []
+  const schema = layer?.schema ?? []
+  const inSchema = new Set(schema.map((f) => f.name))
+  const out: { name: string; value: string }[] = []
+  for (const field of schema) {
+    const v = values.find((a) => a.k === field.name)?.v.trim() ?? ''
+    if (v === '') continue
+    const yes = field.type === 'boolean' ? parseBool(v) : undefined
+    out.push({ name: field.name, value: yes === undefined ? v : yes ? 'Yes' : 'No' })
+  }
+  for (const a of values) {
+    if (inSchema.has(a.k) || a.v.trim() === '') continue
+    out.push({ name: a.k, value: a.v.trim() })
+  }
+  return out
+}
+
 // ---- Imports ----
 
 export interface ImportedPhoto {

@@ -107,6 +107,13 @@ export default function App() {
   const [exporting, setExporting] = useState(false)
   const [pinMode, setPinMode] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
+  // The feature whose sheet opens straight in the edit form: one the person
+  // has just made, or one whose ✎ they tapped in Layers. A feature tapped on
+  // the map opens to read (FeatureSheet).
+  const openInEditId = useRef<string | null>(null)
+  useEffect(() => {
+    if (editingId !== openInEditId.current) openInEditId.current = null
+  }, [editingId])
   const track = useTrackRecorder((m, e) => showToastRef.current(m, e))
   const showToastRef = useRef<(m: string, e?: boolean) => void>(() => {})
   const maps = useMapsLibrary((m, e) => showToastRef.current(m, e))
@@ -496,6 +503,7 @@ export default function App() {
       }
       await saveFeature(feature)
       setUserFeatures((prev) => [...prev, feature])
+      openInEditId.current = feature.id
       setEditingId(feature.id)
       return feature
     },
@@ -833,6 +841,7 @@ export default function App() {
                     onEditFeature={(id) => {
                       setLayersOpen(false)
                       setEditingLayerId(null)
+                      openInEditId.current = id
                       setEditingId(id)
                     }}
                     onFocusFeature={(id) => {
@@ -1046,6 +1055,7 @@ export default function App() {
             <FeatureSheet
               feature={feature}
               layers={layers}
+              startInEdit={openInEditId.current === feature.id}
               navigation={navTools.featureActions(feature)}
               onEnsureLayer={ensureLayer}
               photos={photos}

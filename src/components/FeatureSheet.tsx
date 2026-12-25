@@ -1,8 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { Position } from 'geojson'
 import { displaySymbol } from '../lib/avenza-icons'
-import { FEATURE_COLORS, FIRE_SYMBOLS, featureDetails, type UserFeature } from '../lib/features'
-import { elevationAt } from '../lib/elevation'
+import { FEATURE_COLORS, FIRE_SYMBOLS, type UserFeature } from '../lib/features'
 import { DEFAULT_FENCE_RADIUS_M } from '../lib/fences'
 import {
   attrValueValid,
@@ -13,7 +11,7 @@ import {
   type AttrField,
   type Layer,
 } from '../lib/layers'
-import { formatAltitude, inputDistanceUnit } from '../lib/units'
+import { inputDistanceUnit } from '../lib/units'
 import { useUnitSettings } from '../hooks/useUnitSettings'
 import { buildConventionName, TRACK_TYPES } from '../lib/naming'
 import { NWCG_SYMBOLS, nwcgIconUrl } from '../lib/nwcg'
@@ -21,34 +19,107 @@ import { getIcon } from '../lib/store'
 import { ICON_PREFIX, isImportedIcon } from '../lib/symbols'
 import { navTargetPosition } from '../hooks/useNavigation'
 import FeatureIcon from './FeatureIcon'
+import FeatureReadView, { type PhotoThumb } from './FeatureReadView'
+import FeatureStatLine from './FeatureStatLine'
 import GoogleMapsButton from './GoogleMapsButton'
 import type { ReactNode } from 'react'
 
-export interface PhotoThumb {
-  id: string
-  url: string
-}
+export type { PhotoThumb }
 
-interface FeatureSheetProps {
+/** What every feature sheet takes, whether or not the feature can be edited. */
+interface SheetProps {
   feature: UserFeature
+  /** Layers to find the feature's own layer in (the order of its fields, and
+   * the layer picker). `[]` for a feature that is in none of them. */
   layers: Layer[]
-  /** Id of the top-level layer with this name, created if needed. */
-  onEnsureLayer: (name: string) => string
   photos: PhotoThumb[]
-  onChange: (feature: UserFeature) => void
-  onDelete: (id: string) => void
-  onNavigate: (id: string) => void
-  onAddPhotos: (files: FileList) => void
-  onDeletePhoto: (id: string) => void
   onClose: () => void
+  /** "Navigate" button. Left out, there is none. */
+  onNavigate?: (id: string) => void
   /** More navigation actions (add to route, project from here, follow a line). */
   navigation?: ReactNode
+  /** Read view only: extra buttons, next to "View in Google Maps". */
+  actions?: ReactNode
+  /** Read view only: an extra last line, e.g. where a built-in pin's details
+   * come from. */
+  footer?: ReactNode
 }
 
-/** Bottom sheet for editing a pin/line/area: name, notes, color, symbol,
- * layer, attributes (the layer's typed schema, then per-feature fields),
- * photos, navigate, delete. */
-export default function FeatureSheet({
+/** A feature in My Data: opens to read, "Edit" leads to the form. */
+interface EditableSheetProps extends SheetProps {
+  readOnly?: false
+  /** Show the edit form straight away: for a feature the person has just
+   * made, or asked to edit from a list. "Done" then closes the sheet
+   * instead of going back to the read view. */
+  startInEdit?: boolean
+  /** Id of the top-level layer with this name, created if needed. */
+  onEnsureLayer: (name: string) => string
+  onChange: (feature: UserFeature) => void
+  onDelete: (id: string) => void
+  onAddPhotos: (files: FileList) => void
+  onDeletePhoto: (id: string) => void
+}
+
+/** A feature that cannot be changed (a layer that ships with the app): the
+ * read view only, with no Edit, no Delete and no edit form. */
+interface ReadOnlySheetProps extends SheetProps {
+  readOnly: true
+}
+
+export type FeatureSheetProps = EditableSheetProps | ReadOnlySheetProps
+
+/**
+ * Bottom sheet for a pin, line or area.
+ *
+ * It opens as a read view (FeatureReadView): name, coordinates, notes as
+ * plain text with phone numbers to tap, the attributes that have a value,
+ * photos and the actions. "Edit" swaps to the form below it in this file;
+ * "Done" there comes back to the read view. With `startInEdit` (a feature
+ * the person has just made) it opens in the form, and "Done" closes it.
+ *
+ * With `readOnly` there is only the read view, and none of the editing
+ * props are needed:
+ *
+ *   <FeatureSheet readOnly feature={pin} layers={[]} photos={[]}
+ *     footer="Built-in layer" onClose={close} />
+ */
+export default function FeatureSheet(props: FeatureSheetProps) {
+  // One sheet per feature: tapping another pin while this is open starts
+  // again from the read view, with nothing half-done carried over.
+  return <SheetForFeature key={props.feature.id} {...props} />
+}
+
+function SheetForFeature(props: FeatureSheetProps) {
+  const startInEdit = !props.readOnly && props.startInEdit === true
+  const [editing, setEditing] = useState(startInEdit)
+  // Asked to edit while this feature's read view was already open.
+  useEffect(() => {
+    if (startInEdit) setEditing(true)
+  }, [startInEdit])
+  const { feature, layers, photos, onClose, onNavigate, navigation, actions, footer } = props
+
+  if (props.readOnly || !editing) {
+    return (
+      <FeatureReadView
+        feature={feature}
+        layer={layers.find((l) => l.id === feature.layerId)}
+        photos={photos}
+        onClose={onClose}
+        onEdit={props.readOnly ? undefined : () => setEditing(true)}
+        onDelete={props.readOnly ? undefined : props.onDelete}
+        onNavigate={onNavigate}
+        navigation={navigation}
+        actions={actions}
+        footer={footer}
+      />
+    )
+  }
+  return <FeatureEditForm {...props} onDone={startInEdit ? onClose : () => setEditing(false)} />
+}
+
+/** The edit form: name, notes, color, symbol, layer, attributes (the layer's
+ * typed schema, then per-feature fields), photos, navigate, delete. */
+function FeatureEditForm({
   feature,
   layers,
   onEnsureLayer,
@@ -58,9 +129,12 @@ export default function FeatureSheet({
   onNavigate,
   onAddPhotos,
   onDeletePhoto,
-  onClose,
+  onDone,
   navigation,
-}: FeatureSheetProps) {
+}: EditableSheetProps & {
+  /** Leaves the form: back to the read view, or closes the sheet. */
+  onDone: () => void
+}) {
   const update = (patch: Partial<UserFeature>) =>
     onChange({ ...feature, ...patch, updatedAt: Date.now() })
 
@@ -72,10 +146,6 @@ export default function FeatureSheet({
     const t = setTimeout(() => setArmed(false), 4000)
     return () => clearTimeout(t)
   }, [armed])
-  useEffect(() => {
-    setArmed(false)
-    setNewLayerName(null)
-  }, [feature.id])
 
   const [viewPhoto, setViewPhoto] = useState<string | null>(null)
   const photoInputRef = useRef<HTMLInputElement>(null)
@@ -97,8 +167,7 @@ export default function FeatureSheet({
   const keepShownSymbol = shownSymbol && !feature.symbol ? { symbol: shownSymbol } : {}
 
   // The notes box is as tall as its text; CSS caps it at about 8 lines, then
-  // it scrolls inside. Notes are the content of an imported pin (phone
-  // numbers, access notes), so they must be readable without editing.
+  // it scrolls inside.
   const notesRef = useRef<HTMLTextAreaElement>(null)
   useLayoutEffect(() => {
     const fit = () => {
@@ -118,18 +187,6 @@ export default function FeatureSheet({
   const radiusM = feature.geofence?.radiusM ?? DEFAULT_FENCE_RADIUS_M
   const radiusStep = radiusUnit.label === 'm' ? 50 : radiusUnit.label === 'ft' ? 100 : 1
 
-  // Pin elevation from the terrain tiles (works offline in a saved area).
-  const pinKey = feature.kind === 'pin' ? (feature.coordinates as Position).join(',') : ''
-  const [elevation, setElevation] = useState<number | null>(null)
-  useEffect(() => {
-    setElevation(null)
-    if (!pinKey) return
-    let live = true
-    elevationAt(pinKey.split(',').map(Number)).then((m) => live && setElevation(m))
-    return () => {
-      live = false
-    }
-  }, [pinKey])
   const setAttr = (i: number, patch: Partial<{ k: string; v: string }>) =>
     update({ attributes: attributes.map((a, j) => (j === i ? { ...a, ...patch } : a)) })
   const schemaValue = (name: string) => attributes.find((a) => a.k === name)?.v ?? ''
@@ -158,19 +215,12 @@ export default function FeatureSheet({
           onChange={(e) => update({ name: e.target.value })}
           placeholder="Name"
         />
-        <button className="btn" onClick={onClose}>
+        <button className="btn" onClick={onDone}>
           Done
         </button>
       </div>
       <div className="sheet-scroll">
-        <div className="sheet-stat">
-          {[
-            ...featureDetails(feature),
-            elevation != null ? `elev ${formatAltitude(elevation)}` : null,
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </div>
+        <FeatureStatLine feature={feature} />
         <textarea
           ref={notesRef}
           className="notes-input"
@@ -460,9 +510,11 @@ export default function FeatureSheet({
             ))}
           </div>
           <span className="sheet-actions">
-            <button className="btn" onClick={() => onNavigate(feature.id)}>
-              🧭 Navigate
-            </button>
+            {onNavigate && (
+              <button className="btn" onClick={() => onNavigate(feature.id)}>
+                🧭 Navigate
+              </button>
+            )}
             <button
               className="btn danger"
               onClick={() => (armed ? onDelete(feature.id) : setArmed(true))}
