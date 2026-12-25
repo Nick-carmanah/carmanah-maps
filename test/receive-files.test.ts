@@ -1,9 +1,10 @@
 /**
  * Files handed over by another app (src/lib/receive-files.ts,
  * `window.carmanahMaps`): waiting for the app to start, what reaches the
- * importer and under which name, what is turned away, and which addresses
- * count as "on this device". The app's import and the store app's plugins
- * are stand-ins here; every file is made in the test.
+ * importer and under which name, what is turned away, which addresses count
+ * as "on this device", and which files the page deletes and when. The app's
+ * import and the store app's plugins are stand-ins here; every file is made
+ * in the test.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { strToU8, zipSync } from 'fflate'
@@ -12,12 +13,15 @@ import {
   INCOMING_KEY,
   installFileReceiver,
   LAST_LAUNCH_KEY,
+  OPENED_LINKS_KEY,
+  ourCopyPath,
   saveFirstHint,
   sniffKind,
   type IncomingFile,
   type ReceiveTarget,
   type ReceiverEnv,
 } from '../src/lib/receive-files'
+import { MAPS_CONTEXT_KEY } from '../src/lib/storage/owner'
 import { OPEN_WITH_TYPES } from '../vite.config'
 import { buildGeoPdf, FIELD_MAP, TABLOID_LANDSCAPE } from './fixtures/geopdf-builder'
 import { memoryStorage } from './helpers/mock-capacitor'
@@ -40,36 +44,60 @@ const WEBSITE = { protocol: 'https:', host: 'maps.example', href: 'https://maps.
 const IOS_APP = { protocol: 'capacitor:', host: 'localhost', href: 'capacitor://localhost/maps/index.html' }
 const ANDROID_APP = { protocol: 'https:', host: 'localhost', href: 'https://localhost/maps/index.html' }
 
-const INBOX = 'file:///private/var/mobile/Containers/Data/Application/0000/Documents/Inbox'
+/** The app's own data container on an iPhone, and the folder in it where iOS puts "Open in" and AirDrop copies. */
+const CONTAINER = 'file:///private/var/mobile/Containers/Data/Application/5B0C2A3E-6D1F-4E8A-9C47-0A1B2C3D4E5F'
+const INBOX = `${CONTAINER}/Documents/Inbox`
+/** The folder the crew app's Android side copies received files into. */
+const INCOMING = 'file:///data/user/0/com.example.crew/cache/incoming'
 
-/** A stand-in for the app: its import, routed the way `handleFiles` routes, and its toast. */
+/** The address the store app's web view serves a file at (@capacitor/core's convertFileSrc). */
+const webView = (location: typeof WEBSITE, fileUri: string) =>
+  `${location.protocol}//${location.host}/_capacitor_file_${fileUri.slice('file://'.length)}`
+
+/** A stand-in for the app: its import, routed and answered the way `handleFiles` does, and its toast. */
 function fakeApp() {
   const imported: { name: string; type: string; goesTo: 'My Maps' | 'layers'; bytes: Uint8Array }[] = []
   const messages: { message: string; isError: boolean }[] = []
+  /**
+   * Files the import doesn't take, by name: the importer's reason (shown as
+   * its own message), '' for a GeoPDF the person cancelled (no error
+   * message), or an error that gets past `handleFiles`.
+   */
+  const failing = new Map<string, string | Error>()
   const target: ReceiveTarget = {
     async importFiles(files) {
+      const outcomes: (string | null)[] = []
       for (const file of files) {
+        const failure = failing.get(file.name)
+        if (failure instanceof Error) throw failure
+        if (failure !== undefined) {
+          if (failure) messages.push({ message: `${file.name}: ${failure}`, isError: true })
+          outcomes.push(failure || "wasn't imported.")
+          continue
+        }
         imported.push({
           name: file.name,
           type: file.type,
           goesTo: file.name.toLowerCase().endsWith('.pdf') ? 'My Maps' : 'layers',
           bytes: new Uint8Array(await file.arrayBuffer()),
         })
+        outcomes.push(null)
       }
+      return outcomes
     },
     notify: (message, isError = false) => void messages.push({ message, isError }),
   }
   const errors = () => messages.filter((m) => m.isError).map((m) => m.message)
-  return { imported, messages, errors, target }
+  return { imported, messages, errors, failing, target }
 }
 
 /** A receiver on a page, with the files that page can fetch. `native`: inside the store app. */
-function setup(location = WEBSITE, native = false) {
+function setup(location = WEBSITE, native = false, storage: Storage = memoryStorage()) {
   const origin = `${location.protocol}//${location.host}`
   const served = new Map<string, Uint8Array | string>()
   const fetched: { url: string; init?: RequestInit }[] = []
   const deleted: string[] = []
-  const storage = memoryStorage()
+  const flags = { failDelete: false }
   let now = 1_000_000
   const capacitor = {
     isNativePlatform: () => true,
@@ -83,7 +111,10 @@ function setup(location = WEBSITE, native = false) {
     Plugins: {
       Filesystem: {
         writeFile: async () => ({ uri: '' }),
-        deleteFile: async (o: { path: string }) => void deleted.push(o.path),
+        deleteFile: async (o: { path: string }) => {
+          if (flags.failDelete) throw new Error('the file is in use')
+          deleted.push(o.path)
+        },
       },
     },
   }
@@ -111,6 +142,8 @@ function setup(location = WEBSITE, native = false) {
     storage,
     origin,
     ...app,
+    /** Make the store app's deleteFile fail from here on. */
+    failDeletes: () => void (flags.failDelete = true),
     connect: () => receiver.connect(app.target),
     wait: (ms: number) => void (now += ms),
     /** Hand files over with the app already started. */
@@ -147,7 +180,9 @@ describe('waiting for the app to start', () => {
       notify: () => {},
       importFiles: (files) => {
         started.push(files[0].name)
-        return files[0].name === 'slow.kml' ? new Promise<void>((resolve) => (finishFirst = resolve)) : undefined
+        return files[0].name === 'slow.kml'
+          ? new Promise<(string | null)[]>((resolve) => (finishFirst = () => resolve([null])))
+          : Promise.resolve([null])
       },
     })
     const slow = t.receiver.api.importFiles([{ name: 'slow.kml', bytes: strToU8(KML) }])
@@ -300,16 +335,24 @@ describe('what is turned away', () => {
     expect(t.imported).toEqual([])
   })
 
-  it('not a file that isn’t a map: that is the importer’s call, and its message', async () => {
+  it('a file that isn’t a map: that is the importer’s call and its message, said once', async () => {
     const t = setup()
+    t.failing.set('IMG_2041.jpg', "This isn't a map file the app can read.")
+    // The importer has the better message for this one too.
+    t.failing.set('points.shp', 'Shapefiles must be zipped')
     const result = await t.give([
       { name: 'IMG_2041.jpg', bytes: JPEG, type: 'image/jpeg' },
-      // The importer has the better message for this one too ("Shapefiles must be zipped…").
       { name: 'points.shp', bytes: new Uint8Array(100) },
     ])
-    expect(result).toEqual({ accepted: ['IMG_2041.jpg', 'points.shp'], rejected: [] })
-    expect(t.imported.map((f) => f.name)).toEqual(['IMG_2041.jpg', 'points.shp'])
-    expect(t.errors()).toEqual([])
+    // Both reached the importer; the host hears what it said.
+    expect(result).toEqual({
+      accepted: [],
+      rejected: [
+        { name: 'IMG_2041.jpg', reason: "This isn't a map file the app can read." },
+        { name: 'points.shp', reason: 'Shapefiles must be zipped' },
+      ],
+    })
+    expect(t.errors()).toEqual(["IMG_2041.jpg: This isn't a map file the app can read.", 'points.shp: Shapefiles must be zipped'])
   })
 
   it('imports the good files and reports the others', async () => {
@@ -392,29 +435,17 @@ describe('a copy saved on the device', () => {
     expect(t.fetched[0].url).toBe(url)
   })
 
-  it('iPhone store app: reads a file:// copy through the web view and deletes it when asked', async () => {
+  it('iPhone store app: reads a file:// copy through the web view', async () => {
     const t = setup(IOS_APP, true)
     const pdf = await geoPdf()
     const fileUri = `${INBOX}/K61067%20ops%20map.pdf`
-    const served = `capacitor://localhost/_capacitor_file_${fileUri.slice('file://'.length)}`
-    t.served.set(served, pdf)
+    t.served.set(webView(IOS_APP, fileUri), pdf)
 
-    const result = await t.give([{ url: fileUri, remove: true }])
+    const result = await t.give([{ url: fileUri }])
     expect(result).toEqual({ accepted: ['K61067 ops map.pdf'], rejected: [] })
-    expect(t.fetched.map((f) => f.url)).toEqual([served])
+    expect(t.fetched.map((f) => f.url)).toEqual([webView(IOS_APP, fileUri)])
     expect(t.imported[0]).toMatchObject({ goesTo: 'My Maps', type: 'application/pdf' })
     expect(t.imported[0].bytes).toEqual(pdf)
-    expect(t.deleted).toEqual([fileUri])
-  })
-
-  it('keeps the copy unless asked to remove it, and when it gave the web view’s own address', async () => {
-    const t = setup(IOS_APP, true)
-    const fileUri = `${INBOX}/Perimeter.kml`
-    const served = `capacitor://localhost/_capacitor_file_${fileUri.slice('file://'.length)}`
-    t.served.set(served, KML)
-    const result = await t.give([{ url: fileUri }, { url: served, remove: true }])
-    expect(result.accepted).toEqual(['Perimeter.kml', 'Perimeter.kml'])
-    expect(t.deleted).toEqual([])
   })
 
   it('Android store app: reads a content:// address, and names the file from its content', async () => {
@@ -430,52 +461,343 @@ describe('a copy saved on the device', () => {
     expect(t.deleted).toEqual([])
   })
 
-  it('says so when the copy has gone or cannot be read, and leaves it alone', async () => {
+  it('says so when the copy has gone or cannot be read', async () => {
     const t = setup(IOS_APP, true)
-    const missing = await t.give([{ url: `${INBOX}/gone.kml`, remove: true }])
+    const missing = await t.give([{ url: `${INBOX}/gone.kml` }])
     expect(missing.rejected).toEqual([{ name: 'gone.kml', reason: "couldn't be read (HTTP 404). Try sending it again." }])
-    expect(t.deleted).toEqual([])
 
     t.env.fetch = async () => {
       throw new TypeError('Load failed')
     }
-    const failed = await t.give([{ url: `${INBOX}/broken.kml`, remove: true }])
+    const failed = await t.give([{ url: `${INBOX}/broken.kml` }])
     expect(failed.rejected).toEqual([{ name: 'broken.kml', reason: "couldn't be read. Try sending it again." }])
     expect(t.imported).toEqual([])
+    expect(t.deleted).toEqual([])
+  })
+})
+
+describe('which files the page deletes', () => {
+  it('a copy in the app’s Inbox (iPhone), once it is imported, without being asked', async () => {
+    const t = setup(IOS_APP, true)
+    const copies = [`${INBOX}/North%20flank.kml`, `${CONTAINER}/tmp/com.example.crew-Inbox/Track.gpx`]
+    for (const uri of copies) t.served.set(webView(IOS_APP, uri), KML)
+    const result = await t.give([{ url: copies[0] }, { url: copies[1], remove: true }])
+    expect(result.accepted).toEqual(['North flank.kml', 'Track.gpx'])
+    expect(t.deleted).toEqual(copies)
   })
 
-  it('removes an unusable copy too: it is no use to anyone', async () => {
+  it('a copy in the app’s cache/incoming (Android), once it is imported, without being asked', async () => {
+    const t = setup(ANDROID_APP, true)
+    const copies = [
+      `${INCOMING}/5f0c/North%20flank.kmz`,
+      `${INCOMING}/Track.gpx`,
+      'file:///data/data/com.example.crew/cache/incoming/5f0d/Area.geojson',
+      'file:///mnt/expand/0b6e7f6e-8f4b-4a57-9d55-0d6f3f3f3f3f/user/10/com.example.crew/cache/incoming/5f0e/Camp.kml',
+    ]
+    for (const uri of copies) t.served.set(webView(ANDROID_APP, uri), KML)
+    const result = await t.give(copies.map((url) => ({ url })))
+    expect(result.accepted).toHaveLength(copies.length)
+    expect(t.deleted).toEqual(copies)
+  })
+
+  it('never an original on an iPhone, whatever the host asked: it is read and kept', async () => {
     const t = setup(IOS_APP, true)
-    const photo = `${INBOX}/IMG_2041.jpg`
-    const empty = `${INBOX}/Perimeter.kml`
-    t.served.set(`capacitor://localhost/_capacitor_file_${photo.slice('file://'.length)}`, JPEG)
-    t.served.set(`capacitor://localhost/_capacitor_file_${empty.slice('file://'.length)}`, new Uint8Array(0))
-    const result = await t.give([
-      { url: photo, remove: true },
-      { url: empty, remove: true },
+    const originals = [
+      // Opened in place from Files: iCloud Drive, another app's folder.
+      'file:///private/var/mobile/Library/Mobile%20Documents/com~apple~CloudDocs/Maps/Original.kml',
+      'file:///private/var/mobile/Containers/Shared/AppGroup/7C2E1B5A-0D3F-4A6B-8E9C-1F2A3B4C5D6E/File%20Provider%20Storage/Original.kml',
+      // A folder of the person's that is only called Documents/Inbox.
+      'file:///private/var/mobile/Library/Mobile%20Documents/com~apple~CloudDocs/Documents/Inbox/Original.kml',
+      // The app's own files: its Documents, its saved maps, a folder inside the Inbox, the tmp folder.
+      `${CONTAINER}/Documents/Original.kml`,
+      `${CONTAINER}/Library/NoCloud/maps/u123/Original.kml`,
+      `${INBOX}/kept/Original.kml`,
+      `${CONTAINER}/tmp/Original.kml`,
+      // Not a container at all.
+      'file:///Documents/Inbox/Original.kml',
+    ]
+    for (const uri of originals) t.served.set(webView(IOS_APP, uri), KML)
+    const result = await t.give(originals.map((url) => ({ url, remove: true })))
+    expect(result.accepted).toHaveLength(originals.length)
+    expect(t.imported).toHaveLength(originals.length)
+    expect(t.deleted).toEqual([])
+  })
+
+  it('never an original on Android, whatever the host asked: it is read and kept', async () => {
+    const t = setup(ANDROID_APP, true)
+    const originals = [
+      'file:///storage/emulated/0/Download/Original.kml',
+      // App-private files: the person's saved maps, the cache itself, a folder two levels into incoming.
+      'file:///data/user/0/com.example.crew/files/maps/u123/Original.kml',
+      'file:///data/user/0/com.example.crew/cache/Original.kml',
+      'file:///data/user/0/com.example.crew/cache/incoming/a/b/Original.kml',
+      // The shared cache on external storage, and a look-alike path.
+      'file:///storage/emulated/0/Android/data/com.example.crew/cache/incoming/Original.kml',
+      'file:///storage/emulated/0/data/user/0/com.example.crew/cache/incoming/Original.kml',
+    ]
+    for (const uri of originals) t.served.set(webView(ANDROID_APP, uri), KML)
+    const result = await t.give(originals.map((url) => ({ url, remove: true })))
+    expect(result.accepted).toHaveLength(originals.length)
+    expect(t.deleted).toEqual([])
+  })
+
+  it('never a file reached with "..", an encoded slash or a bad address: it is read and kept', async () => {
+    const t = setup(IOS_APP, true)
+    const sly = [
+      `${INBOX}/../Original.kml`,
+      `${INBOX}/%2e%2e/Original.kml`,
+      `${INBOX}/%2E%2E%2FOriginal.kml`,
+      `${INBOX}/..%2F..%2FLibrary%2FNoCloud%2Fmaps%2Fu123%2FOriginal.kml`,
+      `${INBOX}/sub%2FOriginal.kml`,
+      `${INBOX}/./Original.kml`,
+      `${INBOX}//Original.kml`,
+      `${CONTAINER}/Library/../Documents/Inbox/Original.kml`,
+      `${CONTAINER}/Library/%2e%2e/Documents/Inbox/Original.kml`,
+      `${INBOX}/Original.kml%00.pdf`,
+      `${INBOX}/a%5C..%5COriginal.kml`,
+      `${INBOX}/%E0%A4%A.kml`,
+      `${INBOX}/100%.kml`,
+    ]
+    // Whatever the web view makes of each address, the file it serves is imported...
+    t.env.fetch = async () => new Response(KML)
+    const result = await t.give(sly.map((url) => ({ url, name: 'Original.kml', remove: true })))
+    expect(result.accepted).toHaveLength(sly.length)
+    // ...and left where it is.
+    expect(t.deleted).toEqual([])
+  })
+
+  it('reads the path alone: a query or fragment neither hides a copy nor makes one', async () => {
+    const t = setup(IOS_APP, true)
+    t.env.fetch = async () => new Response(KML)
+    await t.give([
+      { url: `${INBOX}/Perimeter.kml?from=airdrop#1`, name: 'a.kml' },
+      { url: `${CONTAINER}/Documents/Original.kml?/Documents/Inbox/x.kml`, name: 'b.kml' },
+      { url: `${CONTAINER}/Documents/Original.kml#${CONTAINER.slice('file://'.length)}/Documents/Inbox/x.kml`, name: 'c.kml' },
     ])
-    // The photo goes to the importer, which says it isn't a map; the empty file goes nowhere.
-    expect(result.accepted).toEqual(['IMG_2041.jpg'])
-    expect(result.rejected).toEqual([{ name: 'Perimeter.kml', reason: 'is empty. Ask the sender to send it again.' }])
-    expect(t.deleted).toEqual([photo, empty])
+    // The plugin is given the path that was checked, nothing after it.
+    expect(t.deleted).toEqual([`${INBOX}/Perimeter.kml`])
+  })
+
+  it('gives the plugin an address built from the path it checked', async () => {
+    const t = setup(IOS_APP, true)
+    const fileUri = `${INBOX}/K61067,%20day%202%20(north)%20%26%20camp%20%E2%80%93%20%25.kml`
+    t.served.set(webView(IOS_APP, fileUri), KML)
+    await t.give([{ url: fileUri }])
+    expect(t.deleted).toHaveLength(1)
+    expect(decodeURIComponent(t.deleted[0])).toBe(decodeURIComponent(fileUri))
+    expect(ourCopyPath(t.deleted[0])).toBe(ourCopyPath(fileUri))
+  })
+
+  it('keeps even its own copy when the host says remove: false, or gave the web view’s address for it', async () => {
+    const t = setup(IOS_APP, true)
+    const fileUri = `${INBOX}/Perimeter.kml`
+    t.served.set(webView(IOS_APP, fileUri), KML)
+    const result = await t.give([{ url: fileUri, remove: false }, { url: webView(IOS_APP, fileUri), remove: true }])
+    expect(result.accepted).toEqual(['Perimeter.kml', 'Perimeter.kml'])
+    expect(t.deleted).toEqual([])
+  })
+
+  it('deletes only after the import has finished: until then the copy is there and the file is still on the list', async () => {
+    const t = setup(IOS_APP, true)
+    const fileUri = `${INBOX}/Big%20map.pdf`
+    t.served.set(webView(IOS_APP, fileUri), await geoPdf())
+    t.storage.setItem(INCOMING_KEY, JSON.stringify([{ url: fileUri }]))
+    let finish = (_: (string | null)[]) => {}
+    let importing = false
+    t.receiver.connect({
+      notify: () => {},
+      importFiles: () => {
+        importing = true
+        return new Promise((resolve) => (finish = resolve))
+      },
+    })
+    t.receiver.takePending()
+    await vi.waitFor(() => expect(importing).toBe(true))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    // A page that reloads or is closed here has lost nothing.
+    expect(t.deleted).toEqual([])
+    expect(JSON.parse(t.storage.getItem(INCOMING_KEY)!)).toEqual([{ url: fileUri, tries: 1 }])
+
+    finish([null])
+    await vi.waitFor(() => expect(t.deleted).toEqual([fileUri]))
+    expect(t.storage.getItem(INCOMING_KEY)).toBeNull()
+  })
+
+  it('keeps the copy when the import fails, tells the person why, and takes the file off the list', async () => {
+    const t = setup(IOS_APP, true)
+    const [photo, broken, crash, cancelled, empty, good] = ['IMG_2041.jpg', 'Broken.kml', 'Crash.kml', 'Ops%20map.pdf', 'Empty.kml', 'Good.kml'].map(
+      (name) => `${INBOX}/${name}`,
+    )
+    for (const uri of [broken, crash, good]) t.served.set(webView(IOS_APP, uri), KML)
+    t.served.set(webView(IOS_APP, photo), JPEG)
+    t.served.set(webView(IOS_APP, cancelled), await geoPdf())
+    t.served.set(webView(IOS_APP, empty), new Uint8Array(0))
+    // The importer turns two away with its own message, throws on one, and one GeoPDF is cancelled by the person.
+    t.failing.set('IMG_2041.jpg', "This isn't a map file the app can read.")
+    t.failing.set('Broken.kml', 'Not a valid KML file')
+    t.failing.set('Crash.kml', new Error('database is closed'))
+    t.failing.set('Ops map.pdf', '')
+    t.storage.setItem(INCOMING_KEY, JSON.stringify([photo, broken, crash, cancelled, empty, good].map((url) => ({ url }))))
+
+    t.receiver.takePending()
+    t.connect()
+    await vi.waitFor(() => expect(t.deleted).toEqual([good]))
+    expect(t.imported.map((f) => f.name)).toEqual(['Good.kml'])
+    expect(t.storage.getItem(INCOMING_KEY)).toBeNull()
+    expect(t.errors()).toEqual([
+      // The importer's own messages, each said once...
+      "IMG_2041.jpg: This isn't a map file the app can read.",
+      'Broken.kml: Not a valid KML file',
+      // ...and the receiver's for what the importer never said anything about.
+      '"Crash.kml" couldn\'t be read (database is closed). Try sending it again. 1 more file was not opened either.',
+    ])
+  })
+
+  it('tells the host which files were imported and why the others were not', async () => {
+    const t = setup(IOS_APP, true)
+    t.failing.set('IMG_2041.jpg', "This isn't a map file the app can read.")
+    t.failing.set('Ops map.pdf', '')
+    const result = await t.give([
+      { name: 'IMG_2041.jpg', bytes: JPEG },
+      { name: 'Ops map.pdf', bytes: await geoPdf() },
+      { name: 'Good.kml', bytes: strToU8(KML) },
+    ])
+    expect(result).toEqual({
+      accepted: ['Good.kml'],
+      rejected: [
+        { name: 'IMG_2041.jpg', reason: "This isn't a map file the app can read." },
+        { name: 'Ops map.pdf', reason: "wasn't imported." },
+      ],
+    })
+  })
+
+  it('leaves the copy to the host when it cannot be deleted', async () => {
+    const t = setup(IOS_APP, true)
+    const fileUri = `${INBOX}/Perimeter.kml`
+    t.served.set(webView(IOS_APP, fileUri), KML)
+    t.failDeletes()
+    expect(await t.give([{ url: fileUri }])).toEqual({ accepted: ['Perimeter.kml'], rejected: [] })
+    expect(t.errors()).toEqual([])
+  })
+})
+
+describe('ourCopyPath', () => {
+  it('gives the path of a copy made for the page', () => {
+    expect(ourCopyPath(`${INBOX}/Test%20perimeter.kml`)).toBe(`${CONTAINER.slice('file://'.length)}/Documents/Inbox/Test perimeter.kml`)
+    expect(ourCopyPath(`${INBOX}/Perimeter.kml?x=1#y`)).toBe(`${CONTAINER.slice('file://'.length)}/Documents/Inbox/Perimeter.kml`)
+    expect(ourCopyPath(`file://localhost${INBOX.slice('file://'.length)}/Perimeter.kml`)).not.toBeNull()
+    expect(ourCopyPath(`  ${INBOX}/Perimeter.kml `)).not.toBeNull()
+    // The simulator's container, as the harness run reported it (docs/crew-app-handoff.md §11.8).
+    expect(
+      ourCopyPath(
+        'file:///Users/someone/Library/Developer/CoreSimulator/Devices/0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D/data/Containers/Data/Application/5B0C2A3E-6D1F-4E8A-9C47-0A1B2C3D4E5F/Documents/Inbox/Test%20layers.kmz',
+      ),
+    ).not.toBeNull()
+    expect(ourCopyPath(`${INCOMING}/5f0c/North%20flank.kmz`)).toBe('/data/user/0/com.example.crew/cache/incoming/5f0c/North flank.kmz')
+  })
+
+  it.each([
+    ['not a file address', 'https://localhost/Documents/Inbox/a.kml'],
+    ['a content address', 'content://com.example.crew.fileprovider/cache/incoming/a.kml'],
+    ['the web view’s address for a copy', `capacitor://localhost/_capacitor_file_${INBOX.slice('file://'.length)}/a.kml`],
+    ['another host', `file://elsewhere${INBOX.slice('file://'.length)}/a.kml`],
+    ['a relative address', 'Documents/Inbox/a.kml'],
+    ['the Inbox folder itself', `${INBOX}/`],
+    ['the Inbox folder itself, no slash', INBOX],
+    ['a container that is not named by an id', 'file:///private/var/mobile/Containers/Data/Application/0000/Documents/Inbox/a.kml'],
+    ['".." at the end', `${INBOX}/..`],
+    ['an encoded ".." at the end', `${INBOX}/%2e%2e`],
+    ['nothing', ''],
+  ])('%s is not one', (_label, address) => {
+    expect(ourCopyPath(address)).toBeNull()
   })
 })
 
 describe('the list the host left before opening the page', () => {
-  it('is read once, removed, and imported when the app is ready', async () => {
+  it('is taken up at start and imported when the app is ready; an entry comes off once it is dealt with', async () => {
     const t = setup(IOS_APP, true)
     const fileUri = `${INBOX}/Perimeter.kmz`
-    t.served.set(`capacitor://localhost/_capacitor_file_${fileUri.slice('file://'.length)}`, KMZ)
-    t.storage.setItem(INCOMING_KEY, JSON.stringify([{ url: fileUri, name: 'North flank.kmz', remove: true }]))
+    t.served.set(webView(IOS_APP, fileUri), KMZ)
+    // As the crew pages' script writes it: the address alone. An older script's `remove: true` changes nothing.
+    t.storage.setItem(INCOMING_KEY, JSON.stringify([{ url: fileUri, name: 'North flank.kmz' }]))
 
     expect(t.receiver.takePending()).toBe(1)
-    expect(t.storage.getItem(INCOMING_KEY)).toBeNull()
     expect(t.receiver.takePending()).toBe(0)
+    // Nothing has been imported yet, so it is still on the list.
+    expect(JSON.parse(t.storage.getItem(INCOMING_KEY)!)).toEqual([{ url: fileUri, name: 'North flank.kmz' }])
     expect(t.imported).toEqual([])
 
     t.connect()
-    await vi.waitFor(() => expect(t.imported.map((f) => f.name)).toEqual(['North flank.kmz']))
-    expect(t.deleted).toEqual([fileUri])
+    await vi.waitFor(() => expect(t.deleted).toEqual([fileUri]))
+    expect(t.imported.map((f) => f.name)).toEqual(['North flank.kmz'])
+    expect(t.storage.getItem(INCOMING_KEY)).toBeNull()
+  })
+
+  /** One start of the page, on storage and copies that outlive it. */
+  const start = (storage: Storage, copies: string[]) => {
+    const t = setup(IOS_APP, true, storage)
+    for (const uri of copies) t.served.set(webView(IOS_APP, uri), KML)
+    return t
+  }
+  /** An app whose import of `name` never finishes: the page was reloaded or closed during it. */
+  const stopsDuring = (t: ReturnType<typeof setup>, name: string) => {
+    const state = { reached: false }
+    t.receiver.connect({
+      notify: t.target.notify,
+      importFiles: (files) => {
+        if (files[0].name !== name) return t.target.importFiles(files)
+        state.reached = true
+        return new Promise(() => {})
+      },
+    })
+    return state
+  }
+
+  it('imports a file at the next start when the page stopped before it had finished', async () => {
+    const storage = memoryStorage()
+    const [first, second] = [`${INBOX}/First.kml`, `${INBOX}/Second.kml`]
+    storage.setItem(INCOMING_KEY, JSON.stringify([{ url: first }, { url: second }]))
+
+    // The first file is imported; the page stops during the second.
+    const stopped = start(storage, [first, second])
+    const state = stopsDuring(stopped, 'Second.kml')
+    stopped.receiver.takePending()
+    await vi.waitFor(() => expect(state.reached).toBe(true))
+    expect(stopped.deleted).toEqual([first])
+    expect(JSON.parse(storage.getItem(INCOMING_KEY)!)).toEqual([{ url: second, tries: 1 }])
+
+    // The next start imports the one that was cut short, and only that one.
+    const next = start(storage, [first, second])
+    next.receiver.takePending()
+    next.connect()
+    await vi.waitFor(() => expect(next.deleted).toEqual([second]))
+    expect(next.imported.map((f) => f.name)).toEqual(['Second.kml'])
+    expect(storage.getItem(INCOMING_KEY)).toBeNull()
+  })
+
+  it('gives up on a file that has stopped the page twice, says so, and leaves the copy', async () => {
+    const storage = memoryStorage()
+    const [big, other] = [`${INBOX}/Big%20map.pdf`, `${INBOX}/Other.kml`]
+    storage.setItem(INCOMING_KEY, JSON.stringify([{ url: big }, { url: other }]))
+    for (const tries of [1, 2]) {
+      const t = start(storage, [big, other])
+      const state = stopsDuring(t, 'Big map.pdf')
+      t.receiver.takePending()
+      await vi.waitFor(() => expect(state.reached).toBe(true))
+      expect(JSON.parse(storage.getItem(INCOMING_KEY)!)).toEqual([{ url: big, tries }, { url: other }])
+    }
+
+    // The third start doesn't touch it, so the page can't be stopped at every start.
+    const third = start(storage, [big, other])
+    third.receiver.takePending()
+    third.connect()
+    await vi.waitFor(() => expect(third.deleted).toEqual([other]))
+    expect(third.imported.map((f) => f.name)).toEqual(['Other.kml'])
+    expect(third.fetched.map((f) => f.url)).toEqual([webView(IOS_APP, other)])
+    expect(third.errors()).toEqual([
+      '"Big map.pdf" wasn\'t imported: the app stopped twice while reading it. It may be too large for this phone.',
+    ])
+    expect(storage.getItem(INCOMING_KEY)).toBeNull()
   })
 
   it('takes one entry, or a bare address, and drops what is not an address', async () => {
@@ -489,23 +811,36 @@ describe('the list the host left before opening the page', () => {
 
   it('ignores and removes a list it cannot read', () => {
     const t = setup()
-    t.storage.setItem(INCOMING_KEY, '{not json')
-    expect(t.receiver.takePending()).toBe(0)
-    expect(t.storage.getItem(INCOMING_KEY)).toBeNull()
+    for (const raw of ['{not json', '[]', '[null, 7]', '"" ']) {
+      t.storage.setItem(INCOMING_KEY, raw)
+      expect(t.receiver.takePending()).toBe(0)
+      expect(t.storage.getItem(INCOMING_KEY)).toBeNull()
+    }
     expect(t.receiver.waiting).toBe(0)
   })
 
-  it('carries on without storage', () => {
-    const t = setup()
+  it('carries on without storage, or with storage that cannot be written', async () => {
+    const t = setup(IOS_APP, true)
+    const fileUri = `${INBOX}/Perimeter.kml`
+    t.served.set(webView(IOS_APP, fileUri), KML)
     t.env.storage = null
     expect(t.receiver.takePending()).toBe(0)
     t.env.storage = {
       getItem: () => {
         throw new Error('storage is blocked')
       },
-      removeItem: () => {},
+      setItem: () => {
+        throw new Error('storage is blocked')
+      },
+      removeItem: () => {
+        throw new Error('storage is blocked')
+      },
     }
     expect(t.receiver.takePending()).toBe(0)
+    expect(t.receiver.handleUrlOpen({ url: 'https://app.example/invite/123' })).toBe(false)
+    t.connect()
+    expect(t.receiver.handleUrlOpen({ url: fileUri })).toBe(true)
+    await vi.waitFor(() => expect(t.deleted).toEqual([fileUri]))
   })
 })
 
@@ -513,60 +848,114 @@ describe('a file opened while the page is showing (store app)', () => {
   it('imports the copy iOS made and removes it', async () => {
     const t = setup(IOS_APP, true)
     const fileUri = `${INBOX}/Perimeter.kml`
-    t.served.set(`capacitor://localhost/_capacitor_file_${fileUri.slice('file://'.length)}`, KML)
+    t.served.set(webView(IOS_APP, fileUri), KML)
     t.connect()
     expect(t.receiver.handleUrlOpen({ url: fileUri, iosOpenInPlace: false })).toBe(true)
-    await vi.waitFor(() => expect(t.imported.map((f) => f.name)).toEqual(['Perimeter.kml']))
-    expect(t.deleted).toEqual([fileUri])
+    await vi.waitFor(() => expect(t.deleted).toEqual([fileUri]))
+    expect(t.imported.map((f) => f.name)).toEqual(['Perimeter.kml'])
   })
 
   it('Android: imports the copy the crew app made in its cache and removes it', async () => {
     const t = setup(ANDROID_APP, true)
-    const fileUri = 'file:///data/user/0/com.example.crew/cache/incoming/5f0c/North%20flank.kmz'
-    t.served.set(`https://localhost/_capacitor_file_${fileUri.slice('file://'.length)}`, KMZ)
+    const fileUri = `${INCOMING}/5f0c/North%20flank.kmz`
+    t.served.set(webView(ANDROID_APP, fileUri), KMZ)
     t.connect()
     expect(t.receiver.handleUrlOpen({ url: fileUri })).toBe(true)
-    await vi.waitFor(() => expect(t.imported.map((f) => f.name)).toEqual(['North flank.kmz']))
-    expect(t.deleted).toEqual([fileUri])
+    await vi.waitFor(() => expect(t.deleted).toEqual([fileUri]))
+    expect(t.imported.map((f) => f.name)).toEqual(['North flank.kmz'])
+  })
+
+  it('puts the file on the saved list until it is dealt with, so a page that stops mid-import imports it at the next start', async () => {
+    const storage = memoryStorage()
+    const fileUri = `${INBOX}/Perimeter.kml`
+    const stopped = setup(IOS_APP, true, storage)
+    stopped.served.set(webView(IOS_APP, fileUri), KML)
+    let importing = false
+    stopped.receiver.connect({
+      notify: () => {},
+      importFiles: () => {
+        importing = true
+        return new Promise(() => {})
+      },
+    })
+    stopped.receiver.handleUrlOpen({ url: fileUri })
+    await vi.waitFor(() => expect(importing).toBe(true))
+    expect(JSON.parse(storage.getItem(INCOMING_KEY)!)).toEqual([{ url: fileUri, tries: 1 }])
+    expect(stopped.deleted).toEqual([])
+
+    const next = setup(IOS_APP, true, storage)
+    next.served.set(webView(IOS_APP, fileUri), KML)
+    expect(next.receiver.takePending()).toBe(1)
+    next.connect()
+    await vi.waitFor(() => expect(next.deleted).toEqual([fileUri]))
+    expect(storage.getItem(INCOMING_KEY)).toBeNull()
   })
 
   it('never removes an original opened in place, or a file outside the Inbox', async () => {
     const t = setup(IOS_APP, true)
     const inPlace = `${INBOX}/Original.kml`
-    const elsewhere = 'file:///private/var/mobile/Containers/Shared/AppGroup/0000/File%20Provider%20Storage/Elsewhere.kml'
-    for (const uri of [inPlace, elsewhere]) t.served.set(`capacitor://localhost/_capacitor_file_${uri.slice('file://'.length)}`, KML)
+    const elsewhere = 'file:///private/var/mobile/Containers/Shared/AppGroup/7C2E1B5A-0D3F-4A6B-8E9C-1F2A3B4C5D6E/File%20Provider%20Storage/Elsewhere.kml'
+    for (const uri of [inPlace, elsewhere]) t.served.set(webView(IOS_APP, uri), KML)
     t.connect()
     t.receiver.handleUrlOpen({ url: inPlace, iosOpenInPlace: true })
     t.receiver.handleUrlOpen({ url: elsewhere })
-    await vi.waitFor(() => expect(t.imported.map((f) => f.name)).toEqual(['Original.kml', 'Elsewhere.kml']))
+    await vi.waitFor(() => expect(t.storage.getItem(INCOMING_KEY)).toBeNull())
+    expect(t.imported.map((f) => f.name)).toEqual(['Original.kml', 'Elsewhere.kml'])
     expect(t.deleted).toEqual([])
   })
 
-  it('leaves other links to the host', () => {
+  it('keeps every other link for the host, in the order they came', () => {
     const t = setup(IOS_APP, true)
-    for (const url of ['https://app.example/invite/123', 'carmanah://open', '', undefined, 42]) {
+    for (const url of ['https://app.example/invite/123', 'carmanah://open?fire=K61067']) {
       expect(t.receiver.handleUrlOpen({ url })).toBe(false)
     }
+    // The same link reported twice in a row is kept once.
+    t.receiver.handleUrlOpen({ url: 'carmanah://open?fire=K61067' })
+    for (const url of ['', undefined, 42]) expect(t.receiver.handleUrlOpen({ url })).toBe(false)
     expect(t.receiver.handleUrlOpen(null)).toBe(false)
+    expect(JSON.parse(t.storage.getItem(OPENED_LINKS_KEY)!)).toEqual(['https://app.example/invite/123', 'carmanah://open?fire=K61067'])
+    // None of it is imported.
     expect(t.receiver.waiting).toBe(0)
+    expect(t.storage.getItem(INCOMING_KEY)).toBeNull()
+    expect(t.fetched).toEqual([])
+  })
+
+  it('adds to the links the host has not collected yet, and keeps the newest 20', () => {
+    const t = setup(IOS_APP, true)
+    t.storage.setItem(OPENED_LINKS_KEY, JSON.stringify(['https://app.example/earlier', 7, null]))
+    t.receiver.handleUrlOpen({ url: 'https://app.example/later' })
+    expect(JSON.parse(t.storage.getItem(OPENED_LINKS_KEY)!)).toEqual(['https://app.example/earlier', 'https://app.example/later'])
+
+    t.storage.setItem(OPENED_LINKS_KEY, '{not json')
+    for (let i = 1; i <= 25; i++) t.receiver.handleUrlOpen({ url: `https://app.example/link/${i}` })
+    const kept = JSON.parse(t.storage.getItem(OPENED_LINKS_KEY)!) as string[]
+    expect(kept).toHaveLength(20)
+    expect(kept[0]).toBe('https://app.example/link/6')
+    expect(kept[19]).toBe('https://app.example/link/25')
   })
 
   it('imports a hand-over reported twice only once', async () => {
     const t = setup(IOS_APP, true)
     const fileUri = `${INBOX}/Perimeter.kml`
-    t.served.set(`capacitor://localhost/_capacitor_file_${fileUri.slice('file://'.length)}`, KML)
+    t.served.set(webView(IOS_APP, fileUri), KML)
     // Left in the list by the host's page, then reported again by the plugin.
     t.storage.setItem(INCOMING_KEY, JSON.stringify([{ url: fileUri }]))
     t.receiver.takePending()
     t.receiver.handleUrlOpen({ url: fileUri })
     t.receiver.handleUrlOpen({ url: fileUri })
+    // Still waiting its turn a while later: the same hand-over, however late the repeat.
+    t.wait(60_000)
+    t.receiver.handleUrlOpen({ url: fileUri })
+    expect(JSON.parse(t.storage.getItem(INCOMING_KEY)!)).toEqual([{ url: fileUri }])
     t.connect()
-    await vi.waitFor(() => expect(t.imported).toHaveLength(1))
+    await vi.waitFor(() => expect(t.deleted).toHaveLength(1))
+    expect(t.imported).toHaveLength(1)
 
     // The same file sent again later is a new hand-over.
     t.wait(3001)
     t.receiver.handleUrlOpen({ url: fileUri })
-    await vi.waitFor(() => expect(t.imported).toHaveLength(2))
+    await vi.waitFor(() => expect(t.deleted).toHaveLength(2))
+    expect(t.imported).toHaveLength(2)
   })
 })
 
@@ -591,36 +980,73 @@ describe('the installed website opened with files', () => {
     expect(await t.receiver.handleLaunch(undefined)).toBeNull()
   })
 
+  /** One load of the page in the same window (the session storage outlives a reload). */
+  const load = (session: Storage, reloaded: boolean) => {
+    const t = setup()
+    t.env.session = session
+    t.env.reloaded = reloaded
+    return t
+  }
+
   it('imports a launch once when the browser hands it over again after a reload', async () => {
     const file = new File([KML], 'Perimeter.kml', { lastModified: 1_766_000_000_000 })
     const launch = { files: [{ getFile: async () => file }] }
     const session = memoryStorage()
-    const load = (reloaded: boolean) => {
-      const t = setup()
-      t.env.session = session
-      t.env.reloaded = reloaded
-      t.connect()
-      return t
-    }
 
-    const opened = load(false)
+    const opened = load(session, false)
+    opened.connect()
     expect((await opened.receiver.handleLaunch(launch))?.accepted).toEqual(['Perimeter.kml'])
     expect(session.getItem(LAST_LAUNCH_KEY)).toBe(`Perimeter.kml|${file.size}|1766000000000`)
 
     // The page reloads (an update arrived) and Chrome repeats the launch.
-    const reloaded = load(true)
+    const reloaded = load(session, true)
+    reloaded.connect()
     expect(await reloaded.receiver.handleLaunch(launch)).toBeNull()
     expect(reloaded.imported).toEqual([])
     // Opening the same file again from the computer is a new launch.
     expect((await reloaded.receiver.handleLaunch(launch))?.accepted).toEqual(['Perimeter.kml'])
 
     // Not a reload (the window was closed and the file opened again): import it.
-    const again = load(false)
+    const again = load(session, false)
+    again.connect()
     expect((await again.receiver.handleLaunch(launch))?.accepted).toEqual(['Perimeter.kml'])
     // After a reload, a different file is never mistaken for the repeat.
-    const other = load(true)
+    const other = load(session, true)
+    other.connect()
     const changed = { files: [{ getFile: async () => new File([GPX], 'Perimeter.kml', { lastModified: 1_766_000_000_001 }) }] }
     expect((await other.receiver.handleLaunch(changed))?.accepted).toEqual(['Perimeter.kml'])
+  })
+
+  it('marks a file as done only once it is dealt with: a reload during the import imports what was cut short', async () => {
+    const first = new File([KML], 'First.kml', { lastModified: 1_766_000_000_000 })
+    const second = new File([GPX], 'Second.gpx', { lastModified: 1_766_000_000_000 })
+    const launch = { files: [{ getFile: async () => first }, { getFile: async () => second }] }
+    const session = memoryStorage()
+
+    // The first file is imported; the page reloads itself during the second.
+    const opened = load(session, false)
+    let reached = false
+    opened.receiver.connect({
+      notify: () => {},
+      importFiles: (files) => {
+        if (files[0].name === 'First.kml') return opened.target.importFiles(files)
+        reached = true
+        return new Promise(() => {})
+      },
+    })
+    void opened.receiver.handleLaunch(launch)
+    await vi.waitFor(() => expect(reached).toBe(true))
+    expect(session.getItem(LAST_LAUNCH_KEY)).toBe(`First.kml|${first.size}|1766000000000`)
+
+    // Chrome repeats the launch: the second file is imported, the first is not imported twice.
+    const reloaded = load(session, true)
+    reloaded.connect()
+    expect((await reloaded.receiver.handleLaunch(launch))?.accepted).toEqual(['Second.gpx'])
+    expect(reloaded.imported.map((f) => f.name)).toEqual(['Second.gpx'])
+    // A second reload finds nothing left to do.
+    const settled = load(session, true)
+    settled.connect()
+    expect(await settled.receiver.handleLaunch(launch)).toBeNull()
   })
 })
 
@@ -669,77 +1095,113 @@ describe('installFileReceiver', () => {
     }
   }
 
-  it('on the website: puts window.carmanahMaps in place, takes the saved list and listens to the launch queue', async () => {
+  /** The store app's bridge with the App and Filesystem plugins. */
+  const storeApp = (plugins = ['App', 'Filesystem']) => {
+    const listeners: Record<string, (event: unknown) => void> = {}
+    const registered: string[] = []
+    const deleted: string[] = []
+    vi.stubGlobal('Capacitor', {
+      isNativePlatform: () => true,
+      convertFileSrc: (path: string) => path.replace('file://', 'capacitor://localhost/_capacitor_file_'),
+      PluginHeaders: plugins.map((name) => ({ name })),
+      Plugins: {},
+      registerPlugin: (name: string) => {
+        if (!plugins.includes(name)) throw new Error('should not be asked for a plugin the app does not have')
+        registered.push(name)
+        return name === 'App'
+          ? { addListener: async (event: string, listener: (e: unknown) => void) => void (listeners[event] = listener) }
+          : { writeFile: async () => ({ uri: '' }), deleteFile: async (o: { path: string }) => void deleted.push(o.path) }
+      },
+    })
+    return { listeners, registered, deleted }
+  }
+  /** The crew app's hand-off (docs/crew-app-handoff.md §5), as it leaves it before opening the page. */
+  const handOff = (win: ReturnType<typeof fakeWindow>['win'], fields: Record<string, unknown>) =>
+    win!.localStorage!.setItem(MAPS_CONTEXT_KEY, JSON.stringify({ ownerId: 'u123', ...fields }))
+
+  it('on the website: puts window.carmanahMaps in place, takes up the saved list and listens to the launch queue', async () => {
     const { win, consumers } = fakeWindow()
     win!.localStorage!.setItem(INCOMING_KEY, JSON.stringify([{ url: 'incoming/a.kml' }]))
+    // A website can't be offered for a file, whatever a hand-off says.
+    handOff(win, { receivesFiles: true })
     const receiver = installFileReceiver(win)
     expect(win!.carmanahMaps).toBe(receiver.api)
     expect(receiver.api.version).toBe(1)
     expect(Object.isFrozen(receiver.api)).toBe(true)
-    expect(win!.localStorage!.getItem(INCOMING_KEY)).toBeNull()
     expect(receiver.waiting).toBe(1)
     expect(consumers).toHaveLength(1)
+    expect(receiver.hostReceivesFiles).toBe(false)
     expect(installFileReceiver(win)).toBe(receiver)
 
     const app = fakeApp()
     receiver.connect(app.target)
     consumers[0]({ files: [{ getFile: async () => new File([GPX], 'Track.gpx') }] })
     await vi.waitFor(() => expect(app.imported.map((f) => f.name)).toEqual(['a.kml', 'Track.gpx']))
+    expect(win!.localStorage!.getItem(INCOMING_KEY)).toBeNull()
   })
 
-  it('in the store app: listens for opened files through the App plugin, not the launch queue', async () => {
-    const listeners: Record<string, (event: unknown) => void> = {}
-    const registered: string[] = []
-    vi.stubGlobal('Capacitor', {
-      isNativePlatform: () => true,
-      convertFileSrc: (path: string) => path.replace('file://', 'capacitor://localhost/_capacitor_file_'),
-      PluginHeaders: [{ name: 'App' }, { name: 'Filesystem' }],
-      Plugins: {},
-      registerPlugin: (name: string) => {
-        registered.push(name)
-        return name === 'App'
-          ? { addListener: async (event: string, listener: (e: unknown) => void) => void (listeners[event] = listener) }
-          : { writeFile: async () => ({ uri: '' }), deleteFile: async () => {} }
-      },
-    })
+  it('in a store app that says it receives files: listens through the App plugin, imports files and keeps other links for the host', async () => {
+    const { listeners, registered, deleted } = storeApp()
     const { win, consumers } = fakeWindow(IOS_APP)
+    handOff(win, { receivesFiles: true })
     const receiver = installFileReceiver(win)
     expect(registered).toEqual(['App'])
     expect(consumers).toEqual([])
-    expect(receiver.hostListens).toBe(true)
+    expect(receiver.hostReceivesFiles).toBe(true)
 
     const app = fakeApp()
     receiver.connect(app.target)
     listeners.appUrlOpen({ url: `${INBOX}/Perimeter.kml` })
     listeners.appUrlOpen({ url: 'https://app.example/invite/123' })
-    await vi.waitFor(() => expect(app.imported.map((f) => f.name)).toEqual(['Perimeter.kml']))
+    await vi.waitFor(() => expect(deleted).toEqual([`${INBOX}/Perimeter.kml`]))
+    expect(app.imported.map((f) => f.name)).toEqual(['Perimeter.kml'])
+    expect(JSON.parse(win!.localStorage!.getItem(OPENED_LINKS_KEY)!)).toEqual(['https://app.example/invite/123'])
   })
 
-  it('in a store app built without the App plugin: importFiles and the saved list still work', async () => {
-    vi.stubGlobal('Capacitor', {
-      isNativePlatform: () => true,
-      convertFileSrc: (path: string) => path.replace('file://', 'capacitor://localhost/_capacitor_file_'),
-      PluginHeaders: [{ name: 'Filesystem' }],
-      registerPlugin: () => {
-        throw new Error('should not be asked for a plugin the app does not have')
-      },
-    })
+  it.each([
+    ['no hand-off', null],
+    ['a hand-off that doesn’t say', {}],
+    ['receivesFiles: false', { receivesFiles: false }],
+    ['receivesFiles: "true"', { receivesFiles: 'true' }],
+    ['receivesFiles: 1', { receivesFiles: 1 }],
+  ])('in a store app that has the App plugin for another reason (%s): does not listen, so the host’s pages keep every link', async (_label, fields) => {
+    const { listeners, registered } = storeApp()
     const { win } = fakeWindow(IOS_APP)
+    if (fields) handOff(win, fields)
     const receiver = installFileReceiver(win)
-    expect(receiver.hostListens).toBe(false)
+    expect(registered).toEqual([])
+    expect(listeners).toEqual({})
+    expect(receiver.hostReceivesFiles).toBe(false)
+    // The import menu still says how to get a file in.
+    expect(saveFirstHint(IPHONE, receiver)).not.toBeNull()
+
+    // What the host hands over itself still works.
     const app = fakeApp()
     receiver.connect(app.target)
     expect((await receiver.api.importFiles([{ url: `${INBOX}/Perimeter.kml` }])).accepted).toEqual(['Perimeter.kml'])
   })
+
+  it('in a store app built without the App plugin: importFiles and the saved list still work', async () => {
+    storeApp(['Filesystem'])
+    const { win } = fakeWindow(IOS_APP)
+    handOff(win, { receivesFiles: true })
+    win!.localStorage!.setItem(INCOMING_KEY, JSON.stringify([{ url: `${INBOX}/Listed.kml` }]))
+    const receiver = installFileReceiver(win)
+    const app = fakeApp()
+    receiver.connect(app.target)
+    expect((await receiver.api.importFiles([{ url: `${INBOX}/Perimeter.kml` }])).accepted).toEqual(['Perimeter.kml'])
+    expect(app.imported.map((f) => f.name)).toEqual(['Listed.kml', 'Perimeter.kml'])
+  })
 })
 
+const IPHONE = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1' }
+
 describe('the import menu’s line where another app can’t hand a file over', () => {
-  const IPHONE = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1' }
   const IPAD = { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15', maxTouchPoints: 5 }
   const MAC = { ...IPAD, maxTouchPoints: 0 }
   const ANDROID = { userAgent: 'Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36' }
-  const website = { hostListens: false }
-  const storeApp = { hostListens: true }
+  const website = { hostReceivesFiles: false }
+  const storeApp = { hostReceivesFiles: true }
 
   it('tells a phone’s website visitor to save the file first', () => {
     expect(saveFirstHint(IPHONE, website)).toBe('Sent by AirDrop or WhatsApp? Save it to Files, then pick it here.')
@@ -747,14 +1209,15 @@ describe('the import menu’s line where another app can’t hand a file over', 
     expect(saveFirstHint(ANDROID, website)).toBe('Sent on WhatsApp? Save it to your phone, then pick it here.')
   })
 
-  it('says nothing on a computer, or in a store app that is told about opened files', () => {
+  it('says nothing on a computer, or in a store app that says it is offered for map files', () => {
     expect(saveFirstHint(MAC, website)).toBeNull()
     expect(saveFirstHint(IPHONE, storeApp)).toBeNull()
     expect(saveFirstHint(ANDROID, storeApp)).toBeNull()
   })
 
-  it('still says it in a store app that isn’t told (no file types declared yet)', () => {
-    expect(saveFirstHint(IPHONE, { hostListens: false })).not.toBeNull()
+  it('still says it in a store app that hasn’t said so (no file types declared yet)', () => {
+    expect(saveFirstHint(IPHONE, { hostReceivesFiles: false })).not.toBeNull()
+    expect(saveFirstHint(ANDROID, { hostReceivesFiles: false })).not.toBeNull()
   })
 })
 

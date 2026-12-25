@@ -10,6 +10,7 @@ import {
   saveBasemapAround,
   saveLastMap,
   startupChoice,
+  viewerSettled,
   type MapChoice,
 } from '../lib/library/viewer'
 import { mapLayerOf, type MapLayer } from './useMapsLibrary'
@@ -18,6 +19,8 @@ import { mapLayerOf, type MapLayer } from './useMapsLibrary'
 interface Library {
   ownerId: string
   ready: boolean
+  /** The library couldn't be opened, so `ready` will not come. */
+  failed?: boolean
   maps: LibraryMap[]
   readImage(map: LibraryMap): Promise<Blob | null>
 }
@@ -67,6 +70,20 @@ export function useMapViewer(library: Library, fit: FitMap, notify: (message: st
       fitTo(current)
     }
   }, [library.ready, choice, current, ownerId, fitTo])
+
+  // Until the map open last is back from the library, an import can't tell
+  // which map it is landing on.
+  const settled = viewerSettled(choice, library)
+  const [settledGate] = useState(() => {
+    let resolve!: () => void
+    const promise = new Promise<void>((done) => (resolve = done))
+    return { promise, resolve }
+  })
+  useEffect(() => {
+    if (settled) settledGate.resolve()
+  }, [settled, settledGate])
+  /** Resolves once the viewer has settled after launch (at once, any time later). */
+  const whenSettled = useCallback(() => settledGate.promise, [settledGate])
 
   /**
    * Open the base map or a map. A different map is shown whole; the same one
@@ -143,6 +160,7 @@ export function useMapViewer(library: Library, fit: FitMap, notify: (message: st
     open,
     showList,
     showMap,
+    whenSettled,
     layers,
     basemapAround,
     setBasemapAround,

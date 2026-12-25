@@ -161,7 +161,7 @@ it at sign-out. The page only ever reads it
 (`src/lib/storage/owner.ts`).
 
 ```json
-{ "ownerId": "u123", "fireNumber": "K61067", "callSign": "2P14", "name": "…", "crew": "…", "asOf": "2026-11-18T17:00:00Z" }
+{ "ownerId": "u123", "fireNumber": "K61067", "callSign": "2P14", "receivesFiles": true, "name": "…", "crew": "…", "asOf": "2026-11-18T17:00:00Z" }
 ```
 
 | Field | Read? | Rule |
@@ -169,6 +169,7 @@ it at sign-out. The page only ever reads it
 | `ownerId` | Yes | Letters, digits, `-`, `_`, 1–64 characters, not starting with `_`. Names the person's storage (`carmanah-maps.<ownerId>`, `maps/<ownerId>/`). Anything else, or no hand-off, means `guest`. |
 | `fireNumber` | Yes | Text, trimmed, at most 40 characters. `fire_number` and `fire` are also accepted. |
 | `callSign` | Yes | Text, trimmed, at most 40 characters. `call_sign` and `callsign` are also accepted. |
+| `receivesFiles` | Yes | The boolean `true`, and only from a build that declares the file types in §11 and whose pages collect `carmanah.mapsOpenedLinks.v1` (§11.4). It's a fact about the app, not the person: send it whoever is signed in, or nobody. Leave it out until then. |
 | `name`, `crew`, `asOf`, anything else | No | Ignored. Never put sign-in tokens here. |
 
 Where the page uses them:
@@ -180,6 +181,8 @@ Where the page uses them:
   - New features are named the BCWS way, e.g. `Edge_NOV18_K61067_2P14`.
 - Fire number alone: the default maps-library folder.
 - Settings shows the call sign and fire number it received.
+- `receivesFiles`: the page listens for files opened in the app while it is
+  showing, and stops telling people to save a received file first (§11.1).
 
 Both win over the call sign and fire number typed into the page's own
 profile, field by field: the hand-off is what the crew app knows about the
@@ -213,7 +216,7 @@ Capacitor package in its main bundle.
 | @capacitor/core (as `/capacitor.js`) | `isNativePlatform`, `convertFileSrc`, `registerPlugin` | 8.x; tested with 8.6.0 |
 | @capacitor/filesystem | Sharing: `writeFile`, `appendFile`, `rmdir` in `Cache`. Personal files: `writeFile`, `appendFile`, `readFile` with `offset`/`length`, `stat`, `deleteFile`, `rmdir`, `rename`, `getUri`, `readdir` in `LibraryNoCloud` under `maps/<ownerId>/` ([owner-data.md](owner-data.md#native-file-store)). Offline map packs: the same calls under `maps/_packs/` ([fire-packs.md](fire-packs.md#5-in-the-app)). Received files (§11): `deleteFile` with the copy's full `file://` address and no directory | **≥ 8.1.0**, for `readFile` by offset. Tested with 8.1.5. |
 | @capacitor/share | `share({ title, files: [uri] })` | Tested with 8.0.3 |
-| @capacitor/app | `addListener('appUrlOpen')`, for files opened in the app while the maps page is showing (§11). Not needed for anything else; without it that one case does nothing. | 8.x. Not run yet. |
+| @capacitor/app | `addListener('appUrlOpen')`, for files opened in the app while the maps page is showing (§11), and only once the hand-off says `receivesFiles: true`. Until then the page doesn't touch the plugin, so the crew pages keep every link. Not needed for anything else. | 8.x. Not run yet. |
 
 All plugin lookups go through `src/lib/storage/capacitor.ts`. It tries a
 plugin already in `Capacitor.Plugins`, then `registerPlugin`, then the native
@@ -281,10 +284,12 @@ the compass button or on Go/Start. To check in the store app:
    plus the map, terrain and fire-data hosts and the offline-map bucket
    (`VITE_PACKS_URL`'s host).
 10. Every maps release is a crew release with a new `CACHE_NAME`.
-11. Once files can be received (§11): the list's key
-    `carmanah.mapsIncoming.v1` and its fields, `window.carmanahMaps.importFiles`,
-    the Android copy folder `cache/incoming/`, and clearing the list and the
-    received copies at sign-out.
+11. Once files can be received (§11): the hand-off's `receivesFiles`, the
+    list's key `carmanah.mapsIncoming.v1` and its fields, the key
+    `carmanah.mapsOpenedLinks.v1` for links the page kept for you,
+    `window.carmanahMaps.importFiles`, the Android copy folder
+    `cache/incoming/` in the app's own cache dir, and clearing the list, the
+    kept links and the received copies at sign-out.
 
 ## 8. Known limits in this build
 
@@ -306,8 +311,11 @@ the compass button or on Go/Start. To check in the store app:
   WhatsApp, "Open in"). The page is ready for them; the store app has to
   declare the file types first (§11). Until then a received file is saved to
   Files and imported with My Maps → + → Files, and the import menu says so.
-  That line goes away by itself once the page can listen for opened files
-  (@capacitor/app present).
+  That line stays until the hand-off says `receivesFiles: true` (§5); having
+  @capacitor/app in the app for another reason doesn't remove it.
+- **No size limit on a received file**, as the file picker has none either.
+  The page reads the copy into memory whole before importing it. A file that
+  stops the app twice running is given up with a message (§11.1).
 - **Navigation alerts need the map page open and the screen on.** A web
   page can't vibrate an iPhone, and the silent switch mutes its beep, so on
   iOS an arrival shows as a message (and a notification if the page is
@@ -388,7 +396,7 @@ unit tests with stand-ins for the plugins (`test/receive-files.test.ts`,
 `test/receive-files-import.test.ts`), and was run in a desktop browser by
 calling `window.carmanahMaps.importFiles` from the console with synthetic
 files (a KML, a GPX and a GeoPDF, as bytes and as same-origin addresses, and
-the list in way 2): what §11.6 says is what showed.
+the list in way 2, at a cold start too): what §11.6 says is what showed.
 
 ### 11.1 What the page does
 
@@ -399,7 +407,7 @@ page's ordinary import, as if the file had been picked with "+ → Files".
 
 ```js
 await window.carmanahMaps.importFiles([
-  { url: 'file:///…/Documents/Inbox/K61067%20perimeter.kmz', remove: true },
+  { url: 'file:///…/Documents/Inbox/K61067%20perimeter.kmz' },
 ])
 ```
 
@@ -413,15 +421,19 @@ await window.carmanahMaps.importFiles([{ name: 'Track.gpx', bytes: arrayBufferOr
 | `bytes` | A file already in memory | `ArrayBuffer`, typed array, `Blob` or `File`. Use `url` for anything large: bytes can't cross the native bridge cheaply. |
 | `name` | Both | The file's name as the sender had it. Optional with `url` (the address's last part is used). |
 | `type` | Both | The sender's MIME type, optional. A hint only. |
-| `remove` | `url` with a `file://` address | `true`: the page deletes the copy (Filesystem `deleteFile`) once it has read it, map or not. |
+| `remove` | `url` with a `file://` address | Leave it out: the page decides what it deletes ("What the page deletes" below). `false` keeps even a copy the page would delete. `true` changes nothing. |
 
 - `window.carmanahMaps` exists as soon as the page's script has run. Calls
   made before the app has started wait and run in order, one import at a
   time.
 - The call never rejects. It resolves to
   `{ accepted: string[], rejected: { name, reason }[] }` when the page has
-  finished with the files, so a copy can be deleted after that. `accepted`
-  means handed to the importer, whose own message says how it went.
+  finished with the files. `accepted` names the files that were imported;
+  `rejected` gives the others with the reason the person was shown. A copy
+  you made somewhere other than the two folders the page cleans up itself is
+  yours to delete after that.
+- A call isn't remembered if the page reloads before it has finished; the
+  list in way 2 is. For a file that must not be missed, use the list.
 - `window.carmanahMaps.version` is `1`. It goes up only for a change that
   breaks callers.
 
@@ -431,20 +443,52 @@ another crew-app page is showing: write the list, then open
 
 ```js
 localStorage.setItem('carmanah.mapsIncoming.v1', JSON.stringify([
-  { url: 'file:///…/Documents/Inbox/K61067%20perimeter.kmz', remove: true },
+  { url: 'file:///…/Documents/Inbox/K61067%20perimeter.kmz' },
 ]))
 ```
 
-Entries are the `url` form above. The page reads the list once at start and
-removes it before importing, so a file that stops the page can't do it again
-at the next start.
+Entries are the `url` form above. The page takes the list up at start, and
+an entry stays on it until the page has dealt with that file: imported it,
+or told the person why not. So if the page reloads or the phone closes the
+app in the middle of an import (a large GeoPDF), the file is imported at the
+next start. The page keeps a count in the entry (`tries`); a file it has
+started on twice without finishing is given up with a message, so one bad
+file can't stop the page at every start. Append to the list; don't replace
+it.
 
-**3. While the maps page is showing, it listens itself.** The crew app's own
-script isn't running then, so the page adds its own `appUrlOpen` listener
-(Capacitor App plugin). It acts on `file:` and `content:` addresses only and
-leaves every other link alone. It deletes the copy after reading it when the
-copy is in `Documents/Inbox` (iOS) or `cache/incoming/` (Android), and never
-deletes anything elsewhere.
+**3. While the maps page is showing, it listens itself, once you say so.**
+The crew app's own script isn't running then. When the hand-off says
+`receivesFiles: true` (§5), the page adds its own `appUrlOpen` listener
+(Capacitor App plugin). Without that, it doesn't touch the plugin at all.
+
+- A `file:` or `content:` address is imported. It goes on the list in way 2
+  first, so it has the same protection against a page that stops halfway.
+- **Any other link is yours, and is kept for you.** The plugin gives an
+  opened link to whichever page is listening, so while the maps page shows,
+  a sign-in or invite link would reach this page and nobody else. The page
+  appends each one to `localStorage` key `carmanah.mapsOpenedLinks.v1` (a
+  JSON array of addresses, oldest first, the newest 20) and does nothing
+  else with it. Your pages read and remove that key when they load (§11.4).
+
+**What the page deletes.** Only a copy made for it, only by where the file
+is, and only after that file's import has succeeded:
+
+| Phone | A copy made for the page is a file directly in… |
+|---|---|
+| iPhone | `…/Containers/Data/Application/<id>/Documents/Inbox/` or `…/tmp/<bundle id>-Inbox/`: the app's own Inbox, where iOS puts "Open in" and AirDrop copies |
+| Android | `<the app's cache dir>/incoming/` or one folder below it (`/data/user/<n>/<package>/cache/incoming/…`) |
+
+- Nothing else is ever deleted, whatever `remove` says: not an original
+  opened in place from Files or iCloud Drive, not a file in the app's own
+  storage, not a `content://` address. The check is made on the address's
+  path after decoding it (so `%2F` and `%2e%2e` are seen for what they are),
+  without query or fragment, and any `.` or `..` part means "not ours". The
+  address given to Filesystem `deleteFile` is rebuilt from the path that was
+  checked. Code: `ourCopyPath` and `removeCopy` in `src/lib/receive-files.ts`.
+- A copy whose import failed, was cancelled or was given up stays where it
+  is, for your clean-up (§11.5). The person has been told.
+- The copy is deleted after the entry has come off the list, so stopping in
+  between leaves a stray copy, never a second import.
 
 What the page decides for itself:
 
@@ -454,13 +498,19 @@ What the page decides for itself:
   importer's "not a map file" message. A file that came without a usable
   name gets one, such as `Shared file.kml`.
 - **Where it shows.** Layers are fitted on screen. From My Maps, or when a
-  GeoPDF is open and the layers reach past its frame, the base map is shown,
-  so nothing lands on blank grey. A received GeoPDF is opened.
+  GeoPDF is open on its own and the layers reach past its frame, the base
+  map is shown, so nothing lands on blank grey. With "base map around the
+  map" switched on, the GeoPDF stays open. A received GeoPDF is opened. At a
+  cold start the page first waits for the map that was open last, so the
+  file is placed against that map and not against an empty screen.
 - **Only files on this phone.** A web link never comes in this way. "From a
   link" has its own checks.
 - **Whose data.** The file is imported for whoever the hand-off (§5) names
   when the page imports it, or `guest`.
-- The same address reported twice within 3 seconds is imported once.
+- The same address reported twice within 3 seconds, or again while it is
+  still waiting its turn, is imported once.
+- **No size limit.** The copy is read into memory whole, as a picked file
+  is (§8).
 
 ### 11.2 iPhone checklist
 
@@ -604,6 +654,10 @@ What the page decides for itself:
 
 - [ ] **@capacitor/app is in the app**, and the crew pages listen (§11.4).
 
+- [ ] **Say so in the hand-off**: `receivesFiles: true` (§5), from the first
+  build that has everything above. Not before: until then the page tells
+  people to save a received file to Files, which is the only way in.
+
 - [ ] **Clean up** (§11.5).
 
 To verify on a device, all of it, and these in particular:
@@ -701,6 +755,12 @@ references are Android's and Capacitor's own.
   untouched works. The file then has no name, only `Shared file` plus the
   extension its content calls for. Copying is the better route.
 
+- [ ] **Keep the copies in the app's own cache dir** (`getCacheDir()`), in
+  `incoming/` or one folder below it. That's the only place on Android the
+  page deletes from (§11.1); a copy anywhere else is read and left for you.
+
+- [ ] **Say so in the hand-off**: `receivesFiles: true` (§5), as on iPhone.
+
 - [ ] **Clean up** (§11.5).
 
 ### 11.4 The crew pages' script
@@ -709,33 +769,51 @@ On every crew-app page that can be showing when a file arrives (the home
 page at least), on both phones:
 
 ```js
+function openedLink(url) {
+  // your other links, as today
+}
+
 App.addListener('appUrlOpen', ({ url }) => {
-  if (!/^(file|content):/i.test(url)) return // your other links, as today
+  if (!/^(file|content):/i.test(url)) return openedLink(url)
   const key = 'carmanah.mapsIncoming.v1'
   const list = JSON.parse(localStorage.getItem(key) || '[]')
-  list.push({ url, remove: true })
+  list.push({ url })
   localStorage.setItem(key, JSON.stringify(list))
   location.href = '/maps/index.html'
 })
+
+// Links that arrived while the maps page was showing (§11.1, 3).
+const kept = JSON.parse(localStorage.getItem('carmanah.mapsOpenedLinks.v1') || '[]')
+localStorage.removeItem('carmanah.mapsOpenedLinks.v1')
+kept.forEach(openedLink)
 ```
 
-- Write the hand-off (§5) first, as for any visit to the maps page.
+- Write the hand-off (§5) first, as for any visit to the maps page, with
+  `receivesFiles: true`.
+- The entry is the address and nothing else. Whether the file is deleted is
+  the page's decision, by where the file is (§11.1).
 - Decide what happens when nobody is signed in: hold the file until someone
   is, or let it import as `guest`. The page does whatever the hand-off says.
 - While the maps page is showing, do nothing: it hears the event itself
   (§11.1, 3). If the crew app would rather call the page from native code,
   `window.carmanahMaps.importFiles` is the call.
+- A kept link is acted on when the person next comes back to a crew page,
+  not while they are on the map. If a link must interrupt the map (a sign-in
+  link that expires), have native code bring the crew page forward for it
+  instead of relying on `appUrlOpen` there.
 
 ### 11.5 Shared phones and clean-up
 
 A received file is a copy sitting on the phone until it has been imported.
 
-- The page deletes each copy once it has read it (`remove: true`, and by
-  itself for `Documents/Inbox` and `cache/incoming/`). A copy is left only
-  when the page never got to it.
-- **At sign-out**, remove `carmanah.mapsIncoming.v1` and delete what's left
-  in `Documents/Inbox` (iOS) and `cache/incoming/` (Android), as for Cache
-  `shared/` (§6), so one person's file doesn't wait for the next.
+- The page deletes each copy in `Documents/Inbox` and `cache/incoming/` once
+  it has imported it (§11.1). A copy is left when the page never got to it,
+  when the import failed or was cancelled, or when the file was given up
+  after stopping the app twice.
+- **At sign-out**, remove `carmanah.mapsIncoming.v1` and
+  `carmanah.mapsOpenedLinks.v1`, and delete what's left in `Documents/Inbox`
+  (iOS) and `cache/incoming/` (Android), as for Cache `shared/` (§6), so one
+  person's file or link doesn't wait for the next.
 - Don't clear those folders at app start: a file that launched the app is
   already in there. On Android, clear old entries in the native code just
   before it copies a new one.
@@ -746,13 +824,15 @@ A received file is a copy sitting on the phone until it has been imported.
 
 | What arrived | Result |
 |---|---|
-| KML, KMZ, GPX, GeoJSON, CSV, zipped shapefile | The map shows with the new layer fitted on screen, and the message `Added "North flank": 12 features — saved for offline use`. It's the base map, unless a GeoPDF is open that covers the whole layer: then that map stays. |
+| KML, KMZ, GPX, GeoJSON, CSV, zipped shapefile | The map shows with the new layer fitted on screen, and the message `Added "North flank": 12 features — saved for offline use`. It's the base map, unless a GeoPDF is open that covers the whole layer, or is shown with the base map around it: then that map stays. |
 | Georeferenced PDF | The import progress ("Reading the file", then drawing; a page picker for a PDF with several maps), then the new map opens, whichever screen was showing. It's also in My Maps. |
 | Something that isn't a map (a photo, a Word file) | The importer's message, as from Files: `IMG_2041.jpg: This isn't a map file the app can read. It reads KML, KMZ, GPX, GeoJSON, CSV, zipped shapefiles and GeoPDF.` |
 | An empty file | `"Perimeter.kml" is empty. Ask the sender to send it again.` |
 | A copy that has gone or can't be read | `"Perimeter.kml" couldn't be read (HTTP 404). Try sending it again.` |
 | A map file the importer can't make sense of | The importer's own message, as from Files, e.g. `Perimeter.kml: …`. |
 | A PDF with no georeferencing | The Maps library's own message for that, as from Files. |
+| A GeoPDF the person cancels | `Import cancelled`, as from Files. The copy is left for clean-up. |
+| A file that has stopped the app twice | `"Big map.pdf" wasn't imported: the app stopped twice while reading it. It may be too large for this phone.` It isn't tried again. |
 
 While a saved copy is being read the page shows `Opening "North flank.kmz"…`.
 
@@ -764,7 +844,8 @@ While a saved copy is being read the page shows `Opening "North flank.kmz"…`.
   [share target](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Manifest/Reference/share_target)).
   The way in is: save the file to Files, then My Maps → + → Files. The import
   menu says so under Files, on a phone, wherever another app can't hand the
-  file over (the website; the store app until it reports opened files).
+  file over (the website; the store app until its hand-off says
+  `receivesFiles: true`).
 - **Computer (Chrome or Edge, website installed):** KML, KMZ, GPX, GeoJSON
   and PDF files offer "Open with → Carmanah Maps" (`file_handlers` in the web
   manifest, `OPEN_WITH_TYPES` in `vite.config.ts`). The browser asks before
@@ -780,37 +861,48 @@ While a saved copy is being read the page shows `Opening "North flank.kmz"…`.
 
 ### 11.8 What was run in the iOS simulator
 
-Setup, 2026-12-25: a throwaway iPhone 17 simulator on iOS 27.2 with the dev
+Setup, 2026-12-25: a throwaway iPhone simulator on iOS 27.2 with the dev
 harness in [`native-harness/`](../native-harness/) (Capacitor 8.6.0,
 Filesystem 8.1.5, as the crew app pins them). The harness's `Info.plist`
 carries exactly the declarations in §11.2, and its scene delegate also writes
-down what iOS hands it. Six synthetic files sat in the Files app's storage.
-Each was opened by its address from the Mac
+down what iOS hands it. Synthetic files sat in the Files app's storage. Each
+was opened by its address from the Mac
 (`xcrun simctl openurl <udid> file://…`), which asks iOS to open the file in
 whichever app it picks. Then the harness's `inbox` page ran the page's real
 receiver (`installFileReceiver` from `src/lib/receive-files.ts`) with a
-stand-in that records what the importer would be given.
+stand-in that records what the importer would be given and, like the
+importer, turns a photo away.
+
+There were two runs. The first opened six files. The second, after the
+delete rules in §11.1 were tightened, opened three again and ran the page's
+half with the receiver as it is now; the rows about deleting are from it.
 
 | Check | Result |
 |---|---|
-| KML, KMZ, GPX, GeoJSON and CSV opened by address | iOS opened each in the harness app |
-| What the app was handed | A copy at `file://…/Documents/Inbox/<name>` under the sender's file name (spaces as `%20`), "open in place" false. The first launched the app; the rest arrived while it was running. |
-| A PDF opened by address | Went to the system's viewer, not the app (rank `Alternate`) |
-| Copies left in `carmanah.mapsIncoming.v1` with `remove: true`, and one reported the way `appUrlOpen` reports it | Each was fetched at `capacitor://localhost/_capacitor_file_/…/Documents/Inbox/<name>`, the page's own scheme and host, and handed on under its own name with its bytes intact (sizes and first bytes compared) |
-| A PDF and a non-map file placed in `Documents/Inbox` from the Mac | The PDF was handed on as `application/pdf`. The other was turned away as not a map file. (Since this run that decision is the importer's, with the message in §11.6; the copy is removed either way.) |
-| Clean-up | Filesystem `deleteFile` with the full `file://` address removed every copy, the refused one too. `Documents/Inbox` was empty afterwards. |
+| KML, KMZ, GPX, GeoJSON and CSV opened by address (KML, KMZ and GPX in both runs) | iOS opened each in the harness app |
+| What the app was handed | A copy at `file://…/Containers/Data/Application/<id>/Documents/Inbox/<name>` under the sender's file name (spaces as `%20`), "open in place" false. The first launched the app; the rest arrived while it was running. |
+| A PDF opened by address (first run) | Went to the system's viewer, not the app (rank `Alternate`) |
+| Copies left in `carmanah.mapsIncoming.v1` (the address alone), and one reported the way `appUrlOpen` reports it | Each was fetched at `capacitor://localhost/_capacitor_file_/…/Documents/Inbox/<name>`, the page's own scheme and host, and handed on under its own name with its bytes intact. All five addresses were recognised as copies made for the page. |
+| When a copy is deleted | Each copy was still in `Documents/Inbox` while its import was running and gone once it had succeeded: the folder held 5, 4, 3, 2 files as they were taken one at a time. The list still held the files before the app was ready and was empty afterwards. |
+| A PDF and a photo placed in `Documents/Inbox` from the Mac | The PDF was handed on as `application/pdf` and its copy deleted. The photo was turned away, and its copy was the one file left in the Inbox at the end. |
+| A file that isn't a copy, handed over with `remove: true` | A file in the app's `Documents/`, by its own address and through the Inbox as `Inbox/../<name>`, `Inbox/%2e%2e/<name>` and `Inbox/..%2F<name>`. The web view served all four, the page read them, and the file was still there after each. |
+| Deleting | Filesystem `deleteFile` with the full `file://` address, rebuilt from the checked path, removed each imported copy. |
 | A web link handed to `importFiles` | Refused with its message, no request made |
 
-Not shown by this run:
+Not shown by these runs:
 
 - The share sheet's app row, AirDrop and WhatsApp. The simulator has no
-  AirDrop or WhatsApp, and the run was driven from the command line only.
+  AirDrop or WhatsApp, and the runs were driven from the command line only.
 - iOS handing a PDF to the app (the PDF copy was put in the Inbox by hand).
-- The App plugin's `appUrlOpen` event: the harness doesn't include
-  @capacitor/app, so the receiver was told directly.
+- The App plugin's `appUrlOpen` event, and with it the `receivesFiles`
+  switch and the kept links: the harness doesn't include @capacitor/app, so
+  the receiver was told directly.
 - The import itself. The stand-in only records the files; reading them is
   the unit tests' job (`test/receive-files-import.test.ts` runs the real
   parsers on files with no usable name or type).
+- A page that stops in the middle of an import. That is unit-tested
+  (`test/receive-files.test.ts`: the copy and the list entry are still there
+  mid-import, the next start imports the file, the third gives it up).
 
 To run it again: [`native-harness/README.md`](../native-harness/README.md#receiving-files-from-other-apps).
 
@@ -825,5 +917,13 @@ To run it again: [`native-harness/README.md`](../native-harness/README.md#receiv
   `file://` paths" with no directory). On iPhone the simulator showed both
   (§11.8).
 - Memory for a very large PDF: the copy is read in one piece, as a file
-  picked from Files is.
+  picked from Files is, and there is no size limit (§8). What a phone does
+  when a file is too large for it (whether the page is reloaded, and whether
+  the second attempt then also stops) hasn't been seen.
+- That nothing else in the crew app depends on `appUrlOpen` reaching a crew
+  page while the maps page is showing. Links that arrive then are kept, not
+  acted on, until a crew page loads (§11.4).
+- The Android folders in "What the page deletes" (§11.1): they are the
+  documented locations of an app's cache dir, matched by pattern, not seen
+  on a device.
 - "Open with" on a computer with the website installed.

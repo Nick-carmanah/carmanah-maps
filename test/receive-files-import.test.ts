@@ -40,6 +40,7 @@ async function receive(files: IncomingFile[]) {
   })
   receiver.connect({
     async importFiles(received) {
+      const outcomes: (string | null)[] = []
       for (const file of received) {
         try {
           if (await isPdfFile(file)) {
@@ -49,10 +50,13 @@ async function receive(files: IncomingFile[]) {
           } else {
             layers.push({ file: file.name, features: (await parseImportedFile(file)).features.length })
           }
+          outcomes.push(null)
         } catch (err) {
           errors.push(`${file.name.trim()}: ${(err as Error).message}`)
+          outcomes.push((err as Error).message)
         }
       }
+      return outcomes
     },
     notify: (message, isError) => void (isError && errors.push(message)),
   })
@@ -96,7 +100,14 @@ describe('received files reach the app’s importers', () => {
       { name: 'IMG_2041.jpg', bytes: jpeg, type: 'image/jpeg' },
       { name: 'Notes', bytes: strToU8('Meet at the staging area at 0700.'), type: 'text/plain' },
     ])
-    expect(result.rejected).toEqual([])
+    // The host is told the importer's reason; the person sees it once, from the importer.
+    expect(result).toEqual({
+      accepted: [],
+      rejected: [
+        { name: 'IMG_2041.jpg', reason: NOT_A_MAP_FILE },
+        { name: 'Notes', reason: NOT_A_MAP_FILE },
+      ],
+    })
     expect(layers).toEqual([])
     expect(maps).toEqual([])
     expect(errors).toEqual([`IMG_2041.jpg: ${NOT_A_MAP_FILE}`, `Notes: ${NOT_A_MAP_FILE}`])

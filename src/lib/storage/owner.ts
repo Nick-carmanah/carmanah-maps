@@ -8,6 +8,10 @@
  *
  * Expected shape (extra fields are ignored):
  *   { "ownerId": "u123", "fireNumber": "K61067", "callSign": "2P14", ... }
+ *
+ * `"receivesFiles": true` is the crew app saying that this build is offered
+ * for map files from other apps (docs/crew-app-handoff.md §11). Only the
+ * boolean `true` counts.
  */
 
 export const MAPS_CONTEXT_KEY = 'carmanah.mapsContext.v1'
@@ -31,6 +35,8 @@ export interface MapsContext {
   fireNumber?: string
   /** The person's call sign (e.g. "2P14"), if the hand-off says. */
   callSign?: string
+  /** Set when the hand-off says the app is offered for map files from other apps. */
+  receivesFiles?: true
 }
 
 function cleanText(value: unknown, max = 40): string | undefined {
@@ -55,6 +61,7 @@ export function parseMapsContext(raw: string | null): MapsContext {
     ownerId,
     fireNumber: cleanText(data.fireNumber ?? data.fire_number ?? data.fire),
     callSign: cleanText(data.callSign ?? data.call_sign ?? data.callsign),
+    ...(data.receivesFiles === true ? { receivesFiles: true as const } : {}),
   }
 }
 

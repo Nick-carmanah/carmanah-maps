@@ -9,7 +9,7 @@ import type { Position } from 'geojson'
 import { boundsOf, boundsOfPositions } from '../src/lib/geo'
 import { metresPerDegree } from '../src/lib/geodesic'
 import type { Corners } from '../src/lib/library/types'
-import { BASE_MAP, importDestination, type ImportView, type MapChoice } from '../src/lib/library/viewer'
+import { BASE_MAP, importDestination, viewerSettled, type ImportView, type MapChoice } from '../src/lib/library/viewer'
 
 /** A frame rotated like a UTM map in BC (grid convergence ~2°): corners TL, TR, BR, BL. */
 function frame(lon: number, lat: number, wKm: number, hKm: number, rotDeg = 2): Corners {
@@ -35,8 +35,8 @@ const CENTRE: Position = [-120.35, 50.67]
 const OPS_MAP = { corners: frame(CENTRE[0], CENTRE[1], 8, 6) }
 const A_MAP: MapChoice = { kind: 'map', id: 'ops-map' }
 
-const onGeoPdf: ImportView = { screen: 'map', choice: A_MAP, current: OPS_MAP }
-const onBaseMap: ImportView = { screen: 'map', choice: BASE_MAP, current: null }
+const onGeoPdf: ImportView = { screen: 'map', choice: A_MAP, current: OPS_MAP, basemapAround: false }
+const onBaseMap: ImportView = { screen: 'map', choice: BASE_MAP, current: null, basemapAround: false }
 
 describe('an import with a GeoPDF open on the map', () => {
   it('stays on the GeoPDF when everything imported is inside its frame', () => {
@@ -69,8 +69,29 @@ describe('an import with a GeoPDF open on the map', () => {
     expect(importDestination(onGeoPdf, box(OPS_MAP.corners[0]))).toBe('stay')
   })
 
-  it('goes to the base map while the library hasn’t loaded the open map yet (?kml= at launch)', () => {
-    expect(importDestination({ screen: 'map', choice: A_MAP, current: null }, box(CENTRE))).toBe('base')
+  it('goes to the base map when the library doesn’t have the open map (gone, or it couldn’t be opened)', () => {
+    expect(importDestination({ ...onGeoPdf, current: null }, box(CENTRE))).toBe('base')
+  })
+})
+
+describe('an import with a GeoPDF open and the base map shown around it', () => {
+  const withBaseMapAround: ImportView = { ...onGeoPdf, basemapAround: true }
+
+  it('stays on the GeoPDF wherever the data is: nothing lands on grey', () => {
+    expect(importDestination(withBaseMapAround, box(offset(CENTRE, 1, 1)))).toBe('stay')
+    // Partly off the sheet, just off it, and another fire 60 km east.
+    expect(importDestination(withBaseMapAround, box(offset(CENTRE, 0, 0), offset(CENTRE, 7, 1)))).toBe('stay')
+    expect(importDestination(withBaseMapAround, box(offset(CENTRE, 4.5, 0)))).toBe('stay')
+    expect(importDestination(withBaseMapAround, box(offset(CENTRE, 60, 0), offset(CENTRE, 62, 1)))).toBe('stay')
+  })
+
+  it('still goes to the base map from My Maps, and when the library doesn’t have the map', () => {
+    expect(importDestination({ ...withBaseMapAround, screen: 'list' }, box(CENTRE))).toBe('base')
+    expect(importDestination({ ...withBaseMapAround, current: null }, box(CENTRE))).toBe('base')
+  })
+
+  it('makes no difference on the base map', () => {
+    expect(importDestination({ ...onBaseMap, basemapAround: true }, box(offset(CENTRE, 500, 500)))).toBe('stay')
   })
 })
 
@@ -82,6 +103,20 @@ describe('an import anywhere else', () => {
   it('goes to the base map from My Maps, even when the map open last covers the data', () => {
     expect(importDestination({ ...onGeoPdf, screen: 'list' }, box(CENTRE))).toBe('base')
     expect(importDestination({ ...onBaseMap, screen: 'list' }, box(CENTRE))).toBe('base')
+  })
+})
+
+describe('when an import can be placed at launch (viewerSettled)', () => {
+  it('waits for the library while the map open last is only remembered', () => {
+    expect(viewerSettled(A_MAP, { ready: false })).toBe(false)
+    expect(viewerSettled(A_MAP, { ready: false, failed: false })).toBe(false)
+    // Loaded: the map is there to judge against, or known to be gone.
+    expect(viewerSettled(A_MAP, { ready: true })).toBe(true)
+  })
+
+  it('doesn’t wait when no GeoPDF was open, or when the library can’t be opened', () => {
+    expect(viewerSettled(BASE_MAP, { ready: false })).toBe(true)
+    expect(viewerSettled(A_MAP, { ready: false, failed: true })).toBe(true)
   })
 })
 

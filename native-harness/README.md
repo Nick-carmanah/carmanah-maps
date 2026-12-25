@@ -115,10 +115,12 @@ harness carries the iPhone half so it can be tried:
   `Library/NoCloud/maps/_harness/opened.log`: `launch` or `running`, the
   address, and whether it was opened in place.
 - `inbox.html` runs the page's receiver on whatever is in `Documents/Inbox`.
-  All but the last file go in `carmanah.mapsIncoming.v1` with `remove: true`;
+  All but the last file go in `carmanah.mapsIncoming.v1` (the address alone);
   the last is reported the way the App plugin's `appUrlOpen` would report it
   (the harness has no @capacitor/app). A stand-in records what the importer
-  would be given.
+  would be given and, like the importer, turns a `.jpg` away. The page then
+  hands over a file of its own in `Documents/` with `remove: true`, by its
+  address and through the Inbox with `..`, to see that it is read and kept.
 
 Use synthetic files only. Put them in the simulator's Files storage (the
 `File Provider Storage` folder under
@@ -134,8 +136,9 @@ scripts/sim.sh <udid> '{"page":"inbox","action":"check"}' 60
 ```
 
 `.scratch/results/inbox.json` then lists what iOS reported, what was in the
-Inbox, what the receiver handed on, its messages, and the Inbox afterwards
-(empty when every copy was read and removed). A file iOS gives to another
+Inbox, what the receiver handed on, its messages, whether the files that
+aren't copies were kept (`kept`), and the Inbox afterwards (only what wasn't
+imported: a photo stays). A file iOS gives to another
 app instead (a PDF goes to the system's viewer) can be copied into the app's
 `Documents/Inbox` from the Mac to try the page's half alone. Results of the
 2026-12-25 run: handoff §11.8.
