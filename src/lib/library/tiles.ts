@@ -9,6 +9,7 @@ import {
 } from '../geopdf'
 import { PmCompression, PmTileType, planPack } from '../pmtiles-writer'
 import type { Corners } from './types'
+import { last } from '../compat'
 
 /**
  * Draw a GeoPDF map frame as a Web Mercator tile pyramid, so it stays sharp
@@ -332,7 +333,7 @@ export async function renderTilePyramid(
     levels.push(level)
     if (level.extent < MIN_EXTENT_PX) break
   }
-  const minzoom = levels.at(-1)!.z
+  const minzoom = last(levels)!.z
   // The first level whose tiles fit one chunk is drawn once; the rest are halved from it.
   const fitIndex = Math.max(
     0,

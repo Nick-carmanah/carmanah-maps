@@ -109,7 +109,7 @@ export class BackStack {
   }
 
   /** Now at the entry with this state; `expected` if its number is gone. */
-  private at(state: unknown, expected: number) {
+  private landed(state: unknown, expected: number) {
     const depth = depthOf(state)
     this.depth = depth ?? expected
     if (depth === null) this.number()
@@ -118,7 +118,7 @@ export class BackStack {
   private arrived(state: unknown) {
     this.host.clearTimeout(this.going)
     this.going = null
-    this.at(state, this.goingTo)
+    this.landed(state, this.goingTo)
     this.plan()
   }
 
@@ -127,7 +127,7 @@ export class BackStack {
       this.arrived(state)
       return
     }
-    this.at(state, Math.max(0, this.depth - 1))
+    this.landed(state, Math.max(0, this.depth - 1))
     while (this.layers.length > this.depth) this.layers.pop()!.close()
     // Forward was pressed: there is nothing to reopen, so go back again.
     if (this.layers.length < this.depth) this.plan()

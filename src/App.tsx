@@ -76,6 +76,7 @@ import {
   writeBatch,
 } from './lib/store'
 import { useBackLayer } from './hooks/useBackLayer'
+import { newId } from './lib/compat'
 import { installKeyboardFit } from './lib/keyboard-fit'
 import { installTextScale } from './lib/text-scale'
 import type { Position } from 'geojson'
@@ -531,7 +532,7 @@ export default function App() {
         name = `${label} ${userFeatures.filter((f) => f.name.startsWith(label)).length + 1}`
       }
       const feature: UserFeature = {
-        id: crypto.randomUUID(),
+        id: newId(),
         kind,
         name,
         notes,
@@ -707,7 +708,7 @@ export default function App() {
       if (!editingId) return
       for (const file of Array.from(files)) {
         const photo = {
-          id: crypto.randomUUID(),
+          id: newId(),
           featureId: editingId,
           blob: file,
           createdAt: Date.now(),

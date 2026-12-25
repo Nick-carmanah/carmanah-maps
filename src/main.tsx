@@ -29,6 +29,7 @@
   }
 }
 
+import './lib/old-safari' // first: the packages below need it on iOS 15
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import 'maplibre-gl/dist/maplibre-gl.css'

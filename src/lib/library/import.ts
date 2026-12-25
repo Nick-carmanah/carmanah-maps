@@ -10,6 +10,7 @@ import {
 import { DEFAULT_OPACITY, type MapsLibrary } from './library'
 import type { TileProgress } from './tiles'
 import type { Corners, LibraryMap, MapRaster } from './types'
+import { newId } from '../compat'
 
 /** What the page picker shows when a file holds more than one map. */
 export interface PagePickRequest {
@@ -129,7 +130,7 @@ export async function importGeoPdf(
   checkAbort(signal)
 
   const session = await openGeoPdf(bytes)
-  const importId = crypto.randomUUID()
+  const importId = newId()
   const originalPath = `library/originals/${importId}.pdf`
   let originalSaved = false
   try {
@@ -158,7 +159,7 @@ export async function importGeoPdf(
       const name = mapName(base, region, regions)
       const step = chosen.length > 1 ? `Map ${i + 1} of ${chosen.length}: ` : ''
       try {
-        const id = crypto.randomUUID()
+        const id = newId()
         const stored = await renderAndStore(library, session, region, id, {
           signal,
           onProgress: (p) =>

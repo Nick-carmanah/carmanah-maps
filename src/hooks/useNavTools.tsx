@@ -26,6 +26,7 @@ import { lastFix } from '../lib/position'
 import { requestCompass, setHeadingWanted } from '../lib/compass'
 import { keepScreenOn, primeAlerts, signalAlert } from '../lib/nav-alerts'
 import { getNavSettings } from '../lib/nav-settings'
+import { newId } from '../lib/compat'
 import { readOwnerPref, writeOwnerPref } from '../lib/storage/prefs'
 import { formatDistance } from '../lib/units'
 import { drawNav, removeNav, type NavDrawing } from '../map/nav-layers'
@@ -64,7 +65,6 @@ const TAP_SLOP_PX = 20
 /** The map's placemark layers: My Data's (MapView: plain dots and symbols) and the built-in layers'. */
 const PIN_LAYERS = ['uf-pts', 'uf-sym', ...REFERENCE_PIN_LAYERS]
 
-const newId = () => crypto.randomUUID()
 
 function readJson(name: string): unknown {
   const raw = readOwnerPref(name)

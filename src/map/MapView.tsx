@@ -42,6 +42,7 @@ import {
   type SatelliteKind,
 } from './satellite-source'
 import { registerSatelliteProtocol } from './satellite-protocol'
+import { fillInMapWorkers } from '../lib/old-safari'
 import { opensFeature, pickTapTarget } from './tap-target'
 import { packTransformRequest, registerPackProtocol } from '../lib/packs/protocol'
 import { packDownloads, type SmallSources } from '../lib/packs/manager'
@@ -330,6 +331,7 @@ export default function MapView({
   useEffect(() => {
     if (!containerRef.current) return
     // Offline packs first, then the network (src/lib/packs/protocol.ts).
+    fillInMapWorkers(maplibregl)
     registerPackProtocol(maplibregl)
     // Our Sentinel-2 satellite file, when configured (src/map/satellite-source.ts).
     if (SATELLITE_PMTILES_URL) registerSatelliteProtocol()

@@ -10,6 +10,7 @@ import type { FeaturePhoto } from './store'
 import { declinationDeg } from './magnetic'
 import { readPhotoGeotag, type PhotoGeotag } from './exif'
 import { formatAltitude, formatBearing } from './units'
+import { newId } from './compat'
 
 export const PHOTO_LAYER = 'Photo Library'
 
@@ -68,7 +69,7 @@ export function photoPlacemark(
   now = Date.now(),
 ): UserFeature {
   return {
-    id: crypto.randomUUID(),
+    id: newId(),
     kind: 'pin',
     name: baseName(fileName),
     notes: photoNotes(tag),
@@ -124,7 +125,7 @@ export async function plotPhotos(
     const i = out.features.length
     const feature = photoPlacemark(file.name, tag, layerId, color, now + i)
     out.features.push(feature)
-    out.photos.push({ id: crypto.randomUUID(), featureId: feature.id, blob: file, createdAt: now + i })
+    out.photos.push({ id: newId(), featureId: feature.id, blob: file, createdAt: now + i })
   }
   return out
 }

@@ -23,6 +23,7 @@ import { FIRE_SYMBOLS, type UserFeature } from './features'
 import { parseKmlBytes } from './kml'
 import { NWCG_SYMBOLS } from './nwcg'
 import { readOwnerPref, writeOwnerPref } from './storage/prefs'
+import { newId } from './compat'
 
 /** Folder the index and pack files are served from, under the app's base path. */
 export const REFERENCE_FOLDER = 'reference/'
@@ -443,7 +444,7 @@ export function copyToMyData(feature: ReferenceFeature, layerId: string, now = D
   void _pack
   return {
     ...rest,
-    id: crypto.randomUUID(),
+    id: newId(),
     layerId,
     coordinates: [...feature.coordinates],
     ...(feature.attributes ? { attributes: feature.attributes.map((a) => ({ ...a })) } : {}),

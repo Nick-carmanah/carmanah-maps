@@ -1,5 +1,6 @@
 // Runs inside the pdf.js worker before pdf.js itself (pdfjs-worker.ts imports
 // it first), so keep it free of imports from pdf.js.
+import './old-safari'
 import { installArrayBufferTransfer } from './arraybuffer-transfer'
 
 /** Sent from the worker to the page for each pdf.js warning. */
