@@ -1,13 +1,16 @@
 /**
  * Every import lands in editable layers: KML/KMZ (kml.ts), GPX, CSV,
  * zipped shapefile and GeoJSON. Liberal in what it reads: the file
- * extension is only a hint, archives and text are sniffed.
+ * extension is only a hint, archives and text are sniffed. On a phone the
+ * picker lets any file through (import-accept.ts), so a file that is none
+ * of these gets one plain message, and a PDF is told apart by its content
+ * (isPdfFile) so the caller can send it to the GeoPDF importer.
  */
 import { gpx } from '@tmcw/togeojson'
 import { unzipSync } from 'fflate'
 import type { Feature, FeatureCollection, Geometry, Position } from 'geojson'
 import { parseCsv } from './csv'
-import { decodeXml, htmlToText, parseKmlBytes, parseKmz, parseXml } from './kml'
+import { decodeXml, htmlToText, NOT_KML, parseKmlBytes, parseKmz, parseXml } from './kml'
 import {
   attrToText,
   ImportBuilder,
@@ -23,8 +26,9 @@ import { symbolKeyFromName } from './symbols'
 
 type Ctx = { fileName: string; url?: string }
 
+/** A layer name from a file name. Avenza's end in a space: "Name of layer .kml". */
 const stripExtension = (name: string) =>
-  name.replace(/\.(kml|kmz|gpx|zip|shp|csv|tsv|txt|geojson|json)$/i, '')
+  name.replace(/\.(kml|kmz|gpx|zip|shp|csv|tsv|txt|geojson|json)$/i, '').trim()
 
 // ---------- GeoJSON (also shapefiles, and the old read-only overlays) ----------
 
@@ -360,6 +364,35 @@ async function parseShapefile(buffer: ArrayBuffer, ctx: Ctx): Promise<ImportResu
 
 const isZip = (b: Uint8Array) => b[0] === 0x50 && b[1] === 0x4b
 
+/** Said for a file that is none of the formats below (a photo, a Word file…). */
+export const NOT_A_MAP_FILE =
+  "This isn't a map file the app can read. It reads KML, KMZ, GPX, GeoJSON, CSV, zipped shapefiles and GeoPDF."
+
+/** How far into a file the "%PDF-" header may start (PDF 1.7, Annex H.3). */
+const PDF_HEADER_WINDOW = 1024
+
+/** Do these first bytes of a file say it is a PDF? A zip never is, even when
+ * a PDF stored inside it puts "%PDF-" near the start. */
+export function isPdfBytes(head: Uint8Array): boolean {
+  if (isZip(head)) return false
+  return new TextDecoder('latin1').decode(head.subarray(0, PDF_HEADER_WINDOW)).includes('%PDF-')
+}
+
+/** A PDF by content, or by name: a GeoPDF saved or shared without ".pdf" is
+ * still a map, and a ".pdf" that isn't one should get the PDF reader's error. */
+export async function isPdfFile(file: File): Promise<boolean> {
+  if (/\.pdf$/i.test(file.name.trim())) return true
+  return isPdfBytes(new Uint8Array(await file.slice(0, PDF_HEADER_WINDOW).arrayBuffer()))
+}
+
+/** A PDF known only by its content gets the ".pdf" its name lacks: the map is
+ * named after the file, and "Share original" sends it under this name. */
+export function withPdfName(file: File): File {
+  const name = file.name.trim()
+  if (/\.pdf$/i.test(name)) return file
+  return new File([file], `${name || 'map'}.pdf`, { type: 'application/pdf', lastModified: file.lastModified })
+}
+
 function zipEntryNames(bytes: Uint8Array): string[] {
   const names: string[] = []
   unzipSync(bytes, {
@@ -372,7 +405,7 @@ function zipEntryNames(bytes: Uint8Array): string[] {
 }
 
 async function parseBytes(bytes: Uint8Array, ctx: Ctx): Promise<ImportResult> {
-  const ext = ctx.fileName.split('.').pop()?.toLowerCase() ?? ''
+  const ext = ctx.fileName.trim().split('.').pop()?.toLowerCase() ?? ''
   if (isZip(bytes)) {
     const names = zipEntryNames(bytes).map((n) => n.toLowerCase())
     if (ext !== 'kmz' && names.some((n) => n.endsWith('.shp'))) {
@@ -391,7 +424,8 @@ async function parseBytes(bytes: Uint8Array, ctx: Ctx): Promise<ImportResult> {
   }
   if (ext === 'shp') throw new Error('Shapefiles must be zipped with their .shx, .dbf and .prj files')
   if (ext === 'csv' || ext === 'tsv' || ext === 'txt') return parseCsvText(decodeXml(bytes), ctx)
-  const head = new TextDecoder().decode(bytes.subarray(0, 2048)).replace(/^﻿/, '').trimStart()
+  // The start of the file as text (BOM and declared encoding honoured).
+  const head = decodeXml(bytes.subarray(0, 2048)).replace(/^\uFEFF/, '').trimStart()
   if (ext === 'geojson' || ext === 'json' || head.startsWith('{')) {
     let data: unknown
     try {
@@ -407,17 +441,27 @@ async function parseBytes(bytes: Uint8Array, ctx: Ctx): Promise<ImportResult> {
     })
   }
   if (ext === 'gpx' || /<gpx[\s>]/.test(head)) return parseGpxBytes(bytes, ctx)
-  return parseKmlBytes(bytes, { fileName: ctx.fileName, url: ctx.url, format: 'kml' })
+  // What is left is KML, if it is anything. A file named .kml (or .xml) gets
+  // the KML reader's own errors; any other name is only tried when it is XML,
+  // and a file that then turns out not to be KML is simply not a map file.
+  const namedKml = ext === 'kml' || ext === 'xml'
+  if (!namedKml && !head.startsWith('<')) throw new Error(NOT_A_MAP_FILE)
+  try {
+    return parseKmlBytes(bytes, { fileName: ctx.fileName, url: ctx.url, format: 'kml' })
+  } catch (err) {
+    if (!namedKml && (err as Error).message === NOT_KML) throw new Error(NOT_A_MAP_FILE)
+    throw err
+  }
 }
 
-/** Import any supported file: KML, KMZ, GPX, CSV, GeoJSON or zipped shapefile. */
-export async function parseImportedFile(file: File): Promise<ImportResult> {
-  const result = await parseBytes(new Uint8Array(await file.arrayBuffer()), { fileName: file.name })
-  return result
+/** Import any supported layer file: KML, KMZ, GPX, CSV, GeoJSON or zipped
+ * shapefile. `url` is the link it was downloaded from, if any. */
+export async function parseImportedFile(file: File, url?: string): Promise<ImportResult> {
+  return parseBytes(new Uint8Array(await file.arrayBuffer()), { fileName: file.name, url })
 }
 
-/** Fetch a layer file from a link (e.g. decoded from a fire's QR code). */
-export async function fetchImportFromUrl(url: string): Promise<ImportResult> {
+/** Download the file behind a link (a fire's QR code, "From a link", ?kml=). */
+export async function fetchFileFromUrl(url: string): Promise<File> {
   let response: Response
   try {
     response = await fetch(url)
@@ -429,6 +473,20 @@ export async function fetchImportFromUrl(url: string): Promise<ImportResult> {
   }
   if (!response.ok) throw new Error(`Download failed (HTTP ${response.status})`)
   const pathname = new URL(url, location.href).pathname
-  const fileName = decodeURIComponent(pathname.split('/').pop() || 'Imported map')
-  return parseBytes(new Uint8Array(await response.arrayBuffer()), { fileName, url })
+  const fileName = safeDecode(pathname.split('/').pop() ?? '') || 'Imported map'
+  const blob = await response.blob()
+  return new File([blob], fileName, { type: blob.type })
+}
+
+/** Fetch a layer file from a link (e.g. decoded from a fire's QR code). */
+export async function fetchImportFromUrl(url: string): Promise<ImportResult> {
+  return parseImportedFile(await fetchFileFromUrl(url), url)
+}
+
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return s
+  }
 }

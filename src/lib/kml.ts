@@ -97,6 +97,9 @@ export function decodeXml(bytes: Uint8Array): string {
   return new TextDecoder('utf-8').decode(bytes)
 }
 
+/** The KML reader's "this isn't KML" (importers.ts tells it from other errors). */
+export const NOT_KML = 'Not a valid KML file'
+
 export function parseXml(text: string, what: string): Document {
   const dom = new DOMParser().parseFromString(text, 'application/xml')
   if (dom.getElementsByTagName('parsererror').length) throw new Error(`Not a valid ${what} file`)
@@ -349,7 +352,7 @@ function safeDecode(s: string): string {
 export function parseKmlDocument(dom: Document, ctx: KmlContext): ImportResult {
   const root = dom.documentElement
   if (!root || !['kml', 'Document', 'Folder', 'Placemark'].includes(root.localName)) {
-    throw new Error('Not a valid KML file')
+    throw new Error(NOT_KML)
   }
   const b = new ImportBuilder({ kind: 'import', fileName: ctx.fileName, format: ctx.format, url: ctx.url })
   const styleOf = styleResolver(dom)
@@ -442,7 +445,8 @@ export function parseKmlDocument(dom: Document, ctx: KmlContext): ImportResult {
   const docEl = root.localName === 'kml' ? (kid(root, 'Document') ?? root) : root
   const docName =
     (docEl !== root || root.localName !== 'kml' ? txt(kid(docEl, 'name')) : '') ||
-    ctx.fileName.replace(/\.(kml|kmz|zip|xml)$/i, '')
+    // Avenza names no Document, and its file names end in a space.
+    ctx.fileName.replace(/\.(kml|kmz|zip|xml)$/i, '').trim()
   let looseLayer: Layer | undefined
   let skippedOverlays = 0
   let skippedLinks = 0
