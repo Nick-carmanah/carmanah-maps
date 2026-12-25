@@ -26,9 +26,12 @@ a phone.)
 
 ### How to use it
 
-1. **Sender:** Layers → Export, pick the layers, then **Send by QR (no signal
-   needed)**. The code starts playing straight away. Turn the screen
-   brightness up.
+1. **Sender:** Layers → Export…, pick the layers, then **Send by QR (no
+   signal needed)**, under the Share button. The code starts playing straight
+   away. Turn the screen brightness up.
+
+   <img src="offline-sharing/export-sheet.jpg" alt="The Export sheet with the Send by QR button under Share" width="300">
+
 2. **Receiver:** tap **Scan QR** on the map (or My Maps → import → **Scan a
    QR code**) and point the camera at the other screen from about a hand's
    width away, so the code fills most of the square.
