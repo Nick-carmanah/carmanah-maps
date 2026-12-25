@@ -27,7 +27,6 @@ import {
   loadReferenceOff,
   mergeReferencePacks,
   parseReferenceIndex,
-  referenceFields,
   ReferenceLibrary,
   referenceLayerId,
   referenceNotice,
@@ -687,17 +686,5 @@ describe('what a built-in pin’s details say', () => {
     )
     expect(referenceNotice({ ...pack, asOf: undefined })).toBe('Built-in layer · confirm before relying on it')
     expect(referenceNotice(undefined)).toBe('Built-in layer · confirm before relying on it')
-  })
-
-  it('lists the extra fields that have a value, without Avenza’s place id', async () => {
-    const { pins } = await loadSample()
-    expect(referenceFields(pins[0])).toEqual([])
-    expect(referenceFields(pins[4])).toEqual([
-      { k: 'Type', v: 'hospital' },
-      { k: 'Address', v: '100 Sample Street, Osprey Ridge, British Columbia, V0X 0X0' },
-    ])
-    expect(referenceFields({ ...pins[0], attributes: [{ k: 'Hours', v: '  ' }, { k: 'Helipad', v: 'Yes' }] })).toEqual([
-      { k: 'Helipad', v: 'Yes' },
-    ])
   })
 })

@@ -433,14 +433,6 @@ export function referenceNotice(pack: ReferencePack | undefined): string {
     .join(' · ')
 }
 
-/** Avenza's place-search bookkeeping: an id that means nothing to a reader. */
-const HIDDEN_FIELDS = new Set(['PlaceId'])
-
-/** The extra fields a built-in pin's details list: those that have a value. */
-export function referenceFields(feature: UserFeature): { k: string; v: string }[] {
-  return (feature.attributes ?? []).filter((a) => a.v.trim() !== '' && !HIDDEN_FIELDS.has(a.k))
-}
-
 /**
  * "Copy to my layers": a new, ordinary pin for `layerId` (one of the
  * person's own layers) with the built-in pin's name, place, notes, fields

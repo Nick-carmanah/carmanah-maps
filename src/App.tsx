@@ -598,6 +598,8 @@ export default function App() {
       const copy = copyToMyData(pin, ensureLayer(layerName))
       await saveFeature(copy)
       setUserFeatures((prev) => [...prev, copy])
+      // Like any feature just made, the copy opens in the form: it is there to be changed.
+      openInEditId.current = copy.id
       setEditingId(copy.id)
       showToast(`Copied to "${layerName}" in My data. This copy is yours to edit.`)
     },

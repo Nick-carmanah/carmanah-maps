@@ -206,12 +206,19 @@ time its layer is on, then kept in memory.
   area, a live fire. So a built-in pin opens when it lies inside one of your
   areas, under a line or inside a fire perimeter, and your own pin on the
   same spot still wins (`src/map/tap-target.ts`).
-- Tapping a pin opens its details read-only: name, coordinates and elevation,
-  the whole note, the fields that have a value, and the line "Built-in layer ·
+- Tapping a pin opens its details in the pin sheet's read view
+  ([pin-sheet.md](pin-sheet.md)), with nothing that edits: name, coordinates
+  and elevation, the whole note with its phone numbers as links that call,
+  and the fields that have a value (not Avenza's place id, nor the type its
+  place search adds). Navigate and **Copy to my layers** stay in view under
+  the part that scrolls, and under them the line "Built-in layer ·
   information as of October 2024 · confirm before relying on it" (from the
-  pack's `asOf`). With View in Google Maps, Navigate, Add to route, and
-  **Copy to my layers**, which makes an ordinary pin of your own, in a layer
-  named after the pack's group, that you can edit, export and delete.
+  pack's `asOf`). View in Google Maps and Add to route are in the part that
+  scrolls.
+- **Copy to my layers** makes an ordinary pin of your own, in a layer named
+  after the pack's group, and opens it in the form: yours to edit, export
+  and delete. It sits on top of the built-in pin, so a tap there now opens
+  your copy.
 - While planning a route, tapping a built-in pin adds it as a route point.
 - **Share** on a pack's row sends the original KML file, under the pack's
   file name (`medical-cariboo.kml`).
@@ -225,4 +232,4 @@ Screenshots (the medical centre packs, at phone size):
 
 | | | | |
 |---|---|---|---|
-| ![Built-in pins on the map, zoomed out](built-in-layers/phone-map.jpg) | ![Names show from zoom 9](built-in-layers/phone-labels.jpg) | ![Built-in layers in the Layers panel](built-in-layers/phone-layers.jpg) | ![A built-in pin's read-only details](built-in-layers/phone-pin.jpg) |
+| ![Built-in pins on the map, zoomed out](built-in-layers/phone-map.jpg) | ![Names show from zoom 9](built-in-layers/phone-labels.jpg) | ![Built-in layers in the Layers panel](built-in-layers/phone-layers.jpg) | ![A built-in pin's details: the read view, with nothing that edits](built-in-layers/phone-pin.jpg) |
