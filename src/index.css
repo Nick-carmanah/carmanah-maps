@@ -373,6 +373,25 @@ html, body, #root {
   font-size: 13px;
   width: 18px;
   text-align: center;
+  flex-shrink: 0;
+}
+
+/* A pin's symbol in place of the kind icon (FeatureIcon). */
+.kind-icon .symbol-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.kind-icon img.symbol-badge {
+  object-fit: contain;
 }
 
 /* ---- Feature edit sheet ---- */
@@ -404,6 +423,13 @@ html, body, #root {
   gap: 8px;
   max-height: 45vh;
   overflow-y: auto;
+}
+
+/* The column scrolls; its rows keep their height. Without this a row that can
+   scroll by itself (the notes box) is squeezed to a sliver before the column
+   starts to scroll. */
+.feature-sheet .sheet-scroll > * {
+  flex-shrink: 0;
 }
 
 .symbol-row {
@@ -747,9 +773,15 @@ html, body, #root {
   border-radius: 8px;
   color: #eee;
   font-size: 13px;
+  line-height: 1.4;
   padding: 8px 10px;
   resize: none;
   font-family: inherit;
+  /* FeatureSheet sets the height to fit the text: at least 2 lines, at most
+     about 8, then the box scrolls inside. 18px = padding + border. */
+  min-height: calc(2 * 1.4em + 18px);
+  max-height: calc(8 * 1.4em + 18px);
+  overflow-y: auto;
 }
 
 .feature-sheet .sheet-row {

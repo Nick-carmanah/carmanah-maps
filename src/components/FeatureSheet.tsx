@@ -1,12 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Position } from 'geojson'
-import {
-  FEATURE_COLORS,
-  FIRE_SYMBOLS,
-  featureDetails,
-  KIND_ICONS,
-  type UserFeature,
-} from '../lib/features'
+import { displaySymbol } from '../lib/avenza-icons'
+import { FEATURE_COLORS, FIRE_SYMBOLS, featureDetails, type UserFeature } from '../lib/features'
 import { elevationAt } from '../lib/elevation'
 import { DEFAULT_FENCE_RADIUS_M } from '../lib/fences'
 import {
@@ -14,6 +9,7 @@ import {
   isAutoLayer,
   layerTree,
   normalizeAttrValue,
+  sheetSchema,
   type AttrField,
   type Layer,
 } from '../lib/layers'
@@ -24,6 +20,7 @@ import { NWCG_SYMBOLS, nwcgIconUrl } from '../lib/nwcg'
 import { getIcon } from '../lib/store'
 import { ICON_PREFIX, isImportedIcon } from '../lib/symbols'
 import { navTargetPosition } from '../hooks/useNavigation'
+import FeatureIcon from './FeatureIcon'
 import GoogleMapsButton from './GoogleMapsButton'
 import type { ReactNode } from 'react'
 
@@ -89,9 +86,31 @@ export default function FeatureSheet({
   )
 
   const layer = layers.find((l) => l.id === feature.layerId)
-  const schema = layer?.schema ?? []
-  const schemaNames = new Set(schema.map((f) => f.name))
+  // Avenza's photo fields stay in the layer's schema but aren't shown empty.
+  const schema = sheetSchema(layer, feature)
+  const schemaNames = new Set((layer?.schema ?? []).map((f) => f.name))
   const attributes = feature.attributes ?? []
+  // The symbol the map draws: the pin's own, or the one standing in for an
+  // Avenza built-in icon (the pin then still has no `symbol` of its own).
+  const shownSymbol = displaySymbol(feature)
+  /** Restyling a pin drops its remote icon; it keeps the symbol it was showing. */
+  const keepShownSymbol = shownSymbol && !feature.symbol ? { symbol: shownSymbol } : {}
+
+  // The notes box is as tall as its text; CSS caps it at about 8 lines, then
+  // it scrolls inside. Notes are the content of an imported pin (phone
+  // numbers, access notes), so they must be readable without editing.
+  const notesRef = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    const fit = () => {
+      const el = notesRef.current
+      if (!el) return
+      el.style.height = 'auto'
+      el.style.height = `${el.scrollHeight + (el.offsetHeight - el.clientHeight)}px`
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    return () => window.removeEventListener('resize', fit)
+  }, [feature.id, feature.notes])
 
   // Numbers follow the unit settings; re-render when they change.
   useUnitSettings()
@@ -132,9 +151,7 @@ export default function FeatureSheet({
   return (
     <div className="feature-sheet">
       <div className="sheet-header">
-        <span className="kind-icon" style={{ color: feature.color }}>
-          {KIND_ICONS[feature.kind]}
-        </span>
+        <FeatureIcon feature={feature} />
         <input
           className="name-input"
           value={feature.name}
@@ -155,6 +172,7 @@ export default function FeatureSheet({
             .join(' · ')}
         </div>
         <textarea
+          ref={notesRef}
           className="notes-input"
           value={feature.notes}
           onChange={(e) => update({ notes: e.target.value })}
@@ -183,8 +201,12 @@ export default function FeatureSheet({
         {feature.kind === 'pin' && (
           <div className="symbol-row">
             <button
-              className={`symbol-btn${!feature.symbol ? ' selected' : ''}`}
-              onClick={() => update({ symbol: '' })}
+              className={`symbol-btn${!shownSymbol ? ' selected' : ''}`}
+              onClick={() =>
+                // A pin drawn as a symbol only because of its Avenza icon
+                // lets go of that icon, or it would stay a symbol.
+                update({ symbol: '', ...(shownSymbol && !feature.symbol ? { iconHref: undefined } : {}) })
+              }
               title="Plain pin"
             >
               ●
@@ -197,7 +219,7 @@ export default function FeatureSheet({
             {Object.entries(FIRE_SYMBOLS).map(([key, s]) => (
               <button
                 key={key}
-                className={`symbol-btn${feature.symbol === key ? ' selected' : ''}`}
+                className={`symbol-btn${shownSymbol === key ? ' selected' : ''}`}
                 style={{
                   background: s.color,
                   borderRadius:
@@ -229,7 +251,7 @@ export default function FeatureSheet({
               {nwcgMatches.map((s) => (
                 <button
                   key={s.key}
-                  className={`nwcg-btn${feature.symbol === s.key ? ' selected' : ''}`}
+                  className={`nwcg-btn${shownSymbol === s.key ? ' selected' : ''}`}
                   onClick={() => update({ symbol: s.key, iconHref: undefined, ...autoLayer(s.layer) })}
                   title={`${s.label}${isAutoLayer(layer) ? ` → ${s.layer} layer` : ''}`}
                 >
@@ -432,7 +454,7 @@ export default function FeatureSheet({
                 key={c}
                 className={`swatch${feature.color === c ? ' selected' : ''}`}
                 style={{ background: c }}
-                onClick={() => update({ color: c, iconHref: undefined })}
+                onClick={() => update({ color: c, iconHref: undefined, ...keepShownSymbol })}
                 aria-label={`Color ${c}`}
               />
             ))}

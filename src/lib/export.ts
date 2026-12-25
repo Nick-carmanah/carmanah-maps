@@ -21,6 +21,7 @@
  */
 import type { Position } from 'geojson'
 import { strToU8, zipSync, type Zippable } from 'fflate'
+import { displaySymbol } from './avenza-icons'
 import { DEFAULT_FILL_OPACITY, DEFAULT_LINE_WIDTH, type UserFeature } from './features'
 import { KML_TYPE, layerTree, type AttrField, type Layer } from './layers'
 import { AVENZA_NS, CARMANAH_NS, GX_NS, KML_NS, NOTES_FIELD, PHOTOS_FIELD } from './kml'
@@ -397,6 +398,8 @@ export function featuresToGpx(input: ExportInput, opts: ExportOptions): string {
     (time !== undefined ? `<time>${iso(time)}</time>` : '') +
     extra +
     `</${tag}>`
+  // GPX (and CSV below) can't carry Avenza's icon link, so a pin drawn as one
+  // of our symbols by the alias table is named by that symbol.
   const wpts = features
     .filter((f) => f.kind === 'pin')
     .map((f) =>
@@ -407,7 +410,7 @@ export function featuresToGpx(input: ExportInput, opts: ExportOptions): string {
         f.createdAt,
         `<name>${esc(f.name)}</name>` +
           (f.notes ? `<desc>${esc(f.notes)}</desc>` : '') +
-          (f.symbol ? `<sym>${esc(symbolLabel(f.symbol))}</sym>` : ''),
+          (displaySymbol(f) ? `<sym>${esc(symbolLabel(displaySymbol(f)))}</sym>` : ''),
       ),
     )
   const trks = features
@@ -466,7 +469,7 @@ export function featuresToCsv(input: ExportInput, opts: ExportOptions): string {
       alt !== undefined ? num(alt) : '',
       f.notes,
       paths.get(f.layerId) ?? '',
-      symbolLabel(f.symbol),
+      symbolLabel(displaySymbol(f)),
       f.color,
       iso(f.createdAt),
       ...keys.map((k) => attrs.get(k) ?? ''),

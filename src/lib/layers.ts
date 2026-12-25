@@ -10,6 +10,7 @@
  * GeoPDF writer can all share it (and tests can run it anywhere).
  */
 import type { Geometry, Position } from 'geojson'
+import { displaySymbol } from './avenza-icons'
 import {
   DEFAULT_FILL_OPACITY,
   DEFAULT_LAYERS,
@@ -209,7 +210,7 @@ export function resolveStyle(f: UserFeature): ResolvedStyle {
     width: f.width ?? DEFAULT_LINE_WIDTH,
     fill: f.fill ?? f.color,
     fillOpacity: f.fillOpacity ?? DEFAULT_FILL_OPACITY,
-    symbol: f.kind === 'pin' && f.symbol ? f.symbol : undefined,
+    symbol: displaySymbol(f),
   }
 }
 
@@ -323,6 +324,50 @@ export function attrToText(v: unknown): string {
   } catch {
     return String(v)
   }
+}
+
+/** "My data: 92 features in 5 layers" for My Maps' base map row; empty while
+ * there is nothing in My Data. */
+export function myDataSummary(featureCount: number, layerCount: number): string {
+  if (!featureCount && !layerCount) return ''
+  const n = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
+  return `My data: ${n(featureCount, 'feature')} in ${n(layerCount, 'layer')}`
+}
+
+// ---- Avenza's photo bookkeeping fields ----
+
+/** Fields Avenza Maps puts in every layer's schema to describe a pin's
+ * photos. They stay in the schema (an export writes the same <Schema> back),
+ * but on a pin with no photo they are seven empty boxes, so imported layers
+ * don't list them unless they hold a value. */
+export const AVENZA_PHOTO_FIELDS: ReadonlySet<string> = new Set([
+  'Photo Name',
+  'Photo Date',
+  'Photo Timestamp',
+  'Photo Location',
+  'Photo Altitude',
+  'Photo Orientation',
+  'Device Type',
+])
+
+/** Is this one of Avenza's photo fields on an imported layer? A field of the
+ * same name that someone added to their own layer is theirs, and is shown. */
+export function isAvenzaPhotoField(layer: Layer | undefined, name: string): boolean {
+  return !!layer?.source && AVENZA_PHOTO_FIELDS.has(name)
+}
+
+/** The schema fields the Layers panel counts: all but Avenza's photo fields. */
+export function listedSchema(layer: Layer): AttrField[] {
+  return layer.schema.filter((f) => !isAvenzaPhotoField(layer, f.name))
+}
+
+/** The schema fields a feature's sheet shows: all but Avenza's photo fields
+ * this feature has no value for. */
+export function sheetSchema(layer: Layer | undefined, feature: UserFeature): AttrField[] {
+  return (layer?.schema ?? []).filter(
+    (f) =>
+      !isAvenzaPhotoField(layer, f.name) || !!feature.attributes?.some((a) => a.k === f.name && a.v !== ''),
+  )
 }
 
 // ---- Imports ----
@@ -529,7 +574,8 @@ export class ImportBuilder {
       )
     }
     return {
-      name,
+      // File names from Avenza end in a space ("Name of layer .kml").
+      name: name.trim() || this.layers[0]?.name || 'Imported file',
       layers: this.layers,
       features: this.features,
       photos: this.photos,
