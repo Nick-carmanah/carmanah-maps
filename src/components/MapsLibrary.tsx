@@ -7,6 +7,7 @@ import { mapDistances, roughDistance, sortByDistance, type MapDistance } from '.
 import { readMapsSort, saveMapsSort, type MapChoice, type MapsSort } from '../lib/library/viewer'
 import { lastFix, subscribeFix } from '../lib/position'
 import { formatDistance } from '../lib/units'
+import { myDataSummary } from '../lib/layers'
 import { useUnitSettings } from '../hooks/useUnitSettings'
 import type { FileStore } from '../lib/storage/files'
 import { EMBEDDED } from '../lib/embedded'
@@ -29,6 +30,9 @@ interface MyMapsProps {
   /** Satellite is online only (#19): without signal the base map shows streets. */
   satelliteOk: boolean
   onSetBasemap: (b: Basemap) => void
+  /** How much is in My Data (pins, lines and areas, drawn or imported from
+   * KML, KMZ, GPX…). It is drawn on the base map, so its row says so. */
+  myData?: { features: number; layers: number }
   onOpen: (choice: MapChoice) => void
   onImportFiles: () => void
   onScanQr: () => void
@@ -59,6 +63,7 @@ export default function MyMaps({
   basemap,
   satelliteOk,
   onSetBasemap,
+  myData,
   onOpen,
   onImportFiles,
   onScanQr,
@@ -200,6 +205,7 @@ export default function MyMaps({
           basemap={basemap}
           satelliteOk={satelliteOk}
           isCurrent={current.kind === 'base'}
+          myData={myData}
           onOpen={() => onOpen({ kind: 'base' })}
           onSetBasemap={onSetBasemap}
           onOfflineAreas={onOfflineAreas}
@@ -239,7 +245,8 @@ export default function MyMaps({
         {maps.length === 0 && (
           <div className="empty">
             No maps yet. Tap <strong>+</strong> to import a GeoPDF (from Avenza, BCWS or any GIS). It's saved on this
-            phone for offline use, sorted by fire.
+            phone for offline use, sorted by fire. A KML, KMZ or GPX file goes in the same way: its pins, lines and
+            areas are drawn on the base map and listed under Layers.
           </div>
         )}
 
@@ -276,6 +283,7 @@ function BaseMapRow({
   basemap,
   satelliteOk,
   isCurrent,
+  myData,
   onOpen,
   onSetBasemap,
   onOfflineAreas,
@@ -283,6 +291,7 @@ function BaseMapRow({
   basemap: Basemap
   satelliteOk: boolean
   isCurrent: boolean
+  myData?: { features: number; layers: number }
   onOpen: () => void
   onSetBasemap: (b: Basemap) => void
   onOfflineAreas: () => void
@@ -313,6 +322,11 @@ function BaseMapRow({
               ? 'Satellite needs signal: showing streets'
               : 'Anywhere · your saved offline areas work without signal'}
           </span>
+          {/* Imported KML, KMZ and GPX files get no row of their own in this list (they are
+              layers on the base map), so this line is the sign that one went in. */}
+          {myData && myDataSummary(myData.features, myData.layers) && (
+            <span className="map-meta my-data-line">{myDataSummary(myData.features, myData.layers)}</span>
+          )}
         </button>
         <div className="seg seg-small" role="group" aria-label="Base map style">
           {(['streets', 'satellite'] as const).map((b) => (
