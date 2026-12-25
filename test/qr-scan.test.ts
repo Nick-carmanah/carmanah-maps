@@ -1,0 +1,220 @@
+/**
+ * The scanner's reading helpers (src/lib/qr/scan.ts) and the sender's
+ * settings and messages (src/lib/qr/send.ts).
+ */
+import { describe, expect, it } from 'vitest'
+import jsQR from 'jsqr'
+import { encodeQr, qrByteCapacity, qrToPixels } from '../src/lib/qr/encode'
+import { cameraErrorMessage, readQr, smoothPixels, trackRect, trackScale } from '../src/lib/qr/scan'
+import {
+  QR_SEND_DEFAULTS,
+  QR_SEND_SIZES,
+  QR_SEND_SPEEDS,
+  parseQrSendSettings,
+  qrBytesText,
+  qrSendSeconds,
+  qrSendFormat,
+  qrTooBigReason,
+} from '../src/lib/qr/send'
+import { QR_FRAME_OVERHEAD, QR_SEND_MAX_BYTES } from '../src/lib/qr/transfer'
+import { blurPixels, randomBytes, rng } from './helpers/qr'
+
+describe('reading a camera picture', () => {
+  it('smoothing leaves a flat picture alone and evens out speckle', () => {
+    const flat = new Uint8ClampedArray(6 * 5 * 4).fill(200)
+    const out = smoothPixels(flat, 6, 5)
+    expect(out.length).toBe(flat.length)
+    expect(Array.from(out.filter((_, i) => i % 4 !== 3)).every((v) => v === 200)).toBe(true)
+    expect(out[3]).toBe(255)
+
+    // One white pixel on black spreads to a ninth over its 3×3 neighbourhood.
+    const dot = new Uint8ClampedArray(5 * 5 * 4)
+    dot.set([255, 255, 255, 255], (2 * 5 + 2) * 4)
+    const soft = smoothPixels(dot, 5, 5)
+    expect(soft[(2 * 5 + 2) * 4]).toBe(28)
+    expect(soft[(1 * 5 + 1) * 4]).toBe(28)
+    expect(soft[0]).toBe(0)
+  })
+
+  it('a second, smoothed try reads speckled pictures the plain decoder cannot', () => {
+    // Big squares with heavy speckle: the kind of picture a phone held close
+    // in poor light gives. jsQR alone reads few of them.
+    const next = rng(3)
+    let plain = 0
+    let both = 0
+    const trials = 12
+    for (let t = 0; t < trials; t++) {
+      const payload = randomBytes(qrByteCapacity(12, 'L'), t)
+      const px = blurPixels(qrToPixels(encodeQr(payload), 8), 1, { black: 40, white: 215, noise: 30, next })
+      if (jsQR(px.data, px.width, px.height)) plain++
+      const read = readQr(px.data, px.width, px.height)
+      if (read && Uint8Array.from(read.binaryData).every((b, i) => b === payload[i])) both++
+    }
+    expect(both).toBe(trials)
+    expect(plain).toBeLessThan(trials / 2)
+  })
+
+  it("'plain' and 'smooth' each make one try", () => {
+    const payload = randomBytes(100, 1)
+    const px = qrToPixels(encodeQr(payload), 4)
+    expect(readQr(px.data, px.width, px.height, 'plain')?.binaryData).toEqual(Array.from(payload))
+    expect(readQr(px.data, px.width, px.height, 'smooth')?.binaryData).toEqual(Array.from(payload))
+    const blank = new Uint8ClampedArray(64 * 64 * 4).fill(255)
+    expect(readQr(blank, 64, 64)).toBeNull()
+  })
+})
+
+describe('following a code from one picture to the next', () => {
+  const at = (x: number, y: number) => ({ x, y })
+  const location = (x: number, y: number, side: number) => ({
+    topLeftCorner: at(x, y),
+    topRightCorner: at(x + side, y),
+    bottomLeftCorner: at(x, y + side),
+    bottomRightCorner: at(x + side, y + side),
+    topLeftFinderPattern: at(x, y),
+    topRightFinderPattern: at(x + side, y),
+    bottomLeftFinderPattern: at(x, y + side),
+  })
+
+  it('looks at the code plus a margin, inside the picture', () => {
+    const rect = trackRect(location(700, 300, 400), 1920, 1080)
+    expect(rect).toEqual({ x: 560, y: 160, width: 680, height: 680 })
+    // Near an edge the margin is cut off, not moved.
+    const edge = trackRect(location(1600, 800, 300), 1920, 1080)
+    expect(edge.x + edge.width).toBe(1920)
+    expect(edge.y + edge.height).toBe(1080)
+    expect(edge.x).toBe(1495)
+    const corner = trackRect(location(-20, -20, 100), 640, 480)
+    expect(corner.x).toBe(0)
+    expect(corner.y).toBe(0)
+  })
+
+  it('takes a tilted code by its outermost corners', () => {
+    const tilted = {
+      ...location(0, 0, 0),
+      topLeftCorner: at(500, 400),
+      topRightCorner: at(780, 450),
+      bottomLeftCorner: at(450, 680),
+      bottomRightCorner: at(730, 730),
+    }
+    const rect = trackRect(tilted, 1920, 1080)
+    expect(rect.x).toBeLessThan(450)
+    expect(rect.y).toBeLessThan(400)
+    expect(rect.x + rect.width).toBeGreaterThan(780)
+    expect(rect.y + rect.height).toBeGreaterThan(730)
+  })
+
+  it('shrinks a code that has more pixels than the decoder needs, and never enlarges', () => {
+    // A version 12 code (65 modules) filling an 884 px square of a 1080p
+    // picture: 884 / (65 × 1.7) = 8 px a module, read at 6.
+    const big = { x: 0, y: 0, width: 884, height: 884 }
+    expect(trackScale(big, 12)).toBeCloseTo(0.75, 2)
+    expect(trackScale({ x: 0, y: 0, width: 300, height: 300 }, 12)).toBe(1)
+    // A denser code needs more of the pixels.
+    expect(trackScale(big, 20)).toBe(1)
+  })
+
+  it('a code found in a wide picture is read again from its own corner of it', () => {
+    // The whole loop the scanner runs: find in the full picture, crop to the
+    // tracked square, read again.
+    const payload = randomBytes(300, 4)
+    const code = qrToPixels(encodeQr(payload), 5)
+    const width = 900
+    const height = 700
+    const frame = new Uint8ClampedArray(width * height * 4).fill(90)
+    const ox = 380
+    const oy = 150
+    for (let y = 0; y < code.height; y++) {
+      frame.set(code.data.subarray(y * code.width * 4, (y + 1) * code.width * 4), ((oy + y) * width + ox) * 4)
+    }
+    const found = readQr(frame, width, height)!
+    expect(found).not.toBeNull()
+    const rect = trackRect(found.location, width, height)
+    expect(rect.width * rect.height).toBeLessThan((width * height) / 2)
+    const crop = new Uint8ClampedArray(rect.width * rect.height * 4)
+    for (let y = 0; y < rect.height; y++) {
+      const from = ((rect.y + y) * width + rect.x) * 4
+      crop.set(frame.subarray(from, from + rect.width * 4), y * rect.width * 4)
+    }
+    const again = readQr(crop, rect.width, rect.height)
+    expect(again?.binaryData).toEqual(Array.from(payload))
+  })
+})
+
+describe('camera errors', () => {
+  it('says what to do', () => {
+    expect(cameraErrorMessage({ name: 'NotAllowedError' })).toMatch(/Allow the camera/)
+    expect(cameraErrorMessage({ name: 'NotFoundError' })).toMatch(/No camera/)
+    expect(cameraErrorMessage({ name: 'NotReadableError' })).toMatch(/busy/)
+    expect(cameraErrorMessage({ name: 'NoCameraApi' })).toMatch(/can’t use the camera/)
+    expect(cameraErrorMessage(new Error('odd'))).toMatch(/Camera unavailable/)
+    expect(cameraErrorMessage(null)).toMatch(/Camera unavailable/)
+  })
+})
+
+describe('sender settings', () => {
+  it('defaults are a middle-sized code at eight a second', () => {
+    const size = QR_SEND_SIZES.find((s) => s.id === QR_SEND_DEFAULTS.size)!
+    const speed = QR_SEND_SPEEDS.find((s) => s.id === QR_SEND_DEFAULTS.speed)!
+    const perCode = qrByteCapacity(size.version, 'L') - QR_FRAME_OVERHEAD
+    expect(perCode).toBe(347)
+    expect(speed.fps).toBe(8)
+    expect(QR_SEND_DEFAULTS.tough).toBe(false)
+  })
+
+  it('every size on offer is one jsQR reads', () => {
+    for (const s of QR_SEND_SIZES) expect(s.version).not.toBe(23)
+  })
+
+  it('saved settings survive, rubbish falls back to the defaults', () => {
+    expect(parseQrSendSettings(null)).toEqual(QR_SEND_DEFAULTS)
+    expect(parseQrSendSettings('not json')).toEqual(QR_SEND_DEFAULTS)
+    expect(parseQrSendSettings('null')).toEqual(QR_SEND_DEFAULTS)
+    expect(parseQrSendSettings('{"size":"huge","speed":7,"tough":"yes"}')).toEqual(QR_SEND_DEFAULTS)
+    expect(parseQrSendSettings('{"size":"big","speed":"slow","tough":true}')).toEqual({
+      size: 'big',
+      speed: 'slow',
+      tough: true,
+    })
+  })
+
+  it('estimates the time with room for missed codes', () => {
+    expect(qrSendSeconds(1, 8)).toBe(1)
+    expect(qrSendSeconds(5, 8)).toBe(2) // 7 codes at 8 a second, half again
+    expect(qrSendSeconds(17, 8)).toBe(4)
+    expect(qrSendSeconds(17, 4)).toBe(8)
+    expect(qrSendSeconds(289, 8)).toBe(55) // the largest file, default settings
+  })
+
+  it('sizes and the too-big message read plainly', () => {
+    expect(qrBytesText(950)).toBe('950 bytes')
+    expect(qrBytesText(4200)).toBe('4.2 KB')
+    expect(qrBytesText(31_400)).toBe('31 KB')
+    expect(qrBytesText(2_400_000)).toBe('2.4 MB')
+    const reason = qrTooBigReason(2_400_000, 310_000)
+    expect(reason).toContain('2.4 MB')
+    expect(reason).toContain('310 KB once compressed')
+    expect(reason).toContain(qrBytesText(QR_SEND_MAX_BYTES))
+    expect(reason).toMatch(/AirDrop/)
+    expect(reason).toMatch(/Quick Share/)
+    expect(reason).toMatch(/USB stick/)
+    expect(qrTooBigReason(20_000_000, null)).toContain('This file is 20.0 MB.')
+    expect(qrTooBigReason(400_000, 399_000)).toContain('This file is 400 KB and doesn’t compress')
+  })
+})
+
+describe('what format the layers go in', () => {
+  it('KML, unless an imported icon has to travel as a picture', () => {
+    expect(qrSendFormat([])).toBe('kml')
+    expect(qrSendFormat([undefined, null, '', 'hazard', 'pump'])).toBe('kml')
+    expect(qrSendFormat(['hazard', 'icon-3f9a12', undefined])).toBe('kmz')
+    expect(qrSendFormat(new Set(['icon-1']))).toBe('kmz')
+  })
+
+  it('the sizes the screen offers hold what the write-up says', () => {
+    const payload = (id: string) => qrByteCapacity(QR_SEND_SIZES.find((s) => s.id === id)!.version, 'L') - QR_FRAME_OVERHEAD
+    expect([payload('big'), payload('normal'), payload('small'), payload('tiny')]).toEqual([172, 347, 566, 838])
+    // "Tougher codes" at the default size: about a quarter less.
+    expect(qrByteCapacity(12, 'M') - QR_FRAME_OVERHEAD).toBe(267)
+  })
+})

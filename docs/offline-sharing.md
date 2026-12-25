@@ -9,20 +9,187 @@ or Wi-Fi, including iPhone to Android. Two different problems:
 - **Whole maps** (GeoPDFs) are megabytes. QR codes are far too slow for
   those. What works today, and what to build next, is in the second half.
 
-<!-- PART-1 -->
+## Layers: Send by QR
+
+One phone plays a short loop of QR codes on its screen. The other phone
+points its camera at them. A few seconds later the layers are on the second
+phone, exactly as if the file had been imported. Nothing leaves either phone
+except light, so it works with no service, no Wi-Fi and no Bluetooth, between
+any iPhone and any Android phone, in the browser or in the crew app.
+
+| Sending | Receiving | Too big |
+|---|---|---|
+| ![The sender: a large QR code on white, with speed and size controls](offline-sharing/send.jpg) | ![The receiver: camera view with a progress bar, 27 of 57](offline-sharing/receive.jpg) | ![The refusal shown for a file that is too big](offline-sharing/too-big.jpg) |
+
+(Made-up data. The middle picture is a simulated camera view, not a photo of
+a phone.)
+
+### How to use it
+
+1. **Sender:** Layers → Export, pick the layers, then **Send by QR (no signal
+   needed)**. The code starts playing straight away. Turn the screen
+   brightness up.
+2. **Receiver:** tap **Scan QR** on the map (or My Maps → import → **Scan a
+   QR code**) and point the camera at the other screen from about a hand's
+   width away, so the code fills most of the square.
+3. Hold both phones still until the bar is full. The scanner closes (an
+   Android phone also buzzes) and the layers appear on the map. The sender
+   taps Done.
+
+It does not matter when the receiver starts watching, or if it looks away
+for a moment: the loop keeps going and any codes will do, in any order. If
+the bar stops moving, the hint on the sender says what to try: **Slow**,
+then **Big squares**.
+
+### What gets sent
+
+The chosen layers as a KML file: every pin, line, area and track with its
+name, notes, colour, symbol and attribute fields, in the same folders.
+**Photos are left out**, always: one photo is bigger than everything else
+put together. Layers that use custom icons imported from another app go as
+KMZ instead, so the icons travel with them. The receiving phone runs the
+file through the normal import, so what arrives is what Export → KML → Import
+would give.
+
+### How big, how fast
+
+The file is compressed first. Layer files are mostly repeated text, so they
+shrink to between a third and a tenth of their size. With the default
+settings each code carries up to 347 bytes and the loop shows 8 codes a
+second.
+
+Measured on this computer: the real sender screen, filmed by a simulated
+phone camera (1080p, 30 pictures a second, slightly blurred, noisy, tilted
+and drifting like a hand-held phone), read by the real scanner. Times are
+from the first code seen to the file being checked and complete.
+
+| Layer file | Compressed | Codes | Time, fast phone | Time, slow phone* |
+|---|---|---|---|---|
+| 5 KB (2 pins, a line, an area) | 1.5 KB | 5 × 307 bytes | about 0.5 s (0.5–0.9) | — |
+| 30 KB (30 pins, a line, an area, a 110-point track) | 5.5 KB | 16 × 345 bytes | about 2 s (1.8–2.4) | 2.3–3.0 s, or 4.5–5.2 s on a very slow one |
+| 400 KB (not a realistic layer; a stress test) | 65 KB | 187 × 347 bytes | — | about 27 s |
+
+\* The same test with the computer's processor held to a quarter, and to an
+eighth, of its speed.
+
+So a division's worth of pins is a couple of seconds, and that is roughly
+2.5 KB of compressed data a second. Add a second or two for pointing the
+camera. **These are simulated-camera numbers. A real camera looking at a
+real screen has not been tested: see the list below.**
+
+**The limit is 100 KB after compression**, about 290 codes and most of a
+minute of holding still. Above that the app refuses and says why, and
+suggests AirDrop, Quick Share or a USB stick instead. For scale, from the
+made-up test data:
+
+| Layers | As KML | Compressed | Codes | The app's estimate |
+|---|---|---|---|---|
+| 100 pins with notes | 53 KB | 5.5 KB | 16 | 4 s |
+| 500 pins | 248 KB | 19 KB | 56 | 11 s |
+| 500 pins and a 2,000-point track | 448 KB | 61 KB | 177 | 34 s |
+| 2,000 pins | 982 KB | 70 KB | 203 | 39 s |
+| 1,000 pins and a 5,000-point track | 992 KB | 138 KB | — | refused |
+
+Real notes are less repetitive than test data and will compress a little
+worse. Long recorded tracks are what use up the room: about 20 bytes a
+point. Send those on their own, or send fewer layers at a time.
+
+### The controls on the sender
+
+- **Speed:** Slow (4 codes a second), Normal (8), Fast (12). Slow helps an
+  older phone whose camera or processor can't keep up.
+- **Squares:** Big, Normal, Small, Tiny. Bigger squares are easier to read
+  from further away or through a scratched screen, but each code holds less
+  (up to 172 bytes at Big, 347 at Normal, 838 at Tiny), so there are more
+  of them. Tiny and Fast together sent the 30 KB file in under a second in
+  the simulated test; whether real cameras manage that is to be seen.
+- **Tougher codes:** each code spends more of its squares on error
+  correction and carries about a quarter less. For glare, dirt or a cracked
+  screen.
+- **Pause** freezes the loop. The choices are remembered on that phone.
+
+### How it works, briefly
+
+The compressed file is cut into equal pieces. The loop first shows each
+piece once, then keeps going with "mixed" codes, each made of about half the
+pieces combined. The receiver can rebuild the file from any set of codes
+that adds up, usually one or two more than the number of pieces, so a missed
+code never means waiting for the whole loop to come round again. It is a
+simple form of the "fountain code" idea that other animated-QR projects
+use, including the ones in offline hardware wallets. [32][33]
+
+Every code carries a short check of its own, and the whole file carries a
+SHA-256 checksum that is verified before anything is imported. While a file
+is coming in, a code from a different transfer, a half-drawn code or an
+ordinary QR code is ignored. If the other phone starts a different file, the receiver notices
+and starts over. Each code begins with the letters `CMQ1`, so it can never
+be mistaken for a fire's web link, and scanning a fire's QR code works as it
+always did.
+
+The QR encoder is written in this repository (`src/lib/qr/encode.ts`); no
+new package was added. Reading uses the `jsqr` package the scanner already
+had, with one addition: when a picture won't read, it is smoothed and tried
+again, which rescues noisy camera pictures. One oddity worth recording:
+`jsqr` 1.4.0 has a wrong number in its table for one QR size (version 23),
+so it can't read that size and the sender never uses it.
+
+### In the crew app
+
+It is ordinary web code, so the embedded build has it with no extra work,
+but the app shell has to let the map page use the camera and should keep the
+screen on:
+
+- **Camera.** iPhone: the app needs a camera usage description in its
+  `Info.plist`, or the camera never starts. Android: the app needs the
+  CAMERA permission and its web view has to grant the page's request. [21][35]
+  If the camera can't start, the scanner says so in words ("Camera access is
+  off…", "The camera is busy in another app…") instead of showing a black
+  screen.
+- **Screen staying on.** Both screens ask the phone to stay awake during a
+  transfer. That works in Safari (iOS 16.4 and later), in Chrome on
+  Android and, since iOS 18.4, in a home-screen web app, but it is not
+  dependable inside an app's web view. [34] The crew app should hold the
+  screen awake itself while the Send by QR screen is open. Until then, a
+  transfer longer than the phone's auto-lock time can be cut off; the
+  receiver keeps what it has while its scanner stays open, so waking the
+  sender carries on from there.
+
+### Still to test on two real phones
+
+None of this could be tested from a desk, and it decides whether the default
+settings are right.
+
+- [ ] iPhone → Android and Android → iPhone, a small file and a 30 KB file,
+      default settings: does it read, and how long does it take?
+- [ ] The oldest and cheapest phones on the crew as the receiver. If they
+      need Slow or Big squares to work at all, the defaults should change.
+- [ ] How close the camera will focus. Some phones can't focus nearer than
+      about 20 cm; is "a hand's width" the right advice?
+- [ ] Outdoors: sun on the sender's screen, glare, a dusty or cracked screen
+      protector, gloves. Does "Tougher codes" help?
+- [ ] Screens that flicker or band on camera at low brightness, and the
+      camera catching the screen halfway between two codes. The checks throw
+      such pictures away; the question is how many are lost at Normal and
+      Fast.
+- [ ] Does the sender's screen stay on for a full minute: Safari, Chrome, a
+      home-screen install, and the crew app, on both kinds of phone?
+- [ ] Camera permission in the crew app on both kinds of phone, first run
+      and after it has been refused once.
+- [ ] The biggest transfer allowed (about a minute) hand-held, and with both
+      phones resting on something.
 
 ## Whole maps: what works today, with no new code
 
-A map leaves the app through the share sheet (My Maps → a map → Share: the
-original PDF, byte for byte) and comes in through Import. So anything that
-moves a file between two phones works.
+A map leaves the app through the phone's share sheet (My Maps → the map's
+actions → **Share original**: the original PDF, byte for byte) and comes in
+through Import. So anything that moves a file between two phones works.
 
 | Between | Use | Needs | Notes |
 |---|---|---|---|
 | iPhone → iPhone | AirDrop | Wi-Fi and Bluetooth switched on, phones within about 10 m. No network, no service. | Receiver: Contacts Only, or "Everyone for 10 Minutes". From iOS 26.2 a non-contact also enters a one-time code; whether that step works with no service is **to verify on devices**. [1][2] |
 | Android → Android | Quick Share | Wi-Fi and Bluetooth on, screens unlocked, phones close. Google says it works with no internet. | The "share by QR code / link" path in Quick Share goes through Google's servers and does **not** work offline. Use the nearby-device path. [3][4] |
 | iPhone ↔ newer Android | Quick Share ↔ AirDrop | A supported Android phone (below). iPhone set to "Everyone for 10 Minutes". On Samsung, "Share with Apple devices" turned on in Quick Share settings. | Google describes it as direct, phone to phone, no server. Nobody has published a test with both phones out of service: **to verify on devices**, first thing. [4][5][6] |
-| Any phone ↔ any phone | USB-C memory stick | A stick formatted exFAT or FAT32. iPhone 15 or later plugs in directly; older (Lightning) iPhones need Apple's Lightning-to-USB camera adapter. | Share → Save to Files → the stick; on the other phone, Import → pick it from the stick. Slow sticks that draw a lot of power may need a powered hub on iPhone. [7][8] |
+| Any phone ↔ any phone | USB-C memory stick | A stick formatted exFAT or FAT32. iPhone 15 or later plugs in directly; older (Lightning) iPhones need Apple's Lightning-to-USB camera adapter. | Share original → save it to the stick through the Files app; on the other phone, Import → pick it from the stick. The exact wording of the share sheet differs by phone: **to verify on devices**. Slow sticks that draw a lot of power may need a powered hub on iPhone. [7][8] |
 
 **Which Android phones talk to AirDrop.** It started on the Pixel 10 in
 November 2025. Google's help page now lists Pixel 8a and later for sending

@@ -37,7 +37,7 @@
  */
 import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import { sha256Hex } from '../sha256'
-import { QR_MAX_VERSION, qrByteCapacity, type QrEcLevel } from './encode'
+import { qrByteCapacity, type QrEcLevel } from './encode'
 
 /** First bytes of every frame; the fourth byte is the protocol version. */
 const TAG = [0x43, 0x4d, 0x51] // "CMQ"
@@ -518,6 +518,3 @@ function isSingle(words: Uint32Array): boolean {
   }
   return bits === 1
 }
-
-/** Version cap worth exporting for the UI's "how dense" choices. */
-export const QR_TRANSFER_MAX_VERSION = Math.min(25, QR_MAX_VERSION)
