@@ -1,35 +1,38 @@
 /**
  * Built-in layers in real builds (build/reference.ts, vite.config.ts,
- * docs/built-in-layers.md). The real packs are for the crew app only:
+ * docs/built-in-layers.md).
  *
- *  - The crew app's build, made where public/reference/local/ exists, ships
- *    those packs and lists them in precache-manifest.json. Made without that
- *    folder it has none and asks for none.
- *  - The website build never ships them, even on a machine that has the
- *    folder, and no build runs with a file in the public part of
- *    public/reference/ that isn't the empty index or the synthetic sample.
+ *  - The committed packs (the five medical centre packs and their index) are
+ *    in BOTH builds and work with no signal in both: the website build, under
+ *    the GitHub Pages base path, has them in its service worker's precache;
+ *    the crew app build, under /maps/, lists them in precache-manifest.json.
+ *  - Private packs in public/reference/local/ ship only in the crew app's
+ *    build, never in the website build, even on a machine that has the folder.
  *  - The sample pack is only in a build that asks for it.
  *
  * Runs real builds against a temporary public folder, so the machine's own
- * public/reference/local/ (which may hold real packs) is never read here.
+ * public/reference/local/ (which may hold private packs) is never read here.
  */
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+// The app's storage module opens IndexedDB on import; tests use an in-memory one.
+import 'fake-indexeddb/auto'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { build } from 'vite'
 import { afterAll, describe, expect, it } from 'vitest'
-import { EMBEDDED_MODE, MANIFEST_NAME, type PrecacheManifest } from '../build/embedded'
-import {
-  COMMITTED_FILES,
-  committedReferenceProblems,
-  localWanted,
-  referenceIndexes,
-  SAMPLE_ENV,
-  sampleWanted,
-} from '../build/reference'
+import { EMBEDDED_BASE, EMBEDDED_MODE, MANIFEST_NAME, type PrecacheManifest } from '../build/embedded'
+import { localWanted, referenceIndexes, SAMPLE_ENV, sampleWanted } from '../build/reference'
+import { ReferenceLibrary } from '../src/lib/reference-layers'
 
 const ROOT = resolve(import.meta.dirname, '..')
+/** Where GitHub Pages serves the website (vite.config.ts). */
+const PAGES_BASE = '/carmanah-maps/'
+const PACK_IDS = ['medical-cariboo', 'medical-coastal', 'medical-kamloops', 'medical-northwest', 'medical-southeast']
+/** What the repo commits under public/reference/, as a build ships it. */
+const COMMITTED = ['reference/index.json', ...PACK_IDS.map((id) => `reference/${id}.kml`)].sort()
+const SAMPLE = ['reference/sample/index.json', 'reference/sample/sample-medical-centres.kml']
 const LOCAL_FILE = 'Local pack .kml'
+const LOCAL = ['reference/local/index.json', `reference/local/${LOCAL_FILE}`]
 const temps: string[] = []
 
 function temp(prefix: string): string {
@@ -38,7 +41,7 @@ function temp(prefix: string): string {
   return dir
 }
 
-/** A public folder with the repo's reference files, and a local pack folder if asked. */
+/** A public folder with the repo's reference files, and a private local pack folder if asked. */
 function publicFolder(withLocal: boolean): string {
   const dir = temp('carmanah-reference-public-')
   cpSync(join(ROOT, 'public/reference'), join(dir, 'reference'), {
@@ -50,7 +53,7 @@ function publicFolder(withLocal: boolean): string {
     mkdirSync(join(dir, 'reference/local'))
     writeFileSync(
       join(dir, 'reference/local/index.json'),
-      JSON.stringify({ version: 1, packs: [{ id: 'local-pack', title: 'Local pack', group: 'Medical centres', file: LOCAL_FILE }] }),
+      JSON.stringify({ version: 1, packs: [{ id: 'local-pack', title: 'Local pack', group: 'Private', file: LOCAL_FILE }] }),
     )
     cpSync(join(ROOT, 'public/reference/sample/sample-medical-centres.kml'), join(dir, 'reference/local', LOCAL_FILE))
   }
@@ -64,11 +67,20 @@ function walk(dir: string, rel = ''): string[] {
   })
 }
 
-async function runBuild(mode: string, publicDir: string, sample: boolean) {
+async function runBuild(mode: string, publicDir: string, opts: { sample?: boolean; pages?: boolean } = {}) {
   const out = temp('carmanah-reference-build-')
-  const before = { sample: process.env[SAMPLE_ENV], nodeEnv: process.env.NODE_ENV }
-  if (sample) process.env[SAMPLE_ENV] = '1'
-  else delete process.env[SAMPLE_ENV]
+  const before = {
+    sample: process.env[SAMPLE_ENV],
+    nodeEnv: process.env.NODE_ENV,
+    actions: process.env.GITHUB_ACTIONS,
+  }
+  const set = (key: string, value: string | undefined) => {
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+  set(SAMPLE_ENV, opts.sample ? '1' : undefined)
+  // vite.config.ts serves the website under the GitHub Pages path when CI builds it.
+  set('GITHUB_ACTIONS', opts.pages ? 'true' : undefined)
   // As `npm run build` runs it. Under the test runner's NODE_ENV the bundle
   // carries React's development build and is too big for the precache.
   process.env.NODE_ENV = 'production'
@@ -82,9 +94,9 @@ async function runBuild(mode: string, publicDir: string, sample: boolean) {
       build: { outDir: out, emptyOutDir: true },
     })
   } finally {
-    if (before.sample === undefined) delete process.env[SAMPLE_ENV]
-    else process.env[SAMPLE_ENV] = before.sample
-    process.env.NODE_ENV = before.nodeEnv
+    set(SAMPLE_ENV, before.sample)
+    set('GITHUB_ACTIONS', before.actions)
+    set('NODE_ENV', before.nodeEnv)
   }
   const files = walk(out)
   const scripts = files
@@ -95,9 +107,51 @@ async function runBuild(mode: string, publicDir: string, sample: boolean) {
     out,
     files,
     reference: files.filter((f) => f.startsWith('reference/')).sort(),
+    html: readFileSync(join(out, 'index.html'), 'utf8'),
     /** Is this text in the app's scripts? (A plain yes/no, so a failure doesn't print the bundle.) */
     has: (text: string) => scripts.includes(text),
   }
+}
+
+/**
+ * The build as a web server would serve it under `base`: the app's own loader
+ * reads the index and then every pack at the address it works out. Anything
+ * asked for outside `base`, or not in the build, is a 404.
+ */
+async function packsServed(out: string, base: string, indexes: string[]) {
+  const requests: string[] = []
+  const fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input)
+    requests.push(url)
+    const file = url.startsWith(base) ? join(out, decodeURIComponent(url.slice(base.length))) : ''
+    if (!file || !existsSync(file)) return new Response('Not found', { status: 404 })
+    return new Response(readFileSync(file))
+  }) as typeof globalThis.fetch
+  const library = new ReferenceLibrary({ baseUrl: base, indexes, fetch })
+  const packs = await library.loadIndex()
+  const bytes = new Map<string, Buffer>()
+  for (const pack of packs) {
+    const answer = await fetch(pack.url)
+    expect(answer.status, pack.url).toBe(200)
+    bytes.set(pack.id, Buffer.from(await answer.arrayBuffer()))
+  }
+  return { packs, bytes, requests, problems: library.problems }
+}
+
+/** The five medical centre packs are in this build, at this base, unchanged. */
+async function expectMedicalPacks(out: string, base: string, indexes: string[]) {
+  const served = await packsServed(out, base, indexes)
+  expect(served.problems).toEqual([])
+  expect(served.requests[0]).toBe(`${base}reference/index.json`)
+  const medical = served.packs.filter((p) => p.group === 'Medical centres')
+  expect(medical.map((p) => p.id)).toEqual(PACK_IDS)
+  expect(medical.map((p) => p.url)).toEqual(PACK_IDS.map((id) => `${base}reference/${id}.kml`))
+  expect(medical.reduce((n, p) => n + (p.pins ?? 0), 0)).toBe(92)
+  // Byte for byte the files in the repo: "Share" sends the original on.
+  for (const id of PACK_IDS) {
+    expect(served.bytes.get(id)!.equals(readFileSync(join(ROOT, `public/reference/${id}.kml`))), id).toBe(true)
+  }
+  return served
 }
 
 afterAll(() => {
@@ -120,112 +174,84 @@ describe('which index files a build has', () => {
     expect(referenceIndexes(temp('carmanah-reference-empty-'), { local: true, sample: true })).toEqual([])
   })
 
-  it('uses local packs on the dev server and in the crew app build only, never in the website build', () => {
+  it('uses private local packs on the dev server and in the crew app build only, never in the website build', () => {
     expect(localWanted('serve', 'development')).toBe(true)
     expect(localWanted('build', EMBEDDED_MODE)).toBe(true)
     expect(localWanted('build', 'production')).toBe(false)
     expect(localWanted('build', 'development')).toBe(false)
   })
 
-  it('shows the sample on the dev server, and in a build only with REFERENCE_SAMPLE=1', () => {
-    expect(sampleWanted('serve', {})).toBe(true)
-    expect(sampleWanted('build', {})).toBe(false)
-    expect(sampleWanted('build', { REFERENCE_SAMPLE: '1' })).toBe(true)
-    expect(sampleWanted('build', { REFERENCE_SAMPLE: '0' })).toBe(false)
+  it('leaves the invented sample pack out unless REFERENCE_SAMPLE=1 asks for it', () => {
+    expect(sampleWanted({})).toBe(false)
+    expect(sampleWanted({ REFERENCE_SAMPLE: '1' })).toBe(true)
+    expect(sampleWanted({ REFERENCE_SAMPLE: '0' })).toBe(false)
   })
 })
 
-describe('the crew app build (precache-manifest.json)', () => {
-  it('ships and lists the local packs when the folder exists, and never the sample', async () => {
-    const b = await runBuild(EMBEDDED_MODE, publicFolder(true), false)
-    expect(b.reference).toEqual(['reference/index.json', 'reference/local/index.json', `reference/local/${LOCAL_FILE}`].sort())
+describe('the crew app build (/maps/, precache-manifest.json)', () => {
+  it('has the index and the five medical centre packs, listed for the crew app to keep offline', async () => {
+    const b = await runBuild(EMBEDDED_MODE, publicFolder(false))
+    expect(EMBEDDED_BASE).toBe('/maps/')
+    expect(b.html).toContain('"/maps/assets/')
+    expect(b.reference).toEqual(COMMITTED)
+    // No service worker in this build: the manifest is how the crew app knows what to keep.
+    expect(b.files).not.toContain('sw.js')
     const manifest = JSON.parse(readFileSync(join(b.out, MANIFEST_NAME), 'utf8')) as PrecacheManifest
     const listed = manifest.files.filter((f) => f.path.startsWith('reference/'))
-    expect(listed.map((f) => f.path)).toEqual(b.reference)
-    expect(listed.map((f) => f.url)).toContain('/maps/reference/local/Local%20pack%20.kml')
-    for (const f of listed) expect(f.bytes).toBe(statSync(join(b.out, f.path)).size)
-    // The app asks for exactly the indexes this build has.
-    expect(b.has('["index.json","local/index.json"]')).toBe(true)
-    expect(b.has('sample/index.json')).toBe(false)
-  }, 120_000)
-
-  it('builds cleanly with no local folder: no packs, and nothing asks for any', async () => {
-    const b = await runBuild(EMBEDDED_MODE, publicFolder(false), false)
-    expect(b.reference).toEqual(['reference/index.json'])
-    const manifest = JSON.parse(readFileSync(join(b.out, MANIFEST_NAME), 'utf8')) as PrecacheManifest
-    expect(manifest.files.filter((f) => f.path.startsWith('reference/')).map((f) => f.path)).toEqual(['reference/index.json'])
+    expect(listed.map((f) => f.path).sort()).toEqual(COMMITTED)
+    expect(listed.map((f) => f.url).sort()).toEqual(COMMITTED.map((f) => `/maps/${f}`))
+    for (const f of listed) expect(f.bytes, f.path).toBe(statSync(join(b.out, f.path)).size)
+    // The app asks for exactly the indexes this build has, and finds every pack under /maps/.
     expect(b.has('["index.json"]')).toBe(true)
     expect(b.has('local/index.json')).toBe(false)
     expect(b.has('sample/index.json')).toBe(false)
+    await expectMedicalPacks(b.out, '/maps/', ['index.json'])
+  }, 120_000)
+
+  it('also ships private local packs when the folder exists, and never the sample', async () => {
+    const b = await runBuild(EMBEDDED_MODE, publicFolder(true))
+    expect(b.reference).toEqual([...COMMITTED, ...LOCAL].sort())
+    const manifest = JSON.parse(readFileSync(join(b.out, MANIFEST_NAME), 'utf8')) as PrecacheManifest
+    const listed = manifest.files.filter((f) => f.path.startsWith('reference/'))
+    expect(listed.map((f) => f.path).sort()).toEqual(b.reference)
+    expect(listed.map((f) => f.url)).toContain('/maps/reference/local/Local%20pack%20.kml')
+    for (const f of listed) expect(f.bytes, f.path).toBe(statSync(join(b.out, f.path)).size)
+    expect(b.has('["index.json","local/index.json"]')).toBe(true)
+    expect(b.has('sample/index.json')).toBe(false)
+    const served = await expectMedicalPacks(b.out, '/maps/', ['index.json', 'local/index.json'])
+    expect(served.packs.map((p) => p.id)).toEqual([...PACK_IDS, 'local-pack'])
   }, 120_000)
 })
 
-describe('the website build (service worker precache)', () => {
-  it('never ships local packs, even on a machine that has the folder', async () => {
-    const b = await runBuild('production', publicFolder(true), false)
-    expect(b.reference).toEqual(['reference/index.json'])
-    // No pack file of any kind anywhere in the build, and nothing asks for one.
-    expect(b.files.filter((f) => /\.kml$/i.test(f))).toEqual([])
+describe('the website build (GitHub Pages path, service worker)', () => {
+  it('has the index and the five medical centre packs, precached for offline use, and never a local pack', async () => {
+    // Built as CI builds the public site, on a machine that also has private local packs.
+    const b = await runBuild('production', publicFolder(true), { pages: true })
+    expect(b.html).toContain(`"${PAGES_BASE}assets/`)
+    expect(b.reference).toEqual(COMMITTED)
+    expect(b.files.filter((f) => /\.kml$/i.test(f)).sort()).toEqual(COMMITTED.filter((f) => f.endsWith('.kml')))
     expect(b.files.filter((f) => f.includes('/local/'))).toEqual([])
+    // The service worker is registered for the Pages path and keeps every file.
+    // Its list is relative to its own address, so it follows the base.
+    const register = readFileSync(join(b.out, 'registerSW.js'), 'utf8')
+    expect(register).toContain(`${PAGES_BASE}sw.js`)
+    expect(register).toContain(`scope: '${PAGES_BASE}'`)
     const sw = readFileSync(join(b.out, 'sw.js'), 'utf8')
-    expect(sw.includes('url:"reference/index.json"')).toBe(true)
-    expect(sw.includes('.kml')).toBe(false)
+    for (const file of COMMITTED) expect(sw.includes(`url:"${file}"`), file).toBe(true)
     expect(sw.includes('reference/local')).toBe(false)
+    expect(sw.includes('reference/sample')).toBe(false)
     expect(b.has('["index.json"]')).toBe(true)
     expect(b.has('local/index.json')).toBe(false)
     expect(b.has('sample/index.json')).toBe(false)
+    await expectMedicalPacks(b.out, PAGES_BASE, ['index.json'])
   }, 120_000)
 
-  it('precaches the index and pack file of the sample when a build asks for it, still without local packs', async () => {
-    const b = await runBuild('production', publicFolder(true), true)
-    expect(b.reference).toEqual(
-      ['reference/index.json', 'reference/sample/index.json', 'reference/sample/sample-medical-centres.kml'].sort(),
-    )
+  it('precaches the sample pack too when a build asks for it, still without local packs', async () => {
+    const b = await runBuild('production', publicFolder(true), { sample: true })
+    expect(b.reference).toEqual([...COMMITTED, ...SAMPLE].sort())
     const sw = readFileSync(join(b.out, 'sw.js'), 'utf8')
     for (const file of b.reference) expect(sw.includes(`url:"${file}"`), file).toBe(true)
     expect(b.has('["index.json","sample/index.json"]')).toBe(true)
     expect(b.has('local/index.json')).toBe(false)
-  }, 120_000)
-})
-
-describe('the public part of public/reference/', () => {
-  it('is fine as the repo has it, with or without a local folder beside it', () => {
-    expect(committedReferenceProblems(publicFolder(false))).toEqual([])
-    expect(committedReferenceProblems(publicFolder(true))).toEqual([])
-    expect(committedReferenceProblems(temp('carmanah-reference-empty-'))).toEqual([])
-    expect([...COMMITTED_FILES].sort()).toEqual(
-      ['index.json', 'sample/index.json', 'sample/sample-medical-centres.kml'].sort(),
-    )
-  })
-
-  it('reports any other file there, wherever it is, but not what an operating system leaves behind', () => {
-    const dir = publicFolder(true)
-    writeFileSync(join(dir, 'reference/medical-somewhere.kml'), '<kml/>')
-    writeFileSync(join(dir, 'reference/sample/another.kml'), '<kml/>')
-    writeFileSync(join(dir, 'reference/notes.txt'), 'notes')
-    mkdirSync(join(dir, 'reference/packs'))
-    writeFileSync(join(dir, 'reference/packs/index.json'), '{}')
-    writeFileSync(join(dir, 'reference/.DS_Store'), '')
-    const problems = committedReferenceProblems(dir)
-    expect(problems).toHaveLength(4)
-    for (const file of ['medical-somewhere.kml', 'notes.txt', 'packs/index.json', 'sample/another.kml']) {
-      expect(problems.some((p) => p.startsWith(`public/reference/${file} must not be here`)), file).toBe(true)
-    }
-  })
-
-  it('reports a committed index that lists a pack, or is not an index', () => {
-    const dir = publicFolder(false)
-    const index = join(dir, 'reference/index.json')
-    writeFileSync(index, JSON.stringify({ version: 1, packs: [{ id: 'x', title: 'X', file: 'x.kml' }] }))
-    expect(committedReferenceProblems(dir)).toEqual([expect.stringContaining('must list no packs')])
-    writeFileSync(index, 'not json')
-    expect(committedReferenceProblems(dir)).toEqual([expect.stringContaining('is not a built-in layers index')])
-  })
-
-  it('stops both builds when a pack file is in it', async () => {
-    const dir = publicFolder(false)
-    writeFileSync(join(dir, 'reference/medical-somewhere.kml'), '<kml/>')
-    await expect(runBuild('production', dir, false)).rejects.toThrow(/medical-somewhere\.kml must not be here/)
-    await expect(runBuild(EMBEDDED_MODE, dir, false)).rejects.toThrow(/medical-somewhere\.kml must not be here/)
   }, 120_000)
 })

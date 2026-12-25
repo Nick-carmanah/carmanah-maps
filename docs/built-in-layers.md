@@ -10,42 +10,36 @@ A pack is one KML file, exactly as Avenza Maps exported it, plus an entry in a
 small index file. There is no database and no server: both are static files
 the app is built with.
 
-## The real packs are for the crew app only
+## The medical centre packs are public
 
-The medical centre packs must never be public. This repo is public, and so is
-the test site built from it, so:
+The five medical centre packs (Cariboo, Coastal, Kamloops, Northwest and
+Southeast fire centres; 92 pins) are committed to this repo, in
+`public/reference/`. **These packs are public by the owner's decision of
+2026-12-25.** They are in every build: the public test site and the crew
+app.
 
-- **The real packs are never committed.** They live only in
-  `public/reference/local/`, a folder git ignores, on the machine that makes
-  the crew app's build.
-- **Only the crew app's build ships them**: `npm run build:embedded`, made on
-  a machine that has that folder.
-- **`dist-embedded/` from such a build contains the real packs.** Commit it
-  only to a private repository (the crew app's). Never attach it to a public
-  issue or pull request, and never upload it anywhere public.
-- **The public test site shows no built-in layers.** It is built from the
-  repo, which has no packs, so the Layers panel has no "Built-in layers"
-  section there at all.
-- **The website build never ships them**, even on a machine that has the
-  folder: `npm run build` leaves `reference/local/` out of `dist/`.
+They are the only real data in the repo. Each file is the Avenza Maps export
+byte for byte; only the file name was changed. They hold facility names,
+addresses, phone numbers, hours and access notes, and were read through
+before they were committed: no private person's name, no email address.
 
-Three things enforce this, so it doesn't depend on anyone remembering:
+## Private packs: the local folder
 
-1. `.gitignore` has `public/reference/local/`, so `git add -A` can't pick the
-   folder up. `npm test` asks git to confirm it, and checks that the repo
-   tracks nothing under `public/reference/` but the files listed below.
-2. Every build, and the dev server, stops with an error if
-   `public/reference/` holds a file outside `local/` that isn't the empty
-   index or the invented sample pack, or if the committed index lists a pack
-   (`committedReferenceProblems` in `build/reference.ts`). The PR check runs
-   `npm test` and `npm run build`, so a pull request that adds a pack to the
-   public folder fails.
-3. The website build removes `reference/local/` from its output
-   (`localWanted` in `build/reference.ts`).
+A pack that must not be public goes in `public/reference/local/` instead,
+with its own `index.json`. Git ignores that folder. For anything put there:
 
-If a pack is ever cleared to be public, that takes a deliberate code change:
-add its file to `COMMITTED_FILES` in `build/reference.ts`, allow the committed
-index to list it, and update the tests beside them.
+- **Never commit it.** `.gitignore` has `public/reference/local/`, so
+  `git add -A` can't pick it up, and `npm test` asks git to confirm that.
+- **Only the crew app's build ships it**: `npm run build:embedded`, made on
+  a machine that has the folder. The website is public, so `npm run build`
+  leaves `reference/local/` out of `dist/` even on that machine
+  (`localWanted` in `build/reference.ts`).
+- **`dist-embedded/` from such a build contains the private packs.** Commit
+  it only to a private repository (the crew app's). Never attach it to a
+  public issue or pull request, and never upload it anywhere public.
+- **The public test site never shows them.**
+
+There are no private packs today.
 
 Code: `src/lib/reference-layers.ts` (index, loading, on/off settings),
 `src/map/reference-layers.ts` (drawing), `src/hooks/useReferenceLayers.ts`,
@@ -57,29 +51,38 @@ Code: `src/lib/reference-layers.ts` (index, loading, on/off settings),
 
 ```
 public/reference/
-  index.json            committed: lists no packs
-  local/                NOT in the repo (.gitignore): the real packs
+  index.json            committed: the public packs
+  medical-cariboo.kml
+  medical-coastal.kml
+  medical-kamloops.kml
+  medical-northwest.kml
+  medical-southeast.kml
+  local/                NOT in the repo (.gitignore): private packs
     index.json
     <pack>.kml
-  sample/               committed: one invented pack, for development
+  sample/               committed: one invented pack, for tests
     index.json
     sample-medical-centres.kml
 ```
 
-- **`public/reference/index.json`** is committed and lists no packs. Nothing
-  else may be put in this folder outside `local/`.
-- **`public/reference/local/`** holds the real packs and their own
-  `index.json`. The folder is git-ignored. The crew app's build made on a
-  machine that has it ships those packs, and the dev server shows them. A
-  build made anywhere else (CI, the public test site) has none, asks for none
-  and shows no "Built-in layers" section at all.
+- **`public/reference/`** holds the public packs and the index that lists
+  them. Everything here is public: only add a pack once its owner has agreed
+  to that.
+- **`public/reference/local/`** holds private packs and their own
+  `index.json`, as above. The crew app's build made on a machine that has it
+  ships those packs, and the dev server shows them.
 - **`public/reference/sample/`** is invented data (made-up places, 555 phone
-  numbers) in the same shape as an Avenza export. It shows on the dev server
-  (`npm run dev`) and is left out of every build, unless the build is made
-  with `REFERENCE_SAMPLE=1` to test one.
+  numbers) in the same shape as an Avenza export. The unit tests read it. It
+  is left out of every build and of the dev server, so invented places never
+  sit beside real ones, unless one is started with `REFERENCE_SAMPLE=1` to
+  test with it.
 
 The three indexes are merged in that order. If two list the same `id`, the
-later one wins.
+later one wins, so a pack in `local/` stands in for a committed pack with the
+same id.
+
+A build with no packs at all (an empty index and no local folder) shows no
+"Built-in layers" section in the Layers panel.
 
 ## The index file
 
@@ -96,7 +99,6 @@ later one wins.
       "file": "medical-cariboo.kml",
       "symbol": "medical",
       "asOf": "2024-10",
-      "credit": "Compiled by …",
       "pins": 8
     }
   ]
@@ -111,7 +113,7 @@ later one wins.
 | `group` | optional | Packs with the same group share one master checkbox ("Medical centres"). Default "Other". |
 | `symbol` | optional | Pin symbol for every pin in the pack: one of the app's symbol keys (`medical`, `helispot`, … in `src/lib/features.ts`, or an `nwcg-…` key from `src/lib/nwcg.ts`). Without it each pin is drawn as an imported pin would be: Avenza's first-aid icon as `medical` (`src/lib/avenza-icons.ts`), anything else as a plain dot. |
 | `asOf` | optional | When the information was last checked: `YYYY`, `YYYY-MM` or `YYYY-MM-DD`. Shown on every pin: "information as of October 2024 · confirm before relying on it". |
-| `credit` | optional | One line on who compiled it, shown under the pack's name. |
+| `credit` | optional | One line on where the information came from, shown under the pack's name. The medical centre packs have none. |
 | `pins` | optional | How many placemarks the file has, so the panel can show the count before the pack is loaded. `npm test` checks it. |
 
 An entry the app can't use is skipped and explained in the browser console
@@ -132,8 +134,10 @@ supported (export KML, without photos).
 ## Add or update a pack
 
 1. Export the layer from Avenza Maps as KML.
-2. Put the file in `public/reference/local/`. A short plain name is best,
-   e.g. `medical-cariboo.kml`; the name Avenza gave it works too.
+2. Put the file in `public/reference/` if the pack is public, or in
+   `public/reference/local/` if it is private. A short plain name is best,
+   e.g. `medical-cariboo.kml`; the name Avenza gave it works too. Copy the
+   file; don't open and save it, so it stays the original.
 3. Add an entry to the `index.json` in the same folder (create the file from
    the example above if it isn't there). To update a pack, replace its file
    and change `asOf` and `pins`; keep the `id`.
@@ -143,30 +147,44 @@ supported (export KML, without photos).
    doesn't match.
 5. `npm run dev` to look at it (restart the dev server after adding the
    `local/` folder or an index file for the first time).
-6. `npm run build:embedded` for the crew app, on this machine. The packs are
-   in `dist-embedded/reference/local/`. That folder goes only into the crew
+6. Build as usual: `npm run build` for the website, `npm run build:embedded`
+   for the crew app. A private pack is only in the crew app's build, in
+   `dist-embedded/reference/local/`, and that folder goes only into the crew
    app's private repository.
 
-`git status` must never show anything under `public/reference/local/`.
+Before a public pack is committed, read the file through: it must hold only
+what may be public (no private person's name, personal phone number or email
+address). `git status` must never show anything under
+`public/reference/local/`.
 
 ## What a build ships
 
-| | `reference/index.json` | `reference/local/` (real packs) | `reference/sample/` |
+| | Public packs (`reference/index.json`, `reference/*.kml`) | Private packs (`reference/local/`) | `reference/sample/` |
 |---|---|---|---|
-| Crew app, `npm run build:embedded`, on a machine with `public/reference/local/` | yes | **yes** | no |
-| Crew app build on any other machine | yes | no | no |
-| Website, `npm run build` (CI, the public test site, or any machine) | yes | **never** | no |
-| Any build with `REFERENCE_SAMPLE=1` | yes | as above | yes |
-| Dev server, `npm run dev` | yes | yes, if the machine has it | yes |
+| Website, `npm run build` (CI, the public test site, or any machine) | **yes** | **never** | no |
+| Crew app, `npm run build:embedded`, on a machine with `public/reference/local/` | **yes** | yes | no |
+| Crew app build on any other machine | **yes** | none | no |
+| Dev server, `npm run dev` | yes | yes, if the machine has them | no |
+| Any of the above started with `REFERENCE_SAMPLE=1` | as above | as above | yes |
 
-- **Crew app**: the files are in `dist-embedded/reference/` and listed in
-  `precache-manifest.json` like every other file, so the crew app's own
-  offline cache picks them up with no change on its side. Their names have no
-  content hash, and a pack keeps the file name Avenza gave it, which can have
-  spaces: use each manifest entry's `url` (percent-encoded), not its `path`.
-- **Website**: the service worker precaches whatever index and pack files the
-  build has (`reference/**/*.{json,kml}` in `vite.config.ts`). For the real
-  site that is `reference/index.json` alone.
+Both builds work with no signal:
+
+- **Website**: the files are in `dist/reference/`, and the service worker
+  precaches every index and pack file the build has
+  (`reference/**/*.{json,kml}` in `vite.config.ts`), so they work offline
+  after the first visit. The site is served under `/carmanah-maps/` on GitHub
+  Pages; the app asks for the files under that path.
+- **Crew app**: the files are in `dist-embedded/reference/`, the app asks for
+  them under `/maps/`, and they are listed in `precache-manifest.json` like
+  every other file, so the crew app's own offline cache picks them up with no
+  change on its side (this build has no service worker of its own). Their
+  names have no content hash. A private pack keeps the file name it was given,
+  which can have spaces: use each manifest entry's `url` (percent-encoded),
+  not its `path`.
+
+`test/reference-build.test.ts` makes both builds and checks each has the
+index and the five packs, at the right path, unchanged, and listed for
+offline use.
 
 The app is told at build time which index files the build has, so it never
 asks for one that isn't there. Each pack file is fetched and read the first
@@ -174,10 +192,12 @@ time its layer is on, then kept in memory.
 
 ## In the app
 
-- Layers panel → **Built-in layers**: a row per group with a master checkbox
-  and the pin count, opening to a checkbox per pack. A build with no packs
-  has no such section. Everything is on until switched off. The choice is saved per person, with their other settings
-  (`carmanah-maps.<ownerId>.reference-layers` holds the ids switched off).
+- Layers panel → **Built-in layers**: a row per group ("Medical centres")
+  with a master checkbox and the pin count, opening to a checkbox per pack
+  (one per fire centre). A build with no packs has no such section.
+  Everything is on until switched off. The choice is saved per person, with
+  their other settings (`carmanah-maps.<ownerId>.reference-layers` holds the
+  ids switched off).
 - On the map the pins draw under My Data, small when zoomed out; names show
   from zoom 9.
 - Tapping a pin opens its details read-only: name, coordinates and elevation,
@@ -187,9 +207,10 @@ time its layer is on, then kept in memory.
   **Copy to my layers**, which makes an ordinary pin of your own, in a layer
   named after the pack's group, that you can edit, export and delete.
 - While planning a route, tapping a built-in pin adds it as a route point.
-- **Share** on a pack's row sends the original KML file.
+- **Share** on a pack's row sends the original KML file, under the pack's
+  file name (`medical-cariboo.kml`).
 
-Screenshots (the synthetic sample pack: invented places, 555 phone numbers):
+Screenshots (the medical centre packs, at phone size):
 
 | | | | |
 |---|---|---|---|

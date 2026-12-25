@@ -1,0 +1,227 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">
+  <Document>
+    <Schema id="schema0" name="schema0">
+      <SimpleField name="Description" type="string"/>
+      <SimpleField name="pdfmaps_photos" type="string">
+        <displayName>Photos</displayName>
+      </SimpleField>
+      <SimpleField name="Photo Name" type="string"/>
+      <SimpleField name="Photo Date" type="string"/>
+      <SimpleField name="Photo Timestamp" type="string"/>
+      <SimpleField name="Photo Location" type="string"/>
+      <SimpleField name="Photo Altitude" type="string"/>
+      <SimpleField name="Photo Orientation" type="string"/>
+      <SimpleField name="Device Type" type="string"/>
+    </Schema>
+    <Folder>
+      <styleUrl>#style0</styleUrl>
+      <name>CAFC medical centre </name>
+      <ExtendedData>
+        <SchemaData schemaUrl="#schema0"/>
+      </ExtendedData>
+      <Placemark>
+        <name>100 Mile House Airport</name>
+        <TimeStamp>
+          <when>2024-10-02T10:41:56-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">100 mile district general hospital 
+555 cedar avenue south 
+ER 250 395 7619 
+108 mile airport (ZML) 
+250-791-1908
+Open 24 hrs </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -121.304166666667,51.6388333333334,933.199999999954
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Alexis Creek Info Centre Parking Lot</name>
+        <TimeStamp>
+          <when>2024-10-02T10:45:28-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Alexis creek Red Cross outpost 
+2591 Morton st 
+250-394-4313 
+On call 24hrs 
+1000-1900(m-f) 
+0900-1800 (wknd) </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -123.28,52.0833333333333,776.999999999753
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Anahim Lake Airport</name>
+        <TimeStamp>
+          <when>2024-10-02T10:55:12-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Anahim lake nursing station 
+6674 south clinic lane 
+250 742 3305 
+Anahim lake airport 
+250-742-2364 
+On call 24hrs 
+0830-1630 (M-F) 
+</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -125.302666666667,52.4513333333333,1107.31999999997
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Clinton ambulance</name>
+        <TimeStamp>
+          <when>2024-10-02T11:09:29-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Ambulance station only 
+1 800-461-9911 </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -121.5865,51.097,944.920000000021
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Quesnel Airport</name>
+        <TimeStamp>
+          <when>2024-07-24T11:58:05-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">G. R. Baker Memorial Hospital,                           543 Front Street
+250-985-5600	
+911	
+Staffed 24 hours,
+ 5 Emergency beds 
+Trauma </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -122.506166666667,53.0223333333333,541.800000000165
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Quesnel Hospital Helipad</name>
+        <TimeStamp>
+          <when>2024-08-09T11:41:57-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Helipad located at the hospital 
+Call 250 255-6698 to request landing permission
+Prior to heli arrival ( max length 43ft) 
+Radio frequency 122.2 
+G.R Baker Memorial hospital 
+543 front street 
+250 985 5600 
+Emergency 911
+Staffed 24hr, 5 emergency beds, trauma </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -122.500363611111,52.9824797222222,478.28644300003
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Tatla Lake</name>
+        <TimeStamp>
+          <when>2024-10-02T11:00:11-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Tatla lake nursing station 
+( west chilcotin health centre) 
+16452 Hwy 20 
+250 476 1114 
+Land by Telus building 
+On call 24hr 
+0900-1630 </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -124.605,51.904,914.800000000178
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Williams Lake Highland Heli Base</name>
+        <TimeStamp>
+          <when>2024-10-02T11:03:34-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Cariboo memorial hospital 
+517 North 6th ave 
+ER 250-302-3225 
+Highland heli base 
+250 398 7142 
+Open 24 hrs </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -122,52.1407833333333,897.819999999917
+          </coordinates>
+        </Point>
+      </Placemark>
+    </Folder>
+    <Style id="style0">
+      <IconStyle>
+        <color>7f2e80ff</color>
+        <Icon>
+          <href>http://download.avenza.com/images/pdfmaps_icons/red_pin.png</href>
+        </Icon>
+        <hotSpot x="0.5" xunits="fraction" y="0.5" yunits="fraction"/>
+      </IconStyle>
+      <LineStyle>
+        <color>ff2e80ff</color>
+        <width>4</width>
+      </LineStyle>
+      <PolyStyle>
+        <color>7f2e80ff</color>
+      </PolyStyle>
+    </Style>
+    <Style id="style1">
+      <IconStyle>
+        <Icon>
+          <href>http://download.avenza.com/images/pdfmaps_icons/FirstAid.png</href>
+        </Icon>
+        <hotSpot x="0.5" xunits="fraction" y="0.5" yunits="fraction"/>
+      </IconStyle>
+    </Style>
+  </Document>
+</kml>

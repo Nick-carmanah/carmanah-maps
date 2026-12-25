@@ -31,7 +31,7 @@ export default defineConfig(({ mode }) => ({
     react(),
     // Built-in layers (build/reference.ts). Before the two below: each lists
     // the build's files, after this one has taken out what this build must
-    // not ship (the sample pack; in the website build, the local packs too).
+    // not ship (the sample pack; in the website build, private local packs).
     referencePacks(),
     mode === EMBEDDED_MODE ? embeddedBuild() : VitePWA({
       registerType: 'autoUpdate',

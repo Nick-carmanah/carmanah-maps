@@ -2,14 +2,13 @@
 /**
  * Every built-in pack on THIS machine (docs/built-in-layers.md): each index
  * under public/reference/ must be valid, list every pack file beside it, and
- * every pack must load. That covers the committed index, the synthetic
- * sample, and public/reference/local/ when this machine has one, so real
- * packs that aren't in the repo are checked where they live, by `npm test`,
- * before a build ships them.
+ * every pack must load. That covers the committed index (the medical centre
+ * packs), the synthetic sample, and public/reference/local/ when this
+ * machine has one, so private packs that aren't in the repo are checked
+ * where they live, by `npm test`, before a build ships them.
  *
- * And the rule that keeps real packs out of the public repo and the public
- * website: outside local/, public/reference/ holds an index with no packs
- * and the synthetic sample, nothing else, and git ignores local/.
+ * Also: what the committed medical centre packs are, and that the private
+ * local folder can't be committed by accident.
  */
 // The storage module opens IndexedDB on import; tests use an in-memory one.
 import 'fake-indexeddb/auto'
@@ -17,16 +16,10 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import {
-  COMMITTED_FILES,
-  COMMITTED_INDEX,
-  committedReferenceProblems,
-  LOCAL_INDEX,
-  REFERENCE_DIR,
-  SAMPLE_INDEX,
-} from '../build/reference'
+import { COMMITTED_INDEX, LOCAL_INDEX, REFERENCE_DIR, SAMPLE_INDEX } from '../build/reference'
 import { parseKmlBytes } from '../src/lib/kml'
 import { parseReferenceIndex, toReferenceFeatures } from '../src/lib/reference-layers'
+import { referenceGeoJSON } from '../src/map/reference-layers'
 
 const ROOT = join(__dirname, '..')
 const DIR = join(ROOT, 'public', REFERENCE_DIR)
@@ -42,26 +35,54 @@ function git(...args: string[]): string | null {
 }
 const inGit = git('rev-parse', '--is-inside-work-tree')?.trim() === 'true'
 
-describe('real packs stay out of the public repo and the public website', () => {
-  it('has only the empty index and the sample pack in the public part of public/reference/', () => {
-    // What the build itself refuses to run without (build/reference.ts).
-    expect(committedReferenceProblems(join(ROOT, 'public'))).toEqual([])
+describe('the medical centre packs that ship with every build', () => {
+  const { packs, problems } = parseReferenceIndex(
+    JSON.parse(readFileSync(join(DIR, COMMITTED_INDEX), 'utf8')),
+    '/reference/',
+  )
+
+  it('are the five fire centres, one group, as of October 2024, with no credit line', () => {
+    expect(problems).toEqual([])
+    expect(packs.map((p) => [p.id, p.title, p.file, p.pins])).toEqual([
+      ['medical-cariboo', 'Cariboo Fire Centre', 'medical-cariboo.kml', 8],
+      ['medical-coastal', 'Coastal Fire Centre', 'medical-coastal.kml', 31],
+      ['medical-kamloops', 'Kamloops Fire Centre', 'medical-kamloops.kml', 23],
+      ['medical-northwest', 'Northwest Fire Centre', 'medical-northwest.kml', 13],
+      ['medical-southeast', 'Southeast Fire Centre', 'medical-southeast.kml', 17],
+    ])
+    for (const pack of packs) {
+      expect(pack.group, pack.id).toBe('Medical centres')
+      expect(pack.asOf, pack.id).toBe('2024-10')
+      expect(pack.credit, pack.id).toBeUndefined()
+    }
   })
 
-  it('lists no pack in the committed index', () => {
-    expect(JSON.parse(readFileSync(join(DIR, COMMITTED_INDEX), 'utf8'))).toEqual({ version: 1, packs: [] })
+  it('have 92 pins in all, every one drawn with the medical symbol', () => {
+    const pins = packs.flatMap((pack) => {
+      const bytes = new Uint8Array(readFileSync(join(DIR, pack.file)))
+      return toReferenceFeatures(pack, parseKmlBytes(bytes, { fileName: pack.file, format: 'kml' }).features)
+    })
+    expect(pins).toHaveLength(92)
+    expect(new Set(pins.map((p) => p.id)).size).toBe(92)
+    const drawn = referenceGeoJSON(pins).features
+    expect(drawn).toHaveLength(92)
+    expect(drawn.filter((f) => f.properties?.symbol !== 'medical')).toEqual([])
   })
 
-  it('keeps the sample pack invented: a credit that says so, and only 555 phone numbers', () => {
-    const index = JSON.parse(readFileSync(join(DIR, SAMPLE_INDEX), 'utf8')) as { packs: { credit?: string }[] }
-    expect(index.packs).toHaveLength(1)
-    expect(index.packs[0].credit).toMatch(/^Invented sample data/)
-    const kml = readFileSync(join(DIR, 'sample/sample-medical-centres.kml'), 'utf8')
-    const phones = kml.match(/\b\d{3}[-. ]\d{3}[-. ]\d{4}\b/g) ?? []
-    expect(phones.length).toBeGreaterThan(0)
-    expect(phones.filter((n) => !/^\d{3}[-. ]555[-. ]/.test(n))).toEqual([])
+  it('are the files Avenza exported, untouched: its first-aid icon is what makes a pin medical', () => {
+    for (const pack of packs) {
+      const bytes = new Uint8Array(readFileSync(join(DIR, pack.file)))
+      // Read without the index's symbol: the pins are medical from the file alone.
+      const bare = toReferenceFeatures(
+        { ...pack, symbol: undefined },
+        parseKmlBytes(bytes, { fileName: pack.file, format: 'kml' }).features,
+      )
+      expect(referenceGeoJSON(bare).features.filter((f) => f.properties?.symbol !== 'medical'), pack.id).toEqual([])
+    }
   })
+})
 
+describe('private packs stay out of the repo', () => {
   it('has .gitignore cover public/reference/local/', () => {
     const ignored = readFileSync(join(ROOT, '.gitignore'), 'utf8').split(/\r?\n/)
     expect(ignored).toContain('public/reference/local/')
@@ -74,9 +95,21 @@ describe('real packs stay out of the public repo and the public website', () => 
     for (const file of ['index.json', 'Any pack .kml', 'deeper/x.kml']) {
       expect(git('check-ignore', '-q', `public/${REFERENCE_DIR}/local/${file}`), file).not.toBeNull()
     }
-    // .gitignore doesn't hide a file that is already tracked: the repo must track exactly these.
-    const tracked = (git('ls-files', '-z', `public/${REFERENCE_DIR}`) ?? '').split('\0').filter(Boolean)
-    expect(tracked.sort()).toEqual(COMMITTED_FILES.map((f) => `public/${REFERENCE_DIR}/${f}`).sort())
+    // .gitignore doesn't hide a file that is already tracked.
+    const tracked = (git('ls-files', '-z', `public/${REFERENCE_DIR}/local`) ?? '').split('\0').filter(Boolean)
+    expect(tracked).toEqual([])
+  })
+})
+
+describe('the sample pack', () => {
+  it('stays invented: a credit that says so, and only 555 phone numbers', () => {
+    const index = JSON.parse(readFileSync(join(DIR, SAMPLE_INDEX), 'utf8')) as { packs: { credit?: string }[] }
+    expect(index.packs).toHaveLength(1)
+    expect(index.packs[0].credit).toMatch(/^Invented sample data/)
+    const kml = readFileSync(join(DIR, 'sample/sample-medical-centres.kml'), 'utf8')
+    const phones = kml.match(/\b\d{3}[-. ]\d{3}[-. ]\d{4}\b/g) ?? []
+    expect(phones.length).toBeGreaterThan(0)
+    expect(phones.filter((n) => !/^\d{3}[-. ]555[-. ]/.test(n))).toEqual([])
   })
 })
 

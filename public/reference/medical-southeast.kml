@@ -1,0 +1,438 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">
+  <Document>
+    <Schema id="schema0" name="schema0">
+      <SimpleField name="Description" type="string"/>
+      <SimpleField name="pdfmaps_photos" type="string">
+        <displayName>Photos</displayName>
+      </SimpleField>
+      <SimpleField name="Photo Name" type="string"/>
+      <SimpleField name="Photo Date" type="string"/>
+      <SimpleField name="Photo Timestamp" type="string"/>
+      <SimpleField name="Photo Location" type="string"/>
+      <SimpleField name="Photo Altitude" type="string"/>
+      <SimpleField name="Photo Orientation" type="string"/>
+      <SimpleField name="Device Type" type="string"/>
+      <SimpleField name="PlaceId" type="string"/>
+      <SimpleField name="Address" type="string"/>
+      <SimpleField name="Type" type="string"/>
+    </Schema>
+    <Folder>
+      <styleUrl>#style0</styleUrl>
+      <name>SEFC medical centres </name>
+      <ExtendedData>
+        <SchemaData schemaUrl="#schema0"/>
+      </ExtendedData>
+      <Placemark>
+        <name>Calgary Foothills Medical Centre CMT3</name>
+        <TimeStamp>
+          <when>2024-10-02T15:12:37-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description"><![CDATA[Calgary foothills hospital 
+Emergency room 403 944 1315 
+Address 1403 29st NW, Calgary, AB T2N 2T9 
+
+Protective Services: 403-944-1152 **call after calling Emerg so security can coordinate landing of heli**
+STARS Emergency Link Centre: 1-888-999-382** may need to assist to coordinate any incoming asset from any service for any of the Calgary or area helipads**
+Helipad 51°03.92201-114°08.1053' Elevation: 3765ft
+As of June 16, 2023: flight path is only out of the north (due to crane
+activities in the south)
+Main phone 403 944 1110 
+]]></SimpleData>
+            <SimpleData name="PlaceId">1235623172</SimpleData>
+            <SimpleData name="Address">Hospital Drive NW, Calgary, Alberta, T2N 0V7</SimpleData>
+            <SimpleData name="Type">helipad</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -114.1351004,51.06535685,1094.63856
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Castlegar Airport</name>
+        <TimeStamp>
+          <when>2024-10-02T15:48:39-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Castlegar district hospital 
+Mon to Sunday 0800-2000 
+Emergency room 250 304 1222 
+General phone 250 365 7711 choose 1 for emergency 
+Address 709 10st Castlegar BC, V1N 2H7 
+</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -117.626166666667,49.2911666666667,496
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Cranbrook</name>
+        <TimeStamp>
+          <when>2024-10-02T15:04:04-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">East kootenay regional hospital 
+Emergency room 
+250 420 4160 
+Address 
+13 24 ave N, Cranbrook, BC V1C3H9 
+Has H1 and H2 helipad capability 
+Only intermediate or medium to land, twin engines helis only </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -115.749833333333,49.5116666666667,932.39999999998
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Creston Airport</name>
+        <TimeStamp>
+          <when>2024-10-02T16:18:53-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Creston valley hospital 
+24hr emergency 
+Emergency room 250 428 3823 
+General phone 250 428 2286 
+Address 312 15 ave N Creston BC V0B 1G0 
+Rec centre 49 05.901N 116 30.296W ( 2 block from hospital </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -116.497330607277,49.036693091419,632
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Elkford</name>
+        <TimeStamp>
+          <when>2024-10-02T15:17:52-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Elkford health centre 
+Address 212 alpine way, Elkford BC V0B1H0 
+General number 250 865 2247 
+Mon to fri 0900-1630 
+Appt only, no emergency service 
+</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -114.9235,50.0246,1279.30400000007
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Fernie</name>
+        <TimeStamp>
+          <when>2024-10-02T15:08:04-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Elk valley hospital
+24hr emergency room 
+Phone 
+250 423 4453- press 2 for emergency or ext 38110 
+Address 1501 5 ave Fernie BC V0B1M0 
+Twin engines heli only </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -115.056111666667,49.5127783333333,1008
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Golden</name>
+        <TimeStamp>
+          <when>2024-10-02T15:43:31-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Golden district hospital 
+24hr emergency
+Emergency room nurse station 250 344 3007 
+General phone 250 344-5271 then press 1 for emergency
+Address 835 9 ave S, golden Bc V0A1H0 
+Heli pad twin engine only and under 45ft </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -116.966833333333,51.2915,788.640000000059
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Grand forks Hospital Helipad</name>
+        <TimeStamp>
+          <when>2024-10-02T16:01:02-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Boundary hospital 
+24 hr emergency 
+Emergency room 250 443 2120
+Charge nurse 250 444 1145 
+Address 7649 22st Grand forks BC, V0H1H0 
+Single or Twin engine RW 
+Max length 57.4 ft safety diameter 115ft 
+Airport 
+49 01.006 N, 118 25.727 W </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -118.46974405737,49.0306652665499,528.394959579625
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Invermere</name>
+        <TimeStamp>
+          <when>2024-10-02T15:30:37-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Invermere district hospital 
+24hr emergency 
+Emergency room 250 342 2316 
+General 250 342 9201 press 1 for emergency 
+Address 850 10ave Invermere, BC V0A1K0 
+Helipad for twin engine aircraft only, call ahead before landing, helipad not lit at night </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -116.026166666667,50.5043333333333,826.000000000025
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Kaslo Airport</name>
+        <TimeStamp>
+          <when>2024-10-02T16:14:39-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Victorian hospital 
+Emergency department 250 353 2211 ext 0 
+Mon-Fri 0900-1700 
+Address 673 A ave, kaslo BC, V0G 1M0 
+Weekend clinic 0900-1700 urgent access not emergency
+</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -116.904466666667,49.9162,539.785599999623
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Kimberly</name>
+        <TimeStamp>
+          <when>2024-10-02T15:21:08-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Kimberly health centre 
+Mon-Fri 0800-1700mst 
+General phone 
+250-427-4861. Or 250-427-2215 
+Address 260 4ave Kimberly BC V1A 2R6 
+Private clinic does not accept patients from non Kimberly residents </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -115.9967,49.6652,1226.81920000035
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Nakusp</name>
+        <TimeStamp>
+          <when>2024-10-02T15:57:32-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Arrow lake hospital 
+24 hr emergency 
+Emergency room 250 265 1170 
+Address 97 1 ave NE, nakusp, BC, V0G1R0 
+Airport 
+50 15.59 N 117 48.46 W </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -117.795333333333,50.2383333333333,459.800000000069
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Nelson Airport</name>
+        <TimeStamp>
+          <when>2024-10-02T16:11:44-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Kootenay lake hospital 
+24 hr emergency 
+Emergency room, 250 354 2345
+Phone 250 352 3111 or 1-866-352-3111
+Address 3 view st, Nelson BC V1L2V1 
+ </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -117.300333333333,49.4898333333333,543.480000000064
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Revelstoke</name>
+        <TimeStamp>
+          <when>2024-10-02T15:38:56-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Queen Victoria hospital 
+24hr emergency 
+Emergency room 250 814 8529 
+General phone 250 837 2131 
+Address 1200 Newland rd Revelstoke BC
+V0E 2S1 
+Provide earliest possible notice for helipad use, must involve BC ambulance to transport patient from helipad into hospital 
+</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -118.186833333333,50.9731666666667,460.079999999862
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Rock Creek</name>
+        <TimeStamp>
+          <when>2024-10-02T16:07:37-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Rock creek medical clinic 
+Tuesday- Friday 0800-1600 
+General phone 250 446 2272 
+Address 100 rock creek bridge, Rock creek, BC V01 1Y0 
+Nurse practitioner only 
+</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -118.997707263254,49.0559030085274,606.55264658002
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Sparwood</name>
+        <TimeStamp>
+          <when>2024-10-02T15:24:47-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Sparwood primary health care 
+Mon-Sun 0800-1900 
+Emergency room 250-425-4530 
+Address 570 pine ave, SparWood, BC V0B2G0 
+</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -114.8862,49.7309,1136.99679999988
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Trail</name>
+        <TimeStamp>
+          <when>2024-10-02T15:53:29-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Kootenay boundary regional hospital 
+24 emergency 
+Direst emergency phone 250 368 3311 
+General 250 368-3311 
+Address 1200 hospital bench, trail, BC, V1R 4M1 </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -117.700252708296,49.1036343450806,461.15022764994
+          </coordinates>
+        </Point>
+      </Placemark>
+    </Folder>
+    <Style id="style0">
+      <IconStyle>
+        <color>7f2e80ff</color>
+        <Icon>
+          <href>http://download.avenza.com/images/pdfmaps_icons/red_pin.png</href>
+        </Icon>
+        <hotSpot x="0.5" xunits="fraction" y="0.5" yunits="fraction"/>
+      </IconStyle>
+      <LineStyle>
+        <color>ff2e80ff</color>
+        <width>4</width>
+      </LineStyle>
+      <PolyStyle>
+        <color>7f2e80ff</color>
+      </PolyStyle>
+    </Style>
+    <Style id="style1">
+      <IconStyle>
+        <Icon>
+          <href>http://download.avenza.com/images/pdfmaps_icons/FirstAid.png</href>
+        </Icon>
+        <hotSpot x="0.5" xunits="fraction" y="0.5" yunits="fraction"/>
+      </IconStyle>
+    </Style>
+  </Document>
+</kml>

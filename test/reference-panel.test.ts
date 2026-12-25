@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 /**
  * "Built-in layers" in the Layers panel (src/components/ReferenceLayers.tsx).
- * The public test site is built from the repo, which has no packs
- * (docs/built-in-layers.md): there the section must not be in the panel at
- * all, not even as a heading over an empty group.
+ * A build with no packs must not have the section in the panel at all, not
+ * even as a heading over an empty group. With the packs the repo ships, it
+ * is one "Medical centres" group of 92 pins.
  */
 // The storage module opens IndexedDB on import; tests use an in-memory one.
 import 'fake-indexeddb/auto'
@@ -41,10 +41,13 @@ function section(packs: ReferencePack[]): string {
   )
 }
 
-/** The packs of a build that has these index files, read from this checkout's public folder. */
-async function packsOf(indexes: string[]): Promise<ReferencePack[]> {
+/**
+ * The packs of a build that has these index files, read from this checkout's
+ * public folder, or from `files` where it has an entry for the address.
+ */
+async function packsOf(indexes: string[], files: Record<string, string> = {}): Promise<ReferencePack[]> {
   const fetch = (async (input: RequestInfo | URL) =>
-    new Response(readFileSync(join(PUBLIC, String(input))))) as typeof globalThis.fetch
+    new Response(files[String(input)] ?? readFileSync(join(PUBLIC, String(input))))) as typeof globalThis.fetch
   const library = new ReferenceLibrary({ baseUrl: '/', indexes, fetch })
   const packs = await library.loadIndex()
   expect(library.problems).toEqual([])
@@ -52,9 +55,8 @@ async function packsOf(indexes: string[]): Promise<ReferencePack[]> {
 }
 
 describe('the Built-in layers section of the Layers panel', () => {
-  it('is not there at all in a build with no packs: the public test site', async () => {
-    // What CI builds from the repo: the committed index and nothing else.
-    const packs = await packsOf(['index.json'])
+  it('is not there at all in a build whose index lists no packs', async () => {
+    const packs = await packsOf(['index.json'], { '/reference/index.json': '{ "version": 1, "packs": [] }' })
     expect(packs).toEqual([])
     expect(groupReferencePacks(packs)).toEqual([])
     expect(section(packs)).toBe('')
@@ -65,10 +67,22 @@ describe('the Built-in layers section of the Layers panel', () => {
   })
 
   it('has its heading, a group row and the pin count once a build has a pack', async () => {
-    const html = section(await packsOf(['index.json', 'sample/index.json']))
+    const html = section(
+      await packsOf(['index.json', 'sample/index.json'], { '/reference/index.json': '{ "version": 1, "packs": [] }' }),
+    )
     expect(html).toContain('Built-in layers')
     expect(html).toContain('Medical centres')
     expect(html).toContain('aria-label="Show Medical centres"')
     expect(html).toMatch(/\b6\b/)
+  })
+
+  it('is one "Medical centres" group of 92 pins with the packs the repo ships', async () => {
+    const packs = await packsOf(['index.json'])
+    expect(packs).toHaveLength(5)
+    expect(groupReferencePacks(packs).map((g) => g.name)).toEqual(['Medical centres'])
+    const html = section(packs)
+    expect(html).toContain('Built-in layers')
+    expect(html).toContain('aria-label="Show Medical centres"')
+    expect(html).toMatch(/\b92\b/)
   })
 })

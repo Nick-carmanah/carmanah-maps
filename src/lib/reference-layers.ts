@@ -5,11 +5,11 @@
  *
  * A pack is a plain KML file (an Avenza Maps export, unchanged) listed in a
  * small index file. Both are static files under public/reference/, so the
- * crew app's bundle serves them with no signal. The real packs are for the
- * crew app only: they are not in the repo and the public website has none,
- * so everything here must work, and show nothing, with no packs at all.
- * Folder layout, index format and how to add a pack: docs/built-in-layers.md.
- * Which index files a build has is decided at build time (build/reference.ts).
+ * service worker (website) or the crew app's bundle (store app) serves them
+ * with no signal. A build can also have no packs at all: then everything
+ * here works and shows nothing. Folder layout, index format and how to add a
+ * pack: docs/built-in-layers.md. Which index files a build has is decided at
+ * build time (build/reference.ts).
  *
  * Built-in features are never part of My Data. They live in memory only: this
  * module has no way to write to the phone's storage except the on/off

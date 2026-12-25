@@ -1,4 +1,50 @@
 {
   "version": 1,
-  "packs": []
+  "packs": [
+    {
+      "id": "medical-cariboo",
+      "title": "Cariboo Fire Centre",
+      "group": "Medical centres",
+      "file": "medical-cariboo.kml",
+      "symbol": "medical",
+      "asOf": "2024-10",
+      "pins": 8
+    },
+    {
+      "id": "medical-coastal",
+      "title": "Coastal Fire Centre",
+      "group": "Medical centres",
+      "file": "medical-coastal.kml",
+      "symbol": "medical",
+      "asOf": "2024-10",
+      "pins": 31
+    },
+    {
+      "id": "medical-kamloops",
+      "title": "Kamloops Fire Centre",
+      "group": "Medical centres",
+      "file": "medical-kamloops.kml",
+      "symbol": "medical",
+      "asOf": "2024-10",
+      "pins": 23
+    },
+    {
+      "id": "medical-northwest",
+      "title": "Northwest Fire Centre",
+      "group": "Medical centres",
+      "file": "medical-northwest.kml",
+      "symbol": "medical",
+      "asOf": "2024-10",
+      "pins": 13
+    },
+    {
+      "id": "medical-southeast",
+      "title": "Southeast Fire Centre",
+      "group": "Medical centres",
+      "file": "medical-southeast.kml",
+      "symbol": "medical",
+      "asOf": "2024-10",
+      "pins": 17
+    }
+  ]
 }
