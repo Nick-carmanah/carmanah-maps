@@ -113,9 +113,13 @@ Edit, no Delete, no form, and none of the editing props.
   onNavigate={goTo}        // optional: leave out and there is no Navigate button
   navigation={…}           // optional: more navigation buttons
   actions={<button className="btn">…</button>}   // optional: next to "View in Google Maps"
-  footer="Built-in layer"  // optional: one extra last line
+  footer="Built-in layer"  // optional: a line along the bottom of the sheet
 />
 ```
+
+The `footer` line sits under the scrolling part of the sheet, so it stays in
+view however long the notes are: the place for something the reader must not
+miss, such as how old a built-in pin's details are.
 
 `actions` and `footer` work on an editable sheet's read view too. Anything
 added to the read view later that changes the feature (a Move button, say)

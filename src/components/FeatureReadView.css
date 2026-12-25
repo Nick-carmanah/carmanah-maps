@@ -166,7 +166,10 @@
   align-self: auto;
 }
 
+/* Under the scrolling part of the sheet: always in view. */
 .read-footer {
+  border-top: 1px solid #333;
+  padding-top: 8px;
   font-size: 12px;
   line-height: 1.4;
   color: #999;

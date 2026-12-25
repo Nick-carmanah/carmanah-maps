@@ -120,7 +120,9 @@ describe('FeatureSheet', () => {
     expect(shown).not.toContain('✎ Edit')
     expect(shown).not.toContain('Delete')
     expect(shown).toEqual(expect.arrayContaining(['Close', '🧭 Navigate', 'Report a change']))
-    expect(html).toContain('Built-in layer, checked 2026-11')
+    // The extra line is the sheet's last child, under the part that scrolls,
+    // so it stays in view however long the notes are.
+    expect(html.endsWith('<div class="read-footer">Built-in layer, checked 2026-11</div></div>')).toBe(true)
     expect(links(html)).toEqual(['tel:+12505550142', 'tel:+12505550143'])
     // Fields show without the layer's schema too.
     expect(html).toContain('<dt>Type</dt>')

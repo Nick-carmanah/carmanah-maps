@@ -40,8 +40,9 @@ interface SheetProps {
   navigation?: ReactNode
   /** Read view only: extra buttons, next to "View in Google Maps". */
   actions?: ReactNode
-  /** Read view only: an extra last line, e.g. where a built-in pin's details
-   * come from. */
+  /** Read view only: an extra line along the bottom of the sheet, e.g. where
+   * a built-in pin's details come from. It stays in view while the rest
+   * scrolls. */
   footer?: ReactNode
 }
 

@@ -31,7 +31,8 @@ export interface FeatureReadViewProps {
   navigation?: ReactNode
   /** Extra buttons, next to "View in Google Maps". */
   actions?: ReactNode
-  /** An extra last line, e.g. where a built-in pin's details come from. */
+  /** An extra line along the bottom of the sheet, e.g. where a built-in
+   * pin's details come from. It stays in view while the rest scrolls. */
   footer?: ReactNode
 }
 
@@ -138,9 +139,10 @@ export default function FeatureReadView({
             )}
           </div>
         )}
-
-        {footer && <div className="read-footer">{footer}</div>}
       </div>
+
+      {/* Under the scrolling part, so it shows however long the notes are. */}
+      {footer && <div className="read-footer">{footer}</div>}
 
       {viewPhoto && (
         <div className="photo-viewer" onClick={() => setViewPhoto(null)}>
