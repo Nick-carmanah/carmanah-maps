@@ -36,6 +36,7 @@ export function useMapsLibrary(notify: Notify) {
   // The same owner as every other store on this page (it reloads if that changes).
   const [context] = useState(() => ({ ...readMapsContext(), ownerId: pageOwnerId() }))
   const [library, setLibrary] = useState<MapsLibrary | null>(null)
+  const [openFailed, setOpenFailed] = useState(false)
   const [maps, setMaps] = useState<LibraryMap[]>([])
   const [pendingPick, setPendingPick] = useState<PendingPick | null>(null)
   const pendingPickRef = useRef<PendingPick | null>(null)
@@ -64,7 +65,10 @@ export function useMapsLibrary(notify: Notify) {
         setLibrary(lib)
         setMaps(stored)
       })
-      .catch((err) => notifyRef.current(`Couldn't open your saved maps: ${(err as Error).message}`, true))
+      .catch((err) => {
+        if (live) setOpenFailed(true)
+        notifyRef.current(`Couldn't open your saved maps: ${(err as Error).message}`, true)
+      })
     return () => {
       live = false
     }
@@ -205,6 +209,8 @@ export function useMapsLibrary(notify: Notify) {
     ownerId: context.ownerId,
     sharpen,
     ready: library !== null,
+    /** The saved maps couldn't be opened: `ready` will not come. */
+    failed: openFailed,
     storageBackend: library?.files.backend ?? null,
     maps,
     defaultFolder,

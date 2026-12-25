@@ -48,7 +48,8 @@ import {
 import { useGpsTools } from './hooks/useGpsTools'
 import { conventionActive, buildConventionName, getProfile, saveProfile } from './lib/naming'
 import { readMapsContext } from './lib/storage/owner'
-import { BASE_MAP } from './lib/library/viewer'
+import { BASE_MAP, importDestination } from './lib/library/viewer'
+import { installFileReceiver } from './lib/receive-files'
 import { EMBEDDED } from './lib/embedded'
 import { useNavTools } from './hooks/useNavTools'
 import NavigationSettings from './components/NavigationSettings'
@@ -190,6 +191,8 @@ export default function App() {
 
   useEffect(() => {
     requestPersistentStorage()
+    let live = true
+    let disconnect: (() => void) | undefined
     // Layers + features (the first run moves old data into layers).
     loadMyData()
       .then((data) => {
@@ -208,6 +211,21 @@ export default function App() {
         }
       })
       .catch((err) => showToast(`Could not load your saved data: ${(err as Error).message}`, true))
+      .finally(async () => {
+        // Files another app handed over (lib/receive-files.ts) wait for the
+        // saved layers (an import that landed first would be overwritten) and
+        // for the map open last to be back, so they land on a settled app.
+        await viewerRef.current.whenSettled()
+        if (!live) return
+        disconnect = installFileReceiver().connect({
+          importFiles: (files) => handleFilesRef.current(files, true),
+          notify: (m, e) => showToastRef.current(m, e),
+        })
+      })
+    return () => {
+      live = false
+      disconnect?.()
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -298,9 +316,11 @@ export default function App() {
       const feats = result.features
       const bounds = feats.length ? boundsOf(featuresToGeoJSON(feats)) : null
       if (bounds) {
-        // Imported from My Maps: the map that was open last may be a GeoPDF of
-        // somewhere else, so show the new layers on the base map.
-        if (viewerRef.current.screen === 'list') viewerRef.current.open(BASE_MAP)
+        // The open map has to cover what is about to be fitted on screen: from
+        // My Maps, or over a GeoPDF the new layers reach past, show the base map.
+        // At launch (a ?kml= link) the map open last has to be back first.
+        await viewerRef.current.whenSettled()
+        if (importDestination(viewerRef.current, bounds) === 'base') viewerRef.current.open(BASE_MAP)
         setFocusRequest({ id: result.layers[0]?.id ?? '', nonce: Date.now(), bounds })
       }
       const extras = [
@@ -318,44 +338,57 @@ export default function App() {
     [showToast],
   )
 
+  /** Resolves with whether a map was saved (the library has said why, if not). */
   const handlePdfImport = useCallback(
-    async (file: File) => {
+    async (file: File, show = false) => {
       const added = await maps.importPdf(file)
-      // Imported from the open map (Tools → Import): show it. On My Maps it's listed.
+      // Imported from the open map (Tools → Import) or handed over by another
+      // app (`show`): open it. Picked on My Maps, it's listed there.
       const last = added[added.length - 1]
-      if (last && viewer.screen === 'map') viewer.open({ kind: 'map', id: last.id }, last)
+      const view = viewerRef.current
+      if (last && (show || view.screen === 'map')) view.open({ kind: 'map', id: last.id }, last)
+      return added.length > 0
     },
-    [maps, viewer],
+    [maps],
   )
 
   /**
    * One picked, dropped or downloaded file: a GeoPDF goes to My Maps, anything
    * else to layers. A phone's picker lets any file through and names don't
    * always carry an extension, so a PDF is known by its content too.
+   * `show`: a new GeoPDF is opened even when My Maps is showing.
+   * Resolves with whether it was imported (a cancelled GeoPDF is not).
    */
   const importFile = useCallback(
-    async (file: File, url?: string) => {
-      if (await isPdfFile(file)) await handlePdfImport(withPdfName(file))
-      else await handleImport(await parseImportedFile(file, url))
+    async (file: File, url?: string, show = false) => {
+      if (await isPdfFile(file)) return handlePdfImport(withPdfName(file), show)
+      await handleImport(await parseImportedFile(file, url))
+      return true
     },
     [handleImport, handlePdfImport],
   )
   const importFileRef = useRef(importFile)
   importFileRef.current = importFile
 
+  /** Import each file. Resolves with how each went, in order: null once imported, else why not. */
   const handleFiles = useCallback(
-    async (files: FileList | File[] | null) => {
-      if (!files?.length) return
-      for (const file of Array.from(files)) {
+    async (files: FileList | File[] | null, show = false) => {
+      const outcomes: (string | null)[] = []
+      for (const file of Array.from(files ?? [])) {
         try {
-          await importFile(file)
+          outcomes.push((await importFile(file, undefined, show)) ? null : "wasn't imported.")
         } catch (err) {
-          showToast(`${file.name.trim()}: ${(err as Error).message}`, true)
+          const reason = (err as Error).message
+          showToast(`${file.name.trim()}: ${reason}`, true)
+          outcomes.push(reason)
         }
       }
+      return outcomes
     },
     [importFile, showToast],
   )
+  const handleFilesRef = useRef(handleFiles)
+  handleFilesRef.current = handleFiles
 
   /** A link from a QR code or typed on My Maps: a GeoPDF goes to My Maps, anything else to layers. */
   const handleLinkImport = useCallback(

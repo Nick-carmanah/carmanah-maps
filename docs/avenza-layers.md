@@ -103,6 +103,18 @@ columns fixed; `;`/tab delimiters; other columns become attributes with
 inferred types. Our own pre-layers CSV (`kind,measurement,attributes`) is
 read too. Shapefile: DBF types become the schema.
 
+Where an import shows (`importDestination`, `src/lib/library/viewer.ts`):
+the new layers are fitted on screen, and a GeoPDF is shown on its own, so
+layers that reach past the open GeoPDF's frame would sit on blank grey. From
+My Maps, or with a GeoPDF open that doesn't cover everything imported, the
+base map is shown. A GeoPDF that covers it all stays open, and so does any
+GeoPDF with "base map around the map" switched on, since the base map then
+fills what the GeoPDF doesn't. This is the same for a picked file, a scanned
+QR code, a link, `?kml=` and a file handed over by another app
+(`src/lib/receive-files.ts`). At launch the decision waits until the map
+that was open last is back from the library (`viewerSettled`), so a `?kml=`
+link or a received file isn't judged against an empty screen.
+
 ## What an Avenza KML export looks like
 
 Checked against real exports from Avenza Maps (December 2026). Structure

@@ -30,6 +30,8 @@ export default defineConfig({
         tools: resolve(import.meta.dirname, 'tools.html'),
         // The app's real storage code (../src/lib/storage) on the native side.
         storage: resolve(import.meta.dirname, 'storage.html'),
+        // The app's real file receiver (../src/lib/receive-files.ts) on files iOS put in Documents/Inbox.
+        inbox: resolve(import.meta.dirname, 'inbox.html'),
       },
     },
   },
