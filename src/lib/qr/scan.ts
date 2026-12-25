@@ -1,8 +1,9 @@
 /**
  * Reading QR codes out of camera pictures, for the scanner
- * (src/components/QrScanner.tsx): the decode itself, with a second try on a
- * smoothed copy, and where to look in the next picture once a code has been
- * found. No camera or canvas in here, so it is tested as plain functions.
+ * (src/components/QrScanner.tsx, src/lib/qr/scan-loop.ts): the decode itself,
+ * with a second try on a smoothed copy, and which part of a picture to read
+ * at what size. No camera or canvas in here, so it is tested as plain
+ * functions.
  */
 import jsQR, { type QRCode } from 'jsqr'
 
@@ -64,6 +65,57 @@ export interface ScanRect {
   height: number
 }
 
+/**
+ * Looking for a code, the whole camera picture is shrunk until its longer
+ * side is no more than SEARCH_SIDE and it holds no more than SEARCH_PIXELS:
+ * what a 640×480 camera gives, which is what the scanner read before it
+ * asked the camera for a sharper picture. Decoding takes time in step with
+ * the pixel count, so looking for a code costs no more than it always did.
+ *
+ * A phone's 16:9 picture is its 4:3 picture with the two long edges cut
+ * off, so a 1080p picture shrunk to 640 on its longer side (360×640) shows
+ * a code exactly as many pixels across as the 640×480 camera did, with a
+ * quarter fewer pixels to read. That quarter pays for fetching the pixels
+ * out of the larger picture.
+ */
+export const SEARCH_SIDE = 640
+export const SEARCH_PIXELS = 640 * 480
+
+/** How much to shrink the whole picture when looking for a code (1 = not at all). Never enlarges. */
+export function searchScale(frameWidth: number, frameHeight: number): number {
+  return Math.min(
+    1,
+    SEARCH_SIDE / Math.max(frameWidth, frameHeight),
+    Math.sqrt(SEARCH_PIXELS / (frameWidth * frameHeight)),
+  )
+}
+
+/** The middle square of the picture: where the frame on screen asks for the code. */
+export function centreRect(frameWidth: number, frameHeight: number): ScanRect {
+  const side = Math.min(frameWidth, frameHeight)
+  return { x: Math.floor((frameWidth - side) / 2), y: Math.floor((frameHeight - side) / 2), width: side, height: side }
+}
+
+/** Time the scanner may spend decoding a closer look at the middle of the picture. */
+export const DETAIL_BUDGET_MS = 50
+/** A closer look has to show the code at least this much larger than the first did. */
+const DETAIL_GAIN = 1.15
+
+/**
+ * How much to shrink the middle square for a closer look, when the whole
+ * picture at `searched` scale shows no code: as large as this phone can
+ * read inside `budgetMs`, going by what looking at the whole cost per pixel.
+ * A shrunken 1080p picture leaves an animated code's squares two or three
+ * pixels wide, too few to read; the middle at full detail shows them. Zero
+ * when there is nothing to gain: a camera that has no more detail to give, a
+ * phone too slow for it, or no timing to go by yet.
+ */
+export function detailScale(centre: ScanRect, searched: number, msPerPixel: number, budgetMs = DETAIL_BUDGET_MS): number {
+  if (!(msPerPixel > 0)) return 0
+  const scale = Math.min(1, Math.sqrt(budgetMs / msPerPixel) / centre.width)
+  return scale >= searched * DETAIL_GAIN ? scale : 0
+}
+
 /** Pixels per module the decoder gets once a code is being followed. */
 const TRACK_PX_PER_MODULE = 6
 /** Room kept around a followed code, as a fraction of its size, for a moving hand. */
@@ -116,6 +168,9 @@ export function cameraErrorMessage(err: unknown): string {
   }
   if (name === 'NoCameraApi') {
     return 'This browser can’t use the camera here. Open Carmanah Maps in the phone’s own browser or the crew app.'
+  }
+  if (name === 'ScanStopped') {
+    return 'The scanner stopped unexpectedly. Try again; if it keeps happening, close other apps first.'
   }
   return 'Camera unavailable. Check that Carmanah Maps is allowed to use the camera.'
 }

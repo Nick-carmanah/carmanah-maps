@@ -34,8 +34,13 @@
  *    frame is made up by whichever frame comes next; nobody waits for the
  *    cycle to come round again. Then the pieces are joined, inflated, and the
  *    file's SHA-256 is checked before anything is handed on.
+ *
+ * Whatever is on the other screen is untrusted. Sizes are capped before
+ * anything is allocated, inflating stops the moment more comes out than the
+ * envelope said (inflateWithin), and a file that fails its check is not
+ * tried again (QrReceiver.file).
  */
-import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
+import { Inflate, deflateSync, strFromU8, strToU8 } from 'fflate'
 import { sha256Hex } from '../sha256'
 import { qrByteCapacity, type QrEcLevel } from './encode'
 
@@ -54,6 +59,16 @@ const RECEIVE_MAX_BYTES = 400_000
 const MAX_PIECES = 4096
 /** The largest file (before packing) either side handles. */
 export const QR_MAX_FILE_BYTES = 8 * 1024 * 1024
+/** Deflate cannot shrink anything by more than about 1032 to 1; a stated size beyond that is a lie. */
+const MAX_DEFLATE_RATIO = 1100
+/**
+ * Compressed bytes inflated per step. One step can turn into about a
+ * megabyte at deflate's best, which is the most that is ever produced past
+ * the limit before inflateWithin stops.
+ */
+const INFLATE_STEP_BYTES = 1024
+/** Files that may fail their check before a receiver stops taking any more. */
+const MAX_FAILED_FILES = 3
 
 /**
  * jsQR 1.4.0, which reads the codes, has version 23's fourth alignment
@@ -148,6 +163,34 @@ export interface UnpackedFile {
   bytes: Uint8Array
 }
 
+/**
+ * Inflate a raw deflate stream that should come to at most `limit` bytes.
+ * Null as soon as more than that has come out: the rest of the stream is
+ * not read, so a few kilobytes that would inflate to hundreds of megabytes
+ * cost neither the memory nor the time. Throws on a stream that is not
+ * deflate or stops short.
+ */
+export function inflateWithin(data: Uint8Array, limit: number): Uint8Array | null {
+  const out = new Uint8Array(limit)
+  let at = 0
+  let over = false
+  const inflate = new Inflate((chunk) => {
+    if (over) return
+    if (at + chunk.length > limit) {
+      over = true
+      return
+    }
+    out.set(chunk, at)
+    at += chunk.length
+  })
+  // In small steps, so that an oversized stream is caught after one of them.
+  for (let i = 0; i < data.length && !over; i += INFLATE_STEP_BYTES) {
+    const end = Math.min(data.length, i + INFLATE_STEP_BYTES)
+    inflate.push(data.subarray(i, end), end === data.length)
+  }
+  return over ? null : out.subarray(0, at)
+}
+
 /** The reverse of packFile. Throws QrTransferError('corrupt') unless the
  * file's SHA-256 matches the one sent with it. */
 export function unpackFile(packed: Uint8Array): UnpackedFile {
@@ -155,15 +198,14 @@ export function unpackFile(packed: Uint8Array): UnpackedFile {
   if (packed.length < 5) throw corrupt()
   const length = u32(packed, 0)
   if (length < 3 + 32 || length > QR_MAX_FILE_BYTES + 600) throw corrupt()
-  let envelope: Uint8Array
+  if (length > (packed.length - 4) * MAX_DEFLATE_RATIO) throw corrupt()
+  let envelope: Uint8Array | null
   try {
-    // A buffer of the stated size: a stream that inflates to more is cut
-    // off there, never grown into.
-    envelope = inflateSync(packed.subarray(4), { out: new Uint8Array(length) })
+    envelope = inflateWithin(packed.subarray(4), length)
   } catch {
     throw corrupt()
   }
-  if (envelope.length !== length || envelope[0] !== 1) throw corrupt()
+  if (!envelope || envelope.length !== length || envelope[0] !== 1) throw corrupt()
   let at = 1
   const nameLen = envelope[at++]
   const nameBytes = envelope.subarray(at, at + nameLen)
@@ -344,6 +386,8 @@ export type QrFrameStatus =
   | 'other-transfer'
   /** Enough frames of another file in a row that the receiver started over on it. */
   | 'switched'
+  /** A frame of a file that already failed its check here, or after too many files have: ignored. */
+  | 'refused'
   | QrFrameProblem
 
 interface Row {
@@ -381,12 +425,14 @@ export class QrReceiver {
   private switchAfter: number
   private otherKey = ''
   private otherRun = 0
+  /** Files that failed their check: not collected a second time (see file()). */
+  private failed = new Set<string>()
 
   constructor(opts: QrReceiverOptions = {}) {
     this.switchAfter = opts.switchAfter ?? 8
   }
 
-  /** Forget everything received. */
+  /** Forget everything received so far. Files that failed their check stay refused. */
   reset() {
     this.session = null
     this.otherKey = ''
@@ -434,6 +480,7 @@ export class QrReceiver {
     const frame = parseQrFrame(bytes)
     if (typeof frame === 'string') return frame
     const key = sessionKey(frame)
+    if (this.failed.has(key) || this.failed.size >= MAX_FAILED_FILES) return 'refused'
     let switched = false
     if (this.session && this.session.key !== key) {
       this.otherRun = key === this.otherKey ? this.otherRun + 1 : 1
@@ -486,14 +533,30 @@ export class QrReceiver {
   /**
    * The file, once accept() has said 'complete'. Throws
    * QrTransferError('corrupt') if it doesn't check out.
+   *
+   * A file that fails is dropped and its frames are 'refused' from then on.
+   * Every frame is checked on its own, so a failure here means the sender
+   * put together something that was never a real file, and the same loop of
+   * codes would only build it, inflate it and fail again each time round.
+   * After a few different ones the receiver refuses everything: whoever is
+   * on the other screen is not sending files.
    */
   file(): File {
     const s = this.session
     if (!s || s.have !== s.count) throw new Error('The transfer is not complete')
-    const packed = new Uint8Array(s.count * s.chunkSize)
-    for (let i = 0; i < s.count; i++) packed.set(s.pivots[i]!.data, i * s.chunkSize)
-    const { name, mime, bytes } = unpackFile(packed.subarray(0, s.total))
-    return new File([bytes as Uint8Array<ArrayBuffer>], name, { type: mime })
+    try {
+      const joined = new Uint8Array(s.count * s.chunkSize)
+      for (let i = 0; i < s.count; i++) joined.set(s.pivots[i]!.data, i * s.chunkSize)
+      const packed = joined.subarray(0, s.total)
+      // The cheap check first: the id every frame carried is the start of this hash.
+      if (u32(sha256Bytes(packed), 0) !== s.id) throw new QrTransferError('corrupt', 'The file did not arrive intact')
+      const { name, mime, bytes } = unpackFile(packed)
+      return new File([bytes as Uint8Array<ArrayBuffer>], name, { type: mime })
+    } catch (err) {
+      this.failed.add(s.key)
+      this.reset()
+      throw err
+    }
   }
 }
 

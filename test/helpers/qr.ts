@@ -70,3 +70,94 @@ export function blurPixels(
   }
   return { data, width, height }
 }
+
+/**
+ * A raw deflate stream written by hand: one block that inflates to
+ * 1 + 258 × `runs` zero bytes from about 13 bits a run (60 MB from 380 KB).
+ * With `thenBreak` the block is followed by one of a type that does not
+ * exist, so an inflater that reads that far throws, and one that stops
+ * earlier does not.
+ */
+export function zeroBomb(runs: number, opts: { thenBreak?: boolean } = {}): Uint8Array {
+  const out: number[] = []
+  let acc = 0
+  let n = 0
+  const bit = (b: number) => {
+    acc |= (b & 1) << n
+    if (++n === 8) {
+      out.push(acc)
+      acc = 0
+      n = 0
+    }
+  }
+  /** Header fields go in low bit first; Huffman codes high bit first. */
+  const field = (v: number, len: number) => {
+    for (let i = 0; i < len; i++) bit(v >>> i)
+  }
+  const code = (v: number, len: number) => {
+    for (let i = len - 1; i >= 0; i--) bit(v >>> i)
+  }
+  field(opts.thenBreak ? 0 : 1, 1) // last block?
+  field(1, 2) // fixed Huffman codes
+  code(0x30, 8) // the byte 0
+  for (let i = 0; i < runs; i++) {
+    code(0xc5, 8) // copy 258 bytes
+    code(0, 5) // from one byte back
+  }
+  code(0, 7) // end of block
+  if (opts.thenBreak) {
+    field(1, 1)
+    field(3, 2) // block type 3: reserved
+  }
+  if (n) out.push(acc)
+  return Uint8Array.from(out)
+}
+
+/** A flat grey camera picture with `code` drawn at (`left`, `top`). */
+export function cameraPicture(width: number, height: number, code?: QrPixels, left = 0, top = 0, grey = 110): QrPixels {
+  const data = new Uint8ClampedArray(width * height * 4)
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = data[i + 1] = data[i + 2] = grey
+    data[i + 3] = 255
+  }
+  if (code) {
+    for (let y = 0; y < code.height; y++) {
+      const from = y * code.width * 4
+      data.set(code.data.subarray(from, from + code.width * 4), ((top + y) * width + left) * 4)
+    }
+  }
+  return { data, width, height }
+}
+
+export interface GrabAsk {
+  rect: { x: number; y: number; width: number; height: number }
+  scale: number
+  width: number
+  height: number
+}
+
+/**
+ * Part of a camera picture, shrunk the way a canvas shrinks it (each new
+ * pixel the average of the ones it covers). `scale` is never above 1.
+ */
+export function grabPart(picture: QrPixels, rect: GrabAsk['rect'], scale: number): QrPixels {
+  const width = Math.max(1, Math.round(rect.width * scale))
+  const height = Math.max(1, Math.round(rect.height * scale))
+  const sum = new Float64Array(width * height)
+  const count = new Uint32Array(width * height)
+  for (let y = 0; y < rect.height; y++) {
+    const oy = Math.min(height - 1, Math.floor((y * height) / rect.height))
+    const row = (rect.y + y) * picture.width + rect.x
+    for (let x = 0; x < rect.width; x++) {
+      const o = oy * width + Math.min(width - 1, Math.floor((x * width) / rect.width))
+      sum[o] += picture.data[(row + x) * 4]
+      count[o]++
+    }
+  }
+  const data = new Uint8ClampedArray(width * height * 4)
+  for (let i = 0; i < sum.length; i++) {
+    data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = sum[i] / count[i]
+    data[i * 4 + 3] = 255
+  }
+  return { data, width, height }
+}

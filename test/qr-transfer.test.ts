@@ -4,7 +4,7 @@
  * twice over, with gaps, damaged, and mixed with another file's.
  */
 import { describe, expect, it } from 'vitest'
-import { deflateSync, strToU8 } from 'fflate'
+import { deflateSync, inflateSync, strToU8 } from 'fflate'
 import { qrByteCapacity } from '../src/lib/qr/encode'
 import {
   QR_FRAME_OVERHEAD,
@@ -13,6 +13,7 @@ import {
   QrReceiver,
   QrSender,
   QrTransferError,
+  inflateWithin,
   isQrTransferFrame,
   packFile,
   parseQrFrame,
@@ -20,7 +21,7 @@ import {
   unpackFile,
 } from '../src/lib/qr/transfer'
 import { sha256Hex } from '../src/lib/sha256'
-import { randomBytes, rng, shuffle } from './helpers/qr'
+import { randomBytes, rng, shuffle, zeroBomb } from './helpers/qr'
 
 const KML_MIME = 'application/vnd.google-earth.kml+xml'
 
@@ -87,18 +88,64 @@ describe('packing a file', () => {
     expect(() => unpackFile(new Uint8Array(3))).toThrow(QrTransferError)
   })
 
-  it('never inflates more than the stated size', () => {
-    // 60 MB of zeros deflates to about 60 KB. A stated length over the limit
-    // is refused before inflating; a false small one stops at that size.
-    const bomb = deflateSync(new Uint8Array(60_000_000), { level: 9 })
-    const stated = (n: number) => {
+  it('inflates what fits the limit, and nothing that does not', () => {
+    const data = fakeKml(40_000)
+    const deflated = deflateSync(data, { level: 9 })
+    expect(inflateWithin(deflated, data.length)).toEqual(data)
+    expect(inflateWithin(deflated, data.length + 5000)).toEqual(data)
+    expect(inflateWithin(deflated, data.length - 1)).toBeNull()
+    expect(inflateWithin(deflated, 0)).toBeNull()
+    expect(() => inflateWithin(deflated.subarray(0, deflated.length - 6), data.length)).toThrow()
+    expect(() => inflateWithin(randomBytes(500, 4), 10_000)).toThrow()
+  })
+
+  it('stops inflating at the limit, without reading the rest of the stream', () => {
+    // 5 MB of zeros in 32 KB, followed by a block no inflater can read.
+    // Reading that far throws. Stopping at the limit never gets there: take
+    // the stop out of inflateWithin and these come back as errors, not null.
+    const stream = zeroBomb(Math.ceil(5_000_000 / 258), { thenBreak: true })
+    expect(stream.length).toBeLessThan(33_000)
+    expect(() => inflateSync(stream)).toThrow(/block type/)
+    expect(inflateWithin(stream, 1000)).toBeNull()
+    expect(inflateWithin(stream, 500_000)).toBeNull()
+    // The stop is at the limit, not somewhere before it.
+    expect(() => inflateWithin(stream, 6_000_000)).toThrow(/block type/)
+    const whole = inflateWithin(zeroBomb(1000), 258_001)!
+    expect(whole.length).toBe(258_001)
+    expect(whole.every((b) => b === 0)).toBe(true)
+  })
+
+  it('refuses a package that inflates to more than it says, even one that starts with a real file', () => {
+    // A complete, correct envelope, then 3 MB more in the same stream. Cut
+    // off at the stated length it would pass every check; it is refused
+    // because the stream did not end there.
+    const file = fakeKml(3000)
+    const honest = packFile('layers.kml', KML_MIME, file)
+    const stated = new DataView(honest.buffer, honest.byteOffset).getUint32(0)
+    const envelope = inflateWithin(honest.subarray(4), stated)!
+    const padded = new Uint8Array(stated + 3_000_000)
+    padded.set(envelope)
+    const deflated = deflateSync(padded, { level: 9 })
+    const lying = new Uint8Array(4 + deflated.length)
+    new DataView(lying.buffer).setUint32(0, stated)
+    lying.set(deflated, 4)
+    expect(unpackFile(honest).bytes).toEqual(file)
+    expect(() => unpackFile(lying)).toThrow(QrTransferError)
+
+    const withBomb = (says: number) => {
+      const bomb = zeroBomb(Math.ceil(60_000_000 / 258))
       const p = new Uint8Array(4 + bomb.length)
-      new DataView(p.buffer).setUint32(0, n)
+      new DataView(p.buffer).setUint32(0, says)
       p.set(bomb, 4)
       return p
     }
-    expect(() => unpackFile(stated(60_000_000))).toThrow(QrTransferError)
-    expect(() => unpackFile(stated(1000))).toThrow(QrTransferError)
+    // A false small size, one over the limit, and one no deflate stream this short could reach.
+    expect(() => unpackFile(withBomb(1000))).toThrow(QrTransferError)
+    expect(() => unpackFile(withBomb(60_000_000))).toThrow(QrTransferError)
+    const tiny = new Uint8Array(4 + 20)
+    new DataView(tiny.buffer).setUint32(0, 1_000_000)
+    tiny.set(zeroBomb(10), 4)
+    expect(() => unpackFile(tiny)).toThrow(QrTransferError)
   })
 
   it('refuses a file over the size limit before compressing it', () => {
@@ -418,25 +465,79 @@ describe('receiving', () => {
     for (let k = 0; k < 50; k++) expect(stubborn.accept(fine.frame(k))).toBe('other-transfer')
   })
 
-  it('refuses a file that does not check out, and can start again', async () => {
+  it('refuses a file that does not check out, once, and can receive another', async () => {
     // A sender whose package was never a real one: every frame is valid, the
     // whole is not.
     const junk = new QrSender(randomBytes(2000, 1), 300)
     const rx = new QrReceiver()
     expect(() => rx.file()).toThrow(/not complete/)
     for (let seq = 0; !rx.complete; seq++) rx.accept(junk.frame(seq))
-    expect(() => rx.file()).toThrow(QrTransferError)
+    let caught: unknown
     try {
       rx.file()
     } catch (err) {
-      expect((err as QrTransferError).code).toBe('corrupt')
+      caught = err
     }
-    rx.reset()
+    expect(caught).toBeInstanceOf(QrTransferError)
+    expect((caught as QrTransferError).code).toBe('corrupt')
+    // Dropped, and not collected again however long its codes keep playing.
     expect(rx.started).toBe(false)
+    expect(() => rx.file()).toThrow(/not complete/)
+    for (let seq = 0; seq < 40; seq++) expect(rx.accept(junk.frame(seq))).toBe('refused')
+    expect(rx.started).toBe(false)
+    expect(rx.have).toBe(0)
+
     const file = fakeKml(2000)
     const { sender } = senderFor(file)
     for (let seq = 0; !rx.complete; seq++) rx.accept(sender.frame(seq))
     expect(await bytesOfFile(rx.file())).toEqual(file)
+  })
+
+  it('a package that would inflate to 20 MB is dropped at its stated size and never collected again', () => {
+    const bomb = zeroBomb(Math.ceil(20_000_000 / 258))
+    const packed = new Uint8Array(4 + bomb.length)
+    new DataView(packed.buffer).setUint32(0, 5000)
+    packed.set(bomb, 4)
+    const hostile = new QrSender(packed, 2900)
+    const rx = new QrReceiver()
+    for (let seq = 0; !rx.complete; seq++) rx.accept(hostile.frame(seq))
+    expect(() => rx.file()).toThrow(QrTransferError)
+    for (let seq = 0; seq < hostile.count + 5; seq++) expect(rx.accept(hostile.frame(seq))).toBe('refused')
+    expect(rx.started).toBe(false)
+  })
+
+  it('after three files have failed, takes no more from anyone', () => {
+    const rx = new QrReceiver()
+    for (let n = 0; n < 3; n++) {
+      const junk = new QrSender(randomBytes(1200, 10 + n), 300)
+      for (let seq = 0; !rx.complete; seq++) expect(rx.accept(junk.frame(seq))).not.toBe('refused')
+      expect(() => rx.file()).toThrow(QrTransferError)
+    }
+    const { sender } = senderFor(fakeKml(2000))
+    for (let seq = 0; seq < sender.count + 5; seq++) expect(rx.accept(sender.frame(seq))).toBe('refused')
+    expect(rx.started).toBe(false)
+    // A new receiver (the scanner opened again) starts clean.
+    const fresh = new QrReceiver()
+    for (let seq = 0; !fresh.complete; seq++) fresh.accept(sender.frame(seq))
+    expect(fresh.file().name).toBe('layers.kml')
+  })
+
+  it('checks the pieces against the id on every code before unpacking them', () => {
+    // A real package whose codes carry another id: each code passes its own
+    // check, the pieces together do not hash to what the codes claimed.
+    const { sender } = senderFor(fakeKml(2000))
+    const forged = (seq: number) => {
+      const frame = sender.frame(seq)
+      frame[4] ^= 0xff
+      const end = frame.length - 4
+      const check = sha256Hex(frame.subarray(0, end))
+      for (let i = 0; i < 4; i++) frame[end + i] = parseInt(check.slice(i * 2, i * 2 + 2), 16)
+      return frame
+    }
+    const rx = new QrReceiver()
+    for (let seq = 0; !rx.complete; seq++) expect(rx.accept(forged(seq))).not.toBe('damaged')
+    expect(() => rx.file()).toThrow(QrTransferError)
+    expect(rx.accept(forged(0))).toBe('refused')
   })
 
   it('the largest file the sender allows goes through at the smallest code size on offer', async () => {

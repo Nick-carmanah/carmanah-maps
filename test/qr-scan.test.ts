@@ -5,7 +5,19 @@
 import { describe, expect, it } from 'vitest'
 import jsQR from 'jsqr'
 import { encodeQr, qrByteCapacity, qrToPixels } from '../src/lib/qr/encode'
-import { cameraErrorMessage, readQr, smoothPixels, trackRect, trackScale } from '../src/lib/qr/scan'
+import {
+  DETAIL_BUDGET_MS,
+  SEARCH_PIXELS,
+  SEARCH_SIDE,
+  cameraErrorMessage,
+  centreRect,
+  detailScale,
+  readQr,
+  searchScale,
+  smoothPixels,
+  trackRect,
+  trackScale,
+} from '../src/lib/qr/scan'
 import {
   QR_SEND_DEFAULTS,
   QR_SEND_SIZES,
@@ -141,12 +153,61 @@ describe('following a code from one picture to the next', () => {
   })
 })
 
+describe('looking for a code in the whole picture', () => {
+  it('reads no more than a 640×480 camera gives, and never enlarges', () => {
+    const size = (w: number, h: number) => [Math.round(w * searchScale(w, h)), Math.round(h * searchScale(w, h))]
+    // The old camera's picture is read as it is.
+    expect(searchScale(640, 480)).toBe(1)
+    expect(searchScale(480, 640)).toBe(1)
+    expect(searchScale(320, 240)).toBe(1)
+    // 16:9: the longer side comes down to 640, a quarter fewer pixels than 640×480.
+    expect(size(1080, 1920)).toEqual([360, 640])
+    expect(size(1920, 1080)).toEqual([640, 360])
+    expect(size(720, 1280)).toEqual([360, 640])
+    // 4:3 at any size: 640×480.
+    expect(size(4032, 3024)).toEqual([640, 480])
+    expect(size(1200, 1600)).toEqual([480, 640])
+    // Squarer than 4:3: held to the same number of pixels.
+    const [w, h] = size(1080, 1080)
+    expect(w).toBe(h)
+    expect(w * h).toBeLessThanOrEqual(SEARCH_PIXELS * 1.01)
+    expect(w * h).toBeGreaterThan(SEARCH_PIXELS * 0.98)
+    expect(Math.max(w, h)).toBeLessThanOrEqual(SEARCH_SIDE)
+  })
+
+  it('the closer look is at the middle square', () => {
+    expect(centreRect(1080, 1920)).toEqual({ x: 0, y: 420, width: 1080, height: 1080 })
+    expect(centreRect(1920, 1080)).toEqual({ x: 420, y: 0, width: 1080, height: 1080 })
+    expect(centreRect(640, 480)).toEqual({ x: 80, y: 0, width: 480, height: 480 })
+  })
+
+  it('the closer look is as large as the time budget buys, or not taken at all', () => {
+    const centre = centreRect(1080, 1920)
+    const searched = searchScale(1080, 1920)
+    const perPixel = (ms: number) => ms / (360 * 640)
+    // Not timed yet: no closer look.
+    expect(detailScale(centre, searched, 0)).toBe(0)
+    // A fast phone reads the middle in full.
+    expect(detailScale(centre, searched, perPixel(5))).toBe(1)
+    // A slower one, as much as fits.
+    const mid = detailScale(centre, searched, perPixel(30))
+    expect(mid).toBeGreaterThan(searched)
+    expect(mid).toBeLessThan(1)
+    expect((centre.width * mid) ** 2 * perPixel(30)).toBeCloseTo(DETAIL_BUDGET_MS, 5)
+    // Too slow for it to show the code any larger than the first look did.
+    expect(detailScale(centre, searched, perPixel(150))).toBe(0)
+    // A 640×480 camera has no more detail to give.
+    expect(detailScale(centreRect(640, 480), 1, perPixel(5))).toBe(0)
+  })
+})
+
 describe('camera errors', () => {
   it('says what to do', () => {
     expect(cameraErrorMessage({ name: 'NotAllowedError' })).toMatch(/Allow the camera/)
     expect(cameraErrorMessage({ name: 'NotFoundError' })).toMatch(/No camera/)
     expect(cameraErrorMessage({ name: 'NotReadableError' })).toMatch(/busy/)
     expect(cameraErrorMessage({ name: 'NoCameraApi' })).toMatch(/can’t use the camera/)
+    expect(cameraErrorMessage({ name: 'ScanStopped' })).toMatch(/stopped unexpectedly/)
     expect(cameraErrorMessage(new Error('odd'))).toMatch(/Camera unavailable/)
     expect(cameraErrorMessage(null)).toMatch(/Camera unavailable/)
   })

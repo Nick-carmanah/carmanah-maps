@@ -64,16 +64,17 @@ second.
 Measured on this computer: the real sender screen, filmed by a simulated
 phone camera (1080p, 30 pictures a second, slightly blurred, noisy, tilted
 and drifting like a hand-held phone), read by the real scanner. Times are
-from the first code seen to the file being checked and complete.
+from the scanner opening to the file being checked and complete, eight runs
+each.
 
 | Layer file | Compressed | Codes | Time, fast phone | Time, slow phone* |
 |---|---|---|---|---|
-| 5 KB (2 pins, a line, an area) | 1.5 KB | 5 × 307 bytes | about 0.5 s (0.5–0.9) | — |
-| 30 KB (30 pins, a line, an area, a 110-point track) | 5.5 KB | 16 × 345 bytes | about 2 s (1.8–2.4) | 2.3–3.0 s, or 4.5–5.2 s on a very slow one |
+| 5 KB (2 pins, a line, an area) | 1.5 KB | 5 × 307 bytes | about 0.7 s (0.5–1.0) | — |
+| 30 KB (30 pins, a line, an area, a 110-point track) | 5.5 KB | 16 × 345 bytes | about 2 s (1.9–2.7) | 2.2–2.8 s, or 3.5–4.3 s on a very slow one |
 | 400 KB (not a realistic layer; a stress test) | 65 KB | 187 × 347 bytes | — | about 27 s |
 
-\* The same test with the computer's processor held to a quarter, and to an
-eighth, of its speed.
+\* The same test with the computer's processor held to a quarter, and to a
+sixth, of its speed.
 
 So a division's worth of pins is a couple of seconds, and that is roughly
 2.5 KB of compressed data a second. Add a second or two for pointing the
@@ -124,10 +125,49 @@ use, including the ones in offline hardware wallets. [32][33]
 Every code carries a short check of its own, and the whole file carries a
 SHA-256 checksum that is verified before anything is imported. While a file
 is coming in, a code from a different transfer, a half-drawn code or an
-ordinary QR code is ignored. If the other phone starts a different file, the receiver notices
-and starts over. Each code begins with the letters `CMQ1`, so it can never
+ordinary QR code is ignored. If the other phone starts a different file, the
+receiver notices, starts over and says so ("The other phone started again.
+Starting over."). Each code begins with the letters `CMQ1`, so it can never
 be mistaken for a fire's web link, and scanning a fire's QR code works as it
 always did.
+
+A file that fails its checks is never imported. The scanner says "That file
+didn't arrive intact, so it wasn't imported. Close the scanner and send it
+again.", and stops collecting that file's codes for as long as it stays
+open; after three failed files it collects nothing more until it is closed
+and opened again. Both messages stay on screen for four seconds. Codes are
+treated as coming from a stranger: the scanner will not collect more than
+400 KB, and unpacking stops at the size the file claimed for itself, so a
+loop of codes built to unpack into something enormous is dropped in a few
+thousandths of a second and cannot freeze the phone over and over.
+
+The scanner asks the camera for a sharp picture (1080p), because the squares
+of these codes are small, and reads once per camera picture:
+
+- **Looking for a code**, it reads the whole picture shrunk to what the old
+  640×480 camera showed, so finding a fire's QR code costs no more than it
+  did before. If that shows nothing, on the next picture it reads just the
+  middle, at as much detail as that phone can get through in about a
+  twentieth of a second, and so on turn about.
+- **Once it has read a code**, it reads only around where the code was, at
+  full detail. That is what keeps up with a changing code.
+
+If reading ever fails outright (a phone out of memory, say), the camera is
+turned off and the scanner closes with "The scanner stopped unexpectedly.
+Try again; if it keeps happening, close other apps first."
+
+Scanning a fire's QR code was timed against the scanner as it was before
+Send by QR, in the same simulated test, from the camera's first picture to
+the link being read (five page loads of eight scans each):
+
+| Processor held to | Before (640×480 camera) | Now (1080p camera) |
+|---|---|---|
+| a quarter speed | 76 ms the first time, then 43 ms (37–63) | 71 ms the first time, then 38 ms (33–46) |
+| a sixth speed | 102 ms the first time, then 56 ms (51–83) | 98 ms the first time, then 52 ms (43–68) |
+
+With nothing in view, the longest the page waits on the scanner between two
+screen updates is 67 ms at either speed (34 ms and 50 ms before), so Cancel
+answers at once.
 
 The QR encoder is written in this repository (`src/lib/qr/encode.ts`); no
 new package was added. Reading uses the `jsqr` package the scanner already
@@ -178,6 +218,10 @@ settings are right.
       home-screen install, and the crew app, on both kinds of phone?
 - [ ] Camera permission in the crew app on both kinds of phone, first run
       and after it has been refused once.
+- [ ] Scanning a fire's QR code on the oldest phones: is it as quick as it
+      was, and does Cancel answer at once? The scanner now asks the camera
+      for a sharper picture, and getting pixels out of it may cost more on a
+      real phone than in the simulation.
 - [ ] The biggest transfer allowed (about a minute) hand-held, and with both
       phones resting on something.
 
