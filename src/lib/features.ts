@@ -188,6 +188,19 @@ export function featuresToGeoJSON(features: UserFeature[]): FeatureCollection {
   }
 }
 
+/**
+ * A pin's elevation as its file or GPS fix recorded it (the third
+ * coordinate), in metres; null when it has none. A 0 counts: an import drops
+ * the 0 that tools write for "no elevation" (layers.ts, stripFlatAltitude),
+ * so a 0 still here was given. Not the terrain's elevation at the pin, which
+ * the sheet reads from the map's terrain tiles (elevation.ts).
+ */
+export function recordedElevation(f: UserFeature): number | null {
+  if (f.kind !== 'pin') return null
+  const z = (f.coordinates as Position)[2]
+  return typeof z === 'number' && Number.isFinite(z) ? z : null
+}
+
 /** "1.24 km" for lines, "515 ha" for areas, coordinates for pins — in the chosen units. */
 export function featureStat(f: UserFeature): string {
   if (f.kind === 'pin') return formatCoord(f.coordinates as Position, getUnitSettings().coords)

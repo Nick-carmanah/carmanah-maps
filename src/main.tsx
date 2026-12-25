@@ -34,6 +34,10 @@ import { createRoot } from 'react-dom/client'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import './index.css'
 import App from './App.tsx'
+import { installFileReceiver } from './lib/receive-files'
+
+// window.carmanahMaps: files another app hands over wait here until the app has started.
+installFileReceiver()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

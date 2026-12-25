@@ -12,6 +12,7 @@ import { useUnitSettings } from '../hooks/useUnitSettings'
 import type { FileStore } from '../lib/storage/files'
 import { EMBEDDED } from '../lib/embedded'
 import { packRegistry } from '../lib/packs/registry'
+import { installFileReceiver, saveFirstHint } from '../lib/receive-files'
 import { formatMB } from '../lib/packs/format'
 import './MapsLibrary.css'
 
@@ -361,6 +362,8 @@ function ImportMenu({
   const [linkOpen, setLinkOpen] = useState(false)
   const [url, setUrl] = useState('')
   const valid = /^https?:\/\/\S+$/i.test(url.trim())
+  // Where another app can't hand a file to Carmanah: how to get it in anyway.
+  const saveFirst = saveFirstHint(navigator, installFileReceiver())
   return (
     <>
       <div className="import-menu-backdrop" onClick={onClose} />
@@ -370,6 +373,7 @@ function ImportMenu({
           <span>
             Files
             <small>GeoPDF, KML/KMZ, GPX, CSV, shapefile</small>
+            {saveFirst && <small>{saveFirst}</small>}
           </span>
         </button>
         <button className="tool-row" role="menuitem" onClick={onScanQr}>

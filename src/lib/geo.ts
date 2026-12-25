@@ -1,5 +1,4 @@
 import type { FeatureCollection, Position } from 'geojson'
-import type { LngLatBoundsLike } from 'maplibre-gl'
 import { azimuthDeg } from './geodesic'
 
 /** Initial bearing from a to b along the geodesic (WGS84), degrees true (0–360). */
@@ -18,8 +17,11 @@ export function centroidOf(coords: Position[]): Position {
   return [sx / coords.length, sy / coords.length]
 }
 
+/** A bounding box: [[west, south], [east, north]]. Fits where MapLibre wants a LngLatBoundsLike. */
+export type Bounds = [[number, number], [number, number]]
+
 /** Compute a bounding box for a plain list of [lon, lat] positions. */
-export function boundsOfPositions(positions: Position[]): LngLatBoundsLike | null {
+export function boundsOfPositions(positions: Position[]): Bounds | null {
   if (!positions.length) return null
   let minX = Infinity
   let minY = Infinity
@@ -38,7 +40,7 @@ export function boundsOfPositions(positions: Position[]): LngLatBoundsLike | nul
 }
 
 /** Compute a bounding box for any GeoJSON FeatureCollection. */
-export function boundsOf(fc: FeatureCollection): LngLatBoundsLike | null {
+export function boundsOf(fc: FeatureCollection): Bounds | null {
   let minX = Infinity
   let minY = Infinity
   let maxX = -Infinity

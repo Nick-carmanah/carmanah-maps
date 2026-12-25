@@ -25,10 +25,17 @@ export interface PickerPlatform {
   maxTouchPoints?: number
 }
 
-/** `accept` for the import `<input type="file">`; undefined = leave the attribute off. */
-export function importAccept({ userAgent, maxTouchPoints = 0 }: PickerPlatform): string | undefined {
-  if (/\bAndroid\b/i.test(userAgent)) return undefined
+/** Which phone or tablet this is, or null for a computer. */
+export function phoneKind({ userAgent, maxTouchPoints = 0 }: PickerPlatform): 'ios' | 'android' | null {
+  if (/\bAndroid\b/i.test(userAgent)) return 'android'
   const ios =
     /\b(iPhone|iPad|iPod)\b/.test(userAgent) || (/\bMacintosh\b/.test(userAgent) && maxTouchPoints > 1)
-  return ios ? `${IMPORT_EXTENSIONS},application/octet-stream` : IMPORT_EXTENSIONS
+  return ios ? 'ios' : null
+}
+
+/** `accept` for the import `<input type="file">`; undefined = leave the attribute off. */
+export function importAccept(platform: PickerPlatform): string | undefined {
+  const phone = phoneKind(platform)
+  if (phone === 'android') return undefined
+  return phone === 'ios' ? `${IMPORT_EXTENSIONS},application/octet-stream` : IMPORT_EXTENSIONS
 }

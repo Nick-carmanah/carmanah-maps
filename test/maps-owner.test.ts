@@ -18,6 +18,16 @@ describe('parseMapsContext', () => {
     })
   })
 
+  it('reads "receives files" only as the boolean true (docs/crew-app-handoff.md §11)', () => {
+    expect(parseMapsContext(handOff({ ownerId: 'u1', receivesFiles: true }))).toEqual({ ownerId: 'u1', receivesFiles: true })
+    for (const receivesFiles of [false, 'true', 1, 'yes', {}, [true], null]) {
+      expect(parseMapsContext(handOff({ ownerId: 'u1', receivesFiles })).receivesFiles, String(receivesFiles)).toBeUndefined()
+    }
+    // It is a fact about the app, not the person: a signed-out phone can say it too.
+    expect(parseMapsContext(handOff({ receivesFiles: true }))).toEqual({ ownerId: GUEST_OWNER, receivesFiles: true })
+    expect(parseMapsContext(null).receivesFiles).toBeUndefined()
+  })
+
   it('takes the call sign from the other spellings, and leaves it out when blank or not text', () => {
     expect(parseMapsContext(handOff({ ownerId: 'u1', call_sign: ' 2P14 ' })).callSign).toBe('2P14')
     expect(parseMapsContext(handOff({ ownerId: 'u1', callsign: '7T3' })).callSign).toBe('7T3')

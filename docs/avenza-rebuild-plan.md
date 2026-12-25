@@ -174,11 +174,17 @@ What Avenza can actually hand you, and what we need for each:
 Avenza-to-Avenza AirDrop only works iOS-to-iOS with matching versions; it
 doesn't help us. Files reach our app through Files/email/Drive today.
 
-**Receiving files:** in the crew app's store build, an AirDropped or emailed
-map can open straight in Carmanah once the app declares "Open in" document
-types (.pdf/.kmz/.kml/.gpx). That's a Phase D spec for the Carmanah App
-master. Until then, and on the website, the file goes to Files and is
-imported from there.
+**Receiving files:** in the crew app's store build, a map that arrives by
+AirDrop, WhatsApp or email can open straight in Carmanah once the app
+declares the file types ("Open in" on iPhone, intent filters on Android).
+The page's half is built: `window.carmanahMaps.importFiles`
+(`src/lib/receive-files.ts`) takes a received file into the ordinary import
+and shows it on the map.
+The crew app's half is a Phase D spec for the Carmanah App master, written
+as a checklist in [crew-app-handoff.md §11](crew-app-handoff.md#11-receiving-files-from-other-apps).
+Until that ships, and on the website on a phone, the file goes to Files and
+is imported from there. On a computer the installed website offers
+"Open with → Carmanah Maps".
 
 ### Carmanah Maps → Avenza
 
@@ -261,6 +267,9 @@ Each phase ships on its own. Sizes are rough relative effort.
 4. **GeoTIFF + JPG/world-file** (M). geotiff.js, proj4.
 5. **GeoPackage in and out** (M). sql.js, lazy-loaded.
 6. **CSV import, paste-a-URL, `?map=` deep link, Android share target** (S).
+   The share target is not being built for the website: it needs custom
+   service-worker code, and the store app's intent filters do the job
+   ([crew-app-handoff.md §11](crew-app-handoff.md#11-receiving-files-from-other-apps)).
 7. **`.ambackup` import** (?). Sized after inspecting a real one.
 8. **Symbol set import** (S). `.avenzasymbols` and KML sets.
 
@@ -282,8 +291,9 @@ style, coordinate-lag fix (do that one first — it's tiny).
 The store app itself is the crew app's Capacitor build (§0). We write specs
 for what the map needs and the Carmanah App master adds them under its
 review rules: background location for tracks and geofences, "Open in"
-document types (.pdf/.kmz/.kml/.gpx/.avenzasymbols), and direct Bluetooth
-GPS on Android. Each one changes the store review and privacy answers, so
+document types (.pdf/.kmz/.kml/.gpx/.avenzasymbols; spec written, with the
+page's half built: [crew-app-handoff.md §11](crew-app-handoff.md#11-receiving-files-from-other-apps)),
+and direct Bluetooth GPS on Android. Each one changes the store review and privacy answers, so
 they ship in a store update after the Dec 15 launch.
 
 ### Not rebuilding

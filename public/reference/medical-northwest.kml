@@ -1,0 +1,335 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">
+  <Document>
+    <Schema id="schema0" name="schema0">
+      <SimpleField name="Description" type="string"/>
+      <SimpleField name="pdfmaps_photos" type="string">
+        <displayName>Photos</displayName>
+      </SimpleField>
+      <SimpleField name="Photo Name" type="string"/>
+      <SimpleField name="Photo Date" type="string"/>
+      <SimpleField name="Photo Timestamp" type="string"/>
+      <SimpleField name="Photo Location" type="string"/>
+      <SimpleField name="Photo Altitude" type="string"/>
+      <SimpleField name="Photo Orientation" type="string"/>
+      <SimpleField name="Device Type" type="string"/>
+    </Schema>
+    <Folder>
+      <styleUrl>#style0</styleUrl>
+      <name>NWFC medical centres </name>
+      <ExtendedData>
+        <SchemaData schemaUrl="#schema0"/>
+      </ExtendedData>
+      <Placemark>
+        <name>Atlin Red Cross Hospital</name>
+        <TimeStamp>
+          <when>2024-10-02T12:31:23-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">188 discovery avenue 
+Atlin BC, V0W 1A0 
+250 651 7677 </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -133.699666666667,59.5736666666666,682.640000000019
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Burns Lake Airport, Westland Helicopter</name>
+        <TimeStamp>
+          <when>2024-07-24T12:15:12-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Land at the Westland Hanger which is along the lake shore
+Radio Freq 123.2
+Lakes District Hospital and Health Centre, 
+741 Centre Street
+250-692-2400	
+911	
+Staffed 24 hours, 6 Emergency Beds, I  Trauma Unit
+</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -125.766666666667,54.2273333333333,699.399999999917
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Dease Lake Clinic</name>
+        <TimeStamp>
+          <when>2024-10-02T12:33:17-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">BC-37 dease lake BC 
+V0C 1L0 
+250 771 4444</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -129.9893,58.4417666666667,821.932800000206
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Fraser Lake Airport</name>
+        <TimeStamp>
+          <when>2024-07-24T12:08:05-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Located 7.4km southeast of Fraser Lake
+Radio Freq 122.8                                                  
+Fraser Lake Community Health Centre,
+130 Chowsunket Street
+250-699-7234	
+1-800-461-9911
+Mon - Fri  09:00-17:00, NO on call </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -124.767666666667,54.008,804.079999999978
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Hazelton BC</name>
+        <TimeStamp>
+          <when>2024-10-02T12:17:34-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Wrinch memorial hospital 
+Hazelton BC 
+2510 62 hwy 
+V0J1Y0 
+Phone 
+250 842 5234 
+Pharmacy 
+250 842 6040 
+
+Has a emergency room, does not have burn unit, does not have heli landing near hospital </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -127.647,55.261,290.20000000002
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Houston Airport</name>
+        <TimeStamp>
+          <when>2024-10-02T12:14:06-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Houston health centre 
+3202 14th st 
+V0j 1Z0 
+Phone 250 845 2294 
+Has a lab 
+</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -126.773166666667,54.4358333333334,638.999999999867
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Kincolith BC</name>
+        <TimeStamp>
+          <when>2024-10-02T13:00:27-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Kincolith Health centre 
+Adress fireman st, Gingolx BC, V0V 1B0 
+250 326 4258 
+FAX 
+250 326 4276 
+</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -129.9542,54.9944,6
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Kitimat General Hospital</name>
+        <TimeStamp>
+          <when>2024-10-02T13:03:35-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Kitimat general hospital and health centre 
+920 Lahakas Boulevard south
+ 250 632 2121</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -128.6543,54.0558333333333,38.0399999991646
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Klemtu BC</name>
+        <TimeStamp>
+          <when>2024-10-02T13:06:47-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Klemtu nursing station 
+Address 
+General delivery, Klemtu, BC V0T 1L0 
+Phone 
+250 839 1221 </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -128.5241,52.5936,20.4400000001997
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Mills Memorial Hospital</name>
+        <TimeStamp>
+          <when>2024-10-02T12:23:35-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Terrace BC 
+4720 haugland ave 
+V8G 2W7 
+Phone 250 645 2211 
+Has a lab, medical imaging has 39 acute care beds 
+North west regional airport coordinates 
+54 28’07” N 128 34’42” 
+</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -128.5961,54.5104,70.5600000001384
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Prince Rupert</name>
+        <TimeStamp>
+          <when>2024-10-02T13:22:09-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Prince Rupert BC 
+1305 summit ave 
+250 624 2171 </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -130.324666666667,54.3028333333333,24.6000000002982
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Stewart General Hospital</name>
+        <TimeStamp>
+          <when>2024-10-02T12:28:46-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Stewart BC 
+904 Brightwell street 
+V0T1W0 
+Phone 
+250-636-2221
+Has a heli pad on site and a ER  </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -129.990555555556,55.9402777777777,8.00000000012005
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Watson Lake Airport</name>
+        <TimeStamp>
+          <when>2024-07-24T13:03:11-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">12 Rober Cambell highway 
+Watson Lake Health Centre                    
+817 Ravenhill Drive
+Phone 
+1-867-536-5255	
+Hospital
+1-867-536-4444
+Yukon EMS
+1-867-667-5555
+24 hour emergency services at hospital, limited beds </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -128.808333333333,60.1166666666667,689
+          </coordinates>
+        </Point>
+      </Placemark>
+    </Folder>
+    <Style id="style0">
+      <IconStyle>
+        <color>7f2e80ff</color>
+        <Icon>
+          <href>http://download.avenza.com/images/pdfmaps_icons/red_pin.png</href>
+        </Icon>
+        <hotSpot x="0.5" xunits="fraction" y="0.5" yunits="fraction"/>
+      </IconStyle>
+      <LineStyle>
+        <color>ff2e80ff</color>
+        <width>4</width>
+      </LineStyle>
+      <PolyStyle>
+        <color>7f2e80ff</color>
+      </PolyStyle>
+    </Style>
+    <Style id="style1">
+      <IconStyle>
+        <Icon>
+          <href>http://download.avenza.com/images/pdfmaps_icons/FirstAid.png</href>
+        </Icon>
+        <hotSpot x="0.5" xunits="fraction" y="0.5" yunits="fraction"/>
+      </IconStyle>
+    </Style>
+  </Document>
+</kml>

@@ -22,6 +22,7 @@ import {
   type LayerSource,
 } from './layers'
 import { parseCoordinate } from './coords'
+import { isPdfBytes, PDF_HEADER_WINDOW } from './pdf-sniff'
 import { symbolKeyFromName } from './symbols'
 
 type Ctx = { fileName: string; url?: string }
@@ -368,15 +369,7 @@ const isZip = (b: Uint8Array) => b[0] === 0x50 && b[1] === 0x4b
 export const NOT_A_MAP_FILE =
   "This isn't a map file the app can read. It reads KML, KMZ, GPX, GeoJSON, CSV, zipped shapefiles and GeoPDF."
 
-/** How far into a file the "%PDF-" header may start (PDF 1.7, Annex H.3). */
-const PDF_HEADER_WINDOW = 1024
-
-/** Do these first bytes of a file say it is a PDF? A zip never is, even when
- * a PDF stored inside it puts "%PDF-" near the start. */
-export function isPdfBytes(head: Uint8Array): boolean {
-  if (isZip(head)) return false
-  return new TextDecoder('latin1').decode(head.subarray(0, PDF_HEADER_WINDOW)).includes('%PDF-')
-}
+export { isPdfBytes }
 
 /** A PDF by content, or by name: a GeoPDF saved or shared without ".pdf" is
  * still a map, and a ".pdf" that isn't one should get the PDF reader's error. */

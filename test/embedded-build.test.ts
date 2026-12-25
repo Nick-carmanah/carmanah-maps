@@ -7,7 +7,9 @@
  * our own, /capacitor.js first, nothing loaded from outside, label fonts and
  * icons in the bundle.
  *
- * Runs a real `vite build --mode embedded` into a temporary folder.
+ * Runs a real `vite build --mode embedded` into a temporary folder. The
+ * built-in layers' packs are checked in the same build (last block), so the
+ * tests make one crew app build between them.
  */
 import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
@@ -23,7 +25,9 @@ import {
   WEBSITE_ONLY_FILES,
   type PrecacheManifest,
 } from '../build/embedded'
+import { sampleWanted } from '../build/reference'
 import { GLYPH_RANGES, MAP_FONTSTACKS, MAP_STYLE } from '../src/map/basemap'
+import { COMMITTED, expectMedicalPacks } from './helpers/reference-build'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const SPRITE_FILES = ['ofm.json', 'ofm.png', 'ofm@2x.json', 'ofm@2x.png']
@@ -150,5 +154,36 @@ describe('basemap style', () => {
     }
     for (const sprite of SPRITE_FILES) expect(existsSync(join(ROOT, 'public/basemap/sprites', sprite))).toBe(true)
     expect(existsSync(join(ROOT, 'public/basemap/fonts/OFL.txt'))).toBe(true)
+  })
+})
+
+// Built-in layers (docs/built-in-layers.md). The website build's side of
+// this is test/reference-build.test.ts.
+describe('built-in layers in the crew app build', () => {
+  const listed = () => manifest.files.filter((f) => f.path.startsWith('reference/'))
+
+  it('has the index and the five medical centre packs', () => {
+    for (const file of COMMITTED) expect(files, file).toContain(file)
+  })
+
+  it('lists them for the crew app to keep offline, at their /maps/ addresses, with their sizes', () => {
+    // There is no service worker in this build: the manifest is how the crew app knows.
+    for (const file of COMMITTED) {
+      const entry = listed().find((f) => f.path === file)
+      expect(entry?.url, file).toBe(`${EMBEDDED_BASE}${file}`)
+      expect(entry?.bytes, file).toBe(statSync(join(out, file)).size)
+    }
+    // Anything else under reference/ (private packs of the machine that built
+    // it, in public/reference/local/) is listed too: nothing ships unlisted.
+    expect(listed().map((f) => f.path).sort()).toEqual(files.filter((f) => f.startsWith('reference/')).sort())
+  })
+
+  it('finds every pack under /maps/ with the app’s own loader, unchanged', async () => {
+    expect(EMBEDDED_BASE).toBe('/maps/')
+    await expectMedicalPacks(out, EMBEDDED_BASE, ['index.json'])
+  })
+
+  it('ships the invented sample pack only when the build was asked for it', () => {
+    expect(files.some((f) => f.startsWith('reference/sample/'))).toBe(sampleWanted())
   })
 })

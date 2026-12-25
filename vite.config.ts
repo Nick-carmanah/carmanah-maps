@@ -2,10 +2,26 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { EMBEDDED_BASE, EMBEDDED_MODE, EMBEDDED_OUT_DIR, embeddedBuild } from './build/embedded'
+import { referencePacks } from './build/reference'
 
 /** Tile hosts the service worker keeps (cache-first) for offline use. */
 export const TILE_CACHE_PATTERN =
   /^https:\/\/(tiles\.openfreemap\.org|s3\.amazonaws\.com\/elevation-tiles-prod)\/.*/
+
+/**
+ * Map files the installed website offers to open ("Open with → Carmanah
+ * Maps"). Chrome and Edge on a computer only; phones ignore it. The browser
+ * hands the files to `launchQueue`, read in src/lib/receive-files.ts.
+ * Left out on purpose: .zip and .csv, which are far more often not maps.
+ * test/receive-files.test.ts checks these against the manifest rules.
+ */
+export const OPEN_WITH_TYPES: Record<string, string[]> = {
+  'application/vnd.google-earth.kml+xml': ['.kml'],
+  'application/vnd.google-earth.kmz': ['.kmz'],
+  'application/gpx+xml': ['.gpx'],
+  'application/geo+json': ['.geojson'],
+  'application/pdf': ['.pdf'],
+}
 
 // `vite build --mode embedded` (npm run build:embedded) makes the map page the
 // crew app ships at /maps/, without a service worker: see build/embedded.ts.
@@ -28,6 +44,10 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [
     react(),
+    // Built-in layers (build/reference.ts). Before the two below: each lists
+    // the build's files, after this one has taken out what this build must
+    // not ship (the sample pack; in the website build, private local packs).
+    referencePacks(),
     mode === EMBEDDED_MODE ? embeddedBuild() : VitePWA({
       registerType: 'autoUpdate',
       manifest: {
@@ -42,14 +62,22 @@ export default defineConfig(({ mode }) => ({
           { src: 'pwa-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'pwa-512.png', sizes: '512x512', type: 'image/png' },
           { src: 'pwa-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
-        ]
+        ],
+        // Relative to the manifest, so it follows the base path.
+        file_handlers: [{ action: './', accept: OPEN_WITH_TYPES }]
       },
       workbox: {
         // The pdf.js worker (assets/pdfjs-worker-*.js) must be in here, or
         // GeoPDF import fails offline. mjs: in case a future build emits one.
         // pbf + json: the basemap's label fonts and icon sheets
         // (public/basemap/), so labels draw offline from the first visit.
-        globPatterns: ['**/*.{js,mjs,css,html,png,svg,woff2}', 'basemap/**/*.{pbf,json}'],
+        // reference/: the built-in layers' indexes and pack files
+        // (docs/built-in-layers.md), so they work with no signal.
+        globPatterns: [
+          '**/*.{js,mjs,css,html,png,svg,woff2}',
+          'basemap/**/*.{pbf,json}',
+          'reference/**/*.{json,kml}',
+        ],
         runtimeCaching: [
           {
             // Basemap TileJSON: network-first so new weekly tile builds are

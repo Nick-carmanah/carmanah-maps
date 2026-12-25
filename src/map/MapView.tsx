@@ -42,6 +42,7 @@ import {
   type SatelliteKind,
 } from './satellite-source'
 import { registerSatelliteProtocol } from './satellite-protocol'
+import { opensFeature, pickTapTarget } from './tap-target'
 import { packTransformRequest, registerPackProtocol } from '../lib/packs/protocol'
 import { packDownloads, type SmallSources } from '../lib/packs/manager'
 import OfflineMapsSheet from '../components/OfflineMapsSheet'
@@ -100,6 +101,7 @@ interface MapViewProps {
   /** When true, the next map tap drops a pin. */
   pinMode: boolean
   onDropPin: (position: Position) => void
+  /** A feature was tapped: one of My Data's, or a built-in layer's pin (its id starts `ref:`). */
   onEditFeature: (id: string) => void
   onNotify: (message: string, isError?: boolean) => void
   /** Hands out the map instance once it exists (null after it's removed). */
@@ -481,8 +483,10 @@ export default function MapView({
       updateGrid(map, showGridRef.current)
     })
 
-    // Tap priority: measuring > dropping a pin > editing a My Data feature
-    // (drawn or imported) > info popups for live fires.
+    // Tap priority: measuring > dropping a pin > opening what's under the tap.
+    // Which of the things under it opens is tap-target.ts's call: the person's
+    // own pin, then a built-in layer's pin, then their lines and areas, then
+    // the info popup of a live fire.
     map.on('click', (e) => {
       if (measureModeRef.current) {
         setMeasurePoints((prev) => [...prev, [e.lngLat.lng, e.lngLat.lat]])
@@ -492,16 +496,9 @@ export default function MapView({
         onDropPinRef.current([e.lngLat.lng, e.lngLat.lat])
         return
       }
-      // Labels have large invisible hit boxes that steal taps — skip them.
-      const rendered = map
-        .queryRenderedFeatures(e.point)
-        .find(
-          (f) =>
-            (f.layer.id.startsWith('live-') || f.layer.id.startsWith('uf-')) &&
-            !f.layer.id.endsWith('-label'),
-        )
+      const rendered = pickTapTarget(map.queryRenderedFeatures(e.point))
       if (!rendered) return
-      if (rendered.layer.id.startsWith('uf-')) {
+      if (opensFeature(rendered.layer.id)) {
         onEditFeatureRef.current(String(rendered.properties?.id))
         return
       }
