@@ -15,6 +15,11 @@ workflows, built to pair with the Carmanah Wildfire crew platform
 - **Fire QR codes** — "Scan fire QR" opens the camera; scanning a fire's QR code
   (which encodes a URL to its KML) downloads and displays the map in one step.
   Also supports deep links: `/?kml=<url>` imports on open.
+- **Send by QR, no signal needed** — Export → "Send by QR" plays the chosen
+  layers as a loop of QR codes; another phone's "Scan QR" (iPhone or Android)
+  collects them and imports the layers. No network of any kind. How it works,
+  its limits, and the options for whole maps:
+  [docs/offline-sharing.md](docs/offline-sharing.md).
 - **Live BC fires** — active fire points and perimeters from the BC Wildfire
   Service (CORS-open ArcGIS feature services), color-coded by status (red =
   out of control, orange = being held, green = under control). Cached in

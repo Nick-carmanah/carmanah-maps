@@ -6,6 +6,7 @@ import LayerTree from './components/LayerTree'
 import LayerSheet from './components/LayerSheet'
 import ExportSheet from './components/ExportSheet'
 import QrScanner from './components/QrScanner'
+import QrSendSheet from './components/QrSendSheet'
 import SendAreaSheet from './components/SendAreaSheet'
 import { printableLayers } from './map/print-render'
 import FeatureSheet, { type PhotoThumb } from './components/FeatureSheet'
@@ -106,6 +107,8 @@ export default function App() {
   const [editingLayerId, setEditingLayerId] = useState<string | null>(null)
   const [exportLayerIds, setExportLayerIds] = useState<string[] | null>(null)
   const [exporting, setExporting] = useState(false)
+  /** Layers on their way to another phone as QR codes (Export → Send by QR). */
+  const [qrSendFile, setQrSendFile] = useState<File | null>(null)
   const [pinMode, setPinMode] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const track = useTrackRecorder((m, e) => showToastRef.current(m, e))
@@ -679,7 +682,7 @@ export default function App() {
   }, [])
 
   const handleExport = useCallback(
-    async (opts: ExportOptions) => {
+    async (opts: ExportOptions, byQr = false) => {
       setExporting(true)
       try {
         const chosen = new Set(opts.layerIds)
@@ -696,6 +699,10 @@ export default function App() {
           opts,
         )
         setExportLayerIds(null)
+        if (byQr) {
+          setQrSendFile(new File([file.content], file.filename, { type: file.mime }))
+          return
+        }
         const how = await shareOrDownload(file.filename, file.mime, file.content)
         if (how !== 'cancelled') {
           showToast(how === 'shared' ? `Shared ${opts.docName}` : `Downloaded ${file.filename}`)
@@ -1016,6 +1023,11 @@ export default function App() {
       {scanning && (
         <QrScanner
           onResult={handleQrResult}
+          onFile={(file) => {
+            // Sent from another phone's Send by QR screen: imported like a picked file.
+            setScanning(false)
+            handleFiles([file])
+          }}
           onClose={() => setScanning(false)}
           onError={(m) => showToast(m, true)}
         />
@@ -1120,9 +1132,11 @@ export default function App() {
           initialLayerIds={exportLayerIds}
           busy={exporting}
           onExport={handleExport}
+          onSendByQr={(opts) => handleExport(opts, true)}
           onClose={() => setExportLayerIds(null)}
         />
       )}
+      {qrSendFile && <QrSendSheet file={qrSendFile} onClose={() => setQrSendFile(null)} />}
 
       {pinMode && (
         <div className="pin-chip">

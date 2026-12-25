@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { UserFeature } from '../lib/features'
 import { layerTree, subtreeIds, type Layer } from '../lib/layers'
 import type { ExportFormat, ExportOptions } from '../lib/export'
+import { qrSendFormat } from '../lib/qr/send'
 
 interface ExportSheetProps {
   layers: Layer[]
@@ -10,6 +11,8 @@ interface ExportSheetProps {
   initialLayerIds: string[]
   busy: boolean
   onExport: (opts: ExportOptions) => void
+  /** Play the chosen layers as QR codes for another phone's camera (docs/offline-sharing.md). */
+  onSendByQr?: (opts: ExportOptions) => void
   onClose: () => void
 }
 
@@ -31,6 +34,7 @@ export default function ExportSheet({
   initialLayerIds,
   busy,
   onExport,
+  onSendByQr,
   onClose,
 }: ExportSheetProps) {
   const [chosen, setChosen] = useState<Set<string>>(() => new Set(initialLayerIds))
@@ -142,6 +146,34 @@ export default function ExportSheet({
                 ? 'No placemarks in these layers'
                 : 'Pick at least one layer with features'}
         </button>
+
+        {onSendByQr && (
+          <>
+            <button
+              className="btn"
+              disabled={!picked.length || busy}
+              onClick={() =>
+                onSendByQr({
+                  // KML is the small one; KMZ only when an imported icon has to travel as a picture.
+                  format: qrSendFormat([
+                    ...layers.filter((l) => chosen.has(l.id)).map((l) => l.style.symbol),
+                    ...picked.map((f) => f.symbol),
+                  ]),
+                  layerIds: [...chosen],
+                  includePhotos: false,
+                  tracksAsLines,
+                  docName,
+                })
+              }
+            >
+              Send by QR (no signal needed)
+            </button>
+            <div className="settings-hint">
+              Phone to phone, iPhone or Android: this phone plays the layers as QR codes and the other phone scans
+              them. Photos are left out.
+            </div>
+          </>
+        )}
       </div>
     </div>
   )
