@@ -10,6 +10,7 @@ import {
   type CapacitorGlobal,
   type FilesystemPlugin,
 } from './capacitor'
+import { last } from '../compat'
 
 /**
  * Where the map page keeps file bytes: original PDFs, rendered maps, and
@@ -112,7 +113,7 @@ class OpfsFileStore implements FileStore {
     const dir = await this.dir(segments.slice(0, -1), false)
     if (!dir) return null
     try {
-      return await (await dir.getFileHandle(segments.at(-1)!)).getFile()
+      return await (await dir.getFileHandle(last(segments)!)).getFile()
     } catch (err) {
       if ((err as DOMException).name === 'NotFoundError') return null
       throw err
@@ -123,7 +124,7 @@ class OpfsFileStore implements FileStore {
     const segments = pathSegments(path)
     this.snapshots.delete(path)
     const dir = (await this.dir(segments.slice(0, -1), true))!
-    const handle = await dir.getFileHandle(segments.at(-1)!, { create: true })
+    const handle = await dir.getFileHandle(last(segments)!, { create: true })
     const stream = await handle.createWritable()
     let size = 0
     try {
@@ -165,7 +166,7 @@ class OpfsFileStore implements FileStore {
     const segments = pathSegments(path)
     this.snapshots.delete(path)
     const dir = await this.dir(segments.slice(0, -1), false)
-    await dir?.removeEntry(segments.at(-1)!).catch((err: DOMException) => {
+    await dir?.removeEntry(last(segments)!).catch((err: DOMException) => {
       if (err.name !== 'NotFoundError') throw err
     })
   }
@@ -174,7 +175,7 @@ class OpfsFileStore implements FileStore {
     const segments = pathSegments(path)
     for (const key of this.snapshots.keys()) if (key.startsWith(`${path}/`)) this.snapshots.delete(key)
     const parent = await this.dir(segments.slice(0, -1), false)
-    await parent?.removeEntry(segments.at(-1)!, { recursive: true }).catch((err: DOMException) => {
+    await parent?.removeEntry(last(segments)!, { recursive: true }).catch((err: DOMException) => {
       if (err.name !== 'NotFoundError') throw err
     })
   }
@@ -183,7 +184,7 @@ class OpfsFileStore implements FileStore {
     const segments = pathSegments(path)
     this.snapshots.delete(path)
     const dir = (await this.dir(segments.slice(0, -1), true))!
-    const handle = await dir.getFileHandle(segments.at(-1)!, { create: true })
+    const handle = await dir.getFileHandle(last(segments)!, { create: true })
     const size = (await handle.getFile()).size
     // keepExistingData copies the file first in some browsers; callers append
     // in megabyte-sized pieces, so that stays cheap for pack-sized files.
@@ -206,13 +207,13 @@ class OpfsFileStore implements FileStore {
     this.snapshots.delete(to)
     const fromDir = await this.dir(src.slice(0, -1), false)
     if (!fromDir) throw new MissingFileError(from)
-    const handle = await fromDir.getFileHandle(src.at(-1)!).catch(() => null)
+    const handle = await fromDir.getFileHandle(last(src)!).catch(() => null)
     if (!handle) throw new MissingFileError(from)
     const toDir = (await this.dir(dest.slice(0, -1), true))!
-    await toDir.removeEntry(dest.at(-1)!).catch(() => {})
+    await toDir.removeEntry(last(dest)!).catch(() => {})
     const move = (handle as unknown as { move?: (dir: FileSystemDirectoryHandle, name: string) => Promise<void> }).move
     if (typeof move === 'function') {
-      await move.call(handle, toDir, dest.at(-1)!)
+      await move.call(handle, toDir, last(dest)!)
       return
     }
     await this.write(to, [await handle.getFile()])

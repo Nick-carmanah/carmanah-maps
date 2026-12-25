@@ -70,6 +70,9 @@ otherwise linger.
 That's about 83 files and 6.1 MB in all. The largest are the main script
 (1.7 MB) and the PDF worker (1.2 MB).
 
+The built-in layers (`reference/`) ship in this build too and are listed in
+`precache-manifest.json`: see [built-in-layers.md](built-in-layers.md#what-a-build-ships).
+
 Nothing is private. No data, no keys, no crew-only material: it's the same
 code as the public website. Outside scripts: none. The page loads only its own
 files and `/capacitor.js`. At run time it fetches map tiles, terrain, satellite
@@ -153,6 +156,15 @@ release with a new `CACHE_NAME`.
 - **Getting back:** the page has no browser chrome in the store app, so the
   embedded build shows a **‹ Home** link in its top bar that goes to `/`. Tell
   us if Home should go somewhere else.
+- **Android's back button** closes what is open (a sheet, a tool), then goes
+  from the map to My Maps, then leaves the maps page. It uses the page's own
+  history: one entry per open thing (`history.state.carmanahOpen`). Capacitor
+  goes back in the web view's history by itself while it can. If your app
+  listens to `backButton` from `@capacitor/app`, that turns the default off,
+  so on this page the listener has to call `window.history.back()` while
+  `canGoBack` is true. Not yet tried on an Android phone.
+- **Android's font size setting** makes text in a web view bigger. The page
+  allows for it (up to 2×), so please leave the web view's text zoom alone.
 
 ## 5. The hand-off: `carmanah.mapsContext.v1`
 
@@ -218,6 +230,10 @@ Capacitor package in its main bundle.
 | @capacitor/share | `share({ title, files: [uri] })` | Tested with 8.0.3 |
 | @capacitor/app | `addListener('appUrlOpen')`, for files opened in the app while the maps page is showing (§11), and only once the hand-off says `receivesFiles: true`. Until then the page doesn't touch the plugin, so the crew pages keep every link. Not needed for anything else. | 8.x. Not run yet. |
 
+Send by QR needs no plugin, but it does need the camera permission, and the
+app should keep the screen awake itself: see "In the crew app" in
+[offline-sharing.md](offline-sharing.md#in-the-crew-app).
+
 All plugin lookups go through `src/lib/storage/capacitor.ts`. It tries a
 plugin already in `Capacitor.Plugins`, then `registerPlugin`, then the native
 bridge alone.
@@ -282,7 +298,8 @@ the compass button or on Go/Start. To check in the store app:
    `script-src 'self'` (the page has no inline scripts), `worker-src blob:`,
    `img-src 'self' data: blob:`, and `connect-src` to the app's own scheme
    plus the map, terrain and fire-data hosts and the offline-map bucket
-   (`VITE_PACKS_URL`'s host).
+   (`VITE_PACKS_URL`'s host). iPhones on iOS 15.0 to 15.3 also need
+   `script-src blob:` (`src/lib/old-safari.ts`).
 10. Every maps release is a crew release with a new `CACHE_NAME`.
 11. Once files can be received (§11): the hand-off's `receivesFiles`, the
     list's key `carmanah.mapsIncoming.v1` and its fields, the key

@@ -201,8 +201,10 @@ const NUM = String.raw`(\d+(?:\.\d+)?)\s*(?:M\s*)?`
 // "E601500 N5564000": both tags in front.
 const EN_PREFIX = new RegExp(String.raw`^([EN])\s*${NUM}[,;/]?\s*([EN])\s*${NUM}$`)
 // "601500E 5564000N", "601500 5564000", "601500E5564000N": tags (if any) after.
+// Only a tag can stand directly against the next number. (No lookbehind:
+// Safari before 16.4 can't read one, and the whole app then fails to load.)
 const EN_SUFFIX = new RegExp(
-  String.raw`^${NUM}([EN])?(?:\s*[,;/]\s*|\s+|(?<=[EN]))${NUM}([EN])?$`,
+  String.raw`^${NUM}(?:([EN])\s*[,;/]?\s*|\s*[,;/]\s*|\s+)${NUM}([EN])?$`,
 )
 
 function parseEastingNorthing(s: string): { e: number; n: number } | null {
@@ -311,6 +313,11 @@ function parseLatLon(s: string): Position | null {
 
 /** Parse a typed coordinate in any supported format, or null. */
 export function parseCoordinate(input: string): Position | null {
+  return identifyCoordinate(input)?.position ?? null
+}
+
+/** parseCoordinate, and which format the text was in. */
+export function identifyCoordinate(input: string): { position: Position; format: CoordFormat } | null {
   const s = input
     .trim()
     .toUpperCase()
@@ -320,5 +327,13 @@ export function parseCoordinate(input: string): Position | null {
     .replace(/[º˚]/g, '°')
     .replace(/\s+/g, ' ')
   if (!s) return null
-  return parseMgrs(s) ?? parseUtm(s) ?? parseAlbers(s) ?? parseLatLon(s)
+  const as = (format: CoordFormat, position: Position | null) => position && { position, format }
+  // Latitude and longitude: one number each is DD, two DDM, three DMS.
+  const parts = (s.match(/\d+(?:\.\d+)?/g) ?? []).length
+  return (
+    as('mgrs', parseMgrs(s)) ??
+    as('utm', parseUtm(s)) ??
+    as('bcalbers', parseAlbers(s)) ??
+    as(parts <= 2 ? 'dd' : parts <= 4 ? 'ddm' : 'dms', parseLatLon(s))
+  )
 }

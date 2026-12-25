@@ -23,6 +23,7 @@ import {
 } from './layers'
 import type { UserFeature } from './features'
 import { colorFromIconName, ICON_PREFIX, symbolKeyFromName } from './symbols'
+import { newId } from './compat'
 
 export const KML_NS = 'http://www.opengis.net/kml/2.2'
 export const GX_NS = 'http://www.google.com/kml/ext/2.2'
@@ -395,7 +396,7 @@ export function parseKmlDocument(dom: Document, ctx: KmlContext): ImportResult {
     else {
       const entry = findEntry(href)
       if (entry) {
-        const id = crypto.randomUUID()
+        const id = newId()
         b.icons.push({ id, name: entry, blob: new Blob([files(entry)], { type: mimeFromName(entry) }) })
         out = { symbol: ICON_PREFIX + id }
       } else if (!/^root:/i.test(href)) missingIcons++

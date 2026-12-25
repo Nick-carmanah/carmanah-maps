@@ -34,6 +34,8 @@ export interface NavReadout {
   /** To the end of the route, along it. */
   remainingM: number | null
   etaEndS: number | null
+  /** Why there is no position, while there is none. */
+  gpsError: string | null
 }
 
 /** How many recent fixes the speed is smoothed over. */
@@ -53,6 +55,7 @@ export function useNavigation(
   onNotify: (message: string, isError?: boolean) => void,
 ): NavReadout {
   const [fix, setFix] = useState<GpsFix | null>(null)
+  const [gpsError, setGpsError] = useState<string | null>(null)
   const fixesRef = useRef<SpeedFix[]>([])
   const sessionRef = useRef(session)
   sessionRef.current = session
@@ -67,12 +70,18 @@ export function useNavigation(
   useEffect(() => {
     if (!active) {
       setFix(null)
+      setGpsError(null)
       fixesRef.current = []
       return
     }
+    const failed = (message: string) => {
+      setGpsError(message)
+      onNotify(`GPS: ${message}`, true)
+    }
     const err = positionError()
-    if (err) onNotify(`GPS: ${err}`, true)
+    if (err) failed(err)
     return subscribeFix((f) => {
+      setGpsError(null)
       const position: Position = [f.lng, f.lat]
       fixesRef.current = [...fixesRef.current.slice(-(SPEED_WINDOW - 1)), { position, time: f.time, speed: f.speed }]
       setFix(f)
@@ -84,7 +93,7 @@ export function useNavigation(
         sessionRef.current = next
         onAdvanceRef.current(next, events)
       }
-    })
+    }, failed)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active])
 
@@ -98,6 +107,7 @@ export function useNavigation(
     etaS: null,
     remainingM: null,
     etaEndS: null,
+    gpsError,
   }
   if (!session) return empty
   const points = waypointPositions(session.waypoints, features)
@@ -118,5 +128,6 @@ export function useNavigation(
     etaS: etaSeconds(distanceM, speedMps),
     remainingM: rest,
     etaEndS: rest != null ? etaSeconds(rest, speedMps) : null,
+    gpsError,
   }
 }

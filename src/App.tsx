@@ -75,8 +75,14 @@ import {
   setCached,
   writeBatch,
 } from './lib/store'
+import { useBackLayer } from './hooks/useBackLayer'
+import { newId } from './lib/compat'
+import { installKeyboardFit } from './lib/keyboard-fit'
+import { installTextScale } from './lib/text-scale'
 import type { Position } from 'geojson'
 import type { LngLatBoundsLike } from 'maplibre-gl'
+// Last: it lays out what the parts above draw, for phones.
+import './phone-ui.css'
 
 const LIVE_CACHE_KEY = 'livefires'
 const LIVE_ENABLED_KEY = 'carmanah-live-enabled'
@@ -206,7 +212,7 @@ export default function App() {
         // fire QR scanned with the phone's native camera can land directly here.
         const kmlParam = new URLSearchParams(location.search).get('kml')
         if (kmlParam) {
-          history.replaceState(null, '', location.pathname)
+          history.replaceState(history.state, '', location.pathname) // its state is Back's (back-stack.ts)
           if (data.layers.some((l) => l.source?.url === kmlParam)) return
           showToast('Downloading map…')
           fetchFileFromUrl(kmlParam)
@@ -526,7 +532,7 @@ export default function App() {
         name = `${label} ${userFeatures.filter((f) => f.name.startsWith(label)).length + 1}`
       }
       const feature: UserFeature = {
-        id: crypto.randomUUID(),
+        id: newId(),
         kind,
         name,
         notes,
@@ -657,6 +663,7 @@ export default function App() {
       setMeasuring(false)
     },
     onCloseFeature: () => setEditingId(null),
+    onEnterCoordinates: () => setSearchNonce((n) => n + 1),
   })
   // The feature sheet's Navigate button keeps its old wiring.
   const setNavTargetId = navTools.goToFeature
@@ -701,7 +708,7 @@ export default function App() {
       if (!editingId) return
       for (const file of Array.from(files)) {
         const photo = {
-          id: crypto.randomUUID(),
+          id: newId(),
           featureId: editingId,
           blob: file,
           createdAt: Date.now(),
@@ -776,6 +783,25 @@ export default function App() {
     })
   }, [])
 
+  // Android's back button closes what is open, newest first, then goes from
+  // the map to My Maps, then leaves. The tools and MapView add their own.
+  useBackLayer(viewer.screen === 'map', showMyMaps)
+  useBackLayer(measuring, () => setMeasuring(false))
+  useBackLayer(pinMode, () => setPinMode(false))
+  useBackLayer(toolsOpen, () => setToolsOpen(false))
+  useBackLayer(layersOpen, () => setLayersOpen(false))
+  useBackLayer(sendAreaOpen, () => setSendAreaOpen(false))
+  useBackLayer(editingId != null, () => setEditingId(null))
+  useBackLayer(editingLayerId != null, () => setEditingLayerId(null))
+  useBackLayer(exportLayerIds != null, () => setExportLayerIds(null))
+  useBackLayer(qrSendFile != null, () => setQrSendFile(null))
+  useBackLayer(settingsOpen, () => setSettingsOpen(false))
+  useBackLayer(scanning, () => setScanning(false))
+  useBackLayer(maps.pendingPick != null, () => maps.pendingPick?.resolve(null))
+  // The phone's keyboard mustn't cover the field being typed in.
+  useEffect(() => installKeyboardFit(), [])
+  useEffect(() => installTextScale(), [])
+
   return (
     <div
       className="app"
@@ -814,7 +840,7 @@ export default function App() {
         />
       </header>
 
-      <div className="map-container">
+      <div className={`map-container${navTools.docked ? ' docked' : ''}`}>
         <MapView
           mapLayers={viewer.layers}
           focusRequest={focusRequest}
@@ -841,24 +867,11 @@ export default function App() {
           basemap={viewer.basemapShown ? shownBasemap : 'none'}
           openSearchNonce={searchNonce}
           openOfflineNonce={offlineNonce}
+          onTools={() => setToolsOpen(true)}
+          onLayers={() => setLayersOpen(true)}
+          onCancelPin={() => setPinMode(false)}
+          onNavigateTo={navTools.goToPoint}
         />
-
-        <button
-          className="fab fab-left"
-          onClick={() => setToolsOpen(true)}
-          aria-label="Tools"
-          title="Tools"
-        >
-          🛠
-        </button>
-        <button
-          className="fab fab-right"
-          onClick={() => setLayersOpen(true)}
-          aria-label="Layers"
-          title="Layers"
-        >
-          🗂
-        </button>
 
         {layersOpen && (
           <div className="sheet-wrap">
@@ -1214,15 +1227,6 @@ export default function App() {
       )}
       {qrSendFile && <QrSendSheet file={qrSendFile} onClose={() => setQrSendFile(null)} />}
 
-      {pinMode && (
-        <div className="pin-chip">
-          <span>Tap the map to drop a pin</span>
-          <button className="btn" onClick={() => setPinMode(false)}>
-            Cancel
-          </button>
-        </div>
-      )}
-
       {settingsOpen && (
         <div className="feature-sheet settings-sheet">
           <div className="sheet-header">
@@ -1278,7 +1282,11 @@ export default function App() {
 
       {gpsTools.view}
 
-      {toast && <div className={`toast${toast.isError ? ' error' : ''}`}>{toast.message}</div>}
+      {toast && (
+        <div className={`toast${toast.isError ? ' error' : ''}`} role={toast.isError ? 'alert' : 'status'}>
+          {toast.message}
+        </div>
+      )}
     </div>
   )
 }

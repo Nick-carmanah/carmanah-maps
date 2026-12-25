@@ -42,6 +42,8 @@ export default function QrSendSheet({ file, onClose }: QrSendSheetProps) {
   const [prep, setPrep] = useState<Prep>({ state: 'packing' })
   const [settings, setSettings] = useState<QrSendSettings>(() => parseQrSendSettings(readOwnerPref(PREF)))
   const [paused, setPaused] = useState(false)
+  /** Speed, squares and tougher codes on show, in place of the instructions. */
+  const [tuning, setTuning] = useState(false)
   const stageRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [side, setSide] = useState(0)
@@ -200,50 +202,64 @@ export default function QrSendSheet({ file, onClose }: QrSendSheetProps) {
               <div className="qr-send-stats">
                 {stream.plan.count === 1
                   ? 'One code'
-                  : `${stream.plan.count} codes · ${stream.plan.chunkSize} bytes each · ${fps} a second`}{' '}
-                · about {seconds} s{seconds > 20 ? ' — rest both phones on something' : ''}
+                  : `${stream.plan.count} codes · ${fps} a second`}{' '}
+                · about {seconds}&nbsp;s{seconds > 20 ? ' — rest both phones on something' : ''}
               </div>
             )}
-            <div className="qr-send-hint">
-              On the other phone tap <b>Scan QR</b> and hold it a hand’s width from this screen, so the code fills
-              the square. Turn this screen’s brightness up. No signal needed.
-            </div>
+            {tuning ? (
+              <>
+                <div className="qr-send-hint">Not catching? Try Slow, then Big squares.</div>
+                <div className="qr-send-row">
+                  <span>Speed</span>
+                  {QR_SEND_SPEEDS.map((s) => (
+                    <button
+                      key={s.id}
+                      className={`btn small${settings.speed === s.id ? ' active' : ''}`}
+                      aria-pressed={settings.speed === s.id}
+                      onClick={() => update({ speed: s.id })}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="qr-send-row">
+                  <span>Squares</span>
+                  {QR_SEND_SIZES.map((s) => (
+                    <button
+                      key={s.id}
+                      className={`btn small${settings.size === s.id ? ' active' : ''}`}
+                      aria-pressed={settings.size === s.id}
+                      onClick={() => update({ size: s.id })}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="qr-send-row">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={settings.tough}
+                      onChange={(e) => update({ tough: e.target.checked })}
+                    />
+                    Tougher codes (glare, cracked screen)
+                  </label>
+                </div>
+              </>
+            ) : (
+              <div className="qr-send-hint">
+                On the other phone tap <b>Scan QR</b> and hold it a hand’s width from this screen, so the code fills
+                the square. Turn this screen’s brightness up. No signal needed.
+              </div>
+            )}
             <div className="qr-send-row">
-              <span>Speed</span>
-              {QR_SEND_SPEEDS.map((s) => (
-                <button
-                  key={s.id}
-                  className={`btn small${settings.speed === s.id ? ' active' : ''}`}
-                  aria-pressed={settings.speed === s.id}
-                  onClick={() => update({ speed: s.id })}
-                >
-                  {s.label}
-                </button>
-              ))}
-            </div>
-            <div className="qr-send-row">
-              <span>Squares</span>
-              {QR_SEND_SIZES.map((s) => (
-                <button
-                  key={s.id}
-                  className={`btn small${settings.size === s.id ? ' active' : ''}`}
-                  aria-pressed={settings.size === s.id}
-                  onClick={() => update({ size: s.id })}
-                >
-                  {s.label}
-                </button>
-              ))}
-            </div>
-            <div className="qr-send-row">
-              <label>
-                <input type="checkbox" checked={settings.tough} onChange={(e) => update({ tough: e.target.checked })} />
-                Tougher codes (glare, cracked screen)
-              </label>
-              <button className="btn small" onClick={() => setPaused((p) => !p)} disabled={!stream}>
+              <button className="btn" onClick={() => setTuning((t) => !t)} aria-expanded={tuning}>
+                {tuning ? 'Hide settings' : 'Not catching?'}
+              </button>
+              <button className="btn" onClick={() => setPaused((p) => !p)} disabled={!stream}>
                 {paused ? 'Resume' : 'Pause'}
               </button>
             </div>
-            <div className="qr-send-hint">Not catching? Try Slow, then Big squares.</div>
           </div>
         </>
       )}

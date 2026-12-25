@@ -177,7 +177,7 @@ export default function ProjectSheet({
                   enterKeyHint="next"
                   value={bearingText}
                   onChange={(e) => setBearingText(e.target.value)}
-                  placeholder={units.angle === 'mil' ? 'e.g. 0800' : 'e.g. 45 or N45E'}
+                  placeholder={units.angle === 'mil' ? '0800' : '45 or N45E'}
                   aria-invalid={bearingText.trim() !== '' && typedBearing == null}
                 />
                 <span className="nav-unit">{bearingUnitLabel(units)}</span>
@@ -192,7 +192,7 @@ export default function ProjectSheet({
                   enterKeyHint="done"
                   value={distanceText}
                   onChange={(e) => setDistanceText(e.target.value)}
-                  placeholder="e.g. 250"
+                  placeholder="250"
                   aria-invalid={distanceText.trim() !== '' && typedLength == null}
                 />
                 <select className="nav-unit-select" value={unit.label} onChange={(e) => setUnitLabel(e.target.value)}>

@@ -7,33 +7,24 @@
 }
 
 .feature-read .sheet-header .kind-icon {
-  margin-top: 8px;
+  margin-top: 12px;
 }
 
 .feature-read .read-name {
   flex: 1;
   min-width: 0;
   align-self: center;
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 600;
   line-height: 1.25;
   overflow-wrap: anywhere;
 }
 
 .feature-read .sheet-header .btn {
-  min-height: 40px;
   flex: none;
 }
 
-/* The header, the action row and the footer line always show, so on a short
-   screen (a small phone held sideways) it is the scrolling part that gives
-   way, not the top of the sheet. */
-.feature-read {
-  max-height: 100%;
-}
-
 .feature-read .sheet-scroll {
-  min-height: 0;
   gap: 10px;
 }
 
@@ -59,14 +50,14 @@
 
 .read-notes-head .copy-btn {
   align-self: center;
-  min-height: 36px;
+  min-height: 44px;
   margin-right: -4px;
 }
 
 .read-notes-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.45;
   color: #eee;
 }
@@ -129,7 +120,7 @@
 }
 
 .tel-link .tel-note {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
   color: #fcd34d;
 }
@@ -150,23 +141,18 @@
 }
 
 .read-attr dt {
-  font-size: 12px;
-  color: #999;
+  font-size: 14px;
+  color: #c4c4c4;
   overflow-wrap: anywhere;
 }
 
 .read-attr dd {
   min-width: 0;
-  font-size: 14px;
+  font-size: 16px;
   line-height: 1.4;
   color: #eee;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.feature-read .photo-thumb img {
-  width: 72px;
-  height: 72px;
 }
 
 .feature-read .feature-links {
@@ -175,14 +161,6 @@
 
 .feature-read .nav-feature-actions {
   justify-content: flex-start;
-}
-
-.feature-read .feature-links .btn,
-.feature-read .read-actions .btn {
-  min-height: 44px;
-  font-size: 13px;
-  padding: 8px 12px;
-  align-self: auto;
 }
 
 /* Under the scrolling part: Navigate and any extra actions from the left,
@@ -199,8 +177,29 @@
 .read-footer {
   border-top: 1px solid #333;
   padding-top: 8px;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.4;
-  color: #999;
+  color: #c4c4c4;
   overflow-wrap: anywhere;
+}
+
+/* Sideways there is little height: the footer line goes beside the actions. */
+@media (max-height: 480px) {
+  .feature-read {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) auto / auto 1fr;
+    column-gap: 16px;
+  }
+  .feature-read > * {
+    grid-column: 1 / -1;
+  }
+  .feature-read .read-actions:not(:last-child) {
+    grid-column: 1;
+  }
+  .feature-read .read-actions + .read-footer {
+    grid-column: 2;
+    align-self: center;
+    border: none;
+    padding: 0;
+  }
 }

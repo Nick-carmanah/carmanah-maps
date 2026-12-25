@@ -125,6 +125,16 @@ export default function ExportSheet({
           </label>
         )}
 
+        {onSendByQr && (
+          <div className="settings-hint">
+            Send by QR: phone to phone, iPhone or Android. This phone plays the layers as QR codes and the other phone
+            scans them. Photos are left out.
+          </div>
+        )}
+      </div>
+
+      {/* Under the scrolling part, so they are in reach however many layers there are. */}
+      <div className="sheet-row export-actions">
         <button
           className="btn primary"
           disabled={!count || busy}
@@ -148,7 +158,6 @@ export default function ExportSheet({
         </button>
 
         {onSendByQr && (
-          <>
             <button
               className="btn"
               disabled={!picked.length || busy}
@@ -168,11 +177,6 @@ export default function ExportSheet({
             >
               Send by QR (no signal needed)
             </button>
-            <div className="settings-hint">
-              Phone to phone, iPhone or Android: this phone plays the layers as QR codes and the other phone scans
-              them. Photos are left out.
-            </div>
-          </>
         )}
       </div>
     </div>

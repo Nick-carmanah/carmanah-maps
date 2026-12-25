@@ -86,7 +86,7 @@ export default function NavPanel({
               <span className="nav-mid">{readout.etaS != null ? `ETA ${formatDuration(readout.etaS * 1000)}` : 'ETA —'}</span>
             </>
           ) : (
-            <span className="nav-mid">Waiting for GPS…</span>
+            <span className="nav-mid nav-wait">{readout.gpsError ? 'No position from GPS' : 'Waiting for GPS…'}</span>
           )}
         </div>
         <button className="btn nav-end" onClick={onEnd}>

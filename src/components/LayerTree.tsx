@@ -21,6 +21,9 @@ interface LayerTreeProps {
 /** Layers above this many features start collapsed. */
 const OPEN_LIMIT = 15
 
+/** Rows drawn at a time: a 5,000-pin layer would freeze a phone for seconds. */
+const ROWS_AT_A_TIME = 100
+
 /** "My Data": every layer (drawn or imported) as one editable tree. */
 export default function LayerTree({
   layers,
@@ -36,6 +39,8 @@ export default function LayerTree({
   onExport,
 }: LayerTreeProps) {
   const [toggled, setToggled] = useState<Set<string>>(new Set())
+  /** Layer id → rows to draw, once more were asked for. */
+  const [rows, setRows] = useState<Map<string, number>>(new Map())
   const byLayer = new Map<string, UserFeature[]>()
   for (const f of features) {
     if (!byLayer.has(f.layerId)) byLayer.set(f.layerId, [])
@@ -65,6 +70,7 @@ export default function LayerTree({
         const open = toggled.has(layer.id) ? !defaultOpen : defaultOpen
         const dimmed = layer.visible && hiddenLayerIds.has(layer.id)
         const count = total(layer.id)
+        const shown = rows.get(layer.id) ?? ROWS_AT_A_TIME
         // Avenza's empty photo fields aren't attributes anyone filled in.
         const attributeCount = listedSchema(layer).length
         return (
@@ -122,13 +128,13 @@ export default function LayerTree({
                     Share
                   </button>
                 )}
-                <button onClick={() => onEditLayer(layer.id)} title="Edit layer">
+                <button onClick={() => onEditLayer(layer.id)} aria-label={`Edit the layer ${layer.name}`}>
                   ✎
                 </button>
               </span>
             </div>
             {open &&
-              own.map((f) => (
+              own.slice(0, shown).map((f) => (
                 <div className="layer-row sub-row" key={f.id} style={{ paddingLeft: 28 + depth * 16 }}>
                   <FeatureIcon feature={f} />
                   <span
@@ -140,11 +146,19 @@ export default function LayerTree({
                     {f.name}
                     <div className="meta">{featureStat(f)}</div>
                   </span>
-                  <button onClick={() => onEditFeature(f.id)} title="Edit">
+                  <button onClick={() => onEditFeature(f.id)} aria-label={`Edit ${f.name}`}>
                     ✎
                   </button>
                 </div>
               ))}
+            {open && own.length > shown && (
+              <button
+                className="btn layer-more"
+                onClick={() => setRows((prev) => new Map(prev).set(layer.id, shown + ROWS_AT_A_TIME))}
+              >
+                Show more ({(own.length - shown).toLocaleString()} left)
+              </button>
+            )}
           </div>
         )
       })}

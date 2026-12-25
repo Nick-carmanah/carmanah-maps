@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { subscribeFix } from '../lib/position'
+import { positionDenied, subscribeFix } from '../lib/position'
 import {
   appendFix,
   finishTrack,
@@ -58,11 +58,25 @@ export function useTrackRecorder(onNotify: (message: string, isError?: boolean) 
     }
   }, [addPoint])
 
+  const stopListening = useCallback(() => {
+    unsubscribeRef.current?.()
+    unsubscribeRef.current = null
+    wakeLockRef.current?.release().catch(() => {})
+    wakeLockRef.current = null
+  }, [])
+
   const listen = useCallback(() => {
     unsubscribeRef.current?.()
     unsubscribeRef.current = subscribeFix(
       (fix) => addPoint(fix.lng, fix.lat, fix.altitude),
-      (message) => onNotifyRef.current(`GPS: ${message}`, true),
+      (message) => {
+        onNotifyRef.current(`GPS: ${message}`, true)
+        // Refused before the first point: don't pretend to be recording.
+        if (positionDenied() && !pointsRef.current.length) {
+          stopListening()
+          setPhase('idle')
+        }
+      },
     )
     // Keep the screen awake while recording (best-effort).
     navigator.wakeLock?.request('screen').then(
@@ -71,14 +85,7 @@ export function useTrackRecorder(onNotify: (message: string, isError?: boolean) 
       },
       () => {},
     )
-  }, [addPoint])
-
-  const stopListening = useCallback(() => {
-    unsubscribeRef.current?.()
-    unsubscribeRef.current = null
-    wakeLockRef.current?.release().catch(() => {})
-    wakeLockRef.current = null
-  }, [])
+  }, [addPoint, stopListening])
 
   const start = useCallback(() => {
     setPoints([])

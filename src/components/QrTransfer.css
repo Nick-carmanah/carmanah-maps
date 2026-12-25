@@ -30,12 +30,12 @@
 }
 
 .qr-send-title strong {
-  font-size: 15px;
+  font-size: 17px;
 }
 
 .qr-send-title span {
-  color: #aaa;
-  font-size: 12px;
+  color: #c4c4c4;
+  font-size: 14px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -63,7 +63,7 @@
   align-items: center;
   justify-content: center;
   color: #444;
-  font-size: 14px;
+  font-size: 16px;
 }
 
 .qr-send-code canvas {
@@ -74,8 +74,8 @@
 .qr-send-info {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: 13px;
+  gap: 8px;
+  font-size: 15px;
 }
 
 .qr-send-stats {
@@ -84,13 +84,13 @@
 }
 
 .qr-send-hint {
-  color: #aaa;
-  font-size: 12px;
+  color: #d4d4d4;
+  font-size: 14px;
   line-height: 1.35;
 }
 
 .qr-send-hint b {
-  color: #ddd;
+  color: #fff;
   font-weight: 600;
 }
 
@@ -103,11 +103,13 @@
 
 .qr-send-row > span {
   width: 58px;
-  color: #aaa;
-  font-size: 12px;
+  color: #c4c4c4;
+  font-size: 14px;
 }
 
-.qr-send-row .btn.small {
+.qr-send-row .btn {
+  flex: 1 1 auto;
+  justify-content: center;
   align-self: center;
 }
 
@@ -116,7 +118,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 15px;
+  min-height: 44px;
 }
 
 .qr-send-refused {
@@ -128,7 +131,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  font-size: 14px;
+  font-size: 16px;
   line-height: 1.4;
 }
 
@@ -162,11 +165,11 @@
 .qr-receive {
   position: absolute;
   left: 50%;
-  bottom: calc(max(24px, env(safe-area-inset-bottom)) + 52px);
+  bottom: calc(max(20px, env(safe-area-inset-bottom)) + 60px);
   transform: translateX(-50%);
   width: min(320px, calc(100vw - 32px));
-  background: rgba(20, 20, 20, 0.88);
-  border: 1px solid #3a3a3a;
+  background: rgba(0, 0, 0, 0.85);
+  border: 1px solid #777;
   border-radius: 12px;
   padding: 10px 14px 12px;
   color: #fff;
@@ -174,17 +177,18 @@
   flex-direction: column;
   gap: 6px;
   text-align: center;
+  z-index: 1;
 }
 
 .qr-receive-count {
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
 .qr-receive-bar {
-  height: 8px;
-  border-radius: 4px;
+  height: 10px;
+  border-radius: 5px;
   background: #3a3a3a;
   overflow: hidden;
 }
@@ -196,11 +200,35 @@
 }
 
 .qr-receive-hint {
-  font-size: 13px;
-  color: #ddd;
+  font-size: 15px;
+  color: #fff;
 }
 
 .qr-receive-note {
-  font-size: 13px;
+  font-size: 15px;
   color: #fbbf24;
+}
+
+/* The progress stays off the square the code has to be in: the square moves up
+   on a small phone, and sideways the progress and Cancel go beside it. */
+@media (orientation: portrait) and (max-height: 620px) {
+  .scanner-overlay .scanner-frame {
+    top: 42%;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 520px) {
+  .qr-receive {
+    top: 50%;
+    bottom: auto;
+    left: calc(50% + 146px);
+    right: max(12px, env(safe-area-inset-right));
+    width: auto;
+    transform: translateY(-50%);
+  }
+  .scanner-overlay .scanner-close {
+    left: auto;
+    right: max(12px, env(safe-area-inset-right));
+    transform: none;
+  }
 }

@@ -24,6 +24,7 @@ import { NWCG_SYMBOLS } from './nwcg'
 import { TRACK_TYPES } from './naming'
 import type { FeaturePhoto, IconAsset } from './store'
 import { startsOfParts } from './track'
+import { newId } from './compat'
 
 /** Avenza's four attribute types ("String, Boolean, Real, Integer"). A
  * picklist is an optional list of suggested values on any of them. */
@@ -87,7 +88,7 @@ export function newLayer(
 ): Layer {
   const now = Date.now()
   return {
-    id: crypto.randomUUID(),
+    id: newId(),
     name,
     order: 0,
     visible: true,
@@ -448,7 +449,7 @@ export interface ImportResult {
 export function photoRecords(result: ImportResult): FeaturePhoto[] {
   const now = Date.now()
   return result.photos.map((p, i) => ({
-    id: crypto.randomUUID(),
+    id: newId(),
     featureId: p.featureId,
     blob: p.blob,
     // Keep the archive's order when the edit sheet sorts by createdAt.
@@ -533,7 +534,7 @@ export class ImportBuilder {
         createdAt: this.now,
         updatedAt: this.now,
         ...rest,
-        id: crypto.randomUUID(),
+        id: newId(),
         kind,
         layerId,
         name: init.name?.trim() || '',

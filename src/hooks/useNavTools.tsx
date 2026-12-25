@@ -26,10 +26,12 @@ import { lastFix } from '../lib/position'
 import { requestCompass, setHeadingWanted } from '../lib/compass'
 import { keepScreenOn, primeAlerts, signalAlert } from '../lib/nav-alerts'
 import { getNavSettings } from '../lib/nav-settings'
+import { newId } from '../lib/compat'
 import { readOwnerPref, writeOwnerPref } from '../lib/storage/prefs'
 import { formatDistance } from '../lib/units'
 import { drawNav, removeNav, type NavDrawing } from '../map/nav-layers'
 import { REFERENCE_PIN_LAYERS } from '../map/reference-layers'
+import { useBackLayer } from './useBackLayer'
 import { useNavigation } from './useNavigation'
 import type { ToolEntry } from './useGpsTools'
 
@@ -49,6 +51,8 @@ export interface NavToolsDeps {
   onBeforeTool: () => void
   /** Close the feature sheet (its navigation buttons were used). */
   onCloseFeature: () => void
+  /** Open "Go to a position" (the coordinate sheet). */
+  onEnterCoordinates: () => void
   /** A pin on the map that isn't in `features` (a built-in layer's), by id. */
   otherPin?: (id: string) => { name: string; position: Position } | undefined
 }
@@ -61,7 +65,6 @@ const TAP_SLOP_PX = 20
 /** The map's placemark layers: My Data's (MapView: plain dots and symbols) and the built-in layers'. */
 const PIN_LAYERS = ['uf-pts', 'uf-sym', ...REFERENCE_PIN_LAYERS]
 
-const newId = () => crypto.randomUUID()
 
 function readJson(name: string): unknown {
   const raw = readOwnerPref(name)
@@ -92,6 +95,7 @@ export function useNavTools(deps: NavToolsDeps) {
   const [open, setOpen] = useState<'hub' | 'route' | 'project' | null>(null)
   const [projectOrigin, setProjectOrigin] = useState<ProjectOrigin>({ kind: 'gps' })
   const [preview, setPreview] = useState<{ from: Position; to: Position } | null>(null)
+  useBackLayer(open != null, () => setOpen(null))
   /** The route panel is editing the route being navigated. */
   const [editingActive, setEditingActive] = useState(false)
   const [mapBearing, setMapBearing] = useState(0)
@@ -434,6 +438,10 @@ export function useNavTools(deps: NavToolsDeps) {
             const c = crosshair()
             if (c) start([{ id: newId(), name: 'Crosshair point', position: c }])
           }}
+          onGoCoordinates={() => {
+            setOpen(null)
+            deps.onEnterCoordinates()
+          }}
           onGoFeature={(f) => start([featureWaypoint(f)])}
           onFollowLine={followLine}
           onPlanRoute={() => {
@@ -509,5 +517,7 @@ export function useNavTools(deps: NavToolsDeps) {
     featureActions,
     /** Route planning owns map taps (gate other tap tools, e.g. long-press editing, on this). */
     ownsMapTaps: open === 'route',
+    /** A list is docked under the map (class `docked`, phone-ui.css). */
+    docked: open === 'route' || open === 'project',
   }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import type { Position } from 'geojson'
 import { elevationAt } from '../lib/elevation'
 import { featureDetails, recordedElevation, type UserFeature } from '../lib/features'
@@ -37,5 +37,14 @@ export default function FeatureStatLine({ feature }: { feature: UserFeature }) {
     recorded != null ? `recorded elev ${formatAltitude(recorded)}` : null,
     terrain != null ? `${recorded != null ? 'terrain elev' : 'elev'} ${formatAltitude(terrain)}` : null,
   ]
-  return <div className="sheet-stat">{parts.filter(Boolean).join(' · ')}</div>
+  return (
+    <div className="sheet-stat">
+      {parts.filter(Boolean).map((part, i) => (
+        <Fragment key={i}>
+          {i > 0 && ' · '}
+          <span>{part}</span>
+        </Fragment>
+      ))}
+    </div>
+  )
 }

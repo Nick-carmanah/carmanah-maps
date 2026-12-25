@@ -34,8 +34,8 @@
 }
 
 .gps-format {
-  font-size: 11px;
-  color: #999;
+  font-size: 13px;
+  color: #bdbdbd;
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -62,8 +62,8 @@
 }
 
 .gps-grid dt {
-  font-size: 11px;
-  color: #999;
+  font-size: 13px;
+  color: #bdbdbd;
 }
 
 .gps-grid dd {
@@ -74,9 +74,9 @@
 }
 
 .gps-grid dd small {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 400;
-  color: #aaa;
+  color: #bdbdbd;
 }
 
 .gps-grid .gps-stale dd {

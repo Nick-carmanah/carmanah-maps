@@ -36,7 +36,7 @@
 }
 
 .offline-sheet .muted {
-  color: #999;
+  color: #bdbdbd;
   font-weight: 400;
   text-transform: none;
   letter-spacing: 0;
@@ -74,8 +74,8 @@
 }
 
 .pack-meta {
-  color: #aaa;
-  font-size: 12px;
+  color: #bdbdbd;
+  font-size: 13px;
   margin-top: 2px;
 }
 
@@ -119,8 +119,8 @@
 }
 
 .offline-note {
-  color: #aaa;
-  font-size: 12px;
+  color: #bdbdbd;
+  font-size: 13px;
   line-height: 1.4;
   margin: 8px 0;
 }
