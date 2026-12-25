@@ -48,12 +48,11 @@ export default function QrSendSheet({ file, onClose }: QrSendSheetProps) {
   /** The frame on screen, so pausing and resuming carry on from it. */
   const seqRef = useRef(0)
 
-  const update = (patch: Partial<QrSendSettings>) =>
-    setSettings((prev) => {
-      const next = { ...prev, ...patch }
-      writeOwnerPref(PREF, JSON.stringify(next))
-      return next
-    })
+  const update = (patch: Partial<QrSendSettings>) => {
+    const next = { ...settings, ...patch }
+    setSettings(next)
+    writeOwnerPref(PREF, JSON.stringify(next))
+  }
 
   // Compress the file once.
   useEffect(() => {
@@ -206,8 +205,8 @@ export default function QrSendSheet({ file, onClose }: QrSendSheetProps) {
               </div>
             )}
             <div className="qr-send-hint">
-              On the other phone open <b>Scan a QR code</b> and hold it a hand’s width from this screen, so the code
-              fills the square. Turn this screen’s brightness up. No signal needed.
+              On the other phone tap <b>Scan QR</b> and hold it a hand’s width from this screen, so the code fills
+              the square. Turn this screen’s brightness up. No signal needed.
             </div>
             <div className="qr-send-row">
               <span>Speed</span>
