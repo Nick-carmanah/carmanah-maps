@@ -2,8 +2,10 @@
 
 Written 2026-11-18 with the change that made imported data editable (plan
 §5, Phases A2, A3 and the Phase B data model). This is the reference for how
-we read and write layer files, and the list of assumptions to check against
-a real Avenza Pro export when one is available.
+we read and write layer files. In December 2026 the reader was checked
+against real Avenza Maps KML exports (five layers, 92 placemarks): what that
+confirmed is under "What an Avenza KML export looks like", and what still
+needs a real file or a real phone is under "Still to confirm".
 
 ## The model
 
@@ -68,7 +70,11 @@ KML/KMZ:
   one whose name matches our symbol set (built-in fire-ops or NWCG, by key,
   file name or label) becomes that symbol. A remote icon (Avenza's own pins,
   Google's pushpins) is never fetched: the colour word in its name colours
-  the pin and the URL is kept so a re-export shows the same icon.
+  the pin and the URL is kept so a re-export shows the same icon. A few of
+  Avenza's built-in icons are drawn as one of our symbols ("Avenza's built-in
+  icons" below).
+- Names: layer, placemark and file names are trimmed. Avenza's file names
+  end in a space ("Name of layer .kml") and so do its folder names.
 - Photos: images in `pdfmaps_photos`, images in `<description>`, older
   Avenza "Photo Name" lists; resolved against any path in the KMZ
   (`images/`, `files/`, URL-encoded names, case-insensitive, by file name).
@@ -79,6 +85,15 @@ KML/KMZ:
 - Skipped with a warning: ground/screen/photo overlays, network links,
   placemarks with no usable coordinates.
 
+What a file is, is decided by its content, because a phone's picker lets
+any file through and names don't always have an extension (see "File pickers
+on phones"): a zip is opened and looked into, JSON is GeoJSON, `<gpx` is GPX,
+other XML is tried as KML, and a file with "%PDF-" in its first 1024 bytes
+(or a name ending in ".pdf") goes to the GeoPDF importer instead. Anything
+else gets one message: "This isn't a map file the app can read. It reads KML,
+KMZ, GPX, GeoJSON, CSV, zipped shapefiles and GeoPDF." A file *named* `.kml`,
+`.csv`, `.geojson` or `.shp` keeps that format's own, more exact errors.
+
 GPX: waypoints → pins (name, description, time, `<sym>` matched to our
 symbols), tracks → lines with per-point times, routes → lines. CSV: latitude
 and longitude columns detected by name (lat/latitude/y…, lon/lng/long/x…,
@@ -87,6 +102,119 @@ zone + easting + northing; decimal comma, DMS and DDM values; swapped
 columns fixed; `;`/tab delimiters; other columns become attributes with
 inferred types. Our own pre-layers CSV (`kind,measurement,attributes`) is
 read too. Shapefile: DBF types become the schema.
+
+## What an Avenza KML export looks like
+
+Checked against real exports from Avenza Maps (December 2026). Structure
+only: the real files are not in this repo and never will be. The synthetic
+fixture `test/fixtures/avenza-export.ts` has exactly this shape with invented
+values, and `test/avenza-export.test.ts` runs the reader and writer on it.
+
+```xml
+<kml xmlns="http://www.opengis.net/kml/2.2">
+<Document>                                        no <name>
+  <Schema id="schema0" name="schema0">            one schema, every field a string
+    <SimpleField name="Description" …/>           the notes
+    <SimpleField name="pdfmaps_photos" …><displayName>Photos</displayName></SimpleField>
+    <SimpleField name="Photo Name" …/>            then seven photo fields, always:
+    …                                             Photo Name, Photo Date, Photo Timestamp,
+    <SimpleField name="Device Type" …/>           Photo Location, Photo Altitude,
+                                                  Photo Orientation, Device Type
+    <SimpleField name="Type" …/>                  then the fields the person added
+  </Schema>
+  <Folder>                                        one per layer
+    <styleUrl>#style0</styleUrl>
+    <name>Layer name </name>                      ends in a space
+    <ExtendedData><SchemaData schemaUrl="#schema0"/></ExtendedData>
+    <Placemark>
+      <name>…</name>                              plain, CDATA, or with a space in front
+      <TimeStamp><when>2026-03-02T09:14:07-07:00</when></TimeStamp>
+      <styleUrl>#style1</styleUrl>
+      <ExtendedData><SchemaData schemaUrl="#schema0">
+        <SimpleData name="Description">several lines of plain text</SimpleData>
+        <SimpleData name="Type">…</SimpleData>     added fields: on some pins only
+      </SchemaData></ExtendedData>
+      <Point><coordinates>
+        lon,lat,elevation                         line breaks around it; elevation may be 0
+      </coordinates></Point>
+    </Placemark>
+  </Folder>
+  <Style id="style0">…</Style>                    styles come after the folder
+  <Style id="style1">…</Style>
+</Document></kml>
+```
+
+- **Notes live in the `Description` field only.** There is no `<description>`
+  element. In the files checked the notes were the whole content of a pin
+  (five to ten lines: phone numbers, opening hours, access notes), so the pin
+  sheet's notes box grows to fit its text, up to about eight lines.
+- **The layer style** (`style0`) has an `IconStyle` with a half-transparent
+  colour and Avenza's red pin, a `LineStyle` (width 4) and a `PolyStyle`.
+  **The pin style** (`style1`) is an `IconStyle` with one of Avenza's built-in
+  icons by remote URL, a `hotSpot`, and no colour.
+- **The seven photo fields are in every schema**, and empty on pins without
+  photos. We keep them in the layer's schema (an export writes the same
+  `<Schema>` back) but an imported layer doesn't show them on a pin that has
+  no value for them, and the Layers panel doesn't count them ("3 attributes",
+  not 10). A field with one of those names that someone adds to their own
+  layer is theirs and is shown (`isAvenzaPhotoField` in `layers.ts`).
+- **The file name ends in a space** before the extension.
+- These were KML exports: no photos, no tracks, no areas, no picklists and no
+  typed fields were in them. Those parts of the reader still rest on the
+  public evidence below.
+
+### Avenza's built-in icons
+
+Avenza names its built-in icons by remote URL,
+`http://download.avenza.com/images/pdfmaps_icons/<Name>.png`. We never fetch
+them (offline first). The colour pins (`red_pin.png` …) become a dot in that
+colour. For the others there is a small table, `AVENZA_ICON_SYMBOLS` in
+`src/lib/avenza-icons.ts`, from Avenza's icon name to one of our symbols:
+
+| Avenza icon | Drawn as |
+|---|---|
+| `FirstAid.png` | `medical` (Medical, built-in fire-ops set) |
+
+**Add names as real exports show them.** Don't guess other names: a wrong
+match draws the wrong symbol on a fire map, and an unknown icon is safely a
+dot in the layer's colour.
+
+The alias is only how the pin is drawn (map, printed map, Layers list, pin
+sheet). The pin keeps its `iconHref` and has no `symbol`, so an untouched pin
+goes back out with Avenza's own link and Avenza shows its own icon again.
+Picking a symbol or a colour in the pin sheet replaces it as usual (a colour
+keeps the symbol it was showing). GPX and CSV can't carry the link, so they
+name the symbol ("Medical").
+
+## File pickers on phones
+
+The import button is one `<input type="file">`. Its `accept` attribute has to
+differ by platform (`src/lib/import-accept.ts`, `test/import-accept.test.ts`):
+
+| Platform | `accept` | Status |
+|---|---|---|
+| iPhone, iPad | the extension list + `application/octet-stream` | **Verified** in iOS Safari (simulator) |
+| Android | none | **Reasoned, needs a real-phone test** |
+| Anything else | `.kml,.kmz,.gpx,.zip,.shp,.csv,.geojson,.json,.pdf` | As before |
+
+- **iPhone and iPad.** With only the extension list, every `.kml`, `.kmz`
+  and `.gpx` file, and every file with no extension, is greyed out in the
+  Files picker: WebKit drops the extensions it can't map to a type it knows.
+  Adding `application/octet-stream` goes straight to Files and makes every
+  file selectable. An iPad that asks for desktop sites says it is a Mac, so
+  it is told apart by `navigator.maxTouchPoints > 1`.
+- **Android.** Not tested here (no Android SDK on the build machine). Both
+  Chrome and Capacitor's `BridgeWebChromeClient` turn the extensions into a
+  strict MIME filter, and a KML whose file provider reports another type
+  (`application/octet-stream`, `text/xml`) is then greyed out. Sending no
+  `accept` at all shows every file. To check on a real phone: a `.kml` and a
+  `.kmz` from Downloads, from Google Drive and from a messaging app.
+- Not yet verified on a real iPhone, or inside the Capacitor app on either
+  platform.
+
+Since any file can now be picked, the importer goes by content (see
+"Reading"). Receiving a file from another app (share sheet, AirDrop, "Open
+in") is separate work.
 
 ## Writing (`src/lib/export.ts`)
 
@@ -164,17 +292,29 @@ Color, Created, then one column per attribute.
   `download.avenza.com/images/pdfmaps_icons/<colour>_pin.png` hrefs; photos
   in `images/` listed as `<img src="images/NAME.jpg" /><br />` HTML.
 - KML 2.2 (OGC 07-147r2) for element order and `ExtendedData`.
-- Test fixtures are synthetic and live only in the gitignored `samples/`.
+- Real KML exports from Avenza Maps (December 2026), read for structure and
+  described above. They confirmed: one `schema0` with the built-in
+  `Description` and `pdfmaps_photos` fields; one `<Folder>` per layer with a
+  `styleUrl` and an empty `<SchemaData>`; a `<TimeStamp>` on every placemark;
+  built-in icons as remote `pdfmaps_icons` links. New from them: the seven
+  photo fields, styles after the folder, no Document name, names and file
+  names ending in a space, notes only in `Description`.
+- Test fixtures are synthetic (`test/fixtures/`). Real files stay out of the
+  repo; the gitignored `samples/` is the place for them on a dev machine.
 
-## Assumptions to confirm with a real Avenza Pro export
+## Still to confirm
+
+The real KML exports settled the structure above. These need a KMZ export
+with photos, a layer with typed fields or picklists, or an import of one of
+our files into Avenza:
 
 1. **Photos go in `images/`, not `files/`.** Avenza's own KMZs use `images/`
    and the `pdfmaps_photos` field, so we write photos that way; icons go in
    `files/` (Google Earth's convention). We read photos from any folder.
-2. **Notes in both places.** We put the notes in the `Description` field (for
-   Avenza) and in `<description>` with the photos (for Google Earth). If
-   Avenza shows the notes twice, drop them from `<description>` (one line in
-   `export.ts`).
+2. **Notes in both places.** Avenza's own files carry the notes only in the
+   `Description` field (confirmed). We write them there and also in
+   `<description>` with the photos, for Google Earth. If Avenza then shows
+   the notes twice, drop them from `<description>` (one line in `export.ts`).
 3. **Where Avenza puts custom icons inside a KMZ** is unknown; we resolve any
    relative href, so this only matters for what we write (`files/`).
 4. **Booleans** are written `true`/`false`; we read true/false/yes/no/y/n/1/0.
@@ -201,6 +341,16 @@ parser and fake-indexeddb for storage:
 
 - `kml-import.test.ts`: Avenza-style KMZ and Google Earth-style KML, KMZ
   photos from `images/` and `files/`, custom icons, zipped shapefiles.
+- `avenza-export.test.ts`: the fixture shaped like a real Avenza KML export
+  (`test/fixtures/avenza-export.ts`): counts, multi-line notes, dates,
+  elevation (0 = none), added fields, trimmed names, the photo fields kept
+  in the schema but not listed, the first-aid icon drawn as Medical and
+  written back as Avenza's link, KML and KMZ round trips.
+- `import-detect.test.ts`: files told apart by content: a PDF with no
+  extension, files that are no map file, and everything that already worked
+  by content (KML with a byte order mark, UTF-16, GPX, GeoJSON, zips).
+- `import-accept.test.ts`: the picker's `accept` per platform, on real
+  user-agent strings.
 - `layers-roundtrip.test.ts`: export → import through KMZ, KML, GPX and CSV;
   the written schema uses Avenza's type names and picklists; togeojson reads
   our KML; the visible-features read API.
@@ -237,3 +387,13 @@ They cover what the original browser harness checked:
 - In the app: drop a KMZ → layers, map fit, pins, icon, photo on the edit
   sheet, typed attribute form, layer editor, export sheet → KMZ that
   re-imports with 7 layers, 11 features, 4 photos, 1 icon.
+- In the app at phone size (375×812 and 320×568), with the Avenza-shaped
+  fixture: imported from My Maps, the base map opens fitted to the pins,
+  drawn with the Medical symbol; the pin sheet shows the whole note (the box
+  is as tall as its text, up to about eight lines, then scrolls inside),
+  only the added fields, and "Done" stays in reach while the sheet scrolls;
+  My Maps' base map row says "My data: 5 features in 1 layer".
+
+| Imported from My Maps | Pin sheet | Layers | My Maps |
+|---|---|---|---|
+| ![Base map fitted to the imported pins](avenza-layers/phone-import-map.jpg) | ![Pin sheet with the whole note](avenza-layers/phone-pin-sheet.jpg) | ![Layers list with symbols](avenza-layers/phone-layers.jpg) | ![My Maps with the My data line](avenza-layers/phone-my-maps.jpg) |
