@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "packs": [
+    {
+      "id": "sample-medical",
+      "title": "Sample fire centre",
+      "group": "Medical centres",
+      "file": "sample-medical-centres.kml",
+      "symbol": "medical",
+      "asOf": "2025-03",
+      "credit": "Invented sample data. Not real places or phone numbers.",
+      "pins": 6
+    }
+  ]
+}

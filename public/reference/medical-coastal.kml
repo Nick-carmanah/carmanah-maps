@@ -1,0 +1,759 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">
+  <Document>
+    <Schema id="schema0" name="schema0">
+      <SimpleField name="Description" type="string"/>
+      <SimpleField name="pdfmaps_photos" type="string">
+        <displayName>Photos</displayName>
+      </SimpleField>
+      <SimpleField name="Photo Name" type="string"/>
+      <SimpleField name="Photo Date" type="string"/>
+      <SimpleField name="Photo Timestamp" type="string"/>
+      <SimpleField name="Photo Location" type="string"/>
+      <SimpleField name="Photo Altitude" type="string"/>
+      <SimpleField name="Photo Orientation" type="string"/>
+      <SimpleField name="Device Type" type="string"/>
+      <SimpleField name="Type" type="string"/>
+      <SimpleField name="Address" type="string"/>
+      <SimpleField name="PlaceId" type="string"/>
+    </Schema>
+    <Folder>
+      <styleUrl>#style0</styleUrl>
+      <name>CFC medical centres </name>
+      <ExtendedData>
+        <SchemaData schemaUrl="#schema0"/>
+      </ExtendedData>
+      <Placemark>
+        <name> Sechelt bc</name>
+        <TimeStamp>
+          <when>2024-10-03T11:37:56-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Sechelt hospital ( formerly St Mary’s hospital) 
+5544 Sunshine Coast highway 
+604-885-2224
+604-855-8668 
+Emergency 
+No heli pad 
+Stabilize and transfer </SimpleData>
+            <SimpleData name="Type">primary</SimpleData>
+            <SimpleData name="Address">Sunshine Coast Highway, Area C (Lois Lake/Saltery Bay), British Columbia</SimpleData>
+            <SimpleData name="PlaceId">938124825</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -124.3198056,49.7757552,77.0906109951711
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name><![CDATA[Abbotsford Regional Hospital & Cancer Centre]]></name>
+        <TimeStamp>
+          <when>2024-10-03T10:49:50-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Address 32900 Marshall rd, 
+604 851 4756 
+Heli pad 49 02.536N, 122 17.908 
+Coordinate are for football field across the street, they will pick up the injured party from this site and transfer to hospital </SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+            <SimpleData name="Address">32900 Marshall Road, Abbotsford, British Columbia, V2S 0C2</SimpleData>
+            <SimpleData name="PlaceId">293945054</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -122.313317066965,49.0367325,71.1784410744017
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Alert Bay, Cormorant Island Health Centre Heli Pad</name>
+        <TimeStamp>
+          <when>2024-10-03T12:24:21-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">49 school rd 
+250 974 5585
+heli pad not on site 
+Phone number is 24 hr line, this is the nurse station line, heli pad is an airstrip nearby, they will send ambulance to come pick up the patient. 
+Stabilize and transfer 
+</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -126.915283333333,50.5822333333333,71
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Bella Coola General Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T12:44:14-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">1025 Elcho Street
+250 799 5311 
+Heli pad yes 
+Stabilize and transfer </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -126.756883333333,52.3738166666667,9.53719999991604
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name><![CDATA[British Columbia Children's Hospital]]></name>
+        <TimeStamp>
+          <when>2024-10-03T11:15:56-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">4480 Oak street, 
+604-875-2345 
+Helipad 49 17.706 N 123 07.630 W 
+CHILDRENS HOSPITAL </SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+            <SimpleData name="Address">4480 Oak Street, Vancouver, British Columbia, V5Z</SimpleData>
+            <SimpleData name="PlaceId">36893897</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -123.125374582891,49.2445028,73
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Cowichan District Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T11:43:15-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">3045 Gibbins rd,
+250 746 4141 
+Stabilize and transfer, 
+Day or night multi engine capable 17 meters heli </SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+            <SimpleData name="Address">3045 Gibbins Road, British Columbia, V9L 1E5</SimpleData>
+            <SimpleData name="PlaceId">1126960983</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -123.722221058599,48.78618085,47.745802656353
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Eagle Ridge Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T11:11:15-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">475 guildford way 
+604-469-5191 
+Heli pad 
+49 17.122N, 122 49.366W 
+Stabilize and transfer 
+</SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+            <SimpleData name="Address">475 Guildford Way, Port Moody, British Columbia, V3H 3W9</SimpleData>
+            <SimpleData name="PlaceId">75609854</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -122.823699736419,49.28553745,35.6157688899552
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Fraser Canyon Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T10:53:29-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">1275 7th ave 
+604-869-5656 
+Heli pad 
+49 22.340 N, 121 25.240 W 
+Stabilize and transfer </SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+            <SimpleData name="Address">1275 7th Avenue, British Columbia, V0X 1L4</SimpleData>
+            <SimpleData name="PlaceId">107896653</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -121.421084466113,49.431555338668,0
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Lady Minto Gulf Island Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T11:47:21-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">135 Crofton road 
+250 538 4800 
+Stabilize and transfer </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -123.508402694051,48.861799959884,48.3095290044128
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Langley Memorial Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T10:55:05-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">22051 Fraser highway 
+604-534-4121 
+Switch board 6088
+Use Langley regional airport 
+5386 216st 
+49 05.903N X 122 37.668 W 
+Stabilize and transfer </SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+            <SimpleData name="Address">22051 Fraser Highway, British Columbia, V3A 8G3</SimpleData>
+            <SimpleData name="PlaceId">233309999</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -122.61156703669,49.09431465,51.3166734899713
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Lions Gate Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T11:08:17-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">231 E 15th ST 
+604-988-3131 press 0 to reach switch board 
+Stabilize and transfer 
+No helipad on site 
+</SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+            <SimpleData name="Address">231 East 15th Street, North Vancouver, British Columbia, V7L</SimpleData>
+            <SimpleData name="PlaceId">23811142</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -123.067671924613,49.32097835,111.381071393781
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Mission Memorial Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T11:00:27-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">7324 Hurd street 
+604 814 5101 
+Alternative mission raceway 32670
+Dyke rd 
+</SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+            <SimpleData name="Address">7324 Hurd Street, British Columbia, V2V 3H5</SimpleData>
+            <SimpleData name="PlaceId">396326194</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -122.331168982962,49.1351369,58.2083386642671
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Nanimo Regional Hospital Heli Pad</name>
+        <TimeStamp>
+          <when>2024-10-03T12:05:38-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">1200 dufferin Cres 
+250 754 2141 
+Heli pad yes 
+Regional trauma unit, port docks are available as alternative site </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -123.971357484335,49.1846165959621,92.6197454637047
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>North Island Hospital, Campbell River And District</name>
+        <TimeStamp>
+          <when>2024-10-03T12:31:02-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">375 2nd ave 
+250 286 7100 
+Call Campbell River local dispatch centre 250 370 8575 ext 18575, need to call and make sure hospital is ready to receive patient 
+Stabilize and transfer </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -125.24275,50.01025,74.8100000000234
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>North Island Hospital, Comox valley</name>
+        <TimeStamp>
+          <when>2024-10-03T12:28:46-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">101 lerwick rd 
+250 331 5900 
+Heli pad yes 
+Stabilize and transfer </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -124.937666666667,49.6711666666667,1.75999999985874
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Oceanside Health Centre</name>
+        <TimeStamp>
+          <when>2024-10-03T12:07:52-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">489 Alberni hwy 
+250 951 9550 
+No heli pad 
+Urgent care facility hr 
+0730-2130 </SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+            <SimpleData name="Address">489 Alberni Highway, Parksville, British Columbia, V9P 1J9</SimpleData>
+            <SimpleData name="PlaceId">519480193</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -124.324615192291,49.31038125,64.7650000000222
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Peace Arch Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T11:19:52-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">15521 Russell Ave 
+604 531 5512 
+Heli pad 
+49 07.787 N 122 47.618 
+Stabilize and transfer </SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+            <SimpleData name="Address">15521 Russell Avenue, White Rock, British Columbia, V4B 2T4</SimpleData>
+            <SimpleData name="PlaceId">476150022</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -122.792318661384,49.0303878,101.952930522449
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Pemberton Health Centre</name>
+        <TimeStamp>
+          <when>2024-10-03T11:29:01-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">1403 portage rd 
+604-894-6939 
+No heli pad 
+Urgent care facility 0830-2030 
+</SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+            <SimpleData name="Address">1403 Portage Road, British Columbia, V0N 2L0</SimpleData>
+            <SimpleData name="PlaceId">3155946154</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -122.8043451,50.3211236,214
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Port Hardy Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T12:39:29-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">9120 Granville st 
+250 949 6161 
+Heli pad yes 
+Stabilize and transfer </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -127.5026,50.7206333333333,41.7999999999627
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Port McNeill And District Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T12:41:50-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">2750 kingcome PL 
+250 956 4461 
+Heli pad yes 
+Stabilize and transfer, day only, very small helipad 
+</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -127.067116666667,50.58175,87.099999999698
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Powell River</name>
+        <TimeStamp>
+          <when>2024-10-03T11:32:35-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Powell River general hospital 
+5000 Joyce ave 
+604-485 -3211 
+49 51.149 N, 124 31.116 W 
+Use the extension 4300 for emergency between the hrs of 2300-0700
+Stabilize and transfer 
+Day or night capable 17 meter heli </SimpleData>
+            <SimpleData name="Type">parking</SimpleData>
+            <SimpleData name="Address">Michigan Avenue, Powell River, British Columbia, V8A 3A7</SimpleData>
+            <SimpleData name="PlaceId">167663355</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -124.524410697249,49.83534205,46.4346496661697
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Richmond General Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T11:13:09-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">7000 Westminster hwy 
+604-244-5151 
+No helipad 
+Stabilize and transfer </SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+            <SimpleData name="Address">7000 Westminster Highway, Richmond, British Columbia, V6X 0A5</SimpleData>
+            <SimpleData name="PlaceId">1731032</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -123.146590011402,49.16889995,4.27595895147942
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Ridge Meadows Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T10:59:01-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">11666 laity street 
+604 466 6909 
+Stabilize and transfer </SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+            <SimpleData name="Address">11666 Laity Street, Maple Ridge, British Columbia, V2X 1Z9</SimpleData>
+            <SimpleData name="PlaceId">902053499</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -122.629211870087,49.21592075,33.6853000000176
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Royal Colombian Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T11:05:14-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">330 E Columbia St 
+604-520-4000 
+Heli pad on site, day or night, multi engine capable of 17 meter Heli, rooftop heliport, SE of building, 16000 lb limit </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -122.891365855338,49.2267339860999,37.8542542826683
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Royal Jubilee Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T11:50:54-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">1952 Bay Street 
+250 370 8000 
+Heli pad 
+48 25.975 N 123 19.680 W 
+Regional burn unit </SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+            <SimpleData name="Address">1952 Bay Street, Victoria, British Columbia, V8R 4S8</SimpleData>
+            <SimpleData name="PlaceId">4766901</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -123.326678018713,48.4326448,28
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Squamish General Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T11:22:22-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">38140 Behrner Dr 
+604-892-5211 
+Heli pad 
+49 41.894 N, 122 57.310 
+The Heli pad is at the dock terminal, the hospital will pick them up from there, dock terminal ( 604-892-3511) need time to clear off the area that is used as a helipad 
+</SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+            <SimpleData name="Address">38140 Behrner Drive, Squamish, British Columbia, V8B 0Y3</SimpleData>
+            <SimpleData name="PlaceId">1190276710</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -123.14092363994,49.6980368,37.9780489923803
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Tofino bc</name>
+        <TimeStamp>
+          <when>2024-10-03T12:13:13-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">261 Neil street 
+250 725 3212 
+Press 0 to get emergency 
+Use airport, stabilize and transfer </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -125.9066,49.153,21.3920000000888
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Vancouver General Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T11:18:03-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">899 W 12th Ave 
+604-875-4995 
+Heli pad 49 15.645N 123 07.383 W 
+Regional burn unit and spine unit </SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+            <SimpleData name="Address">899 West 12th Avenue, Vancouver, British Columbia, V5Z 0A2</SimpleData>
+            <SimpleData name="PlaceId">17286359</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -123.122121822884,49.2615334,46
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Victoria General Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T11:53:13-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">1 hospital way 
+250 727 4212 
+Helipad 
+48 28.00 N, 123 26.00 W
+Regional trauma unit </SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+            <SimpleData name="Address">1 Hospital Way, British Columbia, V8Z 6R5</SimpleData>
+            <SimpleData name="PlaceId">565659424</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -123.432255073536,48.46655125,16.8210294569178
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>West Coast General Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T12:09:51-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">3949 port alberni hwy 
+250 723 2135, press 0 for emergency 
+Helipad 
+49 14.919 N 124 46.938 W 
+Stabilize and transfer </SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+            <SimpleData name="Address">Hospital Trail, Port Alberni, British Columbia, V9Y 0A4</SimpleData>
+            <SimpleData name="PlaceId">216902616</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -124.782123403237,49.24854705,85.3557483469738
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Whistler Health Care Centre</name>
+        <TimeStamp>
+          <when>2024-10-03T11:25:12-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">4380 lorimer rd, 
+604-932-4911 
+Heli pad 
+50 07.201 N 122 57.310 W 
+Not an overnight hospital 
+0800-2200 stabilize and transfer </SimpleData>
+            <SimpleData name="Type">clinic</SimpleData>
+            <SimpleData name="Address">4380 Lorimer Road, British Columbia, V0N 1B4</SimpleData>
+            <SimpleData name="PlaceId">147438105</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -122.955119835399,50.12002005,670.28704743615
+          </coordinates>
+        </Point>
+      </Placemark>
+    </Folder>
+    <Style id="style0">
+      <IconStyle>
+        <color>7f2e80ff</color>
+        <Icon>
+          <href>http://download.avenza.com/images/pdfmaps_icons/red_pin.png</href>
+        </Icon>
+        <hotSpot x="0.5" xunits="fraction" y="0.5" yunits="fraction"/>
+      </IconStyle>
+      <LineStyle>
+        <color>ff2e80ff</color>
+        <width>4</width>
+      </LineStyle>
+      <PolyStyle>
+        <color>7f2e80ff</color>
+      </PolyStyle>
+    </Style>
+    <Style id="style1">
+      <IconStyle>
+        <Icon>
+          <href>http://download.avenza.com/images/pdfmaps_icons/FirstAid.png</href>
+        </Icon>
+        <hotSpot x="0.5" xunits="fraction" y="0.5" yunits="fraction"/>
+      </IconStyle>
+    </Style>
+  </Document>
+</kml>

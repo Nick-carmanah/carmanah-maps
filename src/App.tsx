@@ -10,6 +10,8 @@ import QrSendSheet from './components/QrSendSheet'
 import SendAreaSheet from './components/SendAreaSheet'
 import { printableLayers } from './map/print-render'
 import FeatureSheet, { type PhotoThumb } from './components/FeatureSheet'
+import ReferenceLayers from './components/ReferenceLayers'
+import ReferencePinSheet from './components/ReferencePinSheet'
 import UnitsSettings from './components/UnitsSettings'
 import MyMaps, { CurrentMapSection } from './components/MapsLibrary'
 import { ImportChip, PagePicker } from './components/PagePicker'
@@ -52,6 +54,8 @@ import { BASE_MAP, importDestination } from './lib/library/viewer'
 import { installFileReceiver } from './lib/receive-files'
 import { EMBEDDED } from './lib/embedded'
 import { useNavTools } from './hooks/useNavTools'
+import { useReferenceLayers } from './hooks/useReferenceLayers'
+import { copyToMyData, isReferenceId, type ReferenceFeature } from './lib/reference-layers'
 import NavigationSettings from './components/NavigationSettings'
 import { useGeofences } from './hooks/useGeofences'
 import { useMapsLibrary } from './hooks/useMapsLibrary'
@@ -616,10 +620,35 @@ export default function App() {
     },
   })
 
+  // Built-in layers (the medical centres…): read-only packs that ship with
+  // the app. Never part of My Data (src/lib/reference-layers.ts).
+  const reference = useReferenceLayers(mainMap, showToast)
+  const referencePack = reference.pack
+  /** "Copy to my layers": an ordinary pin of the person's own, in a layer named after the pack's group. */
+  const copyReferencePin = useCallback(
+    async (pin: ReferenceFeature) => {
+      const layerName = referencePack(pin.packId)?.group ?? DEFAULT_LAYERS.pin
+      const copy = copyToMyData(pin, ensureLayer(layerName))
+      await saveFeature(copy)
+      setUserFeatures((prev) => [...prev, copy])
+      // Like any feature just made, the copy opens in the form: it is there to be changed.
+      openInEditId.current = copy.id
+      setEditingId(copy.id)
+      showToast(`Copied to "${layerName}" in My data. This copy is yours to edit.`)
+    },
+    [referencePack, ensureLayer, showToast],
+  )
+  /** A built-in pin's sheet closes when its layer is switched off. */
+  const closeReferencePin = () => setEditingId((cur) => (isReferenceId(cur) ? null : cur))
+
   // Navigation: go to, routes, project a point, compass (src/hooks/useNavTools.tsx).
   const navTools = useNavTools({
     map: mainMap,
     features: userFeatures,
+    otherPin: (id) => {
+      const pin = reference.feature(id)
+      return pin && { name: pin.name, position: pin.coordinates }
+    },
     hiddenLayerIds: hiddenLayers,
     createFeature: (kind, coordinates, notes, opts) => createFeature(kind, coordinates, notes, opts),
     notify: showToast,
@@ -860,6 +889,27 @@ export default function App() {
               satelliteOk={satelliteOk}
               onSetBasemap={chooseBasemap}
               onClose={() => setLayersOpen(false)}
+              builtIn={
+                <ReferenceLayers
+                  groups={reference.groups}
+                  onToggleGroup={(name) => {
+                    closeReferencePin()
+                    reference.toggleGroup(name)
+                  }}
+                  onTogglePack={(id) => {
+                    closeReferencePin()
+                    reference.togglePack(id)
+                  }}
+                  onFocusPack={(id) => {
+                    const bounds = reference.bounds(id)
+                    if (!bounds) return
+                    setLayersOpen(false)
+                    setFocusRequest({ id: '', nonce: Date.now(), bounds })
+                  }}
+                  onSharePack={reference.share}
+                  onShown={reference.retry}
+                />
+              }
               hasMyData={layers.length > 0}
               myData={
                 layers.length > 0 && (
@@ -1095,6 +1145,22 @@ export default function App() {
 
       {editingId &&
         (() => {
+          const builtIn = reference.feature(editingId)
+          if (builtIn) {
+            return (
+              <ReferencePinSheet
+                feature={builtIn}
+                pack={reference.pack(builtIn.packId)}
+                navigation={navTools.pointActions(builtIn.name, builtIn.coordinates)}
+                onNavigate={() => {
+                  setEditingId(null)
+                  navTools.goToPoint(builtIn.name, builtIn.coordinates)
+                }}
+                onCopy={() => copyReferencePin(builtIn)}
+                onClose={() => setEditingId(null)}
+              />
+            )
+          }
           const feature = userFeatures.find((f) => f.id === editingId)
           return feature ? (
             <FeatureSheet

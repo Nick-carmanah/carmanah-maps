@@ -1,0 +1,183 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">
+  <Document>
+    <Schema id="schema0" name="schema0">
+      <SimpleField name="Description" type="string"/>
+      <SimpleField name="pdfmaps_photos" type="string">
+        <displayName>Photos</displayName>
+      </SimpleField>
+      <SimpleField name="Photo Name" type="string"/>
+      <SimpleField name="Photo Date" type="string"/>
+      <SimpleField name="Photo Timestamp" type="string"/>
+      <SimpleField name="Photo Location" type="string"/>
+      <SimpleField name="Photo Altitude" type="string"/>
+      <SimpleField name="Photo Orientation" type="string"/>
+      <SimpleField name="Device Type" type="string"/>
+      <SimpleField name="Type" type="string"/>
+      <SimpleField name="Address" type="string"/>
+      <SimpleField name="PlaceId" type="string"/>
+    </Schema>
+    <Folder>
+      <styleUrl>#style0</styleUrl>
+      <name>SFC medical centres </name>
+      <ExtendedData>
+        <SchemaData schemaUrl="#schema0"/>
+      </ExtendedData>
+      <Placemark>
+        <name>Marmot Flats Airstrip</name>
+        <TimeStamp>
+          <when>2025-03-11T10:41:56-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Marmot Flats district hospital
+12 Example Avenue south
+ER 250 555 0101
+Marmot Flats airstrip (invented)
+250-555-0102
+Open 24 hrs </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -124.851666666667,52.6213333333334,1184.19999999995
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Larkspur Junction Info Centre Parking Lot</name>
+        <TimeStamp>
+          <when>2025-03-11T10:45:28-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Larkspur Junction outpost clinic
+40 Sample st
+250-555-0113
+On call 24hrs
+1000-1900(m-f)
+0900-1800 (wknd) </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -125.402,52.9483333333333,1320.99999999975
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Fernhollow Lake nursing station </name>
+        <TimeStamp>
+          <when>2025-03-11T10:55:12-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Fernhollow Lake nursing station
+7 Clinic lane
+250 555 0124
+Fernhollow Lake floatplane dock
+250-555-0125
+On call 24hrs
+0830-1630 (M-F)
+</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -123.952666666667,52.3013333333333,1107.31999999997
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Tamarack Crossing ambulance</name>
+        <TimeStamp>
+          <when>2025-03-11T11:09:29-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Ambulance station only
+1 800-555-0199 </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -124.3065,51.857,944.920000000021
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Osprey Ridge Regional Hospital</name>
+        <TimeStamp>
+          <when>2025-01-24T11:58:05-08:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Osprey Ridge regional hospital,                           100 Sample Street
+250-555-0136
+Helipad on roof, 15 m x 15 m, lit. Call security before landing: 250-555-0137
+Open 24 hrs &amp; trauma level 3</SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+            <SimpleData name="Address">100 Sample Street, Osprey Ridge, British Columbia, V0X 0X0</SimpleData>
+            <SimpleData name="PlaceId">100000001</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -125.048,52.204,914.800000000178
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Kestrel Bend Heli Base</name>
+        <TimeStamp>
+          <when>2025-03-11T11:03:34-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Kestrel Bend memorial hospital
+51 North 6th ave
+ER 250-555-0148
+Kestrel Bend heli base
+250 555 0149
+Open 24 hrs </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -123.6,52.7507833333333,897.819999999917
+          </coordinates>
+        </Point>
+      </Placemark>
+    </Folder>
+    <Style id="style0">
+      <IconStyle>
+        <color>7f2e80ff</color>
+        <Icon>
+          <href>http://download.avenza.com/images/pdfmaps_icons/red_pin.png</href>
+        </Icon>
+        <hotSpot x="0.5" xunits="fraction" y="0.5" yunits="fraction"/>
+      </IconStyle>
+      <LineStyle>
+        <color>ff2e80ff</color>
+        <width>4</width>
+      </LineStyle>
+      <PolyStyle>
+        <color>7f2e80ff</color>
+      </PolyStyle>
+    </Style>
+    <Style id="style1">
+      <IconStyle>
+        <Icon>
+          <href>http://download.avenza.com/images/pdfmaps_icons/FirstAid.png</href>
+        </Icon>
+        <hotSpot x="0.5" xunits="fraction" y="0.5" yunits="fraction"/>
+      </IconStyle>
+    </Style>
+  </Document>
+</kml>

@@ -2,6 +2,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { EMBEDDED_BASE, EMBEDDED_MODE, EMBEDDED_OUT_DIR, embeddedBuild } from './build/embedded'
+import { referencePacks } from './build/reference'
 
 /** Tile hosts the service worker keeps (cache-first) for offline use. */
 export const TILE_CACHE_PATTERN =
@@ -43,6 +44,10 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [
     react(),
+    // Built-in layers (build/reference.ts). Before the two below: each lists
+    // the build's files, after this one has taken out what this build must
+    // not ship (the sample pack; in the website build, private local packs).
+    referencePacks(),
     mode === EMBEDDED_MODE ? embeddedBuild() : VitePWA({
       registerType: 'autoUpdate',
       manifest: {
@@ -66,7 +71,13 @@ export default defineConfig(({ mode }) => ({
         // GeoPDF import fails offline. mjs: in case a future build emits one.
         // pbf + json: the basemap's label fonts and icon sheets
         // (public/basemap/), so labels draw offline from the first visit.
-        globPatterns: ['**/*.{js,mjs,css,html,png,svg,woff2}', 'basemap/**/*.{pbf,json}'],
+        // reference/: the built-in layers' indexes and pack files
+        // (docs/built-in-layers.md), so they work with no signal.
+        globPatterns: [
+          '**/*.{js,mjs,css,html,png,svg,woff2}',
+          'basemap/**/*.{pbf,json}',
+          'reference/**/*.{json,kml}',
+        ],
         runtimeCaching: [
           {
             // Basemap TileJSON: network-first so new weekly tile builds are

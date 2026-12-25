@@ -18,6 +18,8 @@ interface LayerPanelProps {
   satelliteOk: boolean
   onSetBasemap: (b: 'streets' | 'satellite') => void
   onClose: () => void
+  /** Built-in layers (ReferenceLayers): read-only packs that ship with the app. */
+  builtIn?: ReactNode
   /** My Data: the editable layer tree (drawn and imported features). */
   myData: ReactNode
   hasMyData: boolean
@@ -38,6 +40,7 @@ export default function LayerPanel({
   satelliteOk,
   onSetBasemap,
   onClose,
+  builtIn,
   myData,
   hasMyData,
 }: LayerPanelProps) {
@@ -120,6 +123,7 @@ export default function LayerPanel({
           </span>
         </div>
       )}
+      {!collapsed && builtIn}
       {!collapsed && myData}
       {!collapsed && !hasMyData && (
         <div className="empty">Scan a fire QR code or import a KML, KMZ, GPX, CSV or GeoPDF to get started.</div>

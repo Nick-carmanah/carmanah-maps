@@ -1,0 +1,596 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">
+  <Document>
+    <Schema id="schema0" name="schema0">
+      <SimpleField name="Description" type="string"/>
+      <SimpleField name="pdfmaps_photos" type="string">
+        <displayName>Photos</displayName>
+      </SimpleField>
+      <SimpleField name="Photo Name" type="string"/>
+      <SimpleField name="Photo Date" type="string"/>
+      <SimpleField name="Photo Timestamp" type="string"/>
+      <SimpleField name="Photo Location" type="string"/>
+      <SimpleField name="Photo Altitude" type="string"/>
+      <SimpleField name="Photo Orientation" type="string"/>
+      <SimpleField name="Device Type" type="string"/>
+      <SimpleField name="PlaceId" type="string"/>
+      <SimpleField name="Address" type="string"/>
+      <SimpleField name="Type" type="string"/>
+    </Schema>
+    <Folder>
+      <styleUrl>#style0</styleUrl>
+      <name>KFC Medical centres </name>
+      <ExtendedData>
+        <SchemaData schemaUrl="#schema0"/>
+      </ExtendedData>
+      <Placemark>
+        <name>Ashcroft Urgent And Primary Care Centre</name>
+        <TimeStamp>
+          <when>2024-10-03T08:43:02-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">700 Ashcroft cache creek hwy 
+250 453 2211 
+7 days a week, 0800-2000 including stats 
+</SimpleData>
+            <SimpleData name="PlaceId">42414263</SimpleData>
+            <SimpleData name="Address">Ashcroft Bridge, British Columbia, V0K 1A0</SimpleData>
+            <SimpleData name="Type">primary</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -121.2826816,50.7274442,296.403505382472
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Barriere Health Centre</name>
+        <TimeStamp>
+          <when>2024-10-03T08:35:53-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">4537 Barriere Town Rd 
+Phone 250 672 9731  
+0830-1630 Mon-Fri </SimpleData>
+            <SimpleData name="PlaceId">6504239499</SimpleData>
+            <SimpleData name="Address">4537 Barriere Town Road, Barriere, British Columbia, V0E 1E0</SimpleData>
+            <SimpleData name="Type">house</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -120.1251121,51.1804762,388.829609020798
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Chase Health Centre</name>
+        <TimeStamp>
+          <when>2024-10-03T08:45:43-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">825 Thompson ave 
+Chase BC 
+250 679 3312 
+Mon-Fri </SimpleData>
+            <SimpleData name="PlaceId">160550227</SimpleData>
+            <SimpleData name="Address">Thompson Avenue, British Columbia, V0E 1M0</SimpleData>
+            <SimpleData name="Type">residential</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -119.6857513,50.8182146,366.741648419174
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Enderby Community Health Centre</name>
+        <TimeStamp>
+          <when>2024-10-03T09:06:38-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">707-3rd Ave, Enderby BC 
+250 838 2450 
+Mon-Fri 0830-1630 
+</SimpleData>
+            <SimpleData name="PlaceId">11021806191</SimpleData>
+            <SimpleData name="Address">707 3rd Avenue, British Columbia, V0E 1V0</SimpleData>
+            <SimpleData name="Type">clinic</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -119.1407341,50.5466917,362.462520000035
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>First Nations Health Authority</name>
+        <TimeStamp>
+          <when>2024-10-03T10:36:40-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Lillooet Bc, First Nations health authority 
+296 Main st 
+250 256 7017 
+Mon-Fri 0830-1700 </SimpleData>
+            <SimpleData name="PlaceId">1182352399</SimpleData>
+            <SimpleData name="Address">Main Street, British Columbia, V0K 1V0</SimpleData>
+            <SimpleData name="Type">secondary</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -121.9255907,50.7010976,252.169006067212
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>High Road Medical Clinic</name>
+        <TimeStamp>
+          <when>2024-10-03T09:27:09-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">2145 Louis drive 
+West Kelowna BC 
+250 768 7656 
+Mon-Fri 0840-1600 
+Saturday 0900-1300 </SimpleData>
+            <SimpleData name="PlaceId">375429579</SimpleData>
+            <SimpleData name="Address">Louie Drive, British Columbia, V4T 3E2</SimpleData>
+            <SimpleData name="Type">unclassified</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -119.6196012,49.8337465,408.198129567971
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Kamloops Royal Inland Hospital</name>
+        <TimeStamp>
+          <when>2024-07-24T10:49:10-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">	
+When calling 911 inquire as to the drop-off location. If going to the  hospital call             250-374-5111 to request landings persmission. Call security @ 314-2696 to open gate.
+Royal Inland Hospital,    
+311 Columbia Street
+250-374-5111	
+Staffed 24 hr emergency beds and trauma </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -120.334433,50.669717,411.91837456003
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Kelowna General Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T09:33:42-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">2268 Pandosy St 
+Kelowna BC 
+250 862 4000 ext 0 
+ER 250 980 1760 
+There is a heli pad on site 
+24hr 
+</SimpleData>
+            <SimpleData name="PlaceId">100584338</SimpleData>
+            <SimpleData name="Address">Pandosy Street, Kelowna, British Columbia, V1Y 1T3</SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -119.493657469227,49.8734055,350.406421565361
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Lillooet bc</name>
+        <TimeStamp>
+          <when>2024-10-03T10:03:35-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Lillooet and district hospital 
+951 Murray St 
+250 256 4233
+Health authority 250 256 1300, 1-855-656-4233
+
+Interior public health unit 250 256 1314 
+Hrs Mon-Fri 0900-1600, phones off between 1230-1330 
+
+Lillooet mental health clinic 
+250 256 4233 
+Mon-Fri 0800-1700 </SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -121.933,50.694,253.120000000002
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Logan Lake Health Centre</name>
+        <TimeStamp>
+          <when>2024-10-03T08:48:14-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">5 Beryl Drive 
+250 523 9414 
+No emergency hrs </SimpleData>
+            <SimpleData name="PlaceId">336808115</SimpleData>
+            <SimpleData name="Address">5 Beryl Drive, British Columbia</SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -120.812447079006,50.49536785,1108.58674341802
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Lumby Health Unit</name>
+        <TimeStamp>
+          <when>2024-10-03T09:16:18-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">2135 Norris Ave 
+Lumby BC 
+250 547 9741 
+Mon-Fri 0900-1600</SimpleData>
+            <SimpleData name="PlaceId">164857019</SimpleData>
+            <SimpleData name="Address">Norris Avenue, British Columbia, V0E 2G0</SimpleData>
+            <SimpleData name="Type">residential</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -118.9623612,50.2483807,495
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Merritt bc</name>
+        <TimeStamp>
+          <when>2024-10-03T09:46:37-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Nicola valley hospital and health centre 
+3451 Voght St Merritt BC 
+250 378 2242 for emergency dept option 2 
+Mental health and substance use
+ 250 378 3401 
+Hrs mon-Fri 0730-1500 
+</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -120.7862,50.1113,596.040000000175
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Penticton Regional Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T09:19:47-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">550 Carmi Rd 
+Penticton BC 
+250 492 4000 
+ER 250-492 9001 
+24hr 
+Has a heli pad </SimpleData>
+            <SimpleData name="PlaceId">363169810</SimpleData>
+            <SimpleData name="Address">550 Carmi ave </SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -119.577337390347,49.48166495,382.405862990543
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Pleasent Valley health Centre</name>
+        <TimeStamp>
+          <when>2024-10-03T09:13:43-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">3800 Patten Dr 
+Armstrong BC 
+250 546 4700 
+Mon-Fri 0830-1630 
+</SimpleData>
+            <SimpleData name="PlaceId">143802467</SimpleData>
+            <SimpleData name="Address">Patten Drive, British Columbia, V0E 1B0</SimpleData>
+            <SimpleData name="Type">residential</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -119.2079969,50.4392858,393.120597699204
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Princeton General Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T09:52:53-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">98 ridge wood dr, Princeton BC 
+Princeton general hospital 250 295-3233  
+Mon-Fri 0730-1100 
+cascade medical centre 250 295 4482 
+Hrs Mon-Fri 0800-1630 
+ Princeton health centre 250 295 4442 
+Hr Mon-Fri 0830 -1630
+</SimpleData>
+            <SimpleData name="PlaceId">368030604</SimpleData>
+            <SimpleData name="Address">98 Ridgewood Drive, British Columbia, V0X 1W0</SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -120.52656084333,49.45446315,699.313624011188
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Princeton Medical Centre</name>
+        <TimeStamp>
+          <when>2024-10-03T09:58:28-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">77 Billiter Ave, Princeton BC 
+250 295 0091 
+Walk in clinic, call ahead to confirm they are open, no hrs where found 
+</SimpleData>
+            <SimpleData name="PlaceId">41332035</SimpleData>
+            <SimpleData name="Address">Billiter Avenue, British Columbia, V0X 1W0</SimpleData>
+            <SimpleData name="Type">residential</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -120.5186056,49.4554516,694.007424921599
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Royal Inland Hospital Entrance</name>
+        <TimeStamp>
+          <when>2024-10-03T08:39:40-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">311 Columbia street, Kamloops 
+250 374 5111 
+24/7 
+</SimpleData>
+            <SimpleData name="PlaceId">8551371023</SimpleData>
+            <SimpleData name="Address">311 Columbia Street, Kamloops, British Columbia, V2C 2T1</SimpleData>
+            <SimpleData name="Type">bus_stop</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -120.3335331,50.669901,402.970371375946
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name><![CDATA[Rutland Urgent & Primary Care Centre (UPCC)]]></name>
+        <TimeStamp>
+          <when>2024-10-03T09:30:47-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">2484 Main st 
+West Kelowna Bc 
+250 469 6010 
+Mon-Sun 1130-2030 </SimpleData>
+            <SimpleData name="PlaceId">675262980</SimpleData>
+            <SimpleData name="Address">150 Highway 33 West, Kelowna, British Columbia, V1X 1X7</SimpleData>
+            <SimpleData name="Type">clinic</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -119.388036806818,49.889686,418.130400000009
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Shuswap Lake General Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T08:55:25-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">601 10th Ave NE, Salmon arm 
+Phone 250 833 3600 
+Nurse line 250 833 3636 
+24hr </SimpleData>
+            <SimpleData name="PlaceId">144825870</SimpleData>
+            <SimpleData name="Address">601 10 Street Northeast, British Columbia, V1E 4M3</SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -119.274405501934,50.70424155,371.269580000022
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Sicamous Community Health Clinic</name>
+        <TimeStamp>
+          <when>2024-10-03T09:03:38-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">217 Finlayson St 
+Sicamous BC 
+250 836 2817 
+Mon-Fri 0830-1630 
+</SimpleData>
+            <SimpleData name="PlaceId">164776008</SimpleData>
+            <SimpleData name="Address">Finlayson Street, British Columbia, V0E 2V0</SimpleData>
+            <SimpleData name="Type">residential</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -118.9928753,50.8364097,346.096600000041
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>South Okanagan General Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T09:36:27-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">911 McKinney Rd 
+Oliver BC 
+250 498 5000 
+ER 250 980-1760 
+24hr 
+Hali can land in the nearby field </SimpleData>
+            <SimpleData name="PlaceId">819314272</SimpleData>
+            <SimpleData name="Address">911 McKinney Road, British Columbia, V0H 1T4</SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -119.538970375,49.18349285,313.831540829018
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>South Similkameen Health Centre</name>
+        <TimeStamp>
+          <when>2024-10-03T09:38:23-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">700-3rd street 
+Keremeos, BC 
+250 499 3000 
+Mon-sat 0800-1800  </SimpleData>
+            <SimpleData name="PlaceId">1278591971</SimpleData>
+            <SimpleData name="Address">700 3rd Street, British Columbia, V0X 1N3</SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -119.832658260766,49.2047508,415
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Vernon Jubilee Hospital</name>
+        <TimeStamp>
+          <when>2024-10-03T09:00:35-07:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">2101 32nd street, Vernon BC 
+250 545 2211 
+24/7 
+</SimpleData>
+            <SimpleData name="PlaceId">142989229</SimpleData>
+            <SimpleData name="Address">2101 32 Street, Vernon, British Columbia, V1T 9S8</SimpleData>
+            <SimpleData name="Type">hospital</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            -119.272556475951,50.2574944,398.040320000009
+          </coordinates>
+        </Point>
+      </Placemark>
+    </Folder>
+    <Style id="style0">
+      <IconStyle>
+        <color>7f2e80ff</color>
+        <Icon>
+          <href>http://download.avenza.com/images/pdfmaps_icons/red_pin.png</href>
+        </Icon>
+        <hotSpot x="0.5" xunits="fraction" y="0.5" yunits="fraction"/>
+      </IconStyle>
+      <LineStyle>
+        <color>ff2e80ff</color>
+        <width>4</width>
+      </LineStyle>
+      <PolyStyle>
+        <color>7f2e80ff</color>
+      </PolyStyle>
+    </Style>
+    <Style id="style1">
+      <IconStyle>
+        <Icon>
+          <href>http://download.avenza.com/images/pdfmaps_icons/FirstAid.png</href>
+        </Icon>
+        <hotSpot x="0.5" xunits="fraction" y="0.5" yunits="fraction"/>
+      </IconStyle>
+    </Style>
+  </Document>
+</kml>

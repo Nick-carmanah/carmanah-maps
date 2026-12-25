@@ -1,0 +1,13 @@
+/* ---- Built-in layers in the Layers panel (ReferenceLayers.tsx) ----
+   Rows reuse the panel's own classes (index.css); only what differs is here. */
+
+/* Checkbox rows under a group: lined up under the group's name. */
+.layer-panel .layer-row.sub-row.reference-pack {
+  padding-top: 4px;
+  padding-bottom: 6px;
+}
+
+/* A credit line can be a sentence: let it wrap instead of cutting it off. */
+.layer-panel .layer-row .meta.reference-credit {
+  white-space: normal;
+}
