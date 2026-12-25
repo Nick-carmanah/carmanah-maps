@@ -12,6 +12,7 @@ dev-dist/
 # Local test files (Avenza exports, agency maps) — never commit; repo is public
 samples/
 
-# Built-in layer packs not cleared for the public repo (docs/built-in-layers.md).
-# A build on a machine that has this folder ships them; the repo never does.
+# Built-in layer packs for the crew app only (docs/built-in-layers.md): never
+# commit, the repo is public. Only `npm run build:embedded` on a machine that
+# has this folder ships them.
 public/reference/local/

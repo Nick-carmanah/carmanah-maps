@@ -6,13 +6,25 @@
  * sample, and public/reference/local/ when this machine has one, so real
  * packs that aren't in the repo are checked where they live, by `npm test`,
  * before a build ships them.
+ *
+ * And the rule that keeps real packs out of the public repo and the public
+ * website: outside local/, public/reference/ holds an index with no packs
+ * and the synthetic sample, nothing else, and git ignores local/.
  */
 // The storage module opens IndexedDB on import; tests use an in-memory one.
 import 'fake-indexeddb/auto'
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { COMMITTED_INDEX, LOCAL_INDEX, REFERENCE_DIR, SAMPLE_INDEX } from '../build/reference'
+import {
+  COMMITTED_FILES,
+  COMMITTED_INDEX,
+  committedReferenceProblems,
+  LOCAL_INDEX,
+  REFERENCE_DIR,
+  SAMPLE_INDEX,
+} from '../build/reference'
 import { parseKmlBytes } from '../src/lib/kml'
 import { parseReferenceIndex, toReferenceFeatures } from '../src/lib/reference-layers'
 
@@ -20,15 +32,58 @@ const ROOT = join(__dirname, '..')
 const DIR = join(ROOT, 'public', REFERENCE_DIR)
 const present = [COMMITTED_INDEX, LOCAL_INDEX, SAMPLE_INDEX].filter((index) => existsSync(join(DIR, index)))
 
+/** `git <args>` in this checkout: its output, or null when git says no (or this isn't a checkout). */
+function git(...args: string[]): string | null {
+  try {
+    return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  } catch {
+    return null
+  }
+}
+const inGit = git('rev-parse', '--is-inside-work-tree')?.trim() === 'true'
+
+describe('real packs stay out of the public repo and the public website', () => {
+  it('has only the empty index and the sample pack in the public part of public/reference/', () => {
+    // What the build itself refuses to run without (build/reference.ts).
+    expect(committedReferenceProblems(join(ROOT, 'public'))).toEqual([])
+  })
+
+  it('lists no pack in the committed index', () => {
+    expect(JSON.parse(readFileSync(join(DIR, COMMITTED_INDEX), 'utf8'))).toEqual({ version: 1, packs: [] })
+  })
+
+  it('keeps the sample pack invented: a credit that says so, and only 555 phone numbers', () => {
+    const index = JSON.parse(readFileSync(join(DIR, SAMPLE_INDEX), 'utf8')) as { packs: { credit?: string }[] }
+    expect(index.packs).toHaveLength(1)
+    expect(index.packs[0].credit).toMatch(/^Invented sample data/)
+    const kml = readFileSync(join(DIR, 'sample/sample-medical-centres.kml'), 'utf8')
+    const phones = kml.match(/\b\d{3}[-. ]\d{3}[-. ]\d{4}\b/g) ?? []
+    expect(phones.length).toBeGreaterThan(0)
+    expect(phones.filter((n) => !/^\d{3}[-. ]555[-. ]/.test(n))).toEqual([])
+  })
+
+  it('has .gitignore cover public/reference/local/', () => {
+    const ignored = readFileSync(join(ROOT, '.gitignore'), 'utf8').split(/\r?\n/)
+    expect(ignored).toContain('public/reference/local/')
+  })
+
+  // The PR check runs in a git checkout; a copy of the source without .git can't ask git.
+  it.runIf(inGit || !!process.env.CI)('has git ignore every file under local/, and track nothing there', () => {
+    expect(inGit).toBe(true)
+    // `git check-ignore -q` succeeds only for an ignored path, so `git add -A` can't pick these up.
+    for (const file of ['index.json', 'Any pack .kml', 'deeper/x.kml']) {
+      expect(git('check-ignore', '-q', `public/${REFERENCE_DIR}/local/${file}`), file).not.toBeNull()
+    }
+    // .gitignore doesn't hide a file that is already tracked: the repo must track exactly these.
+    const tracked = (git('ls-files', '-z', `public/${REFERENCE_DIR}`) ?? '').split('\0').filter(Boolean)
+    expect(tracked.sort()).toEqual(COMMITTED_FILES.map((f) => `public/${REFERENCE_DIR}/${f}`).sort())
+  })
+})
+
 describe('built-in layer files in this checkout', () => {
   it('has the committed index and the sample pack', () => {
     expect(present).toContain(COMMITTED_INDEX)
     expect(present).toContain(SAMPLE_INDEX)
-  })
-
-  it('keeps public/reference/local/ out of the repo', () => {
-    const ignored = readFileSync(join(ROOT, '.gitignore'), 'utf8').split(/\r?\n/)
-    expect(ignored).toContain('public/reference/local/')
   })
 
   for (const index of present) {

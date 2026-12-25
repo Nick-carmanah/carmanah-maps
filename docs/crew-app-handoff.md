@@ -65,34 +65,28 @@ otherwise linger.
 | `basemap/fonts/<font>/<range>.pbf`, `basemap/fonts/OFL.txt` | Label fonts: Noto Sans Regular, Bold and Italic, 6 character ranges each, plus their licence | ~1.6 MB |
 | `basemap/sprites/ofm*.{json,png}` | Map icons (1× and 2×) | ~0.23 MB |
 | `nwcg/*.png` | Fire-ops symbols for pins | ~0.07 MB in 51 files |
-| `reference/index.json`, `reference/local/*` | Built-in layers ([built-in-layers.md](built-in-layers.md)): the list of public packs, and the packs of the machine the build was made on, if it has any (`.kml` files and their own `index.json`) | a few kB per pack |
 | `precache-manifest.json` | The list below | |
 
 That's about 83 files and 6.1 MB in all. The largest are the main script
 (1.7 MB) and the PDF worker (1.2 MB).
 
-Nothing is private, with one possible exception: `reference/local/`. It is
-there only when the build was made on a machine that has
-`public/reference/local/`, and it holds built-in layer packs that are not
-cleared for the public repo (the medical centres). Keep a build that has it
-out of anything public. Otherwise there is no data, no keys and no crew-only
-material: it's the same code as the public website. Outside scripts: none. The page loads only its own
+Nothing is private. No data, no keys, no crew-only material: it's the same
+code as the public website. Outside scripts: none. The page loads only its own
 files and `/capacitor.js`. At run time it fetches map tiles, terrain, satellite
 imagery and live fire data from public map services, as the website does.
 Never cache satellite tiles (`server.arcgisonline.com`) in the crew app's
 service worker: Esri's terms don't allow keeping them offline outside Esri
 software. Without signal the page shows streets instead.
 
-Names without a hash: `index.html`, `basemap/**`, `nwcg/**` and `reference/**`. Their content
+Names without a hash: `index.html`, `basemap/**` and `nwcg/**`. Their content
 rarely changes, but when it does the name stays the same. So fetch every file
 past the browser's HTTP cache when you build a new cache
 (`cache: 'reload'`). The manifest's `revision` changes whenever any file does.
 
 **Font folder names contain spaces** (`basemap/fonts/Noto Sans Regular/…`),
-because the map asks for fonts by name, and a built-in layer pack keeps the
-file name Avenza gave it, which can have spaces too. Use each entry's `url`,
-which is percent-encoded the way browsers request it
-(`Noto%20Sans%20Regular`), not its `path`.
+because the map asks for fonts by name. Use each entry's `url`, which is
+percent-encoded the way browsers request it (`Noto%20Sans%20Regular`), not
+its `path`.
 
 ## 3. `MAPS_FILES` from the manifest
 
