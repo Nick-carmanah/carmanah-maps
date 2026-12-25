@@ -1,0 +1,206 @@
+/* ---- Pin sheet: read view (FeatureReadView) ----
+   Sized for a phone held in one hand: text to read, and nothing to tap
+   smaller than about 44 px. */
+
+.feature-read .sheet-header {
+  align-items: flex-start;
+}
+
+.feature-read .sheet-header .kind-icon {
+  margin-top: 8px;
+}
+
+.feature-read .read-name {
+  flex: 1;
+  min-width: 0;
+  align-self: center;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.feature-read .sheet-header .btn {
+  min-height: 40px;
+  flex: none;
+}
+
+/* The header, the action row and the footer line always show, so on a short
+   screen (a small phone held sideways) it is the scrolling part that gives
+   way, not the top of the sheet. */
+.feature-read {
+  max-height: 100%;
+}
+
+.feature-read .sheet-scroll {
+  min-height: 0;
+  gap: 10px;
+}
+
+.read-notes {
+  background: #222;
+  border: 1px solid #333;
+  border-radius: 10px;
+  padding: 6px 10px 10px;
+}
+
+.read-notes.held {
+  border-color: #facc15;
+  background: #2e2a1a;
+}
+
+.read-notes-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.read-notes-head .copy-btn {
+  align-self: center;
+  min-height: 36px;
+  margin-right: -4px;
+}
+
+.read-notes-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  line-height: 1.45;
+  color: #eee;
+}
+
+/* On a touch screen a long press copies the notes (ReadNotes), so it must
+   not also start a text selection. A mouse can still select. */
+@media (pointer: coarse) {
+  .read-notes-text {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  .read-notes-text .tel-link {
+    -webkit-touch-callout: default;
+  }
+}
+
+/* A phone number: a button in the line of text. */
+.tel-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  max-width: 100%;
+  margin: 2px 0;
+  padding: 0 12px;
+  border: 1px solid #2563eb;
+  border-radius: 10px;
+  background: #172554;
+  color: #dbeafe;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.tel-link .tel-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+}
+
+.tel-link .tel-number {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.tel-link:active {
+  background: #1e3a8a;
+}
+
+/* A seven-digit number: the number, and under it why it may not connect. */
+.tel-link .tel-lines {
+  display: inline-flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.tel-link .tel-note {
+  font-size: 11px;
+  font-weight: 600;
+  color: #fcd34d;
+}
+
+.read-attrs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.read-attr {
+  display: grid;
+  grid-template-columns: minmax(64px, 30%) 1fr;
+  column-gap: 10px;
+  align-items: baseline;
+  padding-top: 6px;
+  border-top: 1px solid #2e2e2e;
+}
+
+.read-attr dt {
+  font-size: 12px;
+  color: #999;
+  overflow-wrap: anywhere;
+}
+
+.read-attr dd {
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.4;
+  color: #eee;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.feature-read .photo-thumb img {
+  width: 72px;
+  height: 72px;
+}
+
+.feature-read .feature-links {
+  flex-wrap: wrap;
+}
+
+.feature-read .nav-feature-actions {
+  justify-content: flex-start;
+}
+
+.feature-read .feature-links .btn,
+.feature-read .read-actions .btn {
+  min-height: 44px;
+  font-size: 13px;
+  padding: 8px 12px;
+  align-self: auto;
+}
+
+/* Under the scrolling part: Navigate and any extra actions from the left,
+   Delete out of the way on the right. The row wraps on a narrow phone. */
+.feature-read .read-actions {
+  justify-content: flex-start;
+}
+
+.feature-read .read-actions .btn.danger {
+  margin-left: auto;
+}
+
+/* Under the scrolling part of the sheet: always in view. */
+.read-footer {
+  border-top: 1px solid #333;
+  padding-top: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #999;
+  overflow-wrap: anywhere;
+}

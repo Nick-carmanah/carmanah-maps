@@ -6,6 +6,7 @@ import LayerTree from './components/LayerTree'
 import LayerSheet from './components/LayerSheet'
 import ExportSheet from './components/ExportSheet'
 import QrScanner from './components/QrScanner'
+import QrSendSheet from './components/QrSendSheet'
 import SendAreaSheet from './components/SendAreaSheet'
 import { printableLayers } from './map/print-render'
 import FeatureSheet, { type PhotoThumb } from './components/FeatureSheet'
@@ -109,8 +110,17 @@ export default function App() {
   const [editingLayerId, setEditingLayerId] = useState<string | null>(null)
   const [exportLayerIds, setExportLayerIds] = useState<string[] | null>(null)
   const [exporting, setExporting] = useState(false)
+  /** Layers on their way to another phone as QR codes (Export → Send by QR). */
+  const [qrSendFile, setQrSendFile] = useState<File | null>(null)
   const [pinMode, setPinMode] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
+  // The feature whose sheet opens straight in the edit form: one the person
+  // has just made, or one whose ✎ they tapped in Layers. A feature tapped on
+  // the map opens to read (FeatureSheet).
+  const openInEditId = useRef<string | null>(null)
+  useEffect(() => {
+    if (editingId !== openInEditId.current) openInEditId.current = null
+  }, [editingId])
   const track = useTrackRecorder((m, e) => showToastRef.current(m, e))
   const showToastRef = useRef<(m: string, e?: boolean) => void>(() => {})
   const maps = useMapsLibrary((m, e) => showToastRef.current(m, e))
@@ -338,7 +348,7 @@ export default function App() {
   importFileRef.current = importFile
 
   const handleFiles = useCallback(
-    async (files: FileList | null) => {
+    async (files: FileList | File[] | null) => {
       if (!files?.length) return
       for (const file of Array.from(files)) {
         try {
@@ -500,6 +510,7 @@ export default function App() {
       }
       await saveFeature(feature)
       setUserFeatures((prev) => [...prev, feature])
+      openInEditId.current = feature.id
       setEditingId(feature.id)
       return feature
     },
@@ -673,7 +684,7 @@ export default function App() {
   }, [])
 
   const handleExport = useCallback(
-    async (opts: ExportOptions) => {
+    async (opts: ExportOptions, byQr = false) => {
       setExporting(true)
       try {
         const chosen = new Set(opts.layerIds)
@@ -690,6 +701,10 @@ export default function App() {
           opts,
         )
         setExportLayerIds(null)
+        if (byQr) {
+          setQrSendFile(new File([file.content], file.filename, { type: file.mime }))
+          return
+        }
         const how = await shareOrDownload(file.filename, file.mime, file.content)
         if (how !== 'cancelled') {
           showToast(how === 'shared' ? `Shared ${opts.docName}` : `Downloaded ${file.filename}`)
@@ -881,6 +896,7 @@ export default function App() {
                     onEditFeature={(id) => {
                       setLayersOpen(false)
                       setEditingLayerId(null)
+                      openInEditId.current = id
                       setEditingId(id)
                     }}
                     onFocusFeature={(id) => {
@@ -1031,6 +1047,11 @@ export default function App() {
       {scanning && (
         <QrScanner
           onResult={handleQrResult}
+          onFile={(file) => {
+            // Sent from another phone's Send by QR screen: imported like a picked file.
+            setScanning(false)
+            handleFiles([file])
+          }}
           onClose={() => setScanning(false)}
           onError={(m) => showToast(m, true)}
         />
@@ -1110,6 +1131,7 @@ export default function App() {
             <FeatureSheet
               feature={feature}
               layers={layers}
+              startInEdit={openInEditId.current === feature.id}
               navigation={navTools.featureActions(feature)}
               onEnsureLayer={ensureLayer}
               photos={photos}
@@ -1151,9 +1173,11 @@ export default function App() {
           initialLayerIds={exportLayerIds}
           busy={exporting}
           onExport={handleExport}
+          onSendByQr={(opts) => handleExport(opts, true)}
           onClose={() => setExportLayerIds(null)}
         />
       )}
+      {qrSendFile && <QrSendSheet file={qrSendFile} onClose={() => setQrSendFile(null)} />}
 
       {pinMode && (
         <div className="pin-chip">

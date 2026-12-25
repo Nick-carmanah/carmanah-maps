@@ -1,6 +1,5 @@
-import { useMemo, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import {
-  referenceFields,
   referenceNotice,
   type ReferenceFeature,
   type ReferencePack,
@@ -19,15 +18,15 @@ interface ReferencePinSheetProps {
   onClose: () => void
 }
 
-const nothing = () => {}
-const noLayer = () => ''
-
 /**
  * The details of a built-in layer's pin (src/lib/reference-layers.ts): the
- * pin sheet, read-only, with the built-in notice and "Copy to my layers".
+ * pin sheet's read view (docs/pin-sheet.md), read-only, with the built-in
+ * notice along the bottom and "Copy to my layers" next to Navigate.
  *
- * This is the one place that decides how a built-in pin is shown. When the
- * read-first pin view exists, swap FeatureSheet for it here.
+ * This is the one place that decides how a built-in pin is shown. The pin
+ * goes to the sheet whole: the read view itself leaves out empty fields and
+ * what Avenza's place search adds (`readAttributes` in src/lib/layers.ts),
+ * and it needs the pin's `PlaceId` to know which pins those are.
  */
 export default function ReferencePinSheet({
   feature,
@@ -37,29 +36,21 @@ export default function ReferencePinSheet({
   onCopy,
   onClose,
 }: ReferencePinSheetProps) {
-  // The fields worth reading: those with a value, without Avenza's bookkeeping.
-  const shown = useMemo(() => ({ ...feature, attributes: referenceFields(feature) }), [feature])
   return (
     <FeatureSheet
-      feature={shown}
-      readOnly={{
-        notice: referenceNotice(pack),
-        actions: (
-          <button className="btn" onClick={onCopy} title="Make a copy you can edit, in My data">
-            Copy to my layers
-          </button>
-        ),
-      }}
+      readOnly
+      feature={feature}
+      layers={[]}
+      photos={[]}
       navigation={navigation}
       onNavigate={onNavigate}
       onClose={onClose}
-      layers={[]}
-      photos={[]}
-      onEnsureLayer={noLayer}
-      onChange={nothing}
-      onDelete={nothing}
-      onAddPhotos={nothing}
-      onDeletePhoto={nothing}
+      actions={
+        <button className="btn" onClick={onCopy} title="Make a copy you can edit, in My data">
+          Copy to my layers
+        </button>
+      }
+      footer={referenceNotice(pack)}
     />
   )
 }

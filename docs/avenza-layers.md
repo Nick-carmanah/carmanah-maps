@@ -392,7 +392,8 @@ They cover what the original browser harness checked:
   drawn with the Medical symbol; the pin sheet shows the whole note (the box
   is as tall as its text, up to about eight lines, then scrolls inside),
   only the added fields, and "Done" stays in reach while the sheet scrolls;
-  My Maps' base map row says "My data: 5 features in 1 layer".
+  My Maps' base map row says "My data: 5 features in 1 layer". (Since then a
+  tapped pin opens to read, with the form behind "Edit": `docs/pin-sheet.md`.)
 
 | Imported from My Maps | Pin sheet | Layers | My Maps |
 |---|---|---|---|
