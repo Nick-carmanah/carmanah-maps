@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode, type Ref } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import type { Map as MlMap } from 'maplibre-gl'
 import type { LocateState } from '../map/locate'
 import { LayersIcon, LocateIcon, MinusIcon, OfflineIcon, PlusIcon, TerrainIcon, ToolsIcon } from './icons'
@@ -9,6 +9,7 @@ const LOCATE_LABEL: Record<LocateState, string> = {
   following: 'Locate',
   showing: 'Locate',
   lost: 'No fix',
+  'lost-away': 'No fix',
   blocked: 'Off',
 }
 
@@ -18,6 +19,7 @@ const LOCATE_TITLE: Record<LocateState, string> = {
   following: 'The map is following you. Tap to stop',
   showing: 'Go back to where I am',
   lost: 'No GPS position yet. Tap to stop looking',
+  'lost-away': 'No GPS position now. Tap to stop looking',
   blocked: 'Location is turned off. Tap to see how to turn it on',
 }
 
@@ -97,6 +99,21 @@ export default function MapButtons({
   const [terrain, setTerrain] = useState(false)
   const [zoomEnd, setZoomEnd] = useState<'in' | 'out' | null>(null)
 
+  // The right-hand buttons wrapped into a second column: what is between the
+  // columns keeps clear of it. (A container query would need iOS 16.)
+  const rightRef = useRef<HTMLDivElement>(null)
+  const [wrapped, setWrapped] = useState(false)
+  useEffect(() => {
+    const rail = rightRef.current
+    if (!rail) return
+    const watcher = new ResizeObserver(() => {
+      const shown = [...rail.children].filter((c): c is HTMLElement => (c as HTMLElement).offsetWidth > 0)
+      setWrapped(new Set(shown.map((c) => c.offsetLeft)).size > 1)
+    })
+    watcher.observe(rail)
+    return () => watcher.disconnect()
+  }, [])
+
   useEffect(() => {
     if (!map) return
     const onTerrain = () => setTerrain(!!map.getTerrain())
@@ -120,7 +137,7 @@ export default function MapButtons({
   }
 
   return (
-    <div className="map-rails">
+    <div className={`map-rails${wrapped ? ' wrapped' : ''}`}>
       <div className="map-rail left">
         <MapButton name="tools" label="Tools" title="Tools" icon={<ToolsIcon />} onClick={onTools} />
         <MapButton
@@ -134,7 +151,7 @@ export default function MapButtons({
         />
       </div>
       <div className="map-foot" ref={footSlot} />
-      <div className="map-rail right">
+      <div className="map-rail right" ref={rightRef}>
         <MapButton name="layers" label="Layers" title="Layers" icon={<LayersIcon />} onClick={onLayers} />
         <MapButton
           name="locate"

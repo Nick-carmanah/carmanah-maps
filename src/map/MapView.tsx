@@ -410,6 +410,7 @@ export default function MapView({
     let saidNoFix = false
     watchLocate(
       geolocate,
+      map,
       (state) => {
         setLocate(state)
         if (state === 'waiting') saidNoFix = false
@@ -423,7 +424,6 @@ export default function MapView({
         }
       },
     )
-    geolocate.onAdd(map)
     // Our compass replaces MapLibre's: north-up ↔ course-up, heading cone (compass-control.ts).
     const compass = new CompassControl(geolocate, (m, e) => onNotifyRef.current(m, e))
     compassSlotRef.current?.append(compass.onAdd(map))

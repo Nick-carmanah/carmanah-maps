@@ -1,6 +1,7 @@
 import type { Position } from 'geojson'
 import * as mgrs from 'mgrs'
 import { fromBcAlbers, inBcAlbersArea } from './albers'
+import { distanceM } from './geodesic'
 import { formatCoord, fromUtm, identifyCoordinate, parseCoordinate, toUtm, type CoordFormat } from './coords'
 
 /**
@@ -297,6 +298,56 @@ function sameSquare([lng, lat]: Position, gzd: string, sq: string): boolean {
   } catch {
     return false
   }
+}
+
+/** The box holding the grid zone. blankEntry fills it from the map, so it can be wrong without being typed. */
+export const ZONE_KEY: Partial<Record<CoordFormat, string>> = { utm: 'zone', mgrs: 'gzd' }
+
+/**
+ * Farther than this from everything we know of, the zone gets a second look.
+ * The same numbers one zone over are 330 km (north BC) to 440 km away.
+ */
+const FAR_M = 150_000
+const BANDS = 'CDEFGHJKLMNPQRSTUVWX'
+
+export interface ZoneDoubt {
+  /** How far away the position is; null when this zone has no such place (MGRS). */
+  farM: number | null
+  /** The zone beside it where the same numbers are close by. */
+  better: { zone: string; distanceM: number } | null
+}
+
+/**
+ * Is the grid zone right? Null when nothing speaks against it. `near`: the
+ * places the position should be near one of (the map, the last GPS position).
+ */
+export function doubtZone(format: CoordFormat, values: EntryValues, near: Position[]): ZoneDoubt | null {
+  const key = ZONE_KEY[format]
+  if (!key || !near.length) return null
+  const zone = values[key] ?? ''
+  const away = (z: string): number | null => {
+    const { position } = readEntry(format, { ...values, [key]: z })
+    return position && Math.min(...near.map((p) => distanceM(p, position)))
+  }
+  const farM = away(zone)
+  if (farM != null && farM < FAR_M) return null
+  let better: ZoneDoubt['better'] = null
+  for (const z of zonesBeside(zone)) {
+    const d = away(z)
+    if (d != null && d < FAR_M && (!better || d < better.distanceM)) better = { zone: z, distanceM: d }
+  }
+  return farM != null || better ? { farM, better } : null
+}
+
+/** "10" → 9, 11. "10U" → 9U, 11U and the bands south and north of it, 10T and 10V. */
+function zonesBeside(zone: string): string[] {
+  const m = /^(\d{1,2})([A-Z]?)$/.exec(zone)
+  if (!m) return []
+  const n = Number(m[1])
+  const sides = [n - 1, n + 1].filter((z) => z >= 1 && z <= 60).map((z) => `${z}${m[2]}`)
+  const band = m[2] ? BANDS.indexOf(m[2]) : -1
+  const bands = band < 0 ? [] : [BANDS[band - 1], BANDS[band + 1]].filter(Boolean).map((b) => `${n}${b}`)
+  return [...sides, ...bands]
 }
 
 /** Roughly BC with its edges: anything else is worth a second look, not an error. */

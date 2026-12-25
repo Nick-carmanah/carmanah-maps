@@ -11,11 +11,15 @@
  * view, whose own back handling goes back in the page's history while it can.
  * Entries are only added after a tap opened something: Chrome skips the ones
  * a page adds by itself.
+ *
+ * Each entry is numbered in its state. Code that changes the address with
+ * history.replaceState should pass history.state on; if some doesn't, the
+ * entry has no number and counts as one step from the last one.
  */
 
 /** The parts of `window` used here, so tests can stand in for it. */
 export interface HistoryHost {
-  history: Pick<History, 'state' | 'pushState' | 'go'>
+  history: Pick<History, 'state' | 'pushState' | 'replaceState' | 'go'>
   addEventListener(type: 'popstate', listener: (e: { state: unknown }) => void): void
   setTimeout(fn: () => void, ms: number): unknown
   clearTimeout(id: unknown): void
@@ -29,9 +33,10 @@ const KEY = 'carmanahOpen'
 /** The browser answers history.go() with popstate; don't wait for ever if it doesn't. */
 const GO_TIMEOUT_MS = 1000
 
-function depthOf(state: unknown): number {
-  const n = state && typeof state === 'object' ? (state as Record<string, unknown>)[KEY] : 0
-  return typeof n === 'number' && n > 0 ? n : 0
+/** The entry's number, or null if it isn't one of ours (any more). */
+function depthOf(state: unknown): number | null {
+  const n = state && typeof state === 'object' ? (state as Record<string, unknown>)[KEY] : null
+  return typeof n === 'number' && n >= 0 ? n : null
 }
 
 export class BackStack {
@@ -40,11 +45,14 @@ export class BackStack {
   private depth: number
   /** Our own history.go() is on its way. */
   private going: unknown = null
+  private goingTo = 0
   private planned = false
 
   constructor(private readonly host: HistoryHost) {
     // After a reload the entries are still there, with nothing open.
-    this.depth = depthOf(host.history.state)
+    const depth = depthOf(host.history.state)
+    this.depth = depth ?? 0
+    if (depth === null) this.number()
     host.addEventListener('popstate', (e) => this.onPop(e.state))
     if (this.depth) this.plan()
   }
@@ -84,15 +92,33 @@ export class BackStack {
       return // Safari limits how fast a page may add entries: Back then closes one less
     }
     if (this.depth > this.layers.length) {
+      this.goingTo = this.layers.length
       this.going = this.host.setTimeout(() => this.arrived(history.state), GO_TIMEOUT_MS)
       history.go(this.layers.length - this.depth)
     }
   }
 
+  /** Write the number on the entry we are at. */
+  private number() {
+    const { history } = this.host
+    try {
+      history.replaceState({ ...(history.state as object | null), [KEY]: this.depth }, '')
+    } catch {
+      // Safari's limit again: the next Back counts as one step
+    }
+  }
+
+  /** Now at the entry with this state; `expected` if its number is gone. */
+  private at(state: unknown, expected: number) {
+    const depth = depthOf(state)
+    this.depth = depth ?? expected
+    if (depth === null) this.number()
+  }
+
   private arrived(state: unknown) {
     this.host.clearTimeout(this.going)
     this.going = null
-    this.depth = depthOf(state)
+    this.at(state, this.goingTo)
     this.plan()
   }
 
@@ -101,7 +127,7 @@ export class BackStack {
       this.arrived(state)
       return
     }
-    this.depth = depthOf(state)
+    this.at(state, Math.max(0, this.depth - 1))
     while (this.layers.length > this.depth) this.layers.pop()!.close()
     // Forward was pressed: there is nothing to reopen, so go back again.
     if (this.layers.length < this.depth) this.plan()

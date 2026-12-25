@@ -149,7 +149,6 @@
   align-items: stretch;
   justify-content: space-between;
   gap: 8px;
-  container: rails / size;
 }
 
 /* Fills from the bottom; what doesn't fit starts a second column inwards. */
@@ -224,7 +223,7 @@
 }
 
 .map-btn[data-state='blocked'],
-.map-btn[data-state='lost'] {
+.map-btn[data-state^='lost'] {
   background: #7f1d1d;
 }
 
@@ -279,10 +278,8 @@
 }
 
 /* The right-hand buttons are in two columns: keep out from under the second. */
-@container rails (max-height: 375px) {
-  .map-foot {
-    padding-right: 64px;
-  }
+.map-rails.wrapped .map-foot {
+  padding-right: 64px;
 }
 
 /* A 44 px target around a small "i"; the full credits open above the scale. */
@@ -651,11 +648,11 @@
 }
 
 /* While that list is open, only the map buttons that still matter. */
-.map-container:has(> .nav-dock) .map-chrome {
+.map-container.docked .map-chrome {
   padding-bottom: 8px;
 }
 
-.map-container:has(> .nav-dock) .map-chrome :is([data-ctl='tools'], [data-ctl='layers'], [data-ctl='offline']) {
+.map-container.docked .map-chrome :is([data-ctl='tools'], [data-ctl='layers'], [data-ctl='offline']) {
   display: none;
 }
 
@@ -697,7 +694,7 @@ html.keyboard-open .app .nav-dock {
   max-height: 100%;
 }
 
-html.keyboard-open .map-container:has(> .nav-dock) .map-rails {
+html.keyboard-open .map-container.docked .map-rails {
   visibility: hidden; /* no room, and not needed to type a number */
 }
 

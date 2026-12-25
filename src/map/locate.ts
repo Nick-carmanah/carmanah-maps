@@ -1,4 +1,4 @@
-import type { GeolocateControl } from 'maplibre-gl'
+import type { GeolocateControl, Map as MlMap } from 'maplibre-gl'
 
 /**
  * What the Locate button shows. MapLibre's GeolocateControl does the work
@@ -13,8 +13,10 @@ export type LocateState =
   | 'following'
   /** The dot shows, but the map was moved away. */
   | 'showing'
-  /** Was on, and the GPS has no position. */
+  /** Was on, and the GPS has no position. The next one brings the map back to you. */
   | 'lost'
+  /** The same after the map was moved away: the next one only moves the dot. */
+  | 'lost-away'
   /** Refused: only the phone's settings can change it. */
   | 'blocked'
 
@@ -27,7 +29,8 @@ export function nextLocateState(state: LocateState, event: LocateEvent): LocateS
     case 'focus':
       return 'following'
     case 'fix':
-      return state === 'off' || state === 'showing' ? state : 'following'
+      if (state === 'off' || state === 'showing') return state
+      return state === 'lost-away' ? 'showing' : 'following'
     case 'moved-away':
       return 'showing'
     case 'end':
@@ -35,13 +38,15 @@ export function nextLocateState(state: LocateState, event: LocateEvent): LocateS
     case 'denied':
       return 'blocked'
     case 'no-fix':
-      return state === 'off' || state === 'blocked' ? state : 'lost'
+      if (state === 'off' || state === 'blocked') return state
+      return state === 'showing' || state === 'lost-away' ? 'lost-away' : 'lost'
   }
 }
 
-/** Report the control's state from now on. */
+/** Put the control on the map (its own button stays out of the page) and report its state from now on. */
 export function watchLocate(
   control: GeolocateControl,
+  map: MlMap,
   onState: (state: LocateState) => void,
   onError: (code: number) => void,
 ): void {
@@ -58,7 +63,16 @@ export function watchLocate(
   control.on('trackuserlocationend', on('end'))
   control.on('userlocationlostfocus', on('moved-away'))
   control.on('error', (e: { code?: number }) => {
+    if (e.code === 1) {
+      // MapLibre (5.24) doesn't count a refused watch as ended. It would start
+      // the next one as a second watch: no high accuracy, positions up to ten
+      // minutes old, timeouts ignored. Taking the control off the map resets
+      // the count.
+      control.onRemove()
+      control.onAdd(map)
+    }
     on(e.code === 1 ? 'denied' : 'no-fix')()
     onError(e.code ?? 2)
   })
+  control.onAdd(map)
 }

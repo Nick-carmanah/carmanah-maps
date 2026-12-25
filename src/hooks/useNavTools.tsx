@@ -495,5 +495,7 @@ export function useNavTools(deps: NavToolsDeps) {
     featureActions,
     /** Route planning owns map taps (gate other tap tools, e.g. long-press editing, on this). */
     ownsMapTaps: open === 'route',
+    /** A list is docked under the map (class `docked`, phone-ui.css). */
+    docked: open === 'route' || open === 'project',
   }
 }

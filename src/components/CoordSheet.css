@@ -6,7 +6,7 @@
   left: 0;
   right: 0;
   z-index: 32; /* over the top bar and other sheets, under toasts */
-  max-height: var(--visible-height, 100dvh);
+  max-height: var(--visible-height, 100%);
   max-width: 560px;
   margin: 0 auto;
   display: flex;
@@ -119,6 +119,11 @@
   font-size: 13px;
   color: #ccc;
   margin: 0 0 2px 2px;
+}
+
+.coord-caption.from-map {
+  color: #fcd34d;
+  font-weight: 600;
 }
 
 .coord-boxes {
@@ -268,6 +273,33 @@
   padding: 8px 2px;
 }
 
+/* ---- Probably the wrong grid zone ---- */
+.coord-warning {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 8px 0;
+  padding: 6px 6px 6px 10px;
+  background: #facc15;
+  color: #111;
+  border-radius: 10px;
+}
+
+.coord-warning p {
+  flex: 1;
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+.coord-warning .btn {
+  flex: none;
+  background: #111;
+  border-color: #111;
+  color: #fff;
+  font-weight: 650;
+}
+
 .coord-sheet .dock-actions {
   padding: 8px 8px 10px;
 }
@@ -278,7 +310,7 @@
 }
 
 /* The number keys are up: fields and buttons only, on the smallest phones too. */
-html:is(.keyboard-open, .keyboard-short) .coord-sheet .coord-caption {
+html:is(.keyboard-open, .keyboard-short) .coord-sheet .coord-caption:not(.from-map) {
   position: absolute;
   clip-path: inset(50%);
 }

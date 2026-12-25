@@ -10,6 +10,7 @@ import {
   readEntry,
   separatorMoves,
   type EntryValues,
+  doubtZone,
 } from '../src/lib/coord-entry'
 import { distanceM } from '../src/lib/geodesic'
 import { sanitizeRecents, withRecent } from '../src/lib/recent-positions'
@@ -206,5 +207,52 @@ describe('helpers', () => {
     expect(list).toHaveLength(8)
     expect(sanitizeRecents([{ lng: 1, lat: 200 }, null, { lng: -123, lat: 50, name: 5 }])).toEqual([{ lng: -123, lat: 50 }])
     expect(sanitizeRecents('x')).toEqual([])
+  })
+})
+
+describe('a wrong grid zone', () => {
+  // Near 120°W, where zones 10 and 11 meet. The map is in 10; the call-in is just over the line, in 11.
+  const map = [-120.2, 50.7]
+  const calledIn = [-119.8, 50.6]
+  const typed = (over: Record<string, string> = {}) => ({ ...fillEntry('utm', calledIn), ...over })
+
+  it('a UTM call-in typed with the map’s zone is far off, and the right zone is named', () => {
+    expect(blankEntry('utm', map).zone).toBe('10')
+    const doubt = doubtZone('utm', typed({ zone: '10' }), [map])!
+    expect(doubt.farM! / 1000).toBeGreaterThan(380)
+    expect(doubt.farM! / 1000).toBeLessThan(450)
+    expect(doubt.better!.zone).toBe('11')
+    expect(doubt.better!.distanceM / 1000).toBeLessThan(40)
+  })
+
+  it('far from everything in any zone: a warning with no other zone', () => {
+    expect(doubtZone('utm', fillEntry('utm', [-120, 40]), [map])).toMatchObject({ better: null })
+  })
+
+  it('says nothing when the zone is right, or nothing is known to compare with', () => {
+    expect(doubtZone('utm', typed(), [map])).toBeNull()
+    expect(doubtZone('utm', typed({ zone: '10' }), [])).toBeNull()
+    expect(doubtZone('utm', typed({ zone: '10', n: '' }), [map])).toBeNull() // still typing
+    expect(doubtZone('ddm', fillEntry('ddm', [-100, 50]), [map])).toBeNull() // no zone in it
+  })
+
+  it('near the last GPS position is near enough, wherever the map is', () => {
+    const vancouverIsland = [-125, 49.5]
+    expect(doubtZone('utm', typed(), [vancouverIsland])).not.toBeNull()
+    expect(doubtZone('utm', typed(), [vancouverIsland, map])).toBeNull()
+  })
+
+  it('works along the north of BC too, where zones are narrower', () => {
+    const values = { ...fillEntry('utm', [-126.2, 59.9]), zone: '10' }
+    expect(doubtZone('utm', values, [[-125.8, 59.9]])).toMatchObject({ better: { zone: '9' } })
+  })
+
+  it('MGRS: a square the zone doesn’t have, but its neighbour does', () => {
+    const right = fillEntry('mgrs', calledIn)
+    expect(right.gzd).toBe('11U')
+    expect(doubtZone('mgrs', { ...right, gzd: '10U' }, [map])).toMatchObject({ farM: null, better: { zone: '11U' } })
+    const north = fillEntry('mgrs', [-121, 56.05]) // the U band ends at 56°
+    expect(north.gzd).toBe('10V')
+    expect(doubtZone('mgrs', { ...north, gzd: '10U' }, [[-121, 55.9]])).toMatchObject({ better: { zone: '10V' } })
   })
 })

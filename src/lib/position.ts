@@ -56,7 +56,6 @@ export function fixFromPosition(pos: GeolocationPosition): GpsFix {
 function emitFix(fix: GpsFix) {
   latest = fix
   lastError = null
-  denied = false
   for (const s of [...subscribers]) s.fix(fix)
 }
 
@@ -66,6 +65,9 @@ function emitError(message: string) {
 }
 
 function startWatch() {
+  // What the last watch was told says nothing about this one.
+  denied = false
+  lastError = null
   if (!navigator.geolocation) {
     lastError = 'GPS not available on this device'
     return
@@ -103,7 +105,6 @@ export function subscribeFix(onFix: FixListener, onError?: ErrorListener): () =>
 
 /** Location was allowed after being refused: listen again for whoever is waiting. */
 export function retryPosition(): void {
-  denied = false
   if (subscribers.size && watchId === null) startWatch()
 }
 
@@ -112,8 +113,9 @@ export function positionDenied(): boolean {
   return denied
 }
 
+/** Why the running watch has no position. (Told to subscribers too, but not to later ones.) */
 export function positionError(): string | null {
-  return lastError
+  return watchId === null ? null : lastError
 }
 
 /** The most recent fix this session (may be old: check its time). */

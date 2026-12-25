@@ -23,6 +23,9 @@ class FakeBrowser implements HistoryHost {
         self.entries = [...self.entries.slice(0, self.at + 1), state]
         self.at++
       },
+      replaceState(state: unknown) {
+        self.entries[self.at] = state
+      },
       go: (n = 0) => void this.setTimeout(() => this.move(n), 1),
     }
   }
@@ -143,6 +146,44 @@ describe('Android back', () => {
     expect(browser.at).toBe(1)
     browser.back()
     expect(closed).toEqual(['map'])
+  })
+
+  it('keeps its place when other code changes the address and passes the state on', () => {
+    const { browser, closed, open } = setup()
+    open('map')
+    browser.history.replaceState(browser.history.state, '') // App: ?kml= taken off the address
+    open('layers')
+    browser.back()
+    expect(closed).toEqual(['layers'])
+    browser.back()
+    expect(closed).toEqual(['layers', 'map'])
+    expect(browser.left).toBe(false)
+    browser.back()
+    expect(browser.left).toBe(true)
+  })
+
+  it('and still closes one thing at a time when that code drops the state', () => {
+    const { browser, closed, open } = setup()
+    open('map')
+    browser.history.replaceState(null, '')
+    const closeLayers = open('layers')
+    browser.back()
+    expect(closed).toEqual(['layers'])
+    closeLayers()
+    open('tools')
+    browser.back()
+    expect(closed).toEqual(['layers', 'tools'])
+    browser.back()
+    expect(closed).toEqual(['layers', 'tools', 'map'])
+    browser.back()
+    expect(browser.left).toBe(true)
+  })
+
+  it('keeps what other code had in the state', () => {
+    const { browser, open } = setup()
+    browser.history.replaceState({ ...(browser.history.state as object), other: 1 }, '')
+    open('map')
+    expect(browser.entries[0]).toMatchObject({ other: 1 })
   })
 
   it('survives a browser that refuses more entries', () => {

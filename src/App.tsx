@@ -194,7 +194,7 @@ export default function App() {
         // fire QR scanned with the phone's native camera can land directly here.
         const kmlParam = new URLSearchParams(location.search).get('kml')
         if (kmlParam) {
-          history.replaceState(null, '', location.pathname)
+          history.replaceState(history.state, '', location.pathname) // its state is Back's (back-stack.ts)
           if (data.layers.some((l) => l.source?.url === kmlParam)) return
           showToast('Downloading map…')
           fetchFileFromUrl(kmlParam)
@@ -761,7 +761,7 @@ export default function App() {
         />
       </header>
 
-      <div className="map-container">
+      <div className={`map-container${navTools.docked ? ' docked' : ''}`}>
         <MapView
           mapLayers={viewer.layers}
           focusRequest={focusRequest}
