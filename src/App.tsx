@@ -69,8 +69,13 @@ import {
   setCached,
   writeBatch,
 } from './lib/store'
+import { useBackLayer } from './hooks/useBackLayer'
+import { installKeyboardFit } from './lib/keyboard-fit'
+import { installTextScale } from './lib/text-scale'
 import type { Position } from 'geojson'
 import type { LngLatBoundsLike } from 'maplibre-gl'
+// Last: it lays out what the parts above draw, for phones.
+import './phone-ui.css'
 
 const LIVE_CACHE_KEY = 'livefires'
 const LIVE_ENABLED_KEY = 'carmanah-live-enabled'
@@ -584,6 +589,7 @@ export default function App() {
       setMeasuring(false)
     },
     onCloseFeature: () => setEditingId(null),
+    onEnterCoordinates: () => setSearchNonce((n) => n + 1),
   })
   // The feature sheet's Navigate button keeps its old wiring.
   const setNavTargetId = navTools.goToFeature
@@ -699,6 +705,24 @@ export default function App() {
     })
   }, [])
 
+  // Android's back button closes what is open, newest first, then goes from
+  // the map to My Maps, then leaves. The tools and MapView add their own.
+  useBackLayer(viewer.screen === 'map', showMyMaps)
+  useBackLayer(measuring, () => setMeasuring(false))
+  useBackLayer(pinMode, () => setPinMode(false))
+  useBackLayer(toolsOpen, () => setToolsOpen(false))
+  useBackLayer(layersOpen, () => setLayersOpen(false))
+  useBackLayer(sendAreaOpen, () => setSendAreaOpen(false))
+  useBackLayer(editingId != null, () => setEditingId(null))
+  useBackLayer(editingLayerId != null, () => setEditingLayerId(null))
+  useBackLayer(exportLayerIds != null, () => setExportLayerIds(null))
+  useBackLayer(settingsOpen, () => setSettingsOpen(false))
+  useBackLayer(scanning, () => setScanning(false))
+  useBackLayer(maps.pendingPick != null, () => maps.pendingPick?.resolve(null))
+  // The phone's keyboard mustn't cover the field being typed in.
+  useEffect(() => installKeyboardFit(), [])
+  useEffect(() => installTextScale(), [])
+
   return (
     <div
       className="app"
@@ -764,24 +788,11 @@ export default function App() {
           basemap={viewer.basemapShown ? shownBasemap : 'none'}
           openSearchNonce={searchNonce}
           openOfflineNonce={offlineNonce}
+          onTools={() => setToolsOpen(true)}
+          onLayers={() => setLayersOpen(true)}
+          onCancelPin={() => setPinMode(false)}
+          onNavigateTo={navTools.goToPoint}
         />
-
-        <button
-          className="fab fab-left"
-          onClick={() => setToolsOpen(true)}
-          aria-label="Tools"
-          title="Tools"
-        >
-          🛠
-        </button>
-        <button
-          className="fab fab-right"
-          onClick={() => setLayersOpen(true)}
-          aria-label="Layers"
-          title="Layers"
-        >
-          🗂
-        </button>
 
         {layersOpen && (
           <div className="sheet-wrap">
@@ -1091,15 +1102,6 @@ export default function App() {
         />
       )}
 
-      {pinMode && (
-        <div className="pin-chip">
-          <span>Tap the map to drop a pin</span>
-          <button className="btn" onClick={() => setPinMode(false)}>
-            Cancel
-          </button>
-        </div>
-      )}
-
       {settingsOpen && (
         <div className="feature-sheet settings-sheet">
           <div className="sheet-header">
@@ -1155,7 +1157,11 @@ export default function App() {
 
       {gpsTools.view}
 
-      {toast && <div className={`toast${toast.isError ? ' error' : ''}`}>{toast.message}</div>}
+      {toast && (
+        <div className={`toast${toast.isError ? ' error' : ''}`} role={toast.isError ? 'alert' : 'status'}>
+          {toast.message}
+        </div>
+      )}
     </div>
   )
 }

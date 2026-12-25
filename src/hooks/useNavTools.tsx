@@ -29,6 +29,7 @@ import { getNavSettings } from '../lib/nav-settings'
 import { readOwnerPref, writeOwnerPref } from '../lib/storage/prefs'
 import { formatDistance } from '../lib/units'
 import { drawNav, removeNav, type NavDrawing } from '../map/nav-layers'
+import { useBackLayer } from './useBackLayer'
 import { useNavigation } from './useNavigation'
 import type { ToolEntry } from './useGpsTools'
 
@@ -48,6 +49,8 @@ export interface NavToolsDeps {
   onBeforeTool: () => void
   /** Close the feature sheet (its navigation buttons were used). */
   onCloseFeature: () => void
+  /** Open "Go to a position" (the coordinate sheet). */
+  onEnterCoordinates: () => void
 }
 
 /** Per person, like the units: the route being navigated survives the app being closed. */
@@ -89,6 +92,7 @@ export function useNavTools(deps: NavToolsDeps) {
   const [open, setOpen] = useState<'hub' | 'route' | 'project' | null>(null)
   const [projectOrigin, setProjectOrigin] = useState<ProjectOrigin>({ kind: 'gps' })
   const [preview, setPreview] = useState<{ from: Position; to: Position } | null>(null)
+  useBackLayer(open != null, () => setOpen(null))
   /** The route panel is editing the route being navigated. */
   const [editingActive, setEditingActive] = useState(false)
   const [mapBearing, setMapBearing] = useState(0)
@@ -207,6 +211,12 @@ export function useNavTools(deps: NavToolsDeps) {
       const f = depsRef.current.features.find((x) => x.id === id)
       if (f) start([featureWaypoint(f)])
     },
+    [start],
+  )
+
+  /** Go to a point that isn't one of My Data's features (a built-in layer's pin). */
+  const goToPoint = useCallback(
+    (name: string, position: Position) => start([{ id: newId(), name: name || 'Placemark', position }]),
     [start],
   )
 
@@ -407,6 +417,10 @@ export function useNavTools(deps: NavToolsDeps) {
             const c = crosshair()
             if (c) start([{ id: newId(), name: 'Crosshair point', position: c }])
           }}
+          onGoCoordinates={() => {
+            setOpen(null)
+            deps.onEnterCoordinates()
+          }}
           onGoFeature={(f) => start([featureWaypoint(f)])}
           onFollowLine={followLine}
           onPlanRoute={() => {
@@ -475,6 +489,7 @@ export function useNavTools(deps: NavToolsDeps) {
     view,
     navLine,
     goToFeature,
+    goToPoint,
     /** True while planning a route: the map tap was a route point, not "open this feature". */
     onFeatureTap: (_id: string) => open === 'route',
     featureActions,

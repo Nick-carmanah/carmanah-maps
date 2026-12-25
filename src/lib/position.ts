@@ -1,4 +1,4 @@
-import type { Position } from 'geojson'
+import { gpsErrorMessage } from './location-help'
 
 /** One GPS fix as the browser (or the crew app's WebView) reports it. */
 export interface GpsFix {
@@ -32,6 +32,8 @@ type ErrorListener = (message: string) => void
 const subscribers = new Set<{ fix: FixListener; error?: ErrorListener }>()
 let watchId: number | null = null
 let lastError: string | null = null
+/** Location was refused (not just no signal). */
+let denied = false
 let latest: GpsFix | null = null
 
 const finite = (v: number | null | undefined): number | null =>
@@ -54,6 +56,7 @@ export function fixFromPosition(pos: GeolocationPosition): GpsFix {
 function emitFix(fix: GpsFix) {
   latest = fix
   lastError = null
+  denied = false
   for (const s of [...subscribers]) s.fix(fix)
 }
 
@@ -69,7 +72,15 @@ function startWatch() {
   }
   watchId = navigator.geolocation.watchPosition(
     (pos) => emitFix(fixFromPosition(pos)),
-    (err) => emitError(err.message),
+    (err) => {
+      // Refused: this watch is dead. The next subscriber, or retryPosition(), starts another.
+      if (err.code === 1) {
+        denied = true
+        if (watchId !== null) navigator.geolocation.clearWatch(watchId)
+        watchId = null
+      }
+      emitError(gpsErrorMessage(err.code))
+    },
     { enableHighAccuracy: true, maximumAge: 0 },
   )
 }
@@ -79,7 +90,7 @@ function startWatch() {
 export function subscribeFix(onFix: FixListener, onError?: ErrorListener): () => void {
   const sub = { fix: onFix, error: onError }
   subscribers.add(sub)
-  if (subscribers.size === 1) startWatch()
+  if (watchId === null) startWatch()
   if (!navigator.geolocation) onError?.('GPS not available on this device')
   return () => {
     subscribers.delete(sub)
@@ -90,9 +101,15 @@ export function subscribeFix(onFix: FixListener, onError?: ErrorListener): () =>
   }
 }
 
-/** Positions only ([lng, lat]), for consumers that need nothing else. */
-export function subscribePosition(listener: (position: Position) => void): () => void {
-  return subscribeFix((f) => listener([f.lng, f.lat]))
+/** Location was allowed after being refused: listen again for whoever is waiting. */
+export function retryPosition(): void {
+  denied = false
+  if (subscribers.size && watchId === null) startWatch()
+}
+
+/** Location is refused for this app, so waiting won't help. */
+export function positionDenied(): boolean {
+  return denied
 }
 
 export function positionError(): string | null {

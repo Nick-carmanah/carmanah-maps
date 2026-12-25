@@ -10,6 +10,7 @@ import type { PhotoPlot } from '../lib/plot-photos'
 import { formatCoord } from '../lib/coords'
 import { getUnitSettings } from '../lib/units'
 import { writeBatch } from '../lib/store'
+import { useBackLayer } from './useBackLayer'
 
 export interface ToolEntry {
   icon: string
@@ -43,6 +44,7 @@ export interface GpsToolsDeps {
  */
 export function useGpsTools(deps: GpsToolsDeps): { tools: ToolEntry[]; view: ReactNode } {
   const [open, setOpen] = useState<'average' | 'info' | null>(null)
+  useBackLayer(open != null, () => setOpen(null))
   const photoInputRef = useRef<HTMLInputElement>(null)
   const depsRef = useRef(deps)
   depsRef.current = deps

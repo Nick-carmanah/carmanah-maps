@@ -311,6 +311,11 @@ function parseLatLon(s: string): Position | null {
 
 /** Parse a typed coordinate in any supported format, or null. */
 export function parseCoordinate(input: string): Position | null {
+  return identifyCoordinate(input)?.position ?? null
+}
+
+/** parseCoordinate, and which format the text was in. */
+export function identifyCoordinate(input: string): { position: Position; format: CoordFormat } | null {
   const s = input
     .trim()
     .toUpperCase()
@@ -320,5 +325,13 @@ export function parseCoordinate(input: string): Position | null {
     .replace(/[º˚]/g, '°')
     .replace(/\s+/g, ' ')
   if (!s) return null
-  return parseMgrs(s) ?? parseUtm(s) ?? parseAlbers(s) ?? parseLatLon(s)
+  const as = (format: CoordFormat, position: Position | null) => position && { position, format }
+  // Latitude and longitude: one number each is DD, two DDM, three DMS.
+  const parts = (s.match(/\d+(?:\.\d+)?/g) ?? []).length
+  return (
+    as('mgrs', parseMgrs(s)) ??
+    as('utm', parseUtm(s)) ??
+    as('bcalbers', parseAlbers(s)) ??
+    as(parts <= 2 ? 'dd' : parts <= 4 ? 'ddm' : 'dms', parseLatLon(s))
+  )
 }

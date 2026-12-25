@@ -7,8 +7,6 @@ import FeaturePicker from './FeaturePicker'
 
 /**
  * Tools → Navigate: where to go. Each choice is one big row (gloves).
- * Going to coordinates: find them with "Find by coordinates" (the map
- * flies there), then "Go to the crosshair".
  */
 export default function NavSheet({
   features,
@@ -18,6 +16,7 @@ export default function NavSheet({
   navigating,
   draftCount,
   onGoCrosshair,
+  onGoCoordinates,
   onGoFeature,
   onFollowLine,
   onPlanRoute,
@@ -33,6 +32,7 @@ export default function NavSheet({
   navigating: boolean
   draftCount: number
   onGoCrosshair: () => void
+  onGoCoordinates: () => void
   onGoFeature: (f: UserFeature) => void
   onFollowLine: (f: UserFeature) => void
   onPlanRoute: () => void
@@ -71,6 +71,13 @@ export default function NavSheet({
                 {crosshair && <small>{formatCoord(crosshair, units.coords)}</small>}
               </span>
             </button>
+            <button className="tool-row" onClick={onGoCoordinates}>
+              <span className="tool-icon">🧭</span>
+              <span className="nav-row-text">
+                Go to coordinates
+                <small>Type or paste a position, then tap Navigate</small>
+              </span>
+            </button>
             <button className="tool-row" onClick={() => setPicking(true)}>
               <span className="tool-icon">📍</span>
               <span className="nav-row-text">
@@ -103,8 +110,7 @@ export default function NavSheet({
               </button>
             )}
             <div className="settings-hint">
-              For coordinates: Find by coordinates first, then Go to the crosshair. Arrival radius and alerts:
-              Profile and settings → Navigation.
+              Arrival radius and alerts: Profile and settings → Navigation.
             </div>
           </>
         )}

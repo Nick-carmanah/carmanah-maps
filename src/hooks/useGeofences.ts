@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { insideFence } from '../lib/fences'
-import { subscribePosition } from '../lib/position'
+import { subscribeFix } from '../lib/position'
 import type { UserFeature } from '../lib/features'
 
 /**
@@ -28,7 +28,8 @@ export function useGeofences(
       insideRef.current.clear()
       return
     }
-    return subscribePosition((position) => {
+    return subscribeFix(({ lng, lat }) => {
+      const position = [lng, lat]
       for (const feature of featuresRef.current) {
         if (!feature.geofence?.enabled) continue
         const inside = insideFence(position, feature)
@@ -45,7 +46,7 @@ export function useGeofences(
           new Notification('Carmanah Maps geofence', { body: message })
         }
       }
-    })
+    }, (message) => onAlert(`Geofence alerts are not working. GPS: ${message}`))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [anyArmed])
 }

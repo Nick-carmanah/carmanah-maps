@@ -1,0 +1,690 @@
+/* How the map screen fits a phone: what is on the map, the bars that open
+   over it, and sizes for gloves and bright sun. iPhone: 44 pt targets at
+   least; Android: 48 dp; the map's own buttons are 56.
+
+   Everything on the map is one layout (.map-chrome): coordinate bar on top,
+   two columns of buttons that grow up from the bottom corners, the scale bar
+   between them, and a tool's bar underneath. Nothing is placed by hand, so
+   nothing can cover anything else at any size. */
+
+/* ---- The map screen ---- */
+
+/* The map takes what is left above a list docked at the bottom (planning a
+   route, projecting a point), so its middle, the crosshair, is always in view. */
+.map-container {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.map-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.app .nav-dock {
+  position: relative;
+  flex: none;
+  max-height: 50%;
+}
+
+.map-chrome {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px calc(8px + env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom))
+    calc(8px + env(safe-area-inset-left));
+  pointer-events: none;
+}
+
+.map-chrome :is(button, a, summary, .map-dock) {
+  pointer-events: auto;
+}
+
+/* Long presses are for the map and the buttons, not for selecting their text. */
+.topbar,
+.map-chrome,
+.track-chip,
+.nav-panel,
+.tool-sheet {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.app button,
+.app select,
+.app label {
+  touch-action: manipulation; /* two quick taps are two taps, not a zoom */
+}
+
+/* ---- Coordinate bar ---- */
+.coord-bar {
+  flex: none;
+  align-self: center;
+  width: 100%;
+  max-width: 460px;
+  height: 48px;
+  display: flex;
+  background: #161616;
+  border: 1.5px solid #fff;
+  border-radius: 12px;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+
+.coord-bar button {
+  background: none;
+  border: none;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.coord-bar button:active {
+  background: #3a3a3a;
+}
+
+.coord-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 0 10px;
+}
+
+.coord-main .icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.coord-text {
+  flex: 1;
+  font-size: calc(min(16px * var(--text-scale, 1), 4.9vw) / var(--text-scale, 1));
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.coord-bar .coord-format {
+  flex: none;
+  min-width: 56px;
+  padding: 0 8px;
+  border-left: 1px solid #6a6a6a;
+  font-size: calc(min(13px * var(--text-scale, 1), 15px) / var(--text-scale, 1));
+  font-weight: 700;
+}
+
+@media (max-width: 350px) {
+  .coord-main {
+    gap: 6px;
+    padding-left: 8px;
+  }
+  .coord-text {
+    letter-spacing: -0.2px;
+  }
+}
+
+/* ---- Buttons on the map ---- */
+.map-rails {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 8px;
+  container: rails / size;
+}
+
+/* Fills from the bottom; what doesn't fit starts a second column inwards. */
+.map-rail {
+  flex: none;
+  width: 56px;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 8px;
+}
+
+.map-rail.right {
+  flex-wrap: wrap-reverse;
+  align-content: flex-start;
+}
+
+.map-btn {
+  width: 56px;
+  height: 56px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 0;
+  background: #161616;
+  color: #fff;
+  border: 2px solid #fff;
+  border-radius: 14px;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+  font: inherit;
+  cursor: pointer;
+}
+
+.map-btn .icon {
+  width: 26px;
+  height: 26px;
+}
+
+.map-btn-label {
+  font-size: calc(min(12px * var(--text-scale, 1), 13px) / var(--text-scale, 1));
+  font-weight: 700;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.map-btn:active {
+  background: #4a4a4a;
+}
+
+.map-btn:disabled {
+  color: #8a8a8a;
+}
+
+/* On: filled yellow, the same everywhere. */
+.map-btn[aria-pressed='true'] {
+  background: #facc15;
+  border-color: #161616;
+  color: #161616;
+}
+
+.map-btn[data-state='showing'],
+.map-btn[data-state='waiting'],
+.map-btn[data-state='busy'] {
+  color: #facc15;
+  border-color: #facc15;
+}
+
+.map-btn[data-state='waiting'] .icon {
+  animation: rec-pulse 1.2s ease-in-out infinite;
+}
+
+.map-btn[data-state='blocked'],
+.map-btn[data-state='lost'] {
+  background: #7f1d1d;
+}
+
+.map-zoom {
+  display: flex;
+  flex-direction: column;
+}
+
+.map-zoom .map-btn:first-child {
+  border-radius: 14px 14px 0 0;
+  border-bottom-width: 1px;
+}
+
+.map-zoom .map-btn:last-child {
+  border-radius: 0 0 14px 14px;
+  border-top-width: 1px;
+}
+
+.compass-slot {
+  width: 56px;
+  height: 56px;
+}
+
+/* ---- Scale bar and map credits, between the columns ---- */
+.map-foot {
+  flex: 1;
+  min-width: 0;
+  align-self: flex-end;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.map-foot .maplibregl-ctrl {
+  float: none;
+  margin: 0;
+  transform: none;
+}
+
+.map-foot .maplibregl-ctrl-scale {
+  background: rgba(255, 255, 255, 0.88);
+  border: 2px solid #161616;
+  border-top: none;
+  color: #111;
+  font-size: calc(min(13px * var(--text-scale, 1), 15px) / var(--text-scale, 1));
+  font-weight: 700;
+  line-height: 18px;
+  padding: 0 5px;
+  white-space: nowrap;
+}
+
+/* The right-hand buttons are in two columns: keep out from under the second. */
+@container rails (max-height: 375px) {
+  .map-foot {
+    padding-right: 64px;
+  }
+}
+
+/* A 44 px target around a small "i"; the full credits open above the scale. */
+.map-foot .maplibregl-ctrl-attrib.maplibregl-compact {
+  position: relative;
+  min-height: 0;
+  margin: 0 0 0 auto;
+  padding: 0;
+  background: none;
+  border-radius: 8px;
+  color: #111;
+  font-size: calc(min(11px * var(--text-scale, 1), 14px) / var(--text-scale, 1));
+  line-height: 1.35;
+  pointer-events: none; /* taps go to the map, except on the links */
+}
+
+.map-foot .maplibregl-ctrl-attrib.maplibregl-compact-show {
+  order: -1;
+  flex-basis: 100%;
+  background: rgba(255, 255, 255, 0.92);
+  padding: 4px 34px 4px 8px;
+}
+
+.map-foot .maplibregl-ctrl-attrib.maplibregl-compact .maplibregl-ctrl-attrib-button {
+  position: static;
+  width: 44px;
+  height: 44px;
+  margin: -12px -8px -10px 0;
+  background-color: transparent;
+  background-size: 24px;
+  background-position: center;
+  background-repeat: no-repeat;
+  border-radius: 50%;
+}
+
+.map-foot .maplibregl-ctrl-attrib.maplibregl-compact-show .maplibregl-ctrl-attrib-button {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+}
+
+
+/* ---- The bar of the tool in use (measure, drop a pin) ---- */
+.map-dock,
+.track-chip {
+  background: #161616;
+  border: 1.5px solid #fff;
+  border-radius: 14px;
+  box-shadow: 0 1px 8px rgba(0, 0, 0, 0.5);
+  color: #fff;
+}
+
+.map-dock {
+  flex: none;
+  align-self: center;
+  width: 100%;
+  max-width: 520px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.map-dock .readout {
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.measure-chip .readout {
+  color: #facc15;
+}
+
+.dock-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dock-actions .btn {
+  flex: 1 1 auto;
+  min-height: 48px;
+  padding: 0 6px;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.dock-actions .btn:disabled {
+  opacity: 0.45;
+}
+
+/* ---- Track being recorded: under the coordinate bar, clear of the buttons ---- */
+.app .track-chip {
+  position: absolute;
+  top: var(--nav-panel-bottom, calc(max(8px, env(safe-area-inset-top)) + 117px));
+  left: calc(8px + env(safe-area-inset-left));
+  right: calc(72px + env(safe-area-inset-right));
+  width: fit-content;
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+}
+
+.track-chip .readout {
+  display: block;
+  font-size: 15px;
+}
+
+.track-chip .rec-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+}
+
+.track-chip .btn {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
+@media (max-width: 500px) {
+  .track-chip .readout {
+    flex: 1 1 100%; /* the two buttons side by side under it */
+  }
+}
+
+/* ---- Middle of the map ---- */
+.center-crosshair {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.center-crosshair path {
+  fill: none;
+  stroke-linecap: round;
+}
+
+.crosshair-edge {
+  stroke: #111;
+  stroke-width: 5;
+}
+
+.crosshair-line {
+  stroke: #fff;
+  stroke-width: 2.2;
+}
+
+.crosshair-dot {
+  fill: #f97316;
+  stroke: #111;
+  stroke-width: 1.2;
+}
+
+/* ---- Messages: on top of any sheet, and never in the way of a tap ---- */
+.toast {
+  position: fixed;
+  top: calc(max(8px, env(safe-area-inset-top)) + 60px);
+  left: calc(12px + env(safe-area-inset-left));
+  right: calc(12px + env(safe-area-inset-right));
+  z-index: 120;
+  width: fit-content;
+  max-width: 460px;
+  margin: 0 auto;
+  padding: 12px 16px;
+  background: #fff;
+  color: #111;
+  border: 2px solid #111;
+  border-radius: 12px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.55);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  pointer-events: none;
+}
+
+.toast.error {
+  background: #991b1b;
+  border-color: #fff;
+  color: #fff;
+}
+
+/* ---- Top bars ---- */
+.topbar,
+.my-maps-header {
+  padding-left: max(8px, env(safe-area-inset-left));
+  padding-right: max(8px, env(safe-area-inset-right));
+}
+
+.topbar .btn,
+.my-maps-header .btn {
+  min-height: 44px;
+  font-size: 15px;
+}
+
+.my-maps-header .my-maps-add {
+  width: 52px;
+  height: 44px;
+  font-size: 26px;
+}
+
+.topbar h1 {
+  font-size: 16px;
+}
+
+@media (max-width: 350px) {
+  .topbar {
+    gap: 6px;
+  }
+  .topbar .btn {
+    padding: 0 9px;
+  }
+}
+
+/* ---- Sheets: never taller than the screen, clear of a notch at the side ---- */
+.sheet-wrap > .tool-sheet,
+.sheet-wrap > .offline-sheet {
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.tool-sheet > * {
+  flex-shrink: 0;
+}
+
+.app :is(.feature-sheet, .tool-sheet, .offline-sheet, .nav-dock) {
+  padding-left: max(12px, env(safe-area-inset-left));
+  padding-right: max(12px, env(safe-area-inset-right));
+}
+
+.layer-panel,
+.my-maps-scroll {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+.tool-sheet .tool-row {
+  min-height: 48px;
+}
+
+/* Close stays in reach while the list scrolls. */
+.tool-sheet .sheet-close-btn {
+  position: sticky;
+  bottom: 0;
+  min-height: 48px;
+  font-size: 15px;
+  border-color: #777;
+  background: #333;
+}
+
+/* The list doesn't show through under it. */
+.tool-sheet .sheet-close-btn::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: -2px;
+  right: -2px;
+  height: calc(14px + env(safe-area-inset-bottom));
+  background: #1a1a1a;
+}
+
+.location-help h2 {
+  font-size: 18px;
+}
+
+.location-help p,
+.location-help li {
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.location-help ol {
+  padding-left: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+
+/* ---- Targets and fields in the sheets ---- */
+.app
+  :is(.gps-sheet, .offline-sheet, .send-area-sheet, .settings-sheet, .layer-sheet, .my-maps, .track-chip, .map-picker)
+  .btn {
+  min-height: 44px;
+  font-size: 14px;
+}
+
+.app :is(.gps-sheet, .offline-sheet, .send-area-sheet, .settings-sheet, .layer-sheet, .my-maps) :is(input, select):not(
+    [type='checkbox'],
+    [type='range']
+  ) {
+  min-height: 44px;
+  font-size: 16px; /* and Safari doesn't zoom in on the field */
+}
+
+.app :is(.gps-sheet, .offline-sheet, .send-area-sheet, .settings-sheet, .layer-sheet, .my-maps, .layer-panel) input[type='checkbox'] {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  accent-color: #facc15;
+}
+
+.my-maps .seg button {
+  min-height: 44px;
+  font-size: 14px;
+}
+
+.my-maps .map-name {
+  font-size: 15px;
+}
+
+.my-maps .maps-folder-header {
+  min-height: 48px;
+  font-size: 14px;
+}
+
+.my-maps .map-more {
+  width: 48px;
+  height: 48px;
+}
+
+.layer-sheet .layer-field select {
+  min-width: 84px;
+}
+
+.layer-sheet .swatch {
+  width: 36px;
+  height: 36px;
+}
+
+.layer-sheet .color-swatches {
+  flex-wrap: wrap;
+}
+
+.layer-more {
+  margin: 8px 12px;
+  min-height: 44px;
+}
+
+.units-label {
+  font-size: 14px;
+}
+
+.settings-fields label {
+  font-size: 14px;
+  color: #ccc;
+}
+
+/* While that list is open, only the map buttons that still matter. */
+.map-container:has(> .nav-dock) .map-chrome {
+  padding-bottom: 8px;
+}
+
+.map-container:has(> .nav-dock) .map-chrome :is([data-ctl='tools'], [data-ctl='layers'], [data-ctl='offline']) {
+  display: none;
+}
+
+/* ---- Landscape and other short screens ---- */
+@media (max-height: 480px) {
+  .map-rail.left {
+    width: auto;
+    flex-direction: row;
+    align-items: flex-end;
+  }
+
+  .topbar,
+  .my-maps-header {
+    padding-top: max(4px, env(safe-area-inset-top));
+    padding-bottom: 4px;
+  }
+}
+
+/* ---- While the phone's keyboard is up (src/lib/keyboard-fit.ts) ---- */
+html.keyboard-open .app {
+  position: fixed;
+  top: var(--visible-top);
+  left: 0;
+  right: 0;
+  height: var(--visible-height);
+}
+
+html.keyboard-open .my-maps {
+  top: var(--visible-top);
+  bottom: auto;
+  height: var(--visible-height);
+}
+
+html.keyboard-open .feature-sheet .sheet-scroll {
+  max-height: calc(var(--visible-height) - 130px);
+}
+
+html.keyboard-open .app .nav-dock {
+  max-height: 100%;
+}
+
+html.keyboard-open .map-container:has(> .nav-dock) .map-rails {
+  visibility: hidden; /* no room, and not needed to type a number */
+}
+
+/* A small phone with the keyboard up: room for the field and its button first. */
+html.keyboard-short .topbar {
+  display: none;
+}

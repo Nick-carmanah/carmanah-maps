@@ -1,30 +1,25 @@
 /* ---- Navigation, compass and routes (useNavTools, CompassControl) ----
    Glove-friendly: every button at least 44 px tall. */
 
-/* The map's own buttons (zoom, compass, 3D, location) at 44 px. */
-.maplibregl-ctrl-top-right .maplibregl-ctrl-group button {
-  width: 44px;
-  height: 44px;
-}
-
-/* ---- Compass button ---- */
+/* ---- Compass button (in the map's right-hand column, phone-ui.css) ---- */
 .maplibregl-ctrl-group.compass-ctrl {
   background: transparent;
   box-shadow: none;
   border-radius: 50%;
+  margin: 0;
+  float: none;
 }
 
-.maplibregl-ctrl-top-right .maplibregl-ctrl-group.compass-ctrl button.compass-btn {
-  width: 48px;
-  height: 48px;
+.maplibregl-ctrl-group.compass-ctrl button.compass-btn {
+  width: 56px;
+  height: 56px;
   padding: 0;
   border-radius: 50%;
-  background: rgba(26, 26, 26, 0.94);
-  border: 2px solid #3a3a3a;
-  filter: none;
+  background: #161616;
+  border: 2px solid #fff;
   position: relative;
   cursor: pointer;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
 }
 
 .compass-btn svg {
@@ -35,7 +30,7 @@
 
 .compass-btn .compass-ring {
   fill: none;
-  stroke: #555;
+  stroke: #777;
   stroke-width: 1.5;
 }
 
@@ -53,22 +48,31 @@
   text-anchor: middle;
 }
 
-.compass-btn.turned {
+.maplibregl-ctrl-group.compass-ctrl button.compass-btn.turned {
   border-color: #facc15;
 }
 
-.compass-btn.course-up {
-  border-color: #4ade80;
-  box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.35);
+/* Course-up: filled like every other button that is on. */
+.maplibregl-ctrl-group.compass-ctrl button.compass-btn.course-up {
+  background: #facc15;
+  border-color: #161616;
+}
+
+.compass-btn.course-up .compass-south {
+  fill: #161616;
+}
+
+.compass-btn.course-up .compass-ring {
+  stroke: #161616;
 }
 
 .compass-btn .compass-mode {
   position: absolute;
   bottom: -4px;
   right: -6px;
-  font: 700 10px system-ui, sans-serif;
-  color: #052e16;
-  background: #4ade80;
+  font: 700 13px system-ui, sans-serif;
+  color: #fff;
+  background: #161616;
   border-radius: 6px;
   padding: 0 3px;
   pointer-events: none;
@@ -103,9 +107,9 @@
 /* ---- Readout (top of the map) ---- */
 .nav-panel {
   position: absolute;
-  top: 48px;
-  left: 10px;
-  right: 66px; /* clear of the map buttons */
+  top: 64px; /* under the coordinate bar */
+  left: calc(8px + env(safe-area-inset-left));
+  right: calc(72px + env(safe-area-inset-right)); /* clear of the map buttons */
   max-width: 520px;
   z-index: 6;
   background: rgba(17, 24, 17, 0.94);
@@ -172,6 +176,11 @@
   white-space: nowrap;
 }
 
+/* A sentence, not a figure: it may take two lines. */
+.nav-mid.nav-wait {
+  white-space: normal;
+}
+
 .nav-end {
   flex: 0 0 auto;
   min-height: 44px;
@@ -214,17 +223,8 @@
   opacity: 0.4;
 }
 
-/* The track chip moves below the readout while both show. */
-.app .track-chip {
-  top: var(--nav-panel-bottom, 60px);
-}
-
 /* ---- Docks (route planning, project a point) ---- */
 .nav-dock {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
   z-index: 29;
   background: rgba(26, 26, 26, 0.97);
   backdrop-filter: blur(10px);
@@ -234,7 +234,6 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 46vh; /* the crosshair, mid-map, stays in view */
   overflow-y: auto;
   overflow-x: hidden;
 }
@@ -257,6 +256,7 @@
 .nav-sheet .btn,
 .nav-feature-actions .btn {
   min-height: 44px;
+  justify-content: center;
 }
 
 .nav-actions {
@@ -313,8 +313,8 @@
 }
 
 .route-name small {
-  color: #999;
-  font-size: 12px;
+  color: #bdbdbd;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -346,8 +346,8 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  font-size: 12px;
-  color: #aaa;
+  font-size: 13px;
+  color: #bdbdbd;
 }
 
 .nav-input-row {
@@ -404,8 +404,8 @@
 }
 
 .nav-result span {
-  color: #aaa;
-  font-size: 12px;
+  color: #bdbdbd;
+  font-size: 13px;
 }
 
 /* ---- Hub sheet and feature lists ---- */
@@ -421,8 +421,8 @@
 }
 
 .nav-row-text small {
-  color: #999;
-  font-size: 12px;
+  color: #bdbdbd;
+  font-size: 13px;
 }
 
 .tool-row:disabled {
@@ -491,8 +491,8 @@
 }
 
 .nav-picker-leg {
-  color: #999;
-  font-size: 12px;
+  color: #bdbdbd;
+  font-size: 13px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }

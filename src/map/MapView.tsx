@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import maplibregl, { Map as MlMap, Popup, type LngLatBoundsLike } from 'maplibre-gl'
 import type { FeatureCollection, Position } from 'geojson'
 import { getIcon } from '../lib/store'
@@ -29,7 +29,7 @@ import { fenceShapes } from '../lib/fences'
 import { splitSegments } from '../lib/track'
 import { buildGrid, gridSystemFor } from '../lib/grid'
 import { NWCG_SYMBOLS, nwcgIconUrl } from '../lib/nwcg'
-import { COORD_FORMATS, FORMAT_LABELS, formatCoord, parseCoordinate } from '../lib/coords'
+import { COORD_FORMATS, FORMAT_LABELS, formatCoord } from '../lib/coords'
 import { BASEMAP_LAYER_IDS, MAP_STYLE, TILEJSON_URL } from './basemap'
 import { nativeCapacitor } from '../lib/storage/capacitor'
 import { EMBEDDED } from '../lib/embedded'
@@ -45,6 +45,14 @@ import { registerSatelliteProtocol } from './satellite-protocol'
 import { packTransformRequest, registerPackProtocol } from '../lib/packs/protocol'
 import { packDownloads, type SmallSources } from '../lib/packs/manager'
 import OfflineMapsSheet from '../components/OfflineMapsSheet'
+import CoordSheet from '../components/CoordSheet'
+import LocationHelp from '../components/LocationHelp'
+import MapButtons from '../components/MapButtons'
+import { Crosshair, SearchIcon } from '../components/icons'
+import { useBackLayer } from '../hooks/useBackLayer'
+import { searchPlaces } from '../lib/place-search'
+import { retryPosition } from '../lib/position'
+import { watchLocate, type LocateState } from './locate'
 import { formatMB } from '../lib/packs/format'
 
 /** Where a small area comes from when there's no hosted pack for it. */
@@ -99,10 +107,15 @@ interface MapViewProps {
   /** The basemap to draw: streets whenever satellite has no signal, and
    * 'none' while a custom map is open on its own (a plain background around it). */
   basemap: Basemap
-  /** Bump to open the coordinate search input (from the tools sheet). */
+  /** Bump to open "Go to a position" (from the tools sheet). */
   openSearchNonce: number
   /** Bump to open the Offline maps sheet (from My Maps → Base map). */
   openOfflineNonce?: number
+  onTools: () => void
+  onLayers: () => void
+  onCancelPin: () => void
+  /** Start navigating to a position typed in "Go to a position". */
+  onNavigateTo: (name: string, position: Position) => void
 }
 
 export default function MapView({
@@ -127,6 +140,10 @@ export default function MapView({
   basemap,
   openSearchNonce,
   openOfflineNonce = 0,
+  onTools,
+  onLayers,
+  onCancelPin,
+  onNavigateTo,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MlMap | null>(null)
@@ -167,6 +184,14 @@ export default function MapView({
   onMapReadyRef.current = onMapReady
   const onNotifyRef = useRef(onNotify)
   onNotifyRef.current = onNotify
+  // The buttons on the map (MapButtons): the compass, the scale bar and the
+  // map credits are MapLibre controls, put in the places it leaves for them.
+  const [readyMap, setReadyMap] = useState<MlMap | null>(null)
+  const compassSlotRef = useRef<HTMLDivElement>(null)
+  const footSlotRef = useRef<HTMLDivElement>(null)
+  const geolocateRef = useRef<maplibregl.GeolocateControl | null>(null)
+  const [locate, setLocate] = useState<LocateState>('off')
+  const [locationHelp, setLocationHelp] = useState(false)
   // Offline maps (fire packs): the sheet, and the button's progress label.
   const [offlineOpen, setOfflineOpen] = useState(false)
   const downloading = useSyncExternalStore(
@@ -176,8 +201,8 @@ export default function MapView({
       if (!all.length) return ''
       const done = all.reduce((s, d) => s + d.progress.done, 0)
       const total = all.reduce((s, d) => s + d.progress.total, 0)
-      if (all.some((d) => d.progress.waiting)) return 'Waiting for signal…'
-      return total ? `Saving ${Math.floor((100 * done) / total)}%` : 'Saving…'
+      if (all.some((d) => d.progress.waiting)) return 'Waiting'
+      return total ? `${Math.floor((100 * done) / total)}%` : 'Saving'
     },
   )
 
@@ -199,89 +224,92 @@ export default function MapView({
     showBasemap(map, basemap)
   }, [basemap])
 
-  // Tools sheet → "Find by coordinates" opens the search pill.
+  // Tools → "Find by coordinates or name" opens the coordinate sheet.
   useEffect(() => {
     if (openSearchNonce > 0) setSearchOpen(true)
   }, [openSearchNonce])
 
-  // Coordinate readout & universal search. The format is the Coordinates
-  // unit setting (DDM default — the BCWS field standard).
+  // Coordinate readout, and "Go to a position" behind it. The format is the
+  // Coordinates unit setting (DDM default — the BCWS field standard).
   const [center, setCenter] = useState<Position>([-123.37, 48.43])
   const [searchOpen, setSearchOpen] = useState(false)
-  const [searchText, setSearchText] = useState('')
-  const [searchResults, setSearchResults] = useState<
-    { name: string; detail: string; position: Position }[]
-  >([])
 
   const cycleFormat = () => {
     const next = COORD_FORMATS[(COORD_FORMATS.indexOf(coordFmt) + 1) % COORD_FORMATS.length]
     setUnitSettings({ coords: next })
   }
 
-  const flyToResult = (pos: Position) => {
-    const map = mapRef.current
-    if (!map) return
-    const source = map.getSource('coord-marker') as maplibregl.GeoJSONSource | undefined
-    source?.setData({
-      type: 'Feature',
-      properties: {},
-      geometry: { type: 'Point', coordinates: pos },
-    })
-    map.flyTo({ center: pos as [number, number], zoom: Math.max(map.getZoom(), 13) })
-    setSearchOpen(false)
-    setSearchText('')
-    setSearchResults([])
+  const search = useCallback(
+    (text: string) => searchPlaces(text, userFeaturesRef.current, hiddenLayerIdsRef.current, liveFiresRef.current),
+    [],
+  )
+
+  /** The ring on the last position gone to, and the view to go back to if the sheet is just closed. */
+  const markedRef = useRef<Position | null>(null)
+  const viewBeforeRef = useRef<{ center: maplibregl.LngLat; zoom: number } | null>(null)
+
+  const setMark = (position: Position | null) => {
+    const source = mapRef.current?.getSource('coord-marker') as maplibregl.GeoJSONSource | undefined
+    source?.setData(
+      position
+        ? { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: position } }
+        : EMPTY_FC,
+    )
   }
 
-  const runSearch = () => {
-    // Coordinates take priority; otherwise search every feature by name.
-    const pos = parseCoordinate(searchText)
-    if (pos) {
-      flyToResult(pos)
-      return
-    }
-    const q = searchText.trim().toLowerCase()
-    if (q.length < 2) {
-      onNotify('Type coordinates or at least 2 characters', true)
-      return
-    }
-    const results: { name: string; detail: string; position: Position }[] = []
-    for (const f of userFeaturesRef.current) {
-      if (hiddenLayerIdsRef.current.has(f.layerId)) continue
-      if (f.name.toLowerCase().includes(q)) {
-        results.push({
-          name: f.name,
-          detail: `My Data · ${f.kind}`,
-          position: f.kind === 'pin' ? (f.coordinates as Position) : (f.coordinates as Position[])[0],
-        })
-      }
-    }
-    for (const feat of liveFiresRef.current?.points.features ?? []) {
-      const p = feat.properties ?? {}
-      const label = [p.INCIDENT_NAME, p.FIRE_NUMBER, p.GEOGRAPHIC_DESCRIPTION]
-        .filter(Boolean)
-        .join(' ')
-      if (label.toLowerCase().includes(q) && feat.geometry.type === 'Point') {
-        results.push({
-          name: String(p.INCIDENT_NAME ?? p.FIRE_NUMBER),
-          detail: `Live fire · ${p.FIRE_STATUS}`,
-          position: feat.geometry.coordinates,
-        })
-      }
-    }
-    if (!results.length) {
-      onNotify(
-        'No matches — try coordinates (DD, DDM, DMS, UTM, MGRS, BC Albers) or a feature name',
-        true,
-      )
-      return
-    }
-    if (results.length === 1) {
-      flyToResult(results[0].position)
-      return
-    }
-    setSearchResults(results.slice(0, 8))
+  /** Show a position in the part of the map below the sheet. */
+  const previewPosition = (position: Position, sheetBottom: number) => {
+    const map = mapRef.current
+    if (!map) return
+    viewBeforeRef.current ??= { center: map.getCenter(), zoom: map.getZoom() }
+    setMark(position)
+    const box = map.getContainer().getBoundingClientRect()
+    const covered = Math.max(0, Math.min(box.height, sheetBottom - box.top))
+    map.easeTo({
+      center: position as [number, number],
+      zoom: Math.max(map.getZoom(), 13),
+      offset: [0, covered / 2],
+      duration: 300,
+    })
   }
+
+  /** `ring`: mark it (a pin or a route's end marks itself). */
+  const goTo = (position: Position, ring = true) => {
+    markedRef.current = ring ? position : null
+    setMark(markedRef.current)
+    viewBeforeRef.current = null
+    setSearchOpen(false)
+    const map = mapRef.current
+    map?.easeTo({ center: position as [number, number], zoom: Math.max(map.getZoom(), 13), duration: 400 })
+  }
+
+  const closeSearch = () => {
+    setSearchOpen(false)
+    const before = viewBeforeRef.current
+    if (!before) return
+    viewBeforeRef.current = null
+    setMark(markedRef.current)
+    mapRef.current?.jumpTo(before)
+  }
+
+  const onLocate = () => geolocateRef.current?.trigger()
+
+  // Android's back button closes these, not the page.
+  useBackLayer(searchOpen, closeSearch)
+  useBackLayer(offlineOpen, () => setOfflineOpen(false))
+  useBackLayer(locationHelp, () => setLocationHelp(false))
+
+  // Location already refused: the button says so before it's tapped.
+  useEffect(() => {
+    let live = true
+    navigator.permissions?.query({ name: 'geolocation' }).then(
+      (p) => live && p.state === 'denied' && setLocate('blocked'),
+      () => {}, // older Safari: found out on the first tap
+    )
+    return () => {
+      live = false
+    }
+  }, [])
 
   useEffect(() => {
     if (openOfflineNonce > 0) setOfflineOpen(true)
@@ -310,7 +338,7 @@ export default function MapView({
       center: [-123.37, 48.43], // Victoria, BC — replaced by geolocation when granted
       zoom: 6,
       maxPitch: 70,
-      attributionControl: { compact: true },
+      attributionControl: false,
     })
     mapRef.current = map
     onMapReadyRef.current?.(map)
@@ -373,23 +401,42 @@ export default function MapView({
       }
     })
 
-    // Our compass replaces MapLibre's: north-up ↔ course-up, heading cone (compass-control.ts).
+    // Location: MapLibre's control does the work, our Locate button drives it.
     const geolocate = new maplibregl.GeolocateControl({
-      positionOptions: { enableHighAccuracy: true },
+      positionOptions: { enableHighAccuracy: true, timeout: 20_000 },
       trackUserLocation: true,
     })
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
-    map.addControl(new CompassControl(geolocate, (m, e) => onNotifyRef.current(m, e)), 'top-right')
-    map.addControl(
-      new maplibregl.TerrainControl({ source: 'terrain', exaggeration: 1.3 }),
-      'top-right',
+    geolocateRef.current = geolocate
+    let saidNoFix = false
+    watchLocate(
+      geolocate,
+      (state) => {
+        setLocate(state)
+        if (state === 'waiting') saidNoFix = false
+        if (state === 'following') retryPosition()
+      },
+      (code) => {
+        if (code === 1) setLocationHelp(true)
+        else if (!saidNoFix) {
+          saidNoFix = true
+          onNotifyRef.current('No GPS position yet. Still looking: step into the open, away from trees and walls.', true)
+        }
+      },
     )
-    map.addControl(geolocate, 'top-right')
+    geolocate.onAdd(map)
+    // Our compass replaces MapLibre's: north-up ↔ course-up, heading cone (compass-control.ts).
+    const compass = new CompassControl(geolocate, (m, e) => onNotifyRef.current(m, e))
+    compassSlotRef.current?.append(compass.onAdd(map))
     const scale = new UnitScaleControl(getUnitSettings().distance)
     scaleRef.current = scale
-    map.addControl(scale, 'bottom-left')
+    const credits = new maplibregl.AttributionControl({ compact: true })
+    const creditsBox = credits.onAdd(map)
+    footSlotRef.current?.append(scale.onAdd(map), creditsBox)
+    // Credits are shown in full at first, then fold into their "i".
+    const foldCredits = setTimeout(() => creditsBox.classList.remove('maplibregl-compact-show'), 6000)
+    setReadyMap(map)
 
-    // Center readout for the coordinate pill: throttled while moving, then
+    // Center readout for the coordinate bar: throttled while moving, then
     // exact once the map stops — the last throttled update can trail the
     // final position by metres, and crews read locations off the crosshair.
     const updateCenter = () => {
@@ -469,6 +516,10 @@ export default function MapView({
     return () => {
       loadedRef.current = false
       onMapReadyRef.current?.(null)
+      setReadyMap(null)
+      clearTimeout(foldCredits)
+      for (const control of [credits, scale, compass, geolocate]) control.onRemove()
+      geolocateRef.current = null
       map.remove()
       mapRef.current = null
       scaleRef.current = null
@@ -610,70 +661,109 @@ export default function MapView({
 
   return (
     <>
-      <div ref={containerRef} className="map-view" />
-      <div className="coord-pill">
-        {searchOpen ? (
-          <>
-            <input
-              autoFocus
-              value={searchText}
-              onChange={(e) => {
-                setSearchText(e.target.value)
-                setSearchResults([])
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') runSearch()
-                if (e.key === 'Escape') {
-                  setSearchOpen(false)
-                  setSearchResults([])
-                }
-              }}
-              placeholder="Coordinates or feature name…"
-            />
-            <button className="pill-btn" onClick={runSearch}>
-              Go
+      <div className="map-stage">
+        <div ref={containerRef} className="map-view" />
+        <Crosshair />
+        {/* Everything on the map is laid out together (phone-ui.css), so
+            nothing can sit on top of anything else. */}
+        <div className="map-chrome">
+          <div className="coord-bar">
+            <button className="coord-main" onClick={() => setSearchOpen(true)} title="Go to a position or a name">
+              <SearchIcon />
+              <span className="coord-text">{formatCoord(center, coordFmt)}</span>
             </button>
             <button
-              className="pill-btn"
-              onClick={() => {
-                setSearchOpen(false)
-                setSearchResults([])
-              }}
+              className="coord-format"
+              onClick={cycleFormat}
+              aria-label={`Coordinates in ${FORMAT_LABELS[coordFmt]}. Tap for the next format`}
             >
-              ✕
-            </button>
-          </>
-        ) : (
-          <>
-            <span className="coord-text" onClick={() => setSearchOpen(true)} title="Search coordinates">
-              {formatCoord(center, coordFmt)}
-            </span>
-            <button className="pill-btn" onClick={cycleFormat} title="Switch coordinate format">
               {FORMAT_LABELS[coordFmt]}
             </button>
-          </>
-        )}
-      </div>
-      {searchResults.length > 0 && (
-        <div className="search-results">
-          {searchResults.map((r, i) => (
-            <button key={i} onClick={() => flyToResult(r.position)}>
-              <span className="result-name">{r.name}</span>
-              <span className="result-detail">{r.detail}</span>
-            </button>
-          ))}
+          </div>
+          <MapButtons
+            map={readyMap}
+            locate={locate}
+            onLocate={onLocate}
+            onTools={onTools}
+            onLayers={onLayers}
+            onOffline={() => setOfflineOpen(true)}
+            offlineStatus={downloading}
+            compassSlot={compassSlotRef}
+            footSlot={footSlotRef}
+          />
+          {pinMode && (
+            <div className="map-dock pin-chip">
+              <span className="readout">Tap the map where the pin goes</span>
+              <div className="dock-actions">
+                <button className="btn" onClick={onCancelPin}>
+                  Cancel
+                </button>
+                <button className="btn primary" onClick={() => onDropPin(center)}>
+                  Pin at the crosshair
+                </button>
+              </div>
+            </div>
+          )}
+          {measureMode && (
+            <div className="map-dock measure-chip">
+              <span className="readout">
+                {measurePoints.length < 2
+                  ? 'Tap the map to measure'
+                  : `${formatDistance(distanceM)}${measureBearing}${measurePoints.length >= 3 ? ` · ${formatArea(areaM2)}` : ''}`}
+              </span>
+              <div className="dock-actions">
+                <button
+                  className="btn"
+                  disabled={!measurePoints.length}
+                  onClick={() => setMeasurePoints((prev) => prev.slice(0, -1))}
+                >
+                  Undo
+                </button>
+                {measurePoints.length >= 2 && (
+                  <button className="btn" onClick={() => onSaveMeasure('line', measurePoints)}>
+                    Save line
+                  </button>
+                )}
+                {measurePoints.length >= 3 && (
+                  <button className="btn" onClick={() => onSaveMeasure('area', measurePoints)}>
+                    Save area
+                  </button>
+                )}
+                <button className="btn" onClick={onExitMeasure}>
+                  Done
+                </button>
+              </div>
+            </div>
+          )}
         </div>
+      </div>
+      {searchOpen && (
+        <CoordSheet
+          format={coordFmt}
+          center={center}
+          search={search}
+          onPreview={previewPosition}
+          onGo={(p) => goTo(p)}
+          onDropPin={(p) => {
+            goTo(p, false)
+            onDropPin(p)
+          }}
+          onNavigate={(name, p) => {
+            goTo(p, false)
+            onNavigateTo(name, p)
+          }}
+          onClose={closeSearch}
+        />
       )}
-      <div className="center-crosshair" aria-hidden />
-      {/* Offline maps: whole-fire packs, in the crew app (native storage) and
-          on the website (OPFS) alike. */}
-      <button
-        className="btn offline-btn"
-        onClick={() => setOfflineOpen(true)}
-        title="Save maps for offline use: a fire, an area, or this view"
-      >
-        {downloading || '⬇ Offline maps'}
-      </button>
+      {locationHelp && (
+        <LocationHelp
+          onRetry={() => {
+            setLocationHelp(false)
+            onLocate()
+          }}
+          onClose={() => setLocationHelp(false)}
+        />
+      )}
       {offlineOpen && (
         <OfflineMapsSheet
           map={mapRef.current}
@@ -684,35 +774,6 @@ export default function MapView({
           onClose={() => setOfflineOpen(false)}
           onNotify={onNotify}
         />
-      )}
-      {measureMode && (
-        <div className="measure-chip">
-          <span className="readout">
-            {measurePoints.length < 2
-              ? 'Tap the map to measure'
-              : `${formatDistance(distanceM)}${measureBearing}${measurePoints.length >= 3 ? ` · ${formatArea(areaM2)}` : ''}`}
-          </span>
-          <button
-            className="btn"
-            disabled={!measurePoints.length}
-            onClick={() => setMeasurePoints((prev) => prev.slice(0, -1))}
-          >
-            Undo
-          </button>
-          {measurePoints.length >= 2 && (
-            <button className="btn" onClick={() => onSaveMeasure('line', measurePoints)}>
-              Save line
-            </button>
-          )}
-          {measurePoints.length >= 3 && (
-            <button className="btn" onClick={() => onSaveMeasure('area', measurePoints)}>
-              Save area
-            </button>
-          )}
-          <button className="btn" onClick={onExitMeasure}>
-            Done
-          </button>
-        </div>
       )}
     </>
   )
@@ -1097,9 +1158,9 @@ function addCoordMarkerLayer(map: MlMap) {
     type: 'circle',
     source: 'coord-marker',
     paint: {
-      'circle-radius': 8,
+      'circle-radius': 12,
       'circle-color': 'rgba(0,0,0,0)',
-      'circle-stroke-width': 3,
+      'circle-stroke-width': 4,
       'circle-stroke-color': '#fb923c',
     },
   })
