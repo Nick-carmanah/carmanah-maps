@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ReferenceGroupRow } from '../hooks/useReferenceLayers'
 import { asOfLabel, type ReferencePack } from '../lib/reference-layers'
 import './ReferenceLayers.css'
@@ -11,6 +11,8 @@ interface ReferenceLayersProps {
   onFocusPack: (packId: string) => void
   /** Send the pack's original file to another phone or app. */
   onSharePack: (pack: ReferencePack) => void
+  /** The panel has just opened: try again for anything that couldn't be read. */
+  onShown?: () => void
 }
 
 const pins = (n: number) => `${n} pin${n === 1 ? '' : 's'}`
@@ -28,8 +30,15 @@ export default function ReferenceLayers({
   onTogglePack,
   onFocusPack,
   onSharePack,
+  onShown,
 }: ReferenceLayersProps) {
   const [open, setOpen] = useState<Set<string>>(new Set())
+  // This is mounted with the Layers panel, packs or no packs: opening the
+  // panel is the moment to look again for packs that couldn't be read.
+  useEffect(() => {
+    onShown?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const toggleOpen = (name: string) =>
     setOpen((prev) => {
       const next = new Set(prev)

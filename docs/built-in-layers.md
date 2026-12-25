@@ -198,8 +198,14 @@ time its layer is on, then kept in memory.
   Everything is on until switched off. The choice is saved per person, with
   their other settings (`carmanah-maps.<ownerId>.reference-layers` holds the
   ids switched off).
-- On the map the pins draw under My Data, small when zoomed out; names show
-  from zoom 9.
+- On the map the pins are small when zoomed out; names show from zoom 9.
+  They draw just under your own pins and above everything else: your areas
+  and lines, live fire perimeters, the grid and an opened GeoPDF. So a
+  built-in pin stays in view inside a drawn area or on an opened map.
+- A tap opens, in this order: your own pin, a built-in pin, your line or
+  area, a live fire. So a built-in pin opens when it lies inside one of your
+  areas, under a line or inside a fire perimeter, and your own pin on the
+  same spot still wins (`src/map/tap-target.ts`).
 - Tapping a pin opens its details read-only: name, coordinates and elevation,
   the whole note, the fields that have a value, and the line "Built-in layer ·
   information as of October 2024 · confirm before relying on it" (from the
@@ -209,6 +215,11 @@ time its layer is on, then kept in memory.
 - While planning a route, tapping a built-in pin adds it as a route point.
 - **Share** on a pack's row sends the original KML file, under the pack's
   file name (`medical-cariboo.kml`).
+- If the index or a pack can't be read when the page opens (no signal and no
+  saved copy yet), nothing is kept from the failed try. It is asked for again
+  when the page comes back into view, when the phone finds signal, and when
+  the Layers panel opens; a missing index at most once every five seconds. A
+  page that stays open for days never needs a reload to get its packs.
 
 Screenshots (the medical centre packs, at phone size):
 

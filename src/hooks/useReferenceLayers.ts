@@ -15,7 +15,7 @@ import {
   type ReferenceFeature,
   type ReferencePack,
 } from '../lib/reference-layers'
-import { drawReference, removeReference } from '../map/reference-layers'
+import { drawReferenceWhenReady, removeReference } from '../map/reference-layers'
 
 /** One pack's row in the Layers panel. */
 export interface ReferencePackRow {
@@ -56,18 +56,55 @@ export function useReferenceLayers(map: MlMap | null, notify: (message: string, 
   const [loaded, setLoaded] = useState<ReadonlyMap<string, ReferenceFeature[]>>(new Map())
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set())
   const loading = useRef(new Set<string>())
+  const live = useRef(true)
+  const warned = useRef(new Set<string>())
 
-  useEffect(() => {
-    let live = true
+  const readIndex = useCallback(() => {
     void library.loadIndex().then((list) => {
-      if (!live) return
-      for (const problem of library.problems) console.warn(`[built-in layers] ${problem}`)
+      if (!live.current) return
+      // Each problem is said once, however often the index is read again.
+      for (const problem of library.problems) {
+        if (warned.current.has(problem)) continue
+        warned.current.add(problem)
+        console.warn(`[built-in layers] ${problem}`)
+      }
       setPacks(list)
     })
-    return () => {
-      live = false
-    }
   }, [library])
+
+  useEffect(() => {
+    live.current = true
+    readIndex()
+    return () => {
+      live.current = false
+    }
+  }, [readIndex])
+
+  /**
+   * Try again for whatever couldn't be read: an index file (without it the
+   * packs it lists are missing from the panel and the map) and packs that
+   * are on but failed to load. Does nothing when nothing is missing, and the
+   * library spaces out reads of a missing index, so this is safe to call
+   * often. The page can stay open for days; a reload must never be the fix.
+   */
+  const retry = useCallback(() => {
+    if (library.indexIncomplete) readIndex()
+    setFailed((prev) => (prev.size ? new Set() : prev))
+  }, [library, readIndex])
+
+  // …when the page comes back into view, and when the phone finds signal
+  // again. The Layers panel does the same each time it opens.
+  useEffect(() => {
+    const again = () => {
+      if (document.visibilityState === 'visible') retry()
+    }
+    document.addEventListener('visibilitychange', again)
+    window.addEventListener('online', again)
+    return () => {
+      document.removeEventListener('visibilitychange', again)
+      window.removeEventListener('online', again)
+    }
+  }, [retry])
 
   // Each pack is read the first time it's on.
   useEffect(() => {
@@ -93,15 +130,10 @@ export function useReferenceLayers(map: MlMap | null, notify: (message: string, 
     [packs, off, loaded],
   )
 
+  // On the map now, or as soon as the map has My Data's layers to put them under.
   useEffect(() => {
     if (!map) return
-    if (drawReference(map, visible)) return
-    // Style still loading: draw once it's there.
-    const retry = () => drawReference(map, visible)
-    map.once('load', retry)
-    return () => {
-      map.off('load', retry)
-    }
+    return drawReferenceWhenReady(map, visible)
   }, [map, visible])
   useEffect(() => {
     if (!map) return
@@ -112,7 +144,7 @@ export function useReferenceLayers(map: MlMap | null, notify: (message: string, 
     offRef.current = next
     setOff(next)
     saveReferenceOff(next)
-    // Switching something on again is the way to retry a pack that didn't load.
+    // Switching something is also a way to try again for a pack that didn't load.
     setFailed((prev) => (prev.size ? new Set() : prev))
   }, [])
 
@@ -181,7 +213,7 @@ export function useReferenceLayers(map: MlMap | null, notify: (message: string, 
     [library, notify],
   )
 
-  return { groups, togglePack, toggleGroup, feature, pack, bounds, share }
+  return { groups, togglePack, toggleGroup, feature, pack, bounds, share, retry }
 }
 
 export type ReferenceLayers = ReturnType<typeof useReferenceLayers>

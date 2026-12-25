@@ -56,6 +56,12 @@ export function referenceIndexes(publicDir: string, want: { local: boolean; samp
   )
 }
 
+/** Take out of a build's output the packs this build doesn't ship (Vite copies all of public/). */
+export function trimReferenceOutput(outDir: string, want: { local: boolean; sample: boolean }): void {
+  if (!want.local) rmSync(join(outDir, REFERENCE_DIR, LOCAL_DIR), { recursive: true, force: true })
+  if (!want.sample) rmSync(join(outDir, REFERENCE_DIR, SAMPLE_DIR), { recursive: true, force: true })
+}
+
 export function referencePacks(): Plugin {
   let config: ResolvedConfig
   let withLocal = false
@@ -77,9 +83,7 @@ export function referencePacks(): Plugin {
     // (vite-plugin-pwa) and precache-manifest.json (build/embedded.ts) are
     // both made later, in closeBundle, so neither lists what is removed here.
     writeBundle() {
-      const outDir = resolve(config.root, config.build.outDir)
-      if (!withLocal) rmSync(join(outDir, REFERENCE_DIR, LOCAL_DIR), { recursive: true, force: true })
-      if (!withSample) rmSync(join(outDir, REFERENCE_DIR, SAMPLE_DIR), { recursive: true, force: true })
+      trimReferenceOutput(resolve(config.root, config.build.outDir), { local: withLocal, sample: withSample })
     },
   }
 }

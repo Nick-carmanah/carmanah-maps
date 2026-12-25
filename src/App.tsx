@@ -857,6 +857,7 @@ export default function App() {
                     setFocusRequest({ id: '', nonce: Date.now(), bounds })
                   }}
                   onSharePack={reference.share}
+                  onShown={reference.retry}
                 />
               }
               hasMyData={layers.length > 0}

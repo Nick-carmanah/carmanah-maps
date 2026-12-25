@@ -5,15 +5,18 @@ import type { ReferenceFeature } from '../lib/reference-layers'
 
 /**
  * Built-in (reference) layers on the map (src/lib/reference-layers.ts): their
- * own GeoJSON source and layers, apart from My Data's, drawn just under it so
- * the crew's own pins stay on top.
+ * own GeoJSON source and layers, apart from My Data's.
+ *
+ * Where they sit in the stack: just under the person's own pins, and above
+ * everything else a pin could be lost under (their areas and lines, live fire
+ * perimeters, the UTM grid, opened GeoPDFs). So a built-in pin stays in view
+ * inside a drawn area or on an opened map, and one of the person's own pins
+ * on the same spot is still the one on top. Which of them a tap opens is
+ * decided by tap-target.ts, in the same order.
  *
  * Pins show at every zoom, smaller when zoomed out; names only from
  * REFERENCE_LABEL_MIN_ZOOM, so the province view isn't a wall of labels.
  * Symbols are the images MapView registers for My Data (`sym-<key>`).
- *
- * MapView's tap handler opens anything on a layer whose id starts with `ref-`
- * and skips ids ending in `-label`, like My Data's `uf-` layers.
  */
 
 export const REFERENCE_SOURCE = 'reference'
@@ -22,8 +25,8 @@ export const REFERENCE_LAYERS = ['ref-pts', 'ref-sym', 'ref-label'] as const
 export const REFERENCE_PIN_LAYERS = ['ref-pts', 'ref-sym'] as const
 export const REFERENCE_LABEL_MIN_ZOOM = 9
 
-/** My Data's lowest layer (MapView): built-in layers go under it. */
-const ABOVE = 'uf-fill'
+/** The lowest layer of the person's own pins (MapView): built-in layers go just under it. */
+export const REFERENCE_BEFORE = 'uf-pts'
 
 const LAYER_SPECS: LayerSpecification[] = [
   // A plain dot for a pin with no symbol…
@@ -86,20 +89,48 @@ export function referenceGeoJSON(features: ReferenceFeature[]): FeatureCollectio
   }
 }
 
-/** Draw these pins (an empty list clears them). False while the style is still loading. */
+/**
+ * Draw these pins (an empty list clears them). False when the map can't take
+ * them yet, and then nothing was added: try again (drawReferenceWhenReady).
+ *
+ * The map can't take them until MapView has added My Data's layers, which it
+ * does when the map's `load` fires. A map accepts sources and layers as soon
+ * as its style is parsed, well before that, and the packs are read in tens of
+ * milliseconds: layers added then would end up UNDER everything MapView adds
+ * later. So nothing is added until the layer they go under is there.
+ */
 export function drawReference(map: MlMap, features: ReferenceFeature[]): boolean {
-  const data = referenceGeoJSON(features)
   try {
     const source = map.getSource(REFERENCE_SOURCE) as GeoJSONSource | undefined
+    if (!source && !features.length) return true
+    if (!map.getLayer(REFERENCE_BEFORE)) return false
+    const data = referenceGeoJSON(features)
     if (source) source.setData(data)
-    else if (!features.length) return true
     else map.addSource(REFERENCE_SOURCE, { type: 'geojson', data })
-    const before = map.getLayer(ABOVE) ? ABOVE : undefined
-    for (const layer of LAYER_SPECS) if (!map.getLayer(layer.id)) map.addLayer(layer, before)
+    for (const layer of LAYER_SPECS) if (!map.getLayer(layer.id)) map.addLayer(layer, REFERENCE_BEFORE)
     return true
   } catch {
     return false
   }
+}
+
+/**
+ * Draw these pins now, or as soon as the map can take them: on its `load`,
+ * or at any later change to its layers. Returns a function that stops waiting
+ * (call it before drawing a newer list, and when the map goes).
+ */
+export function drawReferenceWhenReady(map: MlMap, features: ReferenceFeature[]): () => void {
+  if (drawReference(map, features)) return () => {}
+  const stop = () => {
+    map.off('load', retry)
+    map.off('styledata', retry)
+  }
+  function retry() {
+    if (drawReference(map, features)) stop()
+  }
+  map.on('load', retry)
+  map.on('styledata', retry)
+  return stop
 }
 
 /** Take the layers off (the map is going). */

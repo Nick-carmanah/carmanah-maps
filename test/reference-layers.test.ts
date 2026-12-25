@@ -22,6 +22,7 @@ import {
   copyToMyData,
   groupReferencePacks,
   groupState,
+  INDEX_RETRY_GAP_MS,
   isReferenceId,
   loadReferenceOff,
   mergeReferencePacks,
@@ -256,8 +257,153 @@ describe('merging the committed index with the local one', () => {
     const s = server(SAMPLE_FILES)
     const library = new ReferenceLibrary({ baseUrl: '/', indexes: ['index.json', 'sample/index.json'], fetch: s.fetch })
     const first = await library.loadIndex()
+    expect(library.indexIncomplete).toBe(false)
     expect(await library.loadIndex()).toBe(first)
     expect(s.requests).toHaveLength(2)
+  })
+})
+
+describe('an index that could not be read is not kept', () => {
+  const INDEX = '/reference/index.json'
+  const LOCAL = '/reference/local/index.json'
+
+  /** A phone with no signal and no saved copy, until `files` are filled in. A clock the test moves. */
+  function flaky(files: Record<string, string> = {}) {
+    const s = server(files)
+    let offline = false
+    const clock = { ms: 1_000_000 }
+    const fetch = (async (input: RequestInfo | URL) => {
+      if (offline) {
+        s.requests.push(String(input))
+        throw new TypeError('Failed to fetch')
+      }
+      return s.fetch(input)
+    }) as typeof globalThis.fetch
+    return {
+      ...s,
+      fetch,
+      clock,
+      now: () => clock.ms,
+      later: (ms = INDEX_RETRY_GAP_MS) => void (clock.ms += ms),
+      goOffline: (yes: boolean) => void (offline = yes),
+    }
+  }
+
+  it('reads it again on a later call, and then has the packs: no reload needed', async () => {
+    const s = flaky()
+    s.goOffline(true)
+    const library = new ReferenceLibrary({ baseUrl: '/', indexes: ['index.json'], fetch: s.fetch, now: s.now })
+    expect(await library.loadIndex()).toEqual([])
+    expect(library.indexIncomplete).toBe(true)
+    expect(library.problems).toEqual(['index.json: could not be read (Failed to fetch)'])
+
+    s.files[INDEX] = indexOf(entry('coastal'), entry('cariboo'))
+    s.goOffline(false)
+    s.later()
+    expect((await library.loadIndex()).map((p) => p.id)).toEqual(['coastal', 'cariboo'])
+    expect(library.indexIncomplete).toBe(false)
+    expect(library.problems).toEqual([])
+    expect(s.requests).toEqual([INDEX, INDEX])
+
+    // Read now: never asked for again.
+    s.later(60 * 60_000)
+    await library.loadIndex()
+    await library.loadIndex()
+    expect(s.requests).toEqual([INDEX, INDEX])
+  })
+
+  it('counts a missing file and a web page in its place as not read, and asks again', async () => {
+    for (const first of [
+      () => new Response('<!doctype html><title>Not found</title>', { status: 404 }),
+      // A host, or a wifi sign-in page, answering with its own page.
+      () => new Response('<!doctype html><title>Sign in</title>', { status: 200 }),
+    ]) {
+      let calls = 0
+      const clock = { ms: 0 }
+      const fetch = (async () => (calls++ === 0 ? first() : new Response(indexOf(entry('coastal'))))) as typeof globalThis.fetch
+      const library = new ReferenceLibrary({ baseUrl: '/', indexes: ['index.json'], fetch, now: () => clock.ms })
+      expect(await library.loadIndex()).toEqual([])
+      expect(library.indexIncomplete).toBe(true)
+      clock.ms += INDEX_RETRY_GAP_MS
+      expect((await library.loadIndex()).map((p) => p.id)).toEqual(['coastal'])
+      expect(calls).toBe(2)
+    }
+  })
+
+  it('asks again only for the file that was not read, and keeps the packs it had', async () => {
+    const s = flaky({ [INDEX]: indexOf(entry('coastal')) })
+    const library = new ReferenceLibrary({
+      baseUrl: '/',
+      indexes: ['index.json', 'local/index.json'],
+      fetch: s.fetch,
+      now: s.now,
+    })
+    expect((await library.loadIndex()).map((p) => p.id)).toEqual(['coastal'])
+    expect(library.indexIncomplete).toBe(true)
+    expect(library.problems).toEqual(['local/index.json: could not be read (HTTP 404)'])
+
+    s.files[LOCAL] = indexOf(entry('cariboo'))
+    s.later()
+    expect((await library.loadIndex()).map((p) => p.id)).toEqual(['coastal', 'cariboo'])
+    expect(s.requests).toEqual([INDEX, LOCAL, LOCAL])
+    expect(library.problems).toEqual([])
+  })
+
+  it('does not turn a missing index into a stream of requests', async () => {
+    const s = flaky()
+    s.goOffline(true)
+    const library = new ReferenceLibrary({ baseUrl: '/', indexes: ['index.json'], fetch: s.fetch, now: s.now })
+    await library.loadIndex()
+    // Called again and again straight after (a panel opening, the page coming back): one request so far.
+    for (let i = 0; i < 50; i++) expect(await library.loadIndex()).toEqual([])
+    expect(s.requests).toHaveLength(1)
+    s.later(INDEX_RETRY_GAP_MS - 1)
+    await library.loadIndex()
+    expect(s.requests).toHaveLength(1)
+    // Once the gap has passed: one more, however many ask at once.
+    s.later(1)
+    await Promise.all(Array.from({ length: 50 }, () => library.loadIndex()))
+    expect(s.requests).toHaveLength(2)
+    // Still missing: the same again, never more than one request per gap.
+    for (let i = 0; i < 50; i++) await library.loadIndex()
+    expect(s.requests).toHaveLength(2)
+    s.later()
+    await library.loadIndex()
+    expect(s.requests).toHaveLength(3)
+    // One line for the console, not one per try.
+    expect(library.problems).toHaveLength(1)
+  })
+
+  it('measures the gap from when the failed read ended, not from when it began', async () => {
+    const s = flaky()
+    let fail: (() => void) | undefined
+    const fetch = ((input: RequestInfo | URL) => {
+      s.requests.push(String(input))
+      return new Promise<Response>((_, reject) => (fail = () => reject(new TypeError('Timed out'))))
+    }) as typeof globalThis.fetch
+    const library = new ReferenceLibrary({ baseUrl: '/', indexes: ['index.json'], fetch, now: s.now })
+    const first = library.loadIndex()
+    // A read that hangs for a minute: calls meanwhile share it.
+    s.later(60_000)
+    expect(library.loadIndex()).toBe(first)
+    fail!()
+    expect(await first).toEqual([])
+    expect(library.loadIndex()).toBe(first)
+    expect(s.requests).toHaveLength(1)
+    s.later()
+    void library.loadIndex()
+    expect(s.requests).toHaveLength(2)
+  })
+
+  it('keeps an index that was read but is not an index: asking again would not change it', async () => {
+    const s = flaky({ [INDEX]: '{"packs": "none"}' })
+    const library = new ReferenceLibrary({ baseUrl: '/', indexes: ['index.json'], fetch: s.fetch, now: s.now })
+    expect(await library.loadIndex()).toEqual([])
+    expect(library.indexIncomplete).toBe(false)
+    expect(library.problems).toHaveLength(1)
+    s.later()
+    await library.loadIndex()
+    expect(s.requests).toHaveLength(1)
   })
 })
 

@@ -187,7 +187,17 @@ export interface ReferenceSource {
   /** Index files this build has, relative to the reference folder, in merge order. */
   indexes: string[]
   fetch?: typeof fetch
+  /** The clock, in milliseconds (Date.now unless a test passes its own). */
+  now?: () => number
 }
+
+/**
+ * After a read that left an index file unread, the next read is at least this
+ * much later: calls in between get the last answer. So nothing that calls
+ * `loadIndex` often (a panel opening, the page coming back into view) can
+ * turn a missing file into a stream of requests.
+ */
+export const INDEX_RETRY_GAP_MS = 5_000
 
 /** Turn what the KML reader found into built-in pins. Lines and areas are left out. */
 export function toReferenceFeatures(pack: ReferencePack, features: UserFeature[]): ReferenceFeature[] {
@@ -211,15 +221,24 @@ export function toReferenceFeatures(pack: ReferencePack, features: UserFeature[]
 }
 
 /**
- * The built-in packs of this build. The index is read once; each pack is
- * fetched and parsed the first time it's asked for (the first time it's
- * switched on) and then kept in memory. A pack that failed to load is tried
- * again the next time it's asked for.
+ * The built-in packs of this build. Each index file is read once, and each
+ * pack is fetched and parsed the first time it's asked for (the first time
+ * it's switched on); both are then kept in memory.
+ *
+ * Nothing that failed is kept. An index file that couldn't be read (no
+ * signal and no saved copy, say) is read again by a later `loadIndex`, and a
+ * pack that failed to load is tried again the next time it's asked for: a
+ * page can stay open for days, and must not need a reload to get its packs.
  */
 export class ReferenceLibrary {
-  /** What couldn't be used, for the console: a missing or broken index, or bad entries. */
-  readonly problems: string[] = []
+  /** Index files read so far, by path, with what in them couldn't be used. */
+  private readonly indexFiles = new Map<string, { packs: ReferencePack[]; problems: string[] }>()
+  /** Index files the last read couldn't get, by path, with why. */
+  private readonly unread = new Map<string, string>()
   private index: Promise<ReferencePack[]> | undefined
+  private indexPending = false
+  /** When the last read of the index files ended. */
+  private indexReadAt = 0
   private readonly loaded = new Map<string, Promise<ReferenceFeature[]>>()
 
   constructor(private readonly source: ReferenceSource) {}
@@ -228,24 +247,61 @@ export class ReferenceLibrary {
     return (this.source.fetch ?? fetch)(url)
   }
 
-  /** Every pack this build has. Never rejects: an index that can't be read adds no packs. */
+  private now(): number {
+    return (this.source.now ?? Date.now)()
+  }
+
+  /** What couldn't be used, for the console: an index file that couldn't be read, or bad entries in one. */
+  get problems(): string[] {
+    return this.source.indexes.flatMap((path) => {
+      const why = this.unread.get(path)
+      if (why !== undefined) return [`${path}: could not be read (${why})`]
+      return (this.indexFiles.get(path)?.problems ?? []).map((p) => `${path}: ${p}`)
+    })
+  }
+
+  /** True when the last read left an index file unread: a later `loadIndex` reads it again. */
+  get indexIncomplete(): boolean {
+    return this.unread.size > 0
+  }
+
+  /**
+   * Every pack this build has. Never rejects: an index file that can't be
+   * read adds no packs this time.
+   *
+   * Asks for nothing when every index file has been read, when a read is
+   * under way, or when a read that left a file unread ended less than
+   * INDEX_RETRY_GAP_MS ago: those calls get the last answer. Otherwise the
+   * unread files, and only those, are asked for again.
+   */
   loadIndex(): Promise<ReferencePack[]> {
-    this.index ??= Promise.all(
-      this.source.indexes.map(async (path) => {
-        const url = this.source.baseUrl + REFERENCE_FOLDER + path
-        try {
-          const res = await this.get(url)
-          if (!res.ok) throw new Error(`HTTP ${res.status}`)
-          const { packs, problems } = parseReferenceIndex(await res.json(), url.slice(0, url.lastIndexOf('/') + 1))
-          for (const p of problems) this.problems.push(`${path}: ${p}`)
-          return packs
-        } catch (err) {
-          this.problems.push(`${path}: could not be read (${(err as Error).message})`)
-          return []
-        }
-      }),
-    ).then(mergeReferencePacks)
+    const settled = !this.unread.size || this.now() - this.indexReadAt < INDEX_RETRY_GAP_MS
+    if (this.index && (this.indexPending || settled)) return this.index
+    this.indexPending = true
+    this.index = Promise.all(this.source.indexes.map((path) => this.readIndexFile(path)))
+      .then(mergeReferencePacks)
+      .finally(() => {
+        this.indexPending = false
+        this.indexReadAt = this.now()
+      })
     return this.index
+  }
+
+  private async readIndexFile(path: string): Promise<ReferencePack[]> {
+    const have = this.indexFiles.get(path)
+    if (have) return have.packs
+    const url = this.source.baseUrl + REFERENCE_FOLDER + path
+    try {
+      const res = await this.get(url)
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const read = parseReferenceIndex(await res.json(), url.slice(0, url.lastIndexOf('/') + 1))
+      this.indexFiles.set(path, read)
+      this.unread.delete(path)
+      return read.packs
+    } catch (err) {
+      this.unread.set(path, (err as Error).message)
+      return []
+    }
   }
 
   /** The original file, byte for byte (for sharing it on). */
