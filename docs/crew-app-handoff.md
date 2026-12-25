@@ -305,7 +305,9 @@ the compass button or on Go/Start. To check in the store app:
 - **Carmanah isn't offered for files from other apps yet** (AirDrop,
   WhatsApp, "Open in"). The page is ready for them; the store app has to
   declare the file types first (§11). Until then a received file is saved to
-  Files and imported with My Maps → + → Files.
+  Files and imported with My Maps → + → Files, and the import menu says so.
+  That line goes away by itself once the page can listen for opened files
+  (@capacitor/app present).
 - **Navigation alerts need the map page open and the screen on.** A web
   page can't vibrate an iPhone, and the silent switch mutes its beep, so on
   iOS an arrival shows as a message (and a notification if the page is
@@ -383,7 +385,10 @@ Nothing in this section has been run on a phone, and nothing on Android at
 all. The iPhone half was run in the iOS simulator as far as it goes without
 the share sheet, AirDrop or WhatsApp (§11.8). The page's half is covered by
 unit tests with stand-ins for the plugins (`test/receive-files.test.ts`,
-`test/receive-files-import.test.ts`).
+`test/receive-files-import.test.ts`), and was run in a desktop browser by
+calling `window.carmanahMaps.importFiles` from the console with synthetic
+files (a KML, a GPX and a GeoPDF, as bytes and as same-origin addresses, and
+the list in way 2): what §11.6 says is what showed.
 
 ### 11.1 What the page does
 
@@ -443,9 +448,14 @@ deletes anything elsewhere.
 
 What the page decides for itself:
 
-- **Name and type aren't trusted.** It reads the first bytes. A PDF goes to
-  My Maps; KML, KMZ, GPX, GeoJSON, CSV and zipped shapefiles become layers. A
-  file that came without a usable name gets one, such as `Shared file.kml`.
+- **Name and type aren't trusted.** The import reads the content, as it does
+  for a file picked with "+ → Files". A PDF goes to My Maps; KML, KMZ, GPX,
+  GeoJSON, CSV and zipped shapefiles become layers; anything else gets the
+  importer's "not a map file" message. A file that came without a usable
+  name gets one, such as `Shared file.kml`.
+- **Where it shows.** Layers are fitted on screen. From My Maps, or when a
+  GeoPDF is open and the layers reach past its frame, the base map is shown,
+  so nothing lands on blank grey. A received GeoPDF is opened.
 - **Only files on this phone.** A web link never comes in this way. "From a
   link" has its own checks.
 - **Whose data.** The file is imported for whoever the hand-off (§5) names
@@ -736,9 +746,9 @@ A received file is a copy sitting on the phone until it has been imported.
 
 | What arrived | Result |
 |---|---|
-| KML, KMZ, GPX, GeoJSON, CSV, zipped shapefile | The map shows with the new layer fitted on screen, and the message `Added "North flank": 12 features — saved for offline use`. |
-| Georeferenced PDF | The import progress ("Reading the file", then drawing; a page picker for a PDF with several maps), then the new map opens. It's also in My Maps. |
-| Something that isn't a map (a photo, a Word file) | `"IMG_2041.jpg" isn't a map file Carmanah Maps can open. It opens KML, KMZ, GPX, GeoJSON, CSV, zipped shapefiles and georeferenced PDFs.` |
+| KML, KMZ, GPX, GeoJSON, CSV, zipped shapefile | The map shows with the new layer fitted on screen, and the message `Added "North flank": 12 features — saved for offline use`. It's the base map, unless a GeoPDF is open that covers the whole layer: then that map stays. |
+| Georeferenced PDF | The import progress ("Reading the file", then drawing; a page picker for a PDF with several maps), then the new map opens, whichever screen was showing. It's also in My Maps. |
+| Something that isn't a map (a photo, a Word file) | The importer's message, as from Files: `IMG_2041.jpg: This isn't a map file the app can read. It reads KML, KMZ, GPX, GeoJSON, CSV, zipped shapefiles and GeoPDF.` |
 | An empty file | `"Perimeter.kml" is empty. Ask the sender to send it again.` |
 | A copy that has gone or can't be read | `"Perimeter.kml" couldn't be read (HTTP 404). Try sending it again.` |
 | A map file the importer can't make sense of | The importer's own message, as from Files, e.g. `Perimeter.kml: …`. |
@@ -752,7 +762,9 @@ While a saved copy is being read the page shows `Opening "North flank.kmz"…`.
   the Home Screen or not. Safari supports neither of the two web features
   for it ([file handlers](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Manifest/Reference/file_handlers),
   [share target](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Manifest/Reference/share_target)).
-  The way in is: save the file to Files, then My Maps → + → Files.
+  The way in is: save the file to Files, then My Maps → + → Files. The import
+  menu says so under Files, on a phone, wherever another app can't hand the
+  file over (the website; the store app until it reports opened files).
 - **Computer (Chrome or Edge, website installed):** KML, KMZ, GPX, GeoJSON
   and PDF files offer "Open with → Carmanah Maps" (`file_handlers` in the web
   manifest, `OPEN_WITH_TYPES` in `vite.config.ts`). The browser asks before
@@ -763,7 +775,8 @@ While a saved copy is being read the page shows `Opening "North flank.kmz"…`.
   ([Chrome's guide](https://developer.chrome.com/docs/capabilities/web-apis/web-share-target)).
   That means custom code in the generated worker that keeps the whole app
   working offline, for a test website, when the store app gets proper intent
-  filters instead. Save the file and pick it with + → Files.
+  filters instead. Save the file and pick it with + → Files; the import menu
+  says so there too.
 
 ### 11.8 What was run in the iOS simulator
 
@@ -784,7 +797,7 @@ stand-in that records what the importer would be given.
 | What the app was handed | A copy at `file://…/Documents/Inbox/<name>` under the sender's file name (spaces as `%20`), "open in place" false. The first launched the app; the rest arrived while it was running. |
 | A PDF opened by address | Went to the system's viewer, not the app (rank `Alternate`) |
 | Copies left in `carmanah.mapsIncoming.v1` with `remove: true`, and one reported the way `appUrlOpen` reports it | Each was fetched at `capacitor://localhost/_capacitor_file_/…/Documents/Inbox/<name>`, the page's own scheme and host, and handed on under its own name with its bytes intact (sizes and first bytes compared) |
-| A PDF and a non-map file placed in `Documents/Inbox` from the Mac | The PDF was handed on as `application/pdf`. The other got `"Test photo.jpg" isn't a map file Carmanah Maps can open. …` |
+| A PDF and a non-map file placed in `Documents/Inbox` from the Mac | The PDF was handed on as `application/pdf`. The other was turned away as not a map file. (Since this run that decision is the importer's, with the message in §11.6; the copy is removed either way.) |
 | Clean-up | Filesystem `deleteFile` with the full `file://` address removed every copy, the refused one too. `Documents/Inbox` was empty afterwards. |
 | A web link handed to `importFiles` | Refused with its message, no request made |
 

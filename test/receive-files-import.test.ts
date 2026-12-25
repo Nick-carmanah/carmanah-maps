@@ -2,16 +2,16 @@
 /**
  * The files the receiver hands on (src/lib/receive-files.ts) are ones the
  * app's own importers read: layers through parseImportedFile, a GeoPDF
- * through the GeoPDF reader. The senders here behave like WhatsApp and
- * Android file managers: no usable name, and a type that says nothing.
- * Every file is made in the test.
+ * through the GeoPDF reader, told apart the way the app's import does it.
+ * The senders here behave like WhatsApp and Android file managers: no
+ * usable name, and a type that says nothing. Every file is made in the test.
  */
 // The storage module opens IndexedDB on import; tests use an in-memory one.
 import 'fake-indexeddb/auto'
 import { describe, expect, it } from 'vitest'
 import { strToU8, zipSync } from 'fflate'
 import { parseGeoPdfRegions } from '../src/lib/geopdf'
-import { parseImportedFile } from '../src/lib/importers'
+import { isPdfFile, NOT_A_MAP_FILE, parseImportedFile, withPdfName } from '../src/lib/importers'
 import { FileReceiver, type IncomingFile } from '../src/lib/receive-files'
 import { buildGeoPdf, FIELD_MAP, TABLOID_LANDSCAPE } from './fixtures/geopdf-builder'
 
@@ -24,7 +24,7 @@ const GPX = `<?xml version="1.0"?>
 <gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1"><wpt lat="49.5" lon="-123.1"><name>Camp</name></wpt></gpx>`
 const CSV = 'name,latitude,longitude\nHelispot,49.5,-123.1\nStaging,49.6,-123.2\n'
 
-/** Hand files over and import them the way the app's `handleFiles` does. */
+/** Hand files over and import them the way the app's `handleFiles` and `importFile` do. */
 async function receive(files: IncomingFile[]) {
   const layers: { file: string; features: number }[] = []
   const maps: { file: string; regions: number }[] = []
@@ -41,11 +41,16 @@ async function receive(files: IncomingFile[]) {
   receiver.connect({
     async importFiles(received) {
       for (const file of received) {
-        if (file.name.toLowerCase().endsWith('.pdf')) {
-          const regions = await parseGeoPdfRegions(new Uint8Array(await file.arrayBuffer()))
-          maps.push({ file: file.name, regions: regions.length })
-        } else {
-          layers.push({ file: file.name, features: (await parseImportedFile(file)).features.length })
+        try {
+          if (await isPdfFile(file)) {
+            const pdf = withPdfName(file)
+            const regions = await parseGeoPdfRegions(new Uint8Array(await pdf.arrayBuffer()))
+            maps.push({ file: pdf.name, regions: regions.length })
+          } else {
+            layers.push({ file: file.name, features: (await parseImportedFile(file)).features.length })
+          }
+        } catch (err) {
+          errors.push(`${file.name.trim()}: ${(err as Error).message}`)
         }
       }
     },
@@ -83,5 +88,17 @@ describe('received files reach the app’s importers', () => {
     expect(result.accepted).toEqual(['DOC-20261224-WA0004.pdf'])
     expect(maps).toEqual([{ file: 'DOC-20261224-WA0004.pdf', regions: 1 }])
     expect(layers).toEqual([])
+  })
+
+  it('a photo or a document gets the importer’s one message, as from the file picker', async () => {
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x48])
+    const { result, layers, maps, errors } = await receive([
+      { name: 'IMG_2041.jpg', bytes: jpeg, type: 'image/jpeg' },
+      { name: 'Notes', bytes: strToU8('Meet at the staging area at 0700.'), type: 'text/plain' },
+    ])
+    expect(result.rejected).toEqual([])
+    expect(layers).toEqual([])
+    expect(maps).toEqual([])
+    expect(errors).toEqual([`IMG_2041.jpg: ${NOT_A_MAP_FILE}`, `Notes: ${NOT_A_MAP_FILE}`])
   })
 })

@@ -1,4 +1,7 @@
+import type { Position } from 'geojson'
 import { ownerPrefKey, readStoredKey } from '../storage/prefs'
+import { containsPoint } from './nearby'
+import type { Corners } from './types'
 
 /**
  * Which map is open, Avenza style: pick a map on My Maps, then view only that
@@ -83,4 +86,34 @@ export function startupChoice(last: MapChoice | null, mapIds: ReadonlySet<string
   if (last.kind === 'base') return last
   if (mapIds && !mapIds.has(last.id)) return null
   return last
+}
+
+/** What an import needs to know about the viewer (useMapViewer's `screen`, `choice` and `current`). */
+export interface ImportView {
+  screen: 'list' | 'map'
+  choice: MapChoice
+  /** The open map, once the library has loaded it. */
+  current: { corners: Corners } | null
+}
+
+/**
+ * Where newly imported layers are shown. They are fitted on screen, and a
+ * GeoPDF is shown on its own, so layers that reach past its frame would sit
+ * on blank grey: those go on the base map.
+ *
+ * - From My Maps: the base map (the map open last may be of somewhere else).
+ * - On the base map: stay.
+ * - On a GeoPDF: stay when everything imported is inside its frame, else the
+ *   base map. A map the library hasn't loaded yet can't vouch for anything.
+ *
+ * `bounds` is the imported data's box, [[west, south], [east, north]].
+ */
+export function importDestination(view: ImportView, bounds: readonly [Position, Position]): 'base' | 'stay' {
+  if (view.screen === 'list') return 'base'
+  if (view.choice.kind === 'base') return 'stay'
+  if (!view.current) return 'base'
+  const [[west, south], [east, north]] = bounds
+  // The frame is a convex quad, so the box is inside when its four corners are.
+  const corners: Position[] = [[west, south], [east, south], [east, north], [west, north]]
+  return corners.every((p) => containsPoint(view.current!.corners, p)) ? 'stay' : 'base'
 }

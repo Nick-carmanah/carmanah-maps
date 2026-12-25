@@ -12,6 +12,7 @@ import {
   INCOMING_KEY,
   installFileReceiver,
   LAST_LAUNCH_KEY,
+  saveFirstHint,
   sniffKind,
   type IncomingFile,
   type ReceiveTarget,
@@ -299,36 +300,31 @@ describe('what is turned away', () => {
     expect(t.imported).toEqual([])
   })
 
-  it('a file that is not a map, with a message that says what is', async () => {
+  it('not a file that isn’t a map: that is the importer’s call, and its message', async () => {
     const t = setup()
-    const result = await t.give([{ name: 'IMG_2041.jpg', bytes: JPEG, type: 'image/jpeg' }])
-    expect(result.accepted).toEqual([])
-    expect(t.imported).toEqual([])
-    expect(t.errors()).toEqual([
-      '"IMG_2041.jpg" isn\'t a map file Carmanah Maps can open. It opens KML, KMZ, GPX, GeoJSON, CSV, zipped shapefiles and georeferenced PDFs.',
+    const result = await t.give([
+      { name: 'IMG_2041.jpg', bytes: JPEG, type: 'image/jpeg' },
+      // The importer has the better message for this one too ("Shapefiles must be zipped…").
+      { name: 'points.shp', bytes: new Uint8Array(100) },
     ])
-  })
-
-  it('leaves a file with a map extension to the importer, whatever is inside', async () => {
-    const t = setup()
-    const result = await t.give([{ name: 'points.shp', bytes: new Uint8Array(100) }])
-    // The importer has the better message for this one ("Shapefiles must be zipped…").
-    expect(result.accepted).toEqual(['points.shp'])
+    expect(result).toEqual({ accepted: ['IMG_2041.jpg', 'points.shp'], rejected: [] })
+    expect(t.imported.map((f) => f.name)).toEqual(['IMG_2041.jpg', 'points.shp'])
     expect(t.errors()).toEqual([])
   })
 
   it('imports the good files and reports the others', async () => {
     const t = setup()
     const result = await t.give([
-      { name: 'IMG_2041.jpg', bytes: JPEG },
-      { name: 'Perimeter.kml', bytes: strToU8(KML) },
       { name: 'empty.gpx', bytes: new Uint8Array(0) },
+      { name: 'Perimeter.kml', bytes: strToU8(KML) },
+      { name: 'a.kml' },
     ])
     expect(result.accepted).toEqual(['Perimeter.kml'])
-    expect(result.rejected.map((r) => r.name)).toEqual(['IMG_2041.jpg', 'empty.gpx'])
+    expect(result.rejected.map((r) => r.name)).toEqual(['empty.gpx', 'a.kml'])
     expect(t.imported.map((f) => f.name)).toEqual(['Perimeter.kml'])
-    expect(t.errors()).toHaveLength(1)
-    expect(t.errors()[0]).toMatch(/^"IMG_2041\.jpg" isn't a map file .* 1 more file was not opened either\.$/)
+    expect(t.errors()).toEqual([
+      '"empty.gpx" is empty. Ask the sender to send it again. 1 more file was not opened either.',
+    ])
   })
 })
 
@@ -450,11 +446,18 @@ describe('a copy saved on the device', () => {
 
   it('removes an unusable copy too: it is no use to anyone', async () => {
     const t = setup(IOS_APP, true)
-    const fileUri = `${INBOX}/IMG_2041.jpg`
-    t.served.set(`capacitor://localhost/_capacitor_file_${fileUri.slice('file://'.length)}`, JPEG)
-    const result = await t.give([{ url: fileUri, remove: true }])
-    expect(result.rejected[0].reason).toMatch(/^isn't a map file/)
-    expect(t.deleted).toEqual([fileUri])
+    const photo = `${INBOX}/IMG_2041.jpg`
+    const empty = `${INBOX}/Perimeter.kml`
+    t.served.set(`capacitor://localhost/_capacitor_file_${photo.slice('file://'.length)}`, JPEG)
+    t.served.set(`capacitor://localhost/_capacitor_file_${empty.slice('file://'.length)}`, new Uint8Array(0))
+    const result = await t.give([
+      { url: photo, remove: true },
+      { url: empty, remove: true },
+    ])
+    // The photo goes to the importer, which says it isn't a map; the empty file goes nowhere.
+    expect(result.accepted).toEqual(['IMG_2041.jpg'])
+    expect(result.rejected).toEqual([{ name: 'Perimeter.kml', reason: 'is empty. Ask the sender to send it again.' }])
+    expect(t.deleted).toEqual([photo, empty])
   })
 })
 
@@ -703,6 +706,7 @@ describe('installFileReceiver', () => {
     const receiver = installFileReceiver(win)
     expect(registered).toEqual(['App'])
     expect(consumers).toEqual([])
+    expect(receiver.hostListens).toBe(true)
 
     const app = fakeApp()
     receiver.connect(app.target)
@@ -722,9 +726,35 @@ describe('installFileReceiver', () => {
     })
     const { win } = fakeWindow(IOS_APP)
     const receiver = installFileReceiver(win)
+    expect(receiver.hostListens).toBe(false)
     const app = fakeApp()
     receiver.connect(app.target)
     expect((await receiver.api.importFiles([{ url: `${INBOX}/Perimeter.kml` }])).accepted).toEqual(['Perimeter.kml'])
+  })
+})
+
+describe('the import menu’s line where another app can’t hand a file over', () => {
+  const IPHONE = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1' }
+  const IPAD = { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15', maxTouchPoints: 5 }
+  const MAC = { ...IPAD, maxTouchPoints: 0 }
+  const ANDROID = { userAgent: 'Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36' }
+  const website = { hostListens: false }
+  const storeApp = { hostListens: true }
+
+  it('tells a phone’s website visitor to save the file first', () => {
+    expect(saveFirstHint(IPHONE, website)).toBe('Sent by AirDrop or WhatsApp? Save it to Files, then pick it here.')
+    expect(saveFirstHint(IPAD, website)).toBe(saveFirstHint(IPHONE, website))
+    expect(saveFirstHint(ANDROID, website)).toBe('Sent on WhatsApp? Save it to your phone, then pick it here.')
+  })
+
+  it('says nothing on a computer, or in a store app that is told about opened files', () => {
+    expect(saveFirstHint(MAC, website)).toBeNull()
+    expect(saveFirstHint(IPHONE, storeApp)).toBeNull()
+    expect(saveFirstHint(ANDROID, storeApp)).toBeNull()
+  })
+
+  it('still says it in a store app that isn’t told (no file types declared yet)', () => {
+    expect(saveFirstHint(IPHONE, { hostListens: false })).not.toBeNull()
   })
 })
 
@@ -756,9 +786,8 @@ describe('sniffKind', () => {
     expect(kind(new Uint8Array(0))).toBe('text')
   })
 
-  it('finds a PDF header after a little junk, but not inside a text or zipped file', () => {
+  it('calls a PDF what the importer does: a header after a little junk, but not inside a zipped file', () => {
     expect(kind(new Uint8Array([0, 0, 0x0a, ...strToU8('%PDF-1.7\n')]))).toBe('pdf')
-    expect(kind('<kml><Document><description>See %PDF-1.4 attached</description></Document></kml>')).toBe('kml')
     // A KMZ whose first entry is a PDF stored uncompressed.
     expect(kind(zipSync({ 'files/map.pdf': [strToU8('%PDF-1.7\n'), { level: 0 }], 'doc.kml': strToU8(KML) }))).toBe('zip')
   })

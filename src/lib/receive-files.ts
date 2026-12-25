@@ -15,14 +15,17 @@
  *     the browser's launch queue (`file_handlers` in the web manifest).
  *
  * All three end in the app's ordinary import ("+ → Files"): a GeoPDF goes to
- * My Maps, anything else becomes layers, with the same messages. Whatever
- * arrives before the app has started waits in a queue.
+ * My Maps, anything else becomes layers, with the same messages, and a file
+ * that isn't a map gets the importer's own message. Whatever arrives before
+ * the app has started waits in a queue.
  *
  * Only files that are already on this device come in this way: bytes, or an
  * address on the page's own origin (in the store app that covers the web
  * view's addresses for local files). A web link never does: "From a link"
  * has its own checks.
  */
+import { phoneKind, type PickerPlatform } from './import-accept'
+import { isPdfBytes } from './importers'
 import { filesystemPlugin, nativeCapacitor, type CapacitorGlobal } from './storage/capacitor'
 
 /** localStorage key for files the host saved before it opened the page: a
@@ -63,7 +66,7 @@ export type IncomingFile = IncomingBytes | IncomingUrl
 export interface ReceiveResult {
   /** Names of the files given to the importer. Its own messages say how each went. */
   accepted: string[]
-  /** Files turned away before import, each with the message the person saw. */
+  /** Files that never reached the importer, each with the message the person saw. */
   rejected: { name: string; reason: string }[]
 }
 
@@ -122,13 +125,13 @@ export interface LaunchParams {
   files?: readonly { getFile(): Promise<File> }[]
 }
 
-// ---- What a file is, from its first bytes ----
+// ---- A usable name for a file, from its first bytes ----
 
 export type FileKind = 'pdf' | 'zip' | 'kml' | 'gpx' | 'geojson' | 'text' | 'binary'
 
 const HEAD_BYTES = 4096
 
-/** Extensions the importer knows. A file named with one is the importer's to judge. */
+/** Extensions the importer knows: a name that ends in one is left as it is. */
 const KNOWN_EXTENSIONS = new Set(['pdf', 'kml', 'kmz', 'gpx', 'geojson', 'json', 'csv', 'tsv', 'txt', 'zip', 'shp'])
 
 /** Extension for a MIME type, used only when the name has none we know. */
@@ -142,19 +145,14 @@ const TYPE_EXTENSIONS: Record<string, string> = {
   'text/comma-separated-values': 'csv',
 }
 
-function indexOfAscii(bytes: Uint8Array, text: string): number {
-  outer: for (let i = 0; i + text.length <= bytes.length; i++) {
-    for (let j = 0; j < text.length; j++) if (bytes[i + j] !== text.charCodeAt(j)) continue outer
-    return i
-  }
-  return -1
-}
-
 /**
- * What a file is, from its first bytes. Senders such as WhatsApp and Android
- * file managers often give no usable name or type, so neither is trusted.
+ * What a file looks like from its first bytes, to name one that arrived
+ * without a usable name: senders such as WhatsApp and Android file managers
+ * often give none. Whether it really is a map is the importer's call
+ * (importers.ts), and a PDF is whatever the importer says is one.
  */
 export function sniffKind(head: Uint8Array): FileKind {
+  if (isPdfBytes(head)) return 'pdf'
   // A zip (KMZ, zipped shapefile): a first entry, or the end record of an empty archive.
   if (head[0] === 0x50 && head[1] === 0x4b && ((head[2] === 3 && head[3] === 4) || (head[2] === 5 && head[3] === 6))) {
     return 'zip'
@@ -166,11 +164,8 @@ export function sniffKind(head: Uint8Array): FileKind {
   } else if (!head.includes(0)) {
     text = new TextDecoder().decode(head)
   }
-  const start = text?.replace(/^\uFEFF/, '').trimStart() ?? ''
-  const marked = start.startsWith('<') || start.startsWith('{') || start.startsWith('[')
-  // A PDF may have a little junk before its header (readers look in the first 1024 bytes).
-  if (!marked && indexOfAscii(head.subarray(0, 1024), '%PDF-') >= 0) return 'pdf'
   if (text === null) return 'binary'
+  const start = text.replace(/^\uFEFF/, '').trimStart()
   if (start.startsWith('<')) {
     if (/<kml[\s>]/i.test(start)) return 'kml'
     if (/<gpx[\s>]/i.test(start)) return 'gpx'
@@ -210,10 +205,10 @@ function nameFromUrl(url: string): string {
 const FALLBACK_NAME = 'Shared file'
 
 /**
- * The name the importer gets. Today it sends a file to My Maps only when the
- * name ends in .pdf, and reads CSV only by extension, so a file that arrived
- * without a usable name gets the extension its content (or, for CSV and KMZ,
- * the sender's type) calls for.
+ * The name the importer gets. It names the layer or map after the file and
+ * reads CSV only by extension, so a file that arrived without a usable name
+ * gets the extension its content (or, for CSV and KMZ, the sender's type)
+ * calls for.
  */
 function importName(name: string, kind: FileKind, type: string): string {
   const ext = extensionOf(name)
@@ -238,12 +233,10 @@ function cleanType(raw: unknown): string {
   return /^[\w.+-]+\/[\w.+-]+$/.test(type) && type !== 'application/octet-stream' ? type : ''
 }
 
-// ---- Why a file was turned away (the text follows the file's name in the message) ----
+// ---- Why a file never reached the importer (the text follows the file's name in the message) ----
 
 const NOT_A_FILE = "wasn't handed over as a file."
 const EMPTY = 'is empty. Ask the sender to send it again.'
-const NOT_A_MAP =
-  "isn't a map file Carmanah Maps can open. It opens KML, KMZ, GPX, GeoJSON, CSV, zipped shapefiles and georeferenced PDFs."
 const NOT_LOCAL = "isn't a file on this device. For a web link, use My Maps → + → From a link."
 const unreadable = (detail?: string) => `couldn't be read${detail ? ` (${detail})` : ''}. Try sending it again.`
 
@@ -306,6 +299,8 @@ export class FileReceiver {
   private busy = false
   private recent = new Map<string, number>()
   private firstLaunch = true
+  /** Set once the store app's "a file was opened" event is being listened to. */
+  hostListens = false
 
   constructor(env: ReceiverEnv) {
     this.env = env
@@ -497,7 +492,6 @@ export class FileReceiver {
 
     const name = labelOf(item)
     const kind = sniffKind(new Uint8Array(await blob.slice(0, HEAD_BYTES).arrayBuffer()))
-    if (kind === 'binary' && !KNOWN_EXTENSIONS.has(extensionOf(name))) throw new Refusal(NOT_A_MAP)
     const type = cleanType(it.type) || cleanType(blob.type)
     return new File([blob], importName(name, kind, type), { type: kind === 'pdf' ? 'application/pdf' : type })
   }
@@ -629,7 +623,9 @@ export function installFileReceiver(win: HostWindow = window): FileReceiver {
   try {
     if (cap) {
       // The store app: a file opened while this page is showing.
-      const listening = appPlugin(cap)?.addListener('appUrlOpen', (event) => void receiver.handleUrlOpen(event))
+      const plugin = appPlugin(cap)
+      const listening = plugin?.addListener('appUrlOpen', (event) => void receiver.handleUrlOpen(event))
+      receiver.hostListens = !!plugin
       void Promise.resolve(listening).catch(() => {})
     } else {
       // The installed website on a computer: "Open with → Carmanah Maps".
@@ -639,4 +635,20 @@ export function installFileReceiver(win: HostWindow = window): FileReceiver {
     // No way to listen here. importFiles and the saved list still work.
   }
   return receiver
+}
+
+// ---- Where another app can't hand a file over ----
+
+/**
+ * A line for the import menu's Files item on a phone where "Open in Carmanah"
+ * doesn't exist: a website can't be offered for a file (on iPhone not even
+ * when it is on the Home Screen), and neither can a store app that doesn't
+ * report opened files. Null where it doesn't apply.
+ */
+export function saveFirstHint(platform: PickerPlatform, receiver: Pick<FileReceiver, 'hostListens'>): string | null {
+  if (receiver.hostListens) return null
+  const phone = phoneKind(platform)
+  if (phone === 'ios') return 'Sent by AirDrop or WhatsApp? Save it to Files, then pick it here.'
+  if (phone === 'android') return 'Sent on WhatsApp? Save it to your phone, then pick it here.'
+  return null
 }

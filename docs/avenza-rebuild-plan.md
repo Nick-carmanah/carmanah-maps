@@ -178,7 +178,8 @@ doesn't help us. Files reach our app through Files/email/Drive today.
 AirDrop, WhatsApp or email can open straight in Carmanah once the app
 declares the file types ("Open in" on iPhone, intent filters on Android).
 The page's half is built: `window.carmanahMaps.importFiles`
-(`src/lib/receive-files.ts`) takes a received file into the ordinary import.
+(`src/lib/receive-files.ts`) takes a received file into the ordinary import
+and shows it on the map.
 The crew app's half is a Phase D spec for the Carmanah App master, written
 as a checklist in [crew-app-handoff.md §11](crew-app-handoff.md#11-receiving-files-from-other-apps).
 Until that ships, and on the website on a phone, the file goes to Files and
