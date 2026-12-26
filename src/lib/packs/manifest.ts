@@ -46,7 +46,12 @@ export interface PackManifest {
   /** Area covered, buffer included: west, south, east, north. */
   bbox: Bbox
   bufferKm: number
-  /** The perimeter it was cut around (simplified), or null for a box. */
+  /**
+   * The perimeter it was cut around (simplified), or null for a box. Also
+   * null for a "My area" pack an older version saved, once renamed at start
+   * (my-area.ts): its outline was the person's own, so it was dropped, but its
+   * tiles still cover that outline plus the buffer, not all of `bbox`.
+   */
   perimeter: { type: 'MultiPolygon'; coordinates: LonLat[][][] } | null
   /** Hectares inside the perimeter (or the box), buffer not included. */
   areaHa: number

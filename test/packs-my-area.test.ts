@@ -5,8 +5,8 @@
  * kept when a person is removed. A pack saved from one of the person's own
  * areas must not carry the shape they drew or the name they gave it: not in
  * pack.json, not in the download's job file while it runs, not in the
- * folder's name. And packs an older version saved that way are converted
- * when the list is first read.
+ * folder's name. And packs an older version saved that way are renamed in
+ * place when the list is first read, without touching their map files.
  *
  * Saved end to end here (the small-area route, tile by tile, with the network
  * faked), with an obviously made-up name on the area, and every byte and
@@ -16,8 +16,9 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { LonLat } from '../src/lib/packs/area'
-import { myAreaRequest, uniqueName } from '../src/lib/packs/my-area'
+import { myAreaPackRequest, myAreaRequest, renamedMessage, uniqueName } from '../src/lib/packs/my-area'
 import { mockCapacitor } from './helpers/mock-capacitor'
+import { memoryOpfs } from './helpers/memory-opfs'
 
 /** Drawn by a person: a notched block, with a notch vertex well inside its box. */
 const DRAWN: LonLat[] = [
@@ -110,19 +111,23 @@ describe('My area, saved as an offline map', () => {
   })
 
   it('is how the Offline maps sheet asks for My area, with a name no other pack on the list has', () => {
+    expect(myAreaPackRequest({ name: PRIVATE_NAME, coordinates: DRAWN }, 0, []).name).toBe(BOX_NAME)
+    expect(myAreaPackRequest({ name: PRIVATE_NAME, coordinates: DRAWN }, 0, [BOX_NAME, 'Map view 50.239, -121.583']).name).toBe(`${BOX_NAME} (2)`)
+    expect(uniqueName(BOX_NAME, [BOX_NAME, `${BOX_NAME} (2)`])).toBe(`${BOX_NAME} (3)`)
     const sheet = readFileSync(join(import.meta.dirname, '../src/components/OfflineMapsSheet.tsx'), 'utf8')
     const branch = sheet.slice(sheet.indexOf("if (choice === 'area') {"), sheet.indexOf('const b = map?.getBounds()'))
-    expect(branch).toContain('myAreaRequest({ name: f.name, coordinates:')
-    expect(branch).toContain('uniqueName(r.name, takenNames())')
-    expect(uniqueName(BOX_NAME, [])).toBe(BOX_NAME)
-    expect(uniqueName(BOX_NAME, [BOX_NAME, `${BOX_NAME} (2)`])).toBe(`${BOX_NAME} (3)`)
+    expect(branch).toContain('return myAreaPackRequest({ name: f.name, coordinates:')
+    expect(branch).toContain('takenNames())')
+    expect(branch).not.toMatch(/name: f\.name \|\||f\.name,\s*area/)
   })
 })
 
 describe('"My area" packs an older version saved', () => {
-  /** What an older version left in the shared folder: pack.json with the person's name and shape, in a folder named after it. */
+  /** What an older version left: pack.json with the person's name and shape, in a folder named after it. */
   const OLD_ID = 'zz-madeup-private-place-7731-20261201'
-  const oldManifest = (id: string, name: string, extra: object = {}) => ({
+  const OTHER_ID = 'zz-another-madeup-7731-20261203'
+  const elsewhere = { type: 'MultiPolygon', coordinates: [[[[-119, 51], [-118.9, 51], [-118.9, 51.1], [-119, 51]]]] }
+  const manifest = (id: string, name: string, extra: object = {}) => ({
     format: 'carmanah-pack',
     version: 1,
     id,
@@ -141,70 +146,166 @@ describe('"My area" packs an older version saved', () => {
     madeBy: 'app',
     ...extra,
   })
-  const put = (cap: ReturnType<typeof mockCapacitor>, path: string, data: string | object) =>
-    cap.files.set(`LIBRARY_NO_CLOUD/maps/_packs/${path}`, new TextEncoder().encode(typeof data === 'string' ? data : JSON.stringify(data)))
-
-  function seed(cap: ReturnType<typeof mockCapacitor>) {
-    put(cap, `${OLD_ID}/pack.json`, oldManifest(OLD_ID, PRIVATE_NAME))
-    put(cap, `${OLD_ID}/basemap.pmtiles`, 'BASE1')
-    put(cap, `${OLD_ID}/terrain.pmtiles`, 'TERR1')
-    // Kept as they are: a fire's pack, a "This view" pack, a ready-made one.
-    const elsewhere = { type: 'MultiPolygon', coordinates: [[[[-119, 51], [-118.9, 51], [-118.9, 51.1], [-119, 51]]]] }
-    put(cap, 'k61067-20261201/pack.json', oldManifest('k61067-20261201', 'Made-up Fire (K61067)', { fireNumber: 'K61067', perimeter: elsewhere }))
-    put(cap, 'map-view-50-100-121-500-20261201/pack.json', oldManifest('map-view-50-100-121-500-20261201', 'Map view 50.100, -121.500', { perimeter: null }))
-    put(cap, 'ready-20261201/pack.json', oldManifest('ready-20261201', 'Ready-made BC', { madeBy: 'builder', perimeter: elsewhere }))
-    // A paused download of someone's area, from before, with part of a file; and a paused fire download.
-    put(cap, 'zz-other-madeup-private-7731-20261202/job.json', {
-      id: 'zz-other-madeup-private-7731-20261202', name: 'Zz Other Madeup Private 7731', kind: 'cut', state: 'paused', bytesTotal: 99,
+  /** Everything in the shared folder before: packs of every kind, and downloads paused and still going. */
+  const SEED: Record<string, string | object> = {
+    [`${OLD_ID}/pack.json`]: manifest(OLD_ID, PRIVATE_NAME),
+    [`${OLD_ID}/basemap.pmtiles`]: 'BASE1',
+    [`${OLD_ID}/terrain.pmtiles`]: 'TERR1',
+    [`${OTHER_ID}/pack.json`]: manifest(OTHER_ID, 'Zz Another Madeup 7731', { bbox: [-122, 49, -121.9, 49.1], perimeter: elsewhere }),
+    [`${OTHER_ID}/basemap.pmtiles`]: 'BASE2',
+    'k61067-20261201/pack.json': manifest('k61067-20261201', 'Made-up Fire (K61067)', { fireNumber: 'K61067', perimeter: elsewhere }),
+    'map-view-50-100-121-500-20261201/pack.json': manifest('map-view-50-100-121-500-20261201', 'Map view 50.100, -121.500', { perimeter: null }),
+    'ready-20261201/pack.json': manifest('ready-20261201', 'Ready-made BC', { madeBy: 'builder', perimeter: elsewhere }),
+    // Downloads of someone's areas, from before: one paused 95% of the way, one still going in another tab.
+    'zz-paused-madeup-7731-20261202/job.json': {
+      id: 'zz-paused-madeup-7731-20261202', name: 'Zz Paused Madeup 7731', kind: 'cut', state: 'paused', bytesTotal: 100,
       created: '2026-12-02T00:00:00Z', area: { rings: [DRAWN], bufferM: 2000 }, files: [],
-    })
-    put(cap, 'zz-other-madeup-private-7731-20261202/basemap.pmtiles.part', 'PART')
-    put(cap, 'k70001-20261202/job.json', {
-      id: 'k70001-20261202', name: 'Other Fire (K70001)', fireNumber: 'K70001', kind: 'cut', state: 'paused', bytesTotal: 99,
-      created: '2026-12-02T00:00:00Z', area: { rings: [[[-120, 50], [-119.9, 50], [-119.9, 50.1]]], bufferM: 0 }, files: [],
-    })
+    },
+    'zz-paused-madeup-7731-20261202/basemap.pmtiles.part': 'PART-95-PERCENT',
+    'zz-running-madeup-7731-20261202/job.json': {
+      id: 'zz-running-madeup-7731-20261202', name: 'Zz Running Madeup 7731', kind: 'small', state: 'running', wasRunning: true, bytesTotal: 0,
+      created: '2026-12-02T00:00:00Z', area: { rings: [DRAWN], bufferM: 0 }, files: [],
+    },
+  }
+  const asText = (data: string | object) => (typeof data === 'string' ? data : JSON.stringify(data))
+
+  function seedPhone(cap: ReturnType<typeof mockCapacitor>) {
+    for (const [path, data] of Object.entries(SEED)) cap.files.set(`LIBRARY_NO_CLOUD/maps/_packs/${path}`, new TextEncoder().encode(asText(data)))
   }
 
-  it('turns each into the box, named by where it is, its map files moved with it; drops a paused one; leaves the rest', async () => {
-    const t = await setup()
-    seed(t.cap)
-    const registry = new t.PackRegistry(t.openSharedPackFiles)
+  /** The pack list as a fresh page reads it. */
+  async function pageLoad() {
+    vi.resetModules()
+    const { PackRegistry } = await import('../src/lib/packs/registry')
+    const { openSharedPackFiles } = await import('../src/lib/storage/files')
+    const registry = new PackRegistry(openSharedPackFiles)
     await registry.load()
+    return registry
+  }
+
+  it('renames each in place and drops its outline; its folder, map files and every download stay exactly as they were', async () => {
+    const t = await setup()
+    seedPhone(t.cap)
+    const registry = await pageLoad()
     expect(registry.packs.map((p) => [p.id, p.name]).sort()).toEqual([
-      ['area-50-239-121-583-20261201', BOX_NAME],
       ['k61067-20261201', 'Made-up Fire (K61067)'],
       ['map-view-50-100-121-500-20261201', 'Map view 50.100, -121.500'],
       ['ready-20261201', 'Ready-made BC'],
+      [OTHER_ID, 'Area 51.050, -118.950'],
+      [OLD_ID, BOX_NAME],
     ])
-    const converted = registry.packs.find((p) => p.name === BOX_NAME)!
-    expect(converted.perimeter?.coordinates).toEqual([[BOX]])
+    const converted = registry.packs.find((p) => p.id === OLD_ID)!
+    expect(converted.perimeter).toBeNull()
     expect(converted.bbox).toEqual([-121.64, 50.2, -121.52, 50.28])
     expect(converted.files.map((f) => f.sha256)).toEqual(['a'.repeat(64), 'b'.repeat(64)])
-    expect(new TextDecoder().decode(t.cap.file(`maps/_packs/${converted.id}/basemap.pmtiles`))).toBe('BASE1')
-    expect(new TextDecoder().decode(t.cap.file(`maps/_packs/${converted.id}/terrain.pmtiles`))).toBe('TERR1')
-    // The paused download of someone's area is gone; the fire's is kept.
-    expect(registry.jobs.map((j) => j.id)).toEqual(['k70001-20261202'])
-    expectNothingPersonal(sharedText(t.cap))
-    expect(t.cap.paths().filter((p) => p.includes('.moving'))).toEqual([])
+    expect(registry.renamed).toEqual([
+      { from: 'Zz Another Madeup 7731', to: 'Area 51.050, -118.950' },
+      { from: PRIVATE_NAME, to: BOX_NAME },
+    ])
+    expect(renamedMessage(registry.renamed)).toBe(
+      'Offline maps: 2 maps of your own areas are now listed by where they are, like "Area 51.050, -118.950". The maps themselves are unchanged.',
+    )
+    // Only the two pack.json files changed; nothing was moved, renamed or deleted.
+    for (const [path, data] of Object.entries(SEED)) {
+      if (path === `${OLD_ID}/pack.json` || path === `${OTHER_ID}/pack.json`) continue
+      expect(new TextDecoder().decode(t.cap.file(`maps/_packs/${path}`)), path).toBe(asText(data))
+    }
+    // (The phone's store writes pack.json beside the old one, then swaps it in.)
+    const touched = t.cap.calls
+      .filter((c) => ['rename', 'deleteFile', 'rmdir'].includes(c.method))
+      .map((c) => String(c.options.from ?? c.options.path))
+      .filter((path) => !path.includes('/.probe'))
+    expect(touched.every((path) => /\/pack\.json(\.writing)?$/.test(path))).toBe(true)
+    // Nothing of the person in pack.json but its id, which is the folder's name (below).
+    const { id: keptId, ...rest } = JSON.parse(new TextDecoder().decode(t.cap.file(`maps/_packs/${OLD_ID}/pack.json`))) as { id: string }
+    expect(keptId).toBe(OLD_ID)
+    expectNothingPersonal([JSON.stringify(rest)])
+    // What stays, by design: the folder's name (renaming it would mean moving the map's files),
+    // and the downloads, until they finish.
+    expect(t.cap.file(`maps/_packs/${OLD_ID}/basemap.pmtiles`)).toBeDefined()
+    expect(registry.jobs.map((j) => j.id).sort()).toEqual(['zz-paused-madeup-7731-20261202', 'zz-running-madeup-7731-20261202'])
+    // A second start finds nothing more to do.
+    expect((await pageLoad()).renamed).toEqual([])
   })
 
-  it('finishes a conversion a stop cut short, at the next start', async () => {
+  it('says once, plainly, what one renamed map is called now', () => {
+    expect(renamedMessage([])).toBeNull()
+    expect(renamedMessage([{ from: 'North flank', to: BOX_NAME }])).toBe(
+      `Offline maps: "North flank" is now listed as "${BOX_NAME}", named by where it is. The map itself is unchanged.`,
+    )
+  })
+
+  describe('in the browser’s own file storage (OPFS)', () => {
+    async function browser() {
+      vi.resetModules()
+      const opfs = memoryOpfs()
+      opfs.install()
+      for (const [path, data] of Object.entries(SEED)) opfs.put(`maps/_packs/${path}`, asText(data))
+      return opfs
+    }
+    const pack = (opfs: ReturnType<typeof memoryOpfs>, id: string) => JSON.parse(opfs.text(`maps/_packs/${id}/pack.json`)!) as { name: string; perimeter: unknown }
+
+    it('renames them the same way, and touches nothing else', async () => {
+      const opfs = await browser()
+      const registry = await pageLoad()
+      expect(registry.packs.find((p) => p.id === OLD_ID)?.name).toBe(BOX_NAME)
+      expect(opfs.writes.filter((w) => w.startsWith('maps/_packs/') && !w.includes('/.probe'))).toEqual([`maps/_packs/${OTHER_ID}/pack.json`, `maps/_packs/${OLD_ID}/pack.json`])
+      expect(opfs.paths()).toEqual(Object.keys(SEED).map((p) => `maps/_packs/${p}`).sort())
+      expect(opfs.text(`maps/_packs/${OLD_ID}/basemap.pmtiles`)).toBe('BASE1')
+    })
+
+    it('leaves a map whose pack.json can’t be written exactly as it was, and still renames the others', async () => {
+      const opfs = await browser()
+      opfs.failWrites((path) => path.includes(OLD_ID))
+      const registry = await pageLoad()
+      expect(pack(opfs, OLD_ID)).toMatchObject({ name: PRIVATE_NAME })
+      expect(registry.packs.find((p) => p.id === OLD_ID)?.name).toBe(PRIVATE_NAME)
+      expect(registry.packs.find((p) => p.id === OTHER_ID)?.name).toBe('Area 51.050, -118.950')
+      expect(registry.renamed.map((r) => r.to)).toEqual(['Area 51.050, -118.950'])
+      // The next start, with writing working again, finishes it.
+      opfs.failWrites(null)
+      expect((await pageLoad()).renamed).toEqual([{ from: PRIVATE_NAME, to: BOX_NAME }])
+    })
+
+    it('leaves a map whose pack.json can’t be read alone', async () => {
+      const opfs = await browser()
+      opfs.failReads((path) => path === `maps/_packs/${OLD_ID}/pack.json`)
+      const registry = await pageLoad()
+      expect(registry.renamed.map((r) => r.to)).toEqual(['Area 51.050, -118.950'])
+      opfs.failReads(null)
+      expect(pack(opfs, OLD_ID)).toMatchObject({ name: PRIVATE_NAME })
+    })
+
+    it('two tabs starting at once end with every map whole, renamed once', async () => {
+      const opfs = await browser()
+      vi.resetModules()
+      const tabA = new (await import('../src/lib/packs/registry')).PackRegistry((await import('../src/lib/storage/files')).openSharedPackFiles)
+      vi.resetModules()
+      const tabB = new (await import('../src/lib/packs/registry')).PackRegistry((await import('../src/lib/storage/files')).openSharedPackFiles)
+      await Promise.all([tabA.load(), tabB.load()])
+      const after = await pageLoad()
+      expect(after.packs.map((p) => p.id).sort()).toEqual(
+        ['k61067-20261201', 'map-view-50-100-121-500-20261201', 'ready-20261201', OTHER_ID, OLD_ID].sort(),
+      )
+      expect(pack(opfs, OLD_ID)).toMatchObject({ name: BOX_NAME, perimeter: null })
+      expect(opfs.text(`maps/_packs/${OLD_ID}/basemap.pmtiles`)).toBe('BASE1')
+      expect(opfs.text(`maps/_packs/${OLD_ID}/terrain.pmtiles`)).toBe('TERR1')
+      expect(opfs.paths()).toEqual(Object.keys(SEED).map((p) => `maps/_packs/${p}`).sort())
+      expect(after.renamed).toEqual([])
+    })
+  })
+
+  it('puts back a pack.json whose rewrite was cut short on the phone, so the map stays on the list', async () => {
     const t = await setup()
-    seed(t.cap)
-    // Stopped after the note and one file moved: the old pack.json, with the name, is still there.
-    const id = 'area-50-239-121-583-20261201'
-    const manifest = { ...oldManifest(id, BOX_NAME), perimeter: { type: 'MultiPolygon', coordinates: [[BOX]] }, areaHa: 1700 }
-    put(t.cap, `${id}/.moving`, { from: OLD_ID, manifest })
-    t.cap.files.set(`LIBRARY_NO_CLOUD/maps/_packs/${id}/basemap.pmtiles`, t.cap.files.get(`LIBRARY_NO_CLOUD/maps/_packs/${OLD_ID}/basemap.pmtiles`)!)
-    t.cap.files.delete(`LIBRARY_NO_CLOUD/maps/_packs/${OLD_ID}/basemap.pmtiles`)
-    const registry = new t.PackRegistry(t.openSharedPackFiles)
-    await registry.load()
-    expect(registry.packs.filter((p) => p.name.startsWith('Area')).map((p) => p.id)).toEqual([id])
-    expect(t.cap.paths().filter((p) => p.startsWith(`maps/_packs/${id}/`))).toEqual([
-      `maps/_packs/${id}/basemap.pmtiles`,
-      `maps/_packs/${id}/pack.json`,
-      `maps/_packs/${id}/terrain.pmtiles`,
-    ])
-    expectNothingPersonal(sharedText(t.cap))
+    // Stopped between deleting the old pack.json and renaming the new one in.
+    const id = 'map-view-50-100-121-500-20261201'
+    t.cap.files.set(`LIBRARY_NO_CLOUD/maps/_packs/${id}/pack.json.writing`, new TextEncoder().encode(JSON.stringify(manifest(id, 'Map view 50.100, -121.500', { perimeter: null }))))
+    t.cap.files.set(`LIBRARY_NO_CLOUD/maps/_packs/${id}/basemap.pmtiles`, new TextEncoder().encode('BASE3'))
+    // A stray copy that isn't this folder's pack is left alone.
+    t.cap.files.set(`LIBRARY_NO_CLOUD/maps/_packs/stray-20261201/pack.json.writing`, new TextEncoder().encode(JSON.stringify(manifest('other-id', 'Map view 1.000, 2.000'))))
+    const registry = await pageLoad()
+    expect(registry.packs.map((p) => p.id)).toEqual([id])
+    expect(t.cap.paths().filter((p) => p.includes(id))).toEqual([`maps/_packs/${id}/basemap.pmtiles`, `maps/_packs/${id}/pack.json`])
+    expect(t.cap.file('maps/_packs/stray-20261201/pack.json.writing')).toBeDefined()
   })
 })

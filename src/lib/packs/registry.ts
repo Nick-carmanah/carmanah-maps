@@ -59,6 +59,8 @@ export class PackRegistry {
   private loading: Promise<void> | null = null
   private loadedOnce = false
   private tidied = false
+  /** Old "My area" packs renamed when the list was first read (./my-area.ts), for the page to say once. */
+  renamed: { from: string; to: string }[] = []
   private readers = new Map<string, Promise<PMTiles>>()
   private boxes = new Map<string, TileBox>()
   private listeners = new Set<Listener>()
@@ -115,7 +117,10 @@ export class PackRegistry {
     // older version become what "My area" saves now (./my-area.ts).
     if (this.files && !this.tidied) {
       this.tidied = true
-      await tidyOldPersonalPacks(this.files).catch((err) => console.warn('Old "My area" packs not converted:', err))
+      this.renamed = await tidyOldPersonalPacks(this.files).catch((err) => {
+        console.warn('Old "My area" packs not renamed:', err)
+        return []
+      })
     }
     const packs: PackManifest[] = []
     const jobs: JobSummary[] = []

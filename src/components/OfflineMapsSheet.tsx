@@ -8,7 +8,7 @@ import { areaBbox, bboxRing, ringsFromGeoJSON, ringsHectares, type Bbox, type Lo
 import { loadCatalog, resolveUrl, sourceFor, PACKS_URL, type LoadedCatalog } from '../lib/packs/catalog'
 import { OFM_MAX_TILES, planCut, planSmall, planWhole, type PlannedDownload } from '../lib/packs/download'
 import { packDownloads, type SmallSources } from '../lib/packs/manager'
-import { myAreaRequest, uniqueName } from '../lib/packs/my-area'
+import { myAreaPackRequest, uniqueName } from '../lib/packs/my-area'
 import { packRegistry } from '../lib/packs/registry'
 import { formatMB } from '../lib/packs/format'
 import { formatArea } from '../lib/units'
@@ -139,8 +139,7 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
       // shape or the name they gave it (lib/packs/my-area.ts).
       const f = areas.find((x) => x.id === areaId)
       if (!f) return null
-      const r = myAreaRequest({ name: f.name, coordinates: (f.coordinates as Position[]).map(([x, y]) => [x, y] as LonLat) }, bufferM)
-      return { ...r, name: uniqueName(r.name, takenNames()) }
+      return myAreaPackRequest({ name: f.name, coordinates: (f.coordinates as Position[]).map(([x, y]) => [x, y] as LonLat) }, bufferM, takenNames())
     }
     const b = map?.getBounds()
     if (!b) return null

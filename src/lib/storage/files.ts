@@ -687,14 +687,17 @@ export function openSharedPackFiles(): Promise<FileStore | null> {
 }
 
 /**
- * A page of the store app on which Capacitor isn't there: the iPhone app's
- * own address scheme, or Android's web view serving the app at
- * https://localhost. (Capacitor's bridge is normally on every page of the
- * app; this catches a page where it isn't.)
+ * A page of the store app on which Capacitor isn't there. The app's pages are
+ * at `capacitor://localhost` on an iPhone and `https://localhost` in Android's
+ * web view (the crew app's `server` settings, which the hand-over asks it to
+ * keep); any address that isn't http or https is taken as an app's too.
+ * (Capacitor's bridge is normally on every page of the app; this catches a
+ * page where it isn't.) An app served from another https host name without
+ * Capacitor would not be caught: docs/crew-app-handoff.md §5 says so.
  */
 function inStoreAppWithoutCapacitor(): boolean {
   if (typeof location === 'undefined') return false
-  if (location.protocol === 'capacitor:') return true
+  if (location.protocol !== 'http:' && location.protocol !== 'https:' && location.protocol !== 'file:') return true
   const agent = typeof navigator === 'undefined' ? '' : (navigator.userAgent ?? '')
   return location.protocol === 'https:' && location.hostname === 'localhost' && /Android/.test(agent) && /; wv\)/.test(agent)
 }

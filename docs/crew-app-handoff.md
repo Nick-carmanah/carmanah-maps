@@ -273,6 +273,12 @@ else; keep it that way on the page that removes people. If Capacitor or its
 Filesystem plugin isn't there, the call removes the database and settings,
 then rejects (`files: the phone's file storage can't be reached …`), so you
 know to try again; it never reports success with the files left behind.
+It knows it is in the store app by the address: `capacitor://localhost` on an
+iPhone (any address that isn't http or https counts) and `https://localhost`
+in Android's web view, the app's `server` settings today (§7 item 4). If the
+app were ever served from another https host name and a page called it
+without Capacitor, it couldn't tell it was in the app, and would remove the
+database and settings but not the files: keep `/capacitor.js` first.
 
 ```js
 // Once per page, or just before you need it: a plain script, no imports.
@@ -310,11 +316,13 @@ What it promises:
 - **Nothing shared:** never `maps/_packs/` (the offline maps everyone on
   the phone uses), the shared `carmanah-maps` database (the live-fire cache)
   or anyone else's data. The offline maps hold nothing of any one person: a
-  "My area" map is saved as a box around the area, named by where it is. One
-  an older version saved with the person's outline and name is turned into
-  such a box when the map page next starts, its map files kept; a paused
-  download of one is dropped (it can't become a box without signal). The
-  crew app hasn't shipped the map yet, so on crew phones there are none.
+  "My area" map is saved as a box around the area, named by where it is.
+  (One an older version saved kept the person's outline and name. The map
+  page renames it in place when it next starts and drops the outline, never
+  touching its map files, and says so once; its folder keeps the name an
+  older version gave it, and a download of one that hasn't finished is left
+  to finish first. Only the test website has any: the crew app has never
+  shipped the map.)
 - It refuses anything that isn't an owner id (`_packs`, `../u1`, `u1.`,
   empty) and rejects with `not an owner id`, touching nothing.
 - Removing someone with nothing on the phone, or removing them twice, is not
@@ -1235,7 +1243,8 @@ screen are credited (live fires only while they are on).
   Canada's statement word for word ("Canada terrain data contains
   information licensed under the Open Government Licence – Canada"). The
   full list (USGS, NOAA, ArcticDEM and the rest) is also in the notices
-  (§13), in every saved offline map and on every printed map.
+  (§13). Saved offline maps and printed maps, which cover BC, name the
+  sources for BC: USGS, NOAA and Canada's statement.
 - Live fires: "BC Wildfire Service. Contains information licensed under the
   Open Government Licence – British Columbia", linked to the licence.
 - Satellite: "Powered by Esri" and its sources.

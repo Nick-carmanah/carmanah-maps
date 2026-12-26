@@ -233,9 +233,13 @@ sheet lists the packs on this phone and has **Download an area**:
   named by where it is ("Area 50.239, -121.583", with "(2)" after it if
   that name is taken): never the shape the person drew or the name they
   gave it (`src/lib/packs/my-area.ts`). A pack an older version saved with
-  the shape and name becomes such a box when the page next starts, its map
-  files moved, not downloaded again; a paused download of one is dropped,
-  as it can't be made a box without planning it again over the network.
+  the shape and name is renamed in place when the page next starts, its
+  outline dropped, and the page says so once. Only its `pack.json` is
+  rewritten (whole or not at all), so the map can't be damaged: its files
+  aren't moved, its folder keeps the name the older version gave it, and a
+  download of one that hasn't finished is left to finish, then renamed at
+  the next start. Its tiles still cover the drawn shape plus the buffer, not
+  the whole box, so its `perimeter` is null.
 - **This view**: what's on screen.
 
 Each takes a buffer of 0, 2, 5 (the default) or 10 km. **Check size** plans

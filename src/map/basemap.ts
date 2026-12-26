@@ -107,8 +107,9 @@ const reliefAt = rest.findIndex((layer) => layer.id === 'waterway_tunnel')
  * lists a credit for each, to be shown "in a place that is reasonable to the
  * medium". On a phone the corner shows, word for word, the statement Canada's
  * licence asks for (BC's terrain is Canada's) and links "others" to that
- * page (USGS, NOAA, ArcticDEM and the rest); the full list is also in the open-source
- * notices (build/notices.ts) and in every saved pack and printed map.
+ * page (USGS, NOAA, ArcticDEM and the rest). The full list is also in the
+ * open-source notices (build/notices.ts); saved packs and printed maps, which
+ * cover BC, name the sources for BC (USGS, NOAA and Canada's statement).
  * Measured: with satellite and live fires on, the opening credits on a 320 px
  * phone stay below the crosshair.
  */

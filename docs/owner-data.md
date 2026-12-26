@@ -31,7 +31,7 @@ hand-off (the website, or a signed-out phone) the owner is `guest`.
 | Imported map files: originals, PMTiles pyramids | Files under `maps/<ownerId>/`: Capacitor Filesystem `Directory.LibraryNoCloud` in the app (iOS `Library/NoCloud`: not backed up, not in the Files app), OPFS on the website, or the `files` store of the owner's database on browsers without OPFS | yes |
 | Units of measurement, call-sign profile, look, navigation and QR settings, recent positions, built-in layers on/off, Mark's last type | localStorage `carmanah-maps.<ownerId>.<name>` (`units`, `profile`, `theme`, `mark-last`, …) | yes |
 | Live-fire cache (BC Wildfire Service data) | IndexedDB `carmanah-maps` → `kv` (`livefires`) | no, shared |
-| Offline map packs | `maps/_packs/<packId>/` | no, shared: nothing of any one person in them. "My area" is saved as a box around the area, named by where it is (`src/lib/packs/my-area.ts`); one an older version saved with the person's outline and name becomes such a box when the map page next starts, its map files kept, and a paused download of one is dropped |
+| Offline map packs | `maps/_packs/<packId>/` | no, shared: nothing of any one person in them. "My area" is saved as a box around the area, named by where it is (`src/lib/packs/my-area.ts`). One an older version saved (only on the test website) is renamed in place at the next start and its outline dropped; its map files and folder name stay, and an unfinished download of one finishes first |
 | Display toggles: grid, basemap choice, live-fire layer on/off, GPS averaging | localStorage `carmanah-grid`, `carmanah-basemap`, `carmanah-live-*`, `carmanah-gps-average` | no, per phone |
 
 `store.ts` and `mydata.ts` keep their exported functions. They now read and

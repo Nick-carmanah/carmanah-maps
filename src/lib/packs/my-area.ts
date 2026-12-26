@@ -1,5 +1,5 @@
 import { areaBbox, bboxRing, ringsHectares, type Bbox, type LonLat, type PackArea } from './area.ts'
-import { manifestJson, packIdFor, parseManifest, perimeterOf, type PackManifest } from './manifest.ts'
+import { manifestJson, parseManifest, type PackManifest } from './manifest.ts'
 import type { FileStore } from '../storage/files'
 
 /**
@@ -37,123 +37,158 @@ export function uniqueName(name: string, taken: Iterable<string>): string {
   for (let n = 2; ; n++) if (!names.has(`${name} (${n})`)) return `${name} (${n})`
 }
 
+/** The request for one of the person's areas, with a name no pack on the list has (`taken`). What the Offline maps sheet asks for. */
+export function myAreaPackRequest(
+  area: { name?: string; coordinates: LonLat[] },
+  bufferM: number,
+  taken: Iterable<string>,
+): { name: string; area: PackArea } {
+  const r = myAreaRequest(area, bufferM)
+  return { ...r, name: uniqueName(r.name, taken) }
+}
+
 // ---------- Packs saved before this ----------
 
 const MANIFEST = 'pack.json'
 const JOB = 'job.json'
-/** In a pack folder that is being filled from an old one: `{ from, manifest }`. */
-const MOVING = '.moving'
 
-/** How the app names its own packs that hold nothing personal: a fire's, "This view"'s, and "My area"'s now. */
+/** How the app names its own packs that hold nothing personal: "This view"'s, and "My area"'s now. (A fire's carry its fire number.) */
 const NEUTRAL_NAME = /^(Area|Map view) -?\d{1,3}\.\d{3}, -?\d{1,3}\.\d{3}( \(\d+\))?$/
 
 /**
- * Made on this phone from one of someone's own areas, before those were saved
- * as boxes: made by the app, not for a fire, and not named the neutral way.
- * (Ready-made packs are made by the builder; "This view" was always a box
- * named "Map view …".)
+ * A finished pack made on this phone from one of someone's own areas before
+ * those were saved as boxes: made by the app, not for a fire, and not named
+ * the neutral way. (Ready-made packs are made by the builder; "This view" was
+ * always a box named "Map view …".)
  */
-export function isOldPersonalPack(m: { name: string; fireNumber?: string; madeBy?: string; kind?: string }): boolean {
-  const byApp = m.madeBy === 'app' || m.kind === 'cut' || m.kind === 'small'
-  return byApp && !m.fireNumber && !NEUTRAL_NAME.test(m.name)
+export function isOldPersonalPack(m: { name: string; fireNumber?: string; madeBy?: string }): boolean {
+  return m.madeBy === 'app' && !m.fireNumber && !NEUTRAL_NAME.test(m.name)
 }
 
-async function readJson(store: FileStore, path: string): Promise<unknown> {
+/** The pack.json of a folder, or null if there is none or it isn't a pack; throws if it can't be read. */
+async function readPack(store: FileStore, id: string): Promise<PackManifest | null> {
+  const blob = await store.read(`${id}/${MANIFEST}`)
+  if (!blob) return null
   try {
-    const blob = await store.read(path)
-    return blob ? (JSON.parse(await blob.text()) as unknown) : null
+    const m = parseManifest(JSON.parse(await blob.text()))
+    return m.id === id ? m : null
   } catch {
     return null
   }
 }
 
-/** Move a pack's files into its new folder, then its pack.json; drop the old folder. Safe to run again after a stop. */
-async function finishMove(store: FileStore, id: string, marker: { from: string; manifest: PackManifest }): Promise<void> {
-  for (const name of await store.list(marker.from)) {
-    if (name !== MANIFEST && name !== JOB && name !== MOVING) await store.rename(`${marker.from}/${name}`, `${id}/${name}`)
+/**
+ * The phone's file store writes a file beside the old one, then deletes the
+ * old one and renames the new one in (iOS can't rename over a file). A stop
+ * between the two leaves `pack.json.writing` and no `pack.json`, and the map
+ * would drop off the list with its files still there. Finish the swap, if the
+ * waiting copy is a whole pack.json for this folder.
+ */
+async function finishSwap(store: FileStore, id: string): Promise<PackManifest | null> {
+  try {
+    const blob = await store.read(`${id}/${MANIFEST}.writing`)
+    if (!blob) return null
+    const m = parseManifest(JSON.parse(await blob.text()))
+    if (m.id !== id) return null
+    await store.rename(`${id}/${MANIFEST}.writing`, `${id}/${MANIFEST}`)
+    return m
+  } catch {
+    return null
   }
-  await store.write(`${id}/${MANIFEST}`, [manifestJson(marker.manifest)])
-  await store.removeDir(marker.from)
-  await store.remove(`${id}/${MOVING}`)
+}
+
+/** The name in a folder's job.json, for a download still going (so a converted name doesn't take it). */
+async function jobName(store: FileStore, id: string): Promise<string | null> {
+  try {
+    const blob = await store.read(`${id}/${JOB}`)
+    const job = blob ? (JSON.parse(await blob.text()) as { name?: unknown }) : null
+    return typeof job?.name === 'string' ? job.name : null
+  } catch {
+    return null
+  }
 }
 
 /**
- * Packs made from someone's own area before this version keep the shape they
- * drew, the name they gave it, and that name in the folder's name. At start,
- * before the list is read, each becomes what "My area" saves now: the box
- * around the area, named by where it is, in a folder named the same way. Its
- * map files move with it, untouched, so it works offline as before.
+ * Packs made from someone's own area before this version keep, in their
+ * pack.json, the shape that person drew and the name they gave it. When the
+ * list is first read, each pack.json is rewritten in place: named by where
+ * the area is ("Area 50.239, -121.583"), the outline dropped. Nothing else
+ * changes, so this can never damage a saved map:
  *
- * Crash-safe: the new folder first gets a note of where it comes from and its
- * new pack.json; then the files move; then the old folder goes. A stop at any
- * point is finished at the next start.
+ *  - Only pack.json is written, whole, and every store writes a file whole or
+ *    not at all (the phone's file store writes a copy, then renames it over;
+ *    the browser's commits a file on close; IndexedDB in one transaction).
+ *    A map is either still the old one or the new one, never half of each.
+ *  - No map file is moved, renamed or deleted, and the folder keeps its name.
+ *  - Each pack on its own: one that can't be read or written is left as it
+ *    was, and the others carry on. Reading it again just before writing
+ *    means a pack another tab has converted in the meantime is left alone;
+ *    two tabs that both write it write a pack.json for the same map.
+ *  - Downloads that are paused or still going are not touched. Their job file
+ *    keeps the old name and shape until they finish; the pack they become is
+ *    converted at the next start.
  *
- * A download of such an area that was paused or had failed is dropped
- * instead: it can't be turned into a box without planning it again, which
- * needs signal, and its partial files would no longer fit. Its tiles are
- * public map tiles; the person starts it again from Offline maps → My area.
+ * Before that, a pack.json whose rewrite a stop cut short on the phone is put
+ * back (finishSwap), whatever wrote it.
+ *
+ * What stays: the folder's name, which an older version made from the area's
+ * name. Renaming the folder means moving the map's files, which can't be made
+ * safe on the website when two tabs are open. Such packs exist only on the
+ * test website, used by one person; the crew app has never shipped the map.
+ *
+ * The outline isn't replaced by the box: the map's tiles were cut to the
+ * shape (plus the buffer), so the box would claim corners it doesn't have.
+ * `perimeter` is null and `areaHa` is the box's.
+ *
+ * Returns what was renamed, so the page can say so once.
  */
-export async function tidyOldPersonalPacks(store: FileStore): Promise<{ converted: string[]; dropped: string[] }> {
-  const converted: string[] = []
-  const dropped: string[] = []
-  const folders = async () => (await store.list('')).filter((id) => !id.startsWith('.') && !id.startsWith('_'))
-  // A move a stop cut short.
-  for (const id of await folders()) {
-    const marker = (await readJson(store, `${id}/${MOVING}`)) as { from?: unknown; manifest?: unknown } | null
-    if (!marker) continue
-    let manifest: PackManifest | null = null
-    try {
-      manifest = parseManifest(marker.manifest)
-    } catch {
-      // A note that can't be read: nothing to finish with.
-    }
-    if (manifest && manifest.id === id && typeof marker.from === 'string') {
-      await finishMove(store, id, { from: marker.from, manifest })
-      converted.push(id)
-    } else {
-      await store.removeDir(id)
-    }
-  }
-  const ids = await folders()
-  const taken = new Set(ids)
+export async function tidyOldPersonalPacks(store: FileStore): Promise<{ from: string; to: string }[]> {
+  const renamed: { from: string; to: string }[] = []
+  const ids = (await store.list('')).filter((id) => !id.startsWith('.') && !id.startsWith('_')).sort()
   const names: string[] = []
   const old: { id: string; m: PackManifest }[] = []
   for (const id of ids) {
-    const raw = await readJson(store, `${id}/${MANIFEST}`)
-    if (raw) {
-      let m: PackManifest
-      try {
-        m = parseManifest(raw)
-      } catch {
+    let m: PackManifest | null
+    try {
+      m = await readPack(store, id)
+    } catch {
+      continue // can't be read now: leave it as it is
+    }
+    if (!m) m = await finishSwap(store, id)
+    if (m && isOldPersonalPack(m)) old.push({ id, m })
+    else if (m) names.push(m.name)
+    else {
+      const job = await jobName(store, id)
+      if (job) names.push(job)
+    }
+  }
+  for (const { id, m } of old) {
+    try {
+      const rings: LonLat[][] = m.perimeter ? m.perimeter.coordinates.map((polygon) => polygon[0]) : [bboxRing(m.bbox)]
+      const box = areaBbox({ rings, bufferM: 0 })
+      const name = uniqueName(areaName(box), names)
+      // Another tab may have converted it since the list was read.
+      const now = await readPack(store, id)
+      if (!now || !isOldPersonalPack(now)) {
+        if (now) names.push(now.name)
         continue
       }
-      if (m.id !== id) continue
-      if (isOldPersonalPack(m)) old.push({ id, m })
-      else names.push(m.name)
-      continue
-    }
-    const job = (await readJson(store, `${id}/${JOB}`)) as { id?: unknown; name?: unknown; fireNumber?: unknown; kind?: unknown } | null
-    if (job && job.id === id && typeof job.name === 'string') {
-      if (isOldPersonalPack({ name: job.name, fireNumber: job.fireNumber as string | undefined, kind: String(job.kind) })) {
-        await store.removeDir(id)
-        dropped.push(id)
-      } else names.push(job.name)
+      const next: PackManifest = { ...now, name, perimeter: null, areaHa: Math.round(ringsHectares([bboxRing(box)])) }
+      await store.write(`${id}/${MANIFEST}`, [manifestJson(next)])
+      names.push(name)
+      renamed.push({ from: m.name, to: name })
+    } catch (err) {
+      console.warn(`Offline map ${id} not renamed:`, err)
     }
   }
-  for (const { id: from, m } of old) {
-    const rings: LonLat[][] = m.perimeter ? m.perimeter.coordinates.map((polygon) => polygon[0]) : [bboxRing(m.bbox)]
-    const box = areaBbox({ rings, bufferM: 0 })
-    const ring = bboxRing(box)
-    const name = uniqueName(areaName(box), names)
-    names.push(name)
-    const base = packIdFor(name, m.created)
-    let id = base
-    for (let n = 2; taken.has(id); n++) id = `${base}-${n}`
-    taken.add(id)
-    const manifest: PackManifest = { ...m, id, name, perimeter: perimeterOf([ring]), areaHa: Math.round(ringsHectares([ring])) }
-    await store.write(`${id}/${MOVING}`, [JSON.stringify({ from, manifest })])
-    await finishMove(store, id, { from, manifest })
-    converted.push(id)
+  return renamed
+}
+
+/** What the page says once, when tidyOldPersonalPacks renamed something. */
+export function renamedMessage(renamed: { from: string; to: string }[]): string | null {
+  if (!renamed.length) return null
+  if (renamed.length === 1) {
+    return `Offline maps: "${renamed[0].from}" is now listed as "${renamed[0].to}", named by where it is. The map itself is unchanged.`
   }
-  return { converted, dropped }
+  return `Offline maps: ${renamed.length} maps of your own areas are now listed by where they are, like "${renamed[0].to}". The maps themselves are unchanged.`
 }

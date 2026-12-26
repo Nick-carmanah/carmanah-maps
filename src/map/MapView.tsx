@@ -42,6 +42,8 @@ import { fillInMapWorkers } from '../lib/old-safari'
 import { opensFeature, pickTapTarget } from './tap-target'
 import { packTransformRequest, registerPackProtocol } from '../lib/packs/protocol'
 import { packDownloads, type SmallSources } from '../lib/packs/manager'
+import { renamedMessage } from '../lib/packs/my-area'
+import { packRegistry } from '../lib/packs/registry'
 import OfflineMapsSheet from '../components/OfflineMapsSheet'
 import CoordSheet from '../components/CoordSheet'
 import LocationHelp from '../components/LocationHelp'
@@ -332,6 +334,11 @@ export default function MapView({
       (name, message) => onNotifyRef.current(`${name}: ${message}`, true),
     )
     void packDownloads.resumeInterrupted(SMALL_SOURCES)
+    // Old "My area" packs renamed as the list was first read: say so once.
+    void packRegistry.load().then(() => {
+      const said = renamedMessage(packRegistry.renamed)
+      if (said) onNotifyRef.current(said)
+    })
   }, [])
 
   useEffect(() => {

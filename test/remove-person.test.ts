@@ -221,6 +221,12 @@ describe('remove-person.js', () => {
     await expect(removePerson('u1')).rejects.toThrow(/files: the phone's file storage can't be reached: load \/capacitor\.js before this script/)
   })
 
+  it('on any page that isn’t http or https (an app’s own scheme) without Capacitor, says the same', async () => {
+    vi.stubGlobal('location', { protocol: 'carmanah:', hostname: 'app', href: 'carmanah://app/' })
+    const removePerson = loadScript('none')
+    await expect(removePerson('u1')).rejects.toThrow(/load \/capacitor\.js before this script/)
+  })
+
   it('on an Android page of the store app where Capacitor isn’t there, says the same', async () => {
     vi.stubGlobal('location', { protocol: 'https:', hostname: 'localhost', href: 'https://localhost/' })
     vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 9; wv) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36' })
