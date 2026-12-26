@@ -26,6 +26,7 @@ import {
   type PrecacheManifest,
 } from '../build/embedded'
 import { sampleWanted } from '../build/reference'
+import { themeBootScript } from '../build/theme-boot'
 import { GLYPH_RANGES, MAP_FONTSTACKS, MAP_STYLE } from '../src/map/basemap'
 import { COMMITTED, expectMedicalPacks } from './helpers/reference-build'
 
@@ -128,6 +129,16 @@ describe('the embedded page', () => {
     for (const url of urls.filter((u) => u !== CAPACITOR_SCRIPT)) {
       expect(url, url).toMatch(/^\/maps\/assets\/[\w.-]+-[\w-]{8}\.(js|css)$/)
     }
+  })
+
+  // The look (Dark or Sunlight) is set before anything is drawn: src/lib/theme-boot.ts.
+  it('picks the look in <head> with one inline script, exactly the one in the source', () => {
+    const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1])
+    expect(inline).toEqual([themeBootScript(ROOT)])
+    const at = html.indexOf('<script>')
+    expect(at).toBeGreaterThan(html.indexOf(`<script src="${CAPACITOR_SCRIPT}">`))
+    expect(at).toBeLessThan(html.indexOf('</head>'))
+    expect(html.slice(0, html.indexOf('<body'))).toContain('<meta name="theme-color" content="#1a1a1a"')
   })
 
   it('leaves out the website-only files', () => {

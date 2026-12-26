@@ -1,0 +1,387 @@
+/* Every colour the interface uses, as variables, in two looks:
+
+     Dark      today's look, and the default.
+     Sunlight  black on white with thick lines, for reading the screen outdoors
+               in direct sun.
+
+   <html data-theme="dark|sunlight"> picks the look (src/lib/theme.ts sets it
+   before the first paint). The other stylesheets hold no colours of their own:
+   test/theme.test.ts keeps it that way, and checks the contrast of the pairs
+   below. What only Sunlight draws (heavier selected and focus marks, dashed
+   disabled buttons) is in sunlight.css.
+
+   Dark values are today's, unchanged: where two of them differ by a shade
+   they stay two variables, so the dark look is the same to the pixel.
+
+   Left out on purpose: the base map's own style, pin, symbol, track and
+   drawing colours, and anything printed or exported. */
+
+/* ---- The same in both looks ---- */
+:root {
+  /* Shadows under things that float. */
+  --shadow-45: rgba(0, 0, 0, 0.45);
+  --shadow-50: rgba(0, 0, 0, 0.5);
+  --shadow-55: rgba(0, 0, 0, 0.55);
+  --shadow-60: rgba(0, 0, 0, 0.6);
+  /* What is behind an open sheet. */
+  --scrim: rgba(0, 0, 0, 0.35);
+
+  /* Text on a filled button (primary, delete, an error message). */
+  --on-accent: #fff;
+
+  /* Messages: a light card with a dark edge shows on either look and on any map. */
+  --toast-bg: #fff;
+  --toast-text: #111;
+  --toast-line: #111;
+  --toast-error-bg: #991b1b;
+  --toast-error-line: #fff;
+
+  /* Drawn over the map: these have to show on light streets, dark satellite
+     and a white GeoPDF alike, so each is a light shape with a dark edge. */
+  --crosshair-edge: #111;
+  --crosshair-line: #fff;
+  --crosshair-dot: #f97316;
+  --scale-bg: rgba(255, 255, 255, 0.88);
+  --scale-line: #161616;
+  --scale-text: #111;
+  --credits-bg: rgba(255, 255, 255, 0.92);
+  --credits-text: #111;
+  --area-box: #fb923c;
+  --area-box-edge: #1a1a1a;
+  --area-dim: rgba(0, 0, 0, 0.42);
+
+  /* A pin's symbol: its own colour (not ours to change) with white on it. */
+  --symbol-text: #fff;
+
+  /* The QR code that is sent: black on white with its quiet margin, always. */
+  --qr-paper: #fff;
+  --qr-text: #444;
+
+  /* The camera scanner and the full-screen photo: dark around a picture,
+     whatever the look, so the picture is what the eye and the camera see. */
+  --camera-bg: #000;
+  --camera-text: #fff;
+  --camera-line: #fff;
+  --camera-label-bg: rgba(0, 0, 0, 0.8);
+  --camera-dim: rgba(0, 0, 0, 0.45);
+  --camera-panel-bg: rgba(0, 0, 0, 0.85);
+  --camera-panel-line: #777;
+  --camera-track: #3a3a3a;
+  --camera-ok: #4ade80;
+  --camera-warn: #fbbf24;
+  --photo-backdrop: rgba(0, 0, 0, 0.94);
+
+  /* A page of a map shown small: paper, whatever the look. */
+  --paper: #f3f3f0;
+  --paper-wait: #ddd;
+
+  /* Behind the phone's own clock and battery, which an iPhone writes in white
+     over a page added to the home screen. Sunlight only (sunlight.css): the
+     dark top bar is dark enough already. */
+  --status-bar-bg: #000;
+}
+
+/* ---- Dark (the default) ----
+   .scanner-overlay and .photo-viewer take these values again, so the buttons
+   on those two screens stay dark in Sunlight too. */
+:root,
+.scanner-overlay,
+.photo-viewer {
+  /* Outlines of buttons, fields, cards and sheets; and of what is on the map. */
+  --line-w: 1px;
+  --chrome-line-w: 1.5px;
+
+  /* Surfaces */
+  --bg: #1a1a1a;
+  --bg-page: #141414;
+  --bg-sheet: rgba(26, 26, 26, 0.98);
+  --bg-sheet-blur: rgba(26, 26, 26, 0.97);
+  --bg-float: rgba(26, 26, 26, 0.95);
+  --bg-menu: #1f1f1f;
+  --bg-row: #232323;
+  --bg-note: #222;
+  --bg-control: #2a2a2a;
+  --bg-control-strong: #333;
+  --bg-band: rgba(255, 255, 255, 0.03);
+  --bg-open: rgba(255, 255, 255, 0.025);
+  --bg-qr-screen: #161616;
+  /* ... while a finger is on them */
+  --bg-press: #383838;
+  --bg-press-row: #303030;
+  --bg-press-menu: #2a2a2a;
+  --bg-press-list: #333;
+
+  /* Text */
+  --text: #eee;
+  --text-strong: #fff;
+  --text-soft: #ddd;
+  --text-bright: #d4d4d4;
+  --text-muted: #c4c4c4;
+  --text-hint: #bdbdbd;
+  --text-dim: #bbb;
+  --text-label: #ccc;
+  --text-faint: #999;
+  --text-seg: #bbb;
+  --text-heading: #facc15;
+  --text-link: #facc15;
+  --text-placeholder: #8f8f8f;
+  --text-placeholder-soft: #a8a8a8;
+  --text-disabled: #777;
+
+  /* Outlines (drawn --line-w wide) */
+  --line: #444;
+  --line-card: #333;
+  --line-sheet: #3a3a3a;
+  --line-sheet-strong: #4a4a4a;
+  --line-box: #2e2e2e;
+  --line-strong: #555;
+  --line-field: #6a6a6a;
+  --line-bold: #777;
+  --line-hover: #888;
+  --line-dot: #666;
+  --line-check: #d4d4d4;
+  /* Hairlines between the rows of a list */
+  --divider: #2e2e2e;
+  --divider-soft: #2a2a2a;
+  --divider-strong: #333;
+  --divider-list: #383838;
+
+  /* Selected, and switched on */
+  --selected-bg: #3a3320;
+  --selected-bg-soft: #2e2a1a;
+  --selected-bg-strong: #713f12;
+  --selected-tint: rgba(250, 204, 21, 0.06);
+  --selected-line: #facc15;
+  --selected-text: #facc15;
+  --selected-fill: #facc15;
+  --selected-fill-line: #facc15;
+  --on-selected-fill: #111;
+  --on-selected-fill-alt: #111827;
+  --warning-btn-bg: #111;
+  --accent-native: #facc15;
+  --pick-ring: #fff;
+  --symbol-btn-bg: #2a2a2a;
+  /* The field being typed in */
+  --focus-line: #facc15;
+  --focus-glow: rgba(250, 204, 21, 0.45);
+
+  /* The main button of a screen */
+  --primary-bg: #c2410c;
+  --primary-line: #c2410c;
+  --primary-bg-press: #9a3412;
+
+  /* Delete, errors, recording */
+  --danger-line: #7f1d1d;
+  --danger-text: #fca5a5;
+  --danger-bg: #7f1d1d;
+  --danger-line-bright: #ef4444;
+  --delete-bg: #b91c1c;
+  --rec-dot: #ef4444;
+  --invalid-line: #b91c1c;
+  --invalid-line-soft: #f87171;
+  --invalid-line-warn: #b45309;
+  --invalid-bg: #3b1717;
+
+  /* Warnings and notes */
+  --warn-text: #fbbf24;
+  --warn-text-soft: #fcd34d;
+  --warn-line: #b45309;
+  --warn-bg: rgba(180, 83, 9, 0.12);
+  --result-text: #fdba74;
+
+  /* Good news, and plain information */
+  --ok-text: #86efac;
+  --go-text: #4ade80;
+  --info-text: #38bdf8;
+
+  /* Progress bars */
+  --bar-track-import: #333;
+  --bar-track-gps: #2a2a2a;
+  --bar-track-pack: #3a3a3a;
+  --bar-fill-import: #facc15;
+  --bar-fill-gps: #38bdf8;
+  --bar-fill-pack: #f97316;
+
+  /* A phone number to tap */
+  --tel-bg: #172554;
+  --tel-bg-press: #1e3a8a;
+  --tel-line: #2563eb;
+  --tel-text: #dbeafe;
+  --tel-note: #fcd34d;
+
+  /* The navigation readout at the top of the map */
+  --nav-bg: rgba(17, 24, 17, 0.94);
+  --nav-line: #166534;
+  --nav-line-done: #4ade80;
+  --nav-text: #4ade80;
+  --nav-sub: #bbf7d0;
+  --nav-warn: #facc15;
+  --nav-pointer: #4ade80;
+  --nav-pointer-line: #052e16;
+
+  /* On the map: coordinate bar, buttons, the bar of the tool in use, compass */
+  --chrome-bg: #161616;
+  --chrome-text: #fff;
+  --chrome-line: #fff;
+  --chrome-divider: #6a6a6a;
+  --chrome-press: #3a3a3a;
+  --chrome-press-btn: #4a4a4a;
+  --chrome-disabled: #8a8a8a;
+  --chrome-on-bg: #facc15;
+  --chrome-on: #161616;
+  --chrome-state: #facc15;
+  --chrome-alert-bg: #7f1d1d;
+  --chrome-readout: #facc15;
+  --compass-ring: #777;
+  --compass-north: #ef4444;
+  --compass-south: #e5e7eb;
+  --compass-n: #fca5a5;
+}
+
+/* ---- Sunlight ---- */
+:root[data-theme='sunlight'] {
+  /* Native parts (pickers, scroll bars, the keyboard where the phone follows it). */
+  color-scheme: light;
+
+  --line-w: 2px;
+  --chrome-line-w: 2px;
+
+  /* Surfaces: white. No see-through sheets: what is behind would grey the page. */
+  --bg: #fff;
+  --bg-page: #fff;
+  --bg-sheet: #fff;
+  --bg-sheet-blur: #fff;
+  --bg-float: #fff;
+  --bg-menu: #fff;
+  --bg-row: #fff;
+  --bg-note: #fff;
+  --bg-control: #fff;
+  --bg-control-strong: #fff;
+  --bg-band: #eee;
+  --bg-open: #f2f2f2;
+  --bg-qr-screen: #fff;
+  --bg-press: #d9d9d9;
+  --bg-press-row: #d9d9d9;
+  --bg-press-menu: #d9d9d9;
+  --bg-press-list: #d9d9d9;
+
+  /* Text: black, or a grey dark enough to pass 7:1 on every surface above. */
+  --text: #000;
+  --text-strong: #000;
+  --text-soft: #000;
+  --text-bright: #000;
+  --text-muted: #333;
+  --text-hint: #333;
+  --text-dim: #333;
+  --text-label: #333;
+  --text-faint: #333;
+  --text-seg: #000;
+  --text-heading: #000;
+  --text-link: #000;
+  --text-placeholder: #555;
+  --text-placeholder-soft: #555;
+  --text-disabled: #555;
+
+  --line: #000;
+  --line-card: #000;
+  --line-sheet: #000;
+  --line-sheet-strong: #000;
+  --line-box: #000;
+  --line-strong: #000;
+  --line-field: #000;
+  --line-bold: #000;
+  --line-hover: #000;
+  --line-dot: #000;
+  --line-check: #000;
+  --divider: #595959;
+  --divider-soft: #595959;
+  --divider-strong: #595959;
+  --divider-list: #595959;
+
+  /* Selected: yellow with black on it and a black edge (yellow alone is lost
+     on white), plus a heavier frame from sunlight.css. */
+  --selected-bg: #facc15;
+  --selected-bg-soft: #fde047;
+  --selected-bg-strong: #facc15;
+  --selected-tint: #fef08a;
+  --selected-line: #000;
+  --selected-text: #000;
+  --selected-fill: #facc15;
+  --selected-fill-line: #000;
+  --on-selected-fill: #000;
+  --on-selected-fill-alt: #000;
+  --warning-btn-bg: #000;
+  --accent-native: #000;
+  --pick-ring: #000;
+  --symbol-btn-bg: #333;
+  --focus-line: #000;
+  --focus-glow: #1d4ed8;
+
+  /* A darker orange than Dark's: white text on it passes 7:1. */
+  --primary-bg: #9a3412;
+  --primary-line: #9a3412;
+  --primary-bg-press: #7c2d12;
+
+  --danger-line: #991b1b;
+  --danger-text: #991b1b;
+  --danger-bg: #991b1b;
+  --danger-line-bright: #000;
+  --delete-bg: #991b1b;
+  --rec-dot: #b91c1c;
+  --invalid-line: #991b1b;
+  --invalid-line-soft: #991b1b;
+  --invalid-line-warn: #991b1b;
+  --invalid-bg: #fee2e2;
+
+  --warn-text: #78350f;
+  --warn-text-soft: #78350f;
+  --warn-line: #78350f;
+  --warn-bg: #ffedd5;
+  --result-text: #78350f;
+
+  --ok-text: #14532d;
+  --go-text: #14532d;
+  --info-text: #1e3a8a;
+
+  /* Black on mid grey: the bar and its track both show on white. */
+  --bar-track-import: #808080;
+  --bar-track-gps: #808080;
+  --bar-track-pack: #808080;
+  --bar-fill-import: #000;
+  --bar-fill-gps: #000;
+  --bar-fill-pack: #000;
+
+  --tel-bg: #fff;
+  --tel-bg-press: #dbeafe;
+  --tel-line: #1e3a8a;
+  --tel-text: #1e3a8a;
+  --tel-note: #78350f;
+
+  --nav-bg: #fff;
+  --nav-line: #14532d;
+  --nav-line-done: #14532d;
+  --nav-text: #14532d;
+  --nav-sub: #052e16;
+  --nav-warn: #78350f;
+  --nav-pointer: #14532d;
+  --nav-pointer-line: #052e16;
+
+  /* On the map: white with a black edge, which shows on streets, on satellite
+     and (by the edge) on a white GeoPDF. */
+  --chrome-bg: #fff;
+  --chrome-text: #000;
+  --chrome-line: #000;
+  --chrome-divider: #000;
+  --chrome-press: #d9d9d9;
+  --chrome-press-btn: #d9d9d9;
+  --chrome-disabled: #555;
+  --chrome-on-bg: #facc15;
+  --chrome-on: #000;
+  --chrome-state: #000;
+  --chrome-alert-bg: #991b1b;
+  --chrome-readout: #000;
+  --compass-ring: #595959;
+  --compass-north: #b91c1c;
+  --compass-south: #000;
+  --compass-n: #991b1b;
+}

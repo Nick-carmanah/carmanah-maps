@@ -76,8 +76,8 @@ export default function LayerTree({
         return (
           <div key={layer.id}>
             <div
-              className="layer-row layer-group"
-              style={{ paddingLeft: 12 + depth * 16, opacity: dimmed ? 0.55 : 1 }}
+              className={`layer-row layer-group${dimmed ? ' dimmed' : ''}`}
+              style={{ paddingLeft: 12 + depth * 16 }}
             >
               <input
                 type="checkbox"

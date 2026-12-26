@@ -295,11 +295,15 @@ the compass button or on Go/Start. To check in the store app:
 8. Account removal calls `deleteOwnerData(ownerId)`, or does its three steps
    by hand (§5).
 9. If the maps page ever gets a Content-Security-Policy, it must allow
-   `script-src 'self'` (the page has no inline scripts), `worker-src blob:`,
+   `script-src 'self'`, `worker-src blob:`,
    `img-src 'self' data: blob:`, and `connect-src` to the app's own scheme
    plus the map, terrain and fire-data hosts and the offline-map bucket
    (`VITE_PACKS_URL`'s host). iPhones on iOS 15.0 to 15.3 also need
-   `script-src blob:` (`src/lib/old-safari.ts`).
+   `script-src blob:` (`src/lib/old-safari.ts`). The page has one inline
+   script, in `<head>`: it picks Dark or Sunlight before anything is drawn
+   (§12). Allow it by its hash, or leave it blocked: the page then picks the
+   look when its own script starts, and someone who chose Sunlight sees a
+   dark empty page for a moment first.
 10. Every maps release is a crew release with a new `CACHE_NAME`.
 11. Once files can be received (§11): the hand-off's `receivesFiles`, the
     list's key `carmanah.mapsIncoming.v1` and its fields, the key
@@ -944,3 +948,69 @@ To run it again: [`native-harness/README.md`](../native-harness/README.md#receiv
   documented locations of an app's cache dir, matched by pattern, not seen
   on a device.
 - "Open with" on a computer with the website installed.
+
+## 12. Dark and Sunlight
+
+The page has two looks. **Dark** is the one it always had, and the default.
+**Sunlight** is black on white with thick lines, for reading the screen
+outdoors in direct sun. The person picks **Dark**, **Sunlight** or **Match
+phone** (Sunlight while the phone is in its light mode, Dark while it is in
+its dark mode) in three places: Settings → Display, the "Screen" row under
+Layers on the map, and the foot of My Maps.
+
+Nothing here needs a change in the crew app. What you may want to know:
+
+- **Where the choice is kept.** `localStorage`, one word per person:
+  `carmanah-maps.<ownerId>.theme` is `dark`, `sunlight` or `system`. No key,
+  or any other word, means Dark. With no hand-off the person is `guest`
+  (§5). It is one of the person's settings, so `deleteOwnerData(ownerId)`
+  removes it with the rest. It stays on the phone; nothing is sent anywhere.
+- **How it is applied.** `<html data-theme="dark|sunlight">`. A few lines of
+  inline script in `<head>` (`src/lib/theme-boot.ts`, written into
+  `index.html` by `build/theme-boot.ts`) read the hand-off and that key and
+  set the attribute and `<meta name="theme-color">` before the first paint,
+  so the page never flashes the other look. It has no `src`, so
+  `/capacitor.js` is still the first script the page loads (§4). The app
+  sets it again when it starts, and keeps it right when the phone changes
+  mode or the app comes back from the background. See §7 item 9 for a
+  Content-Security-Policy.
+- **The status bar is yours.** A web page can't change the colour of the
+  phone's clock and battery. Today the dark top bar sits under them. In
+  Sunlight the top bar is white, so the page keeps a black strip as tall as
+  `env(safe-area-inset-top)` under the status bar: whatever status-bar style
+  works on the dark top bar today still works. If you would rather have a
+  white strip with dark status-bar text while Sunlight is on, that is a
+  native call on your side (`@capacitor/status-bar`, style Light) plus one
+  rule to drop on ours (`body::before` in `src/sunlight.css`): tell us.
+- **The keyboard and the phone's own pickers** are drawn by the phone. On
+  the website Sunlight declares `color-scheme: light`, which browsers follow.
+  In the store app the keyboard follows the app's own light or dark mode,
+  not the page. Dark declares no `color-scheme`, as before, so nothing about
+  the dark look changed.
+- **Android.** A web view ignores `theme-color`; the bars around the page are
+  native. "Match phone" asks the web view for `prefers-color-scheme`, which
+  follows the phone only if the app's theme does (a DayNight theme). If the
+  web view always says "light", Match phone always gives Sunlight; Dark and
+  Sunlight themselves don't depend on it.
+
+### If the crew app gets a look of its own
+
+Not built. Two ways, both small:
+
+1. **Write the page's key.** Before opening the page, set
+   `carmanah-maps.<ownerId>.theme` to `dark`, `sunlight` or `system`. Same
+   origin, so the page reads it at start with no change on our side. It is
+   then one setting with two places to change it: the last one to write
+   wins. Your pages can also read the key to match the maps page.
+2. **A field in the hand-off.** `"theme": "dark" | "sunlight" | "system"` in
+   `carmanah.mapsContext.v1`, winning over the page's own setting the way
+   `callSign` wins over the page's profile. On our side that is a few lines
+   in `src/lib/theme-boot.ts` and `src/lib/theme.ts`, and the page's three
+   setting rows would say the crew app decides. Better if the crew app's
+   setting should be the only one.
+
+### Not tried
+
+On a phone, or inside the store app: the black strip under a real status
+bar, the keyboard, Android's bars and its `prefers-color-scheme`. The looks
+were checked in desktop Chrome at phone sizes (see the pull request).

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Map as MlMap } from 'maplibre-gl'
 import MapView from './map/MapView'
 import LayerPanel from './components/LayerPanel'
+import DisplaySettings from './components/ThemeSetting'
 import LayerTree from './components/LayerTree'
 import LayerSheet from './components/LayerSheet'
 import ExportSheet from './components/ExportSheet'
@@ -1269,6 +1270,7 @@ export default function App() {
                 ? `New features will be auto-named like: ${buildConventionName('Edge')}`
                 : 'Set a callsign and/or fire number to auto-name features the BCWS way (What_When_Where_Who).'}
             </div>
+            <DisplaySettings />
             <UnitsSettings />
             <NavigationSettings />
           </div>

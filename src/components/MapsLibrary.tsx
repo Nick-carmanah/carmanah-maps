@@ -15,6 +15,7 @@ import { packRegistry } from '../lib/packs/registry'
 import { installFileReceiver, saveFirstHint } from '../lib/receive-files'
 import { useBackLayer } from '../hooks/useBackLayer'
 import { formatMB } from '../lib/packs/format'
+import { ThemeRow } from './ThemeSetting'
 import './MapsLibrary.css'
 
 type Patch = Partial<Omit<LibraryMap, 'id'>>
@@ -275,6 +276,7 @@ export default function MyMaps({
               ' · The browser can clear website storage when space runs low, so keep your original files.'}
           </div>
         )}
+        <ThemeRow />
       </div>
     </div>
   )

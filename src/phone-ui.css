@@ -70,23 +70,23 @@
   max-width: 460px;
   height: 48px;
   display: flex;
-  background: #161616;
-  border: 1.5px solid #fff;
+  background: var(--chrome-bg);
+  border: var(--chrome-line-w) solid var(--chrome-line);
   border-radius: 12px;
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 1px 6px var(--shadow-45);
   overflow: hidden;
 }
 
 .coord-bar button {
   background: none;
   border: none;
-  color: #fff;
+  color: var(--chrome-text);
   font: inherit;
   cursor: pointer;
 }
 
 .coord-bar button:active {
-  background: #3a3a3a;
+  background: var(--chrome-press);
 }
 
 .coord-main {
@@ -117,7 +117,7 @@
   flex: none;
   min-width: 56px;
   padding: 0 8px;
-  border-left: 1px solid #6a6a6a;
+  border-left: 1px solid var(--chrome-divider);
   font-size: calc(min(13px * var(--text-scale, 1), 15px) / var(--text-scale, 1));
   font-weight: 700;
 }
@@ -175,11 +175,11 @@
   justify-content: center;
   gap: 1px;
   padding: 0;
-  background: #161616;
-  color: #fff;
-  border: 2px solid #fff;
+  background: var(--chrome-bg);
+  color: var(--chrome-text);
+  border: 2px solid var(--chrome-line);
   border-radius: 14px;
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 1px 6px var(--shadow-55);
   font: inherit;
   cursor: pointer;
 }
@@ -197,25 +197,25 @@
 }
 
 .map-btn:active {
-  background: #4a4a4a;
+  background: var(--chrome-press-btn);
 }
 
 .map-btn:disabled {
-  color: #8a8a8a;
+  color: var(--chrome-disabled);
 }
 
 /* On: filled yellow, the same everywhere. */
 .map-btn[aria-pressed='true'] {
-  background: #facc15;
-  border-color: #161616;
-  color: #161616;
+  background: var(--chrome-on-bg);
+  border-color: var(--chrome-on);
+  color: var(--chrome-on);
 }
 
 .map-btn[data-state='showing'],
 .map-btn[data-state='waiting'],
 .map-btn[data-state='busy'] {
-  color: #facc15;
-  border-color: #facc15;
+  color: var(--chrome-state);
+  border-color: var(--chrome-state);
 }
 
 .map-btn[data-state='waiting'] .icon {
@@ -224,7 +224,7 @@
 
 .map-btn[data-state='blocked'],
 .map-btn[data-state^='lost'] {
-  background: #7f1d1d;
+  background: var(--chrome-alert-bg);
 }
 
 .map-zoom {
@@ -266,10 +266,10 @@
 }
 
 .map-foot .maplibregl-ctrl-scale {
-  background: rgba(255, 255, 255, 0.88);
-  border: 2px solid #161616;
+  background: var(--scale-bg);
+  border: 2px solid var(--scale-line);
   border-top: none;
-  color: #111;
+  color: var(--scale-text);
   font-size: calc(min(13px * var(--text-scale, 1), 15px) / var(--text-scale, 1));
   font-weight: 700;
   line-height: 18px;
@@ -290,7 +290,7 @@
   padding: 0;
   background: none;
   border-radius: 8px;
-  color: #111;
+  color: var(--credits-text);
   font-size: calc(min(11px * var(--text-scale, 1), 14px) / var(--text-scale, 1));
   line-height: 1.35;
   pointer-events: none; /* taps go to the map, except on the links */
@@ -299,7 +299,7 @@
 .map-foot .maplibregl-ctrl-attrib.maplibregl-compact-show {
   order: -1;
   flex-basis: 100%;
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--credits-bg);
   padding: 4px 34px 4px 8px;
 }
 
@@ -325,11 +325,11 @@
 /* ---- The bar of the tool in use (measure, drop a pin) ---- */
 .map-dock,
 .track-chip {
-  background: #161616;
-  border: 1.5px solid #fff;
+  background: var(--chrome-bg);
+  border: var(--chrome-line-w) solid var(--chrome-line);
   border-radius: 14px;
-  box-shadow: 0 1px 8px rgba(0, 0, 0, 0.5);
-  color: #fff;
+  box-shadow: 0 1px 8px var(--shadow-50);
+  color: var(--chrome-text);
 }
 
 .map-dock {
@@ -351,7 +351,7 @@
 }
 
 .measure-chip .readout {
-  color: #facc15;
+  color: var(--chrome-readout);
 }
 
 .dock-actions {
@@ -429,18 +429,18 @@
 }
 
 .crosshair-edge {
-  stroke: #111;
+  stroke: var(--crosshair-edge);
   stroke-width: 5;
 }
 
 .crosshair-line {
-  stroke: #fff;
+  stroke: var(--crosshair-line);
   stroke-width: 2.2;
 }
 
 .crosshair-dot {
-  fill: #f97316;
-  stroke: #111;
+  fill: var(--crosshair-dot);
+  stroke: var(--crosshair-edge);
   stroke-width: 1.2;
 }
 
@@ -455,11 +455,11 @@
   max-width: 460px;
   margin: 0 auto;
   padding: 12px 16px;
-  background: #fff;
-  color: #111;
-  border: 2px solid #111;
+  background: var(--toast-bg);
+  color: var(--toast-text);
+  border: 2px solid var(--toast-line);
   border-radius: 12px;
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 4px 18px var(--shadow-55);
   font-size: 15px;
   font-weight: 600;
   line-height: 1.35;
@@ -467,9 +467,9 @@
 }
 
 .toast.error {
-  background: #991b1b;
-  border-color: #fff;
-  color: #fff;
+  background: var(--toast-error-bg);
+  border-color: var(--toast-error-line);
+  color: var(--on-accent);
 }
 
 /* ---- Top bars ---- */
@@ -543,8 +543,8 @@
   bottom: 0;
   min-height: 48px;
   font-size: 15px;
-  border-color: #777;
-  background: #333;
+  border-color: var(--line-bold);
+  background: var(--bg-control-strong);
 }
 
 /* The list doesn't show through under it. */
@@ -555,7 +555,7 @@
   left: -2px;
   right: -2px;
   height: calc(14px + env(safe-area-inset-bottom));
-  background: #1a1a1a;
+  background: var(--bg);
 }
 
 .location-help h2 {
@@ -593,7 +593,7 @@
   width: 24px;
   height: 24px;
   flex: none;
-  accent-color: #facc15;
+  accent-color: var(--accent-native);
 }
 
 .app .feature-sheet .sheet-title {
@@ -638,7 +638,7 @@
 
 .settings-fields label {
   font-size: 14px;
-  color: #ccc;
+  color: var(--text-label);
 }
 
 /* ---- A pin's form, and Export ---- */
@@ -676,7 +676,7 @@
   .feature-edit .attr-row input:first-child {
     flex: 1 1 60%;
     background: none;
-    color: #c4c4c4;
+    color: var(--text-muted);
   }
   .feature-edit .attr-row button {
     order: 1;

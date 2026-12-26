@@ -8,8 +8,8 @@
   z-index: 15; /* over the top bar and map controls; under sheets, toasts and the scanner */
   display: flex;
   flex-direction: column;
-  background: #141414;
-  color: #eee;
+  background: var(--bg-page);
+  color: var(--text);
 }
 
 .my-maps-header {
@@ -18,8 +18,8 @@
   gap: 8px;
   padding: 8px 12px;
   padding-top: max(8px, env(safe-area-inset-top));
-  background: #1a1a1a;
-  border-bottom: 1px solid #333;
+  background: var(--bg);
+  border-bottom: var(--line-w) solid var(--line-card);
 }
 
 .my-maps-header h1 {
@@ -48,10 +48,10 @@
 
 .my-maps .empty {
   padding: 18px 16px;
-  color: #bdbdbd;
+  color: var(--text-hint);
   font-size: 14px;
   line-height: 1.5;
-  border-top: 1px solid #2a2a2a;
+  border-top: 1px solid var(--divider-soft);
 }
 
 .my-maps-scroll {
@@ -66,11 +66,11 @@
   align-items: center;
   gap: 8px;
   padding: 10px 12px 8px;
-  border-top: 1px solid #2a2a2a;
+  border-top: 1px solid var(--divider-soft);
 }
 
 .my-maps-gps {
-  color: #86efac;
+  color: var(--ok-text);
   font-size: 13px;
 }
 
@@ -81,16 +81,16 @@
 /* Two or three buttons as one control. */
 .seg {
   display: inline-flex;
-  border: 1px solid #444;
+  border: var(--line-w) solid var(--line);
   border-radius: 8px;
   overflow: hidden;
   flex: none;
 }
 
 .seg button {
-  background: #232323;
+  background: var(--bg-row);
   border: none;
-  color: #bbb;
+  color: var(--text-seg);
   font: inherit;
   font-size: 13px;
   padding: 7px 11px;
@@ -98,12 +98,12 @@
 }
 
 .seg button + button {
-  border-left: 1px solid #444;
+  border-left: var(--line-w) solid var(--line);
 }
 
 .seg button.selected {
-  background: #3a3320;
-  color: #facc15;
+  background: var(--selected-bg);
+  color: var(--selected-text);
   font-weight: 600;
 }
 
@@ -125,11 +125,11 @@
 }
 
 .map-row.current {
-  background: rgba(250, 204, 21, 0.06);
+  background: var(--selected-tint);
 }
 
 .map-row.current .map-thumb {
-  border-color: #facc15;
+  border-color: var(--selected-line);
 }
 
 .map-thumb {
@@ -141,17 +141,17 @@
   right: -2px;
   bottom: -2px;
   font-size: 16px;
-  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.6));
+  filter: drop-shadow(0 1px 1px var(--shadow-60));
 }
 
 .map-distance {
-  color: #bbb;
+  color: var(--text-dim);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 
 .map-distance.inside {
-  color: #86efac;
+  color: var(--ok-text);
   font-weight: 600;
 }
 
@@ -160,17 +160,17 @@
   width: 40px;
   height: 40px;
   border-radius: 8px;
-  border: 1px solid transparent;
+  border: var(--line-w) solid transparent;
   background: none;
-  color: #ccc;
+  color: var(--text-label);
   font-size: 20px;
   line-height: 1;
   cursor: pointer;
 }
 
 .map-row.open .map-more {
-  border-color: #444;
-  background: #232323;
+  border-color: var(--line);
+  background: var(--bg-row);
 }
 
 /* ---- "+" import menu ---- */
@@ -186,10 +186,10 @@
   right: max(10px, env(safe-area-inset-right));
   z-index: 2;
   width: min(330px, calc(100vw - 20px));
-  background: #1f1f1f;
-  border: 1px solid #3a3a3a;
+  background: var(--bg-menu);
+  border: var(--line-w) solid var(--line-sheet);
   border-radius: 12px;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 8px 30px var(--shadow-60);
   padding: 6px 0;
   max-height: calc(100% - max(8px, env(safe-area-inset-top)) - 56px);
   overflow-y: auto;
@@ -205,12 +205,12 @@
 }
 
 .import-menu .tool-row:active {
-  background: #2a2a2a;
+  background: var(--bg-press-menu);
 }
 
 .import-menu .tool-row small {
   display: block;
-  color: #c4c4c4;
+  color: var(--text-muted);
   font-size: 14px;
   font-weight: 400;
   margin-top: 2px;
@@ -222,14 +222,14 @@
 
 /* ---- The open map, at the top of the Layers sheet ---- */
 .current-map {
-  border-bottom: 1px solid #2e2e2e;
+  border-bottom: 1px solid var(--divider);
 }
 
 .layer-panel .current-map-row {
   width: 100%;
-  background: rgba(250, 204, 21, 0.06);
+  background: var(--selected-tint);
   border: none;
-  color: #eee;
+  color: var(--text);
   font: inherit;
   text-align: left;
   cursor: pointer;
@@ -242,7 +242,7 @@
 }
 
 .current-map-change {
-  color: #facc15;
+  color: var(--text-link);
   font-size: 14px;
   font-weight: 600;
   white-space: nowrap;
@@ -257,7 +257,7 @@
 
 .maps-note {
   padding: 0 14px 10px;
-  color: #bdbdbd;
+  color: var(--text-hint);
   font-size: 13px;
   line-height: 1.4;
 }
@@ -270,10 +270,10 @@
 .map-form input,
 .map-form select {
   width: 100%;
-  background: #2a2a2a;
-  border: 1px solid #444;
+  background: var(--bg-control);
+  border: var(--line-w) solid var(--line);
   border-radius: 8px;
-  color: #eee;
+  color: var(--text);
   font-size: 14px;
   padding: 8px 10px;
 }
@@ -284,10 +284,10 @@
   gap: 8px;
   width: 100%;
   padding: 10px 12px;
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--bg-band);
   border: none;
-  border-top: 1px solid #2e2e2e;
-  color: #ddd;
+  border-top: 1px solid var(--divider);
+  color: var(--text-soft);
   font: inherit;
   font-weight: 600;
   font-size: 13px;
@@ -297,7 +297,7 @@
 
 .maps-caret {
   width: 12px;
-  color: #bdbdbd;
+  color: var(--text-hint);
 }
 
 .maps-folder-name {
@@ -308,29 +308,29 @@
 }
 
 .maps-badge {
-  background: #3a3320;
-  border: 1px solid #facc15;
+  background: var(--selected-bg);
+  border: 1px solid var(--selected-line);
   border-radius: 999px;
-  color: #facc15;
+  color: var(--selected-text);
   font-size: 13px;
   font-weight: 600;
   padding: 1px 7px;
 }
 
 .maps-count {
-  color: #bdbdbd;
+  color: var(--text-hint);
   font-weight: 500;
 }
 
 /* One map. content-visibility keeps long libraries cheap to lay out. */
 .map-row {
-  border-top: 1px solid #2a2a2a;
+  border-top: 1px solid var(--divider-soft);
   content-visibility: auto;
   contain-intrinsic-size: auto 64px;
 }
 
 .map-row.open {
-  background: rgba(255, 255, 255, 0.025);
+  background: var(--bg-open);
   content-visibility: visible;
 }
 
@@ -346,8 +346,8 @@
   width: 52px;
   height: 52px;
   border-radius: 6px;
-  border: 1px solid #3a3a3a;
-  background: #f3f3f0;
+  border: var(--line-w) solid var(--line-sheet);
+  background: var(--paper);
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -371,7 +371,7 @@
   gap: 2px;
   background: none;
   border: none;
-  color: #eee;
+  color: var(--text);
   font: inherit;
   text-align: left;
   cursor: pointer;
@@ -387,12 +387,12 @@
 }
 
 .map-meta {
-  color: #bdbdbd;
+  color: var(--text-hint);
   font-size: 13px;
 }
 
 .map-legacy {
-  color: #fbbf24;
+  color: var(--warn-text);
   font-size: 13px;
 }
 
@@ -407,13 +407,13 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  color: #bbb;
+  color: var(--text-dim);
   font-size: 13px;
 }
 
 .map-opacity input {
   flex: 1;
-  accent-color: #facc15;
+  accent-color: var(--accent-native);
 }
 
 .map-opacity-value {
@@ -445,7 +445,7 @@
 }
 
 .map-warning {
-  color: #fbbf24;
+  color: var(--warn-text);
   font-size: 13px;
   line-height: 1.4;
 }
@@ -464,25 +464,25 @@
 }
 
 .map-info dt {
-  color: #bdbdbd;
+  color: var(--text-hint);
 }
 
 .map-info dd {
-  color: #ddd;
+  color: var(--text-soft);
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
 
 .map-info details {
   font-size: 13px;
-  color: #bdbdbd;
+  color: var(--text-hint);
   margin-bottom: 8px;
 }
 
 .map-info code {
   display: block;
   margin-top: 4px;
-  color: #bbb;
+  color: var(--text-dim);
   font-size: 13px;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -506,14 +506,14 @@
   flex-direction: column;
   gap: 6px;
   padding: 6px;
-  border: 1px solid #3a3a3a;
+  border: var(--line-w) solid var(--line-sheet);
   border-radius: 8px;
   cursor: pointer;
   opacity: 0.6;
 }
 
 .page-card.chosen {
-  border-color: #facc15;
+  border-color: var(--selected-line);
   opacity: 1;
 }
 
@@ -523,7 +523,7 @@
   left: 10px;
   width: 18px;
   height: 18px;
-  accent-color: #facc15;
+  accent-color: var(--accent-native);
 }
 
 .page-thumb {
@@ -531,7 +531,7 @@
   align-items: center;
   justify-content: center;
   height: 140px;
-  background: #f3f3f0;
+  background: var(--paper);
   border-radius: 4px;
   overflow: hidden;
 }
@@ -545,7 +545,7 @@
   width: 40%;
   height: 40%;
   border-radius: 4px;
-  background: #ddd;
+  background: var(--paper-wait);
   animation: page-wait 1.2s ease-in-out infinite alternate;
 }
 
@@ -560,7 +560,7 @@
 
 .page-label {
   font-size: 13px;
-  color: #ddd;
+  color: var(--text-soft);
   text-align: center;
 }
 
@@ -571,8 +571,8 @@
   justify-content: flex-end;
   gap: 8px;
   padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
-  background: rgba(26, 26, 26, 0.98);
-  border-top: 1px solid #2e2e2e;
+  background: var(--bg-sheet);
+  border-top: 1px solid var(--divider);
 }
 
 /* ---- Import progress ---- */
@@ -586,13 +586,13 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  background: rgba(26, 26, 26, 0.95);
+  background: var(--bg-float);
   backdrop-filter: blur(8px);
-  border: 1px solid #3a3a3a;
+  border: var(--line-w) solid var(--line-sheet);
   border-radius: 10px;
   padding: 8px 10px 8px 12px;
   z-index: 40;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 4px 16px var(--shadow-50);
   font-size: 13px;
 }
 
@@ -612,21 +612,21 @@
 }
 
 .import-step {
-  color: #bbb;
+  color: var(--text-dim);
 }
 
 .import-bar {
   display: block;
   height: 4px;
   border-radius: 2px;
-  background: #333;
+  background: var(--bar-track-import);
   overflow: hidden;
 }
 
 .import-bar span {
   display: block;
   height: 100%;
-  background: #facc15;
+  background: var(--bar-fill-import);
   transition: width 0.2s;
 }
 
@@ -649,10 +649,10 @@
   width: calc(100% - 74px);
   margin: 0 12px 10px 62px;
   padding: 8px 10px;
-  background: #232323;
-  border: 1px solid #333;
+  background: var(--bg-row);
+  border: var(--line-w) solid var(--line-card);
   border-radius: 8px;
-  color: #eee;
+  color: var(--text);
   font: inherit;
   font-size: 13px;
   text-align: left;
@@ -660,7 +660,7 @@
 }
 
 .base-offline:active {
-  background: #303030;
+  background: var(--bg-press-row);
 }
 
 .base-offline .map-meta {
