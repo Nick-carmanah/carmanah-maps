@@ -43,7 +43,7 @@ export function attributionLines(layers: PrintLayers): string[] {
   if (layers.liveFires) {
     const asOf = new Date(layers.liveFires.fetchedAt)
     lines.push(
-      `Fire locations${layers.liveFires.perimeters ? ' and perimeters' : ''}: BC Wildfire Service, as of ${asOf.toISOString().slice(0, 16).replace('T', ' ')} UTC (Open Government Licence – British Columbia).`,
+      `Fire locations${layers.liveFires.perimeters ? ' and perimeters' : ''}: BC Wildfire Service, as of ${asOf.toISOString().slice(0, 16).replace('T', ' ')} UTC. Contains information licensed under the Open Government Licence – British Columbia.`,
     )
   }
   return lines

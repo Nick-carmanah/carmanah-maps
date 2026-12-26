@@ -8,7 +8,7 @@ import { areaBbox, bboxRing, ringsFromGeoJSON, ringsHectares, type Bbox, type Lo
 import { loadCatalog, resolveUrl, sourceFor, PACKS_URL, type LoadedCatalog } from '../lib/packs/catalog'
 import { OFM_MAX_TILES, planCut, planSmall, planWhole, type PlannedDownload } from '../lib/packs/download'
 import { packDownloads, type SmallSources } from '../lib/packs/manager'
-import { myAreaRequest } from '../lib/packs/my-area'
+import { myAreaRequest, uniqueName } from '../lib/packs/my-area'
 import { packRegistry } from '../lib/packs/registry'
 import { formatMB } from '../lib/packs/format'
 import { formatArea } from '../lib/units'
@@ -119,6 +119,13 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
   // Any change of area or buffer needs a new size check.
   useEffect(() => setCheck({ state: 'idle' }), [choice, fireNumber, areaId, bufferKm])
 
+  /** Names on the list already, so a new one can be told apart from them. */
+  const takenNames = () => [
+    ...packRegistry.packs.map((p) => p.name),
+    ...packRegistry.jobs.map((j) => j.name),
+    ...[...packDownloads.active.values()].map((a) => a.name),
+  ]
+
   /** The area chosen, as a pack request (without its id). */
   const request = (): { name: string; fireNumber?: string; area: PackArea } | null => {
     const bufferM = bufferKm * 1000
@@ -132,13 +139,14 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
       // shape or the name they gave it (lib/packs/my-area.ts).
       const f = areas.find((x) => x.id === areaId)
       if (!f) return null
-      return myAreaRequest((f.coordinates as Position[]).map(([x, y]) => [x, y] as LonLat), bufferM)
+      const r = myAreaRequest({ name: f.name, coordinates: (f.coordinates as Position[]).map(([x, y]) => [x, y] as LonLat) }, bufferM)
+      return { ...r, name: uniqueName(r.name, takenNames()) }
     }
     const b = map?.getBounds()
     if (!b) return null
     const bbox: Bbox = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]
     const mid = `${((bbox[1] + bbox[3]) / 2).toFixed(3)}, ${((bbox[0] + bbox[2]) / 2).toFixed(3)}`
-    return { name: `Map view ${mid}`, area: { rings: [bboxRing(bbox)], bufferM } }
+    return { name: uniqueName(`Map view ${mid}`, takenNames()), area: { rings: [bboxRing(bbox)], bufferM } }
   }
 
   const checkSize = async () => {

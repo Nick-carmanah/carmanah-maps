@@ -28,7 +28,7 @@ describe('credits on a sent map', () => {
   it('include OpenStreetMap’s copyright address, the terrain’s sources and BC’s licence', () => {
     expect(credits.join(' ')).toContain('openstreetmap.org/copyright')
     expect(credits.join(' ')).toContain('Open Government Licence – Canada')
-    expect(credits.join(' ')).toContain('Open Government Licence – British Columbia')
+    expect(credits.join(' ')).toContain('Contains information licensed under the Open Government Licence – British Columbia.')
   })
 
   for (const size of Object.keys(PAGE_SIZES) as PageSizeId[]) {
