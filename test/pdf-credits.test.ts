@@ -16,7 +16,7 @@ function flatPiece(area: MapArea) {
 }
 
 async function pageText(bytes: Uint8Array): Promise<string> {
-  const doc = await getDocument({ data: bytes, useSystemFonts: false, isEvalSupported: false }).promise
+  const doc = await getDocument({ data: bytes, useSystemFonts: false }).promise
   const page = await doc.getPage(1)
   const { items } = await page.getTextContent()
   return items.map((i) => ('str' in i ? i.str : '')).join(' ').replace(/\s+/g, ' ')

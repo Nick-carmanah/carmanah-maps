@@ -12,18 +12,24 @@
  *    before the app starts;
  *  - precache-manifest.json also carries what a Content-Security-Policy needs
  *    for the page's inline script (`inlineScripts`);
- *  - website-only files from public/ are left out.
+ *  - website-only files from public/ are left out;
+ *  - remove-person.js: a small script of its own that the crew app loads from
+ *    its own page to remove one person's map data (src/remove-person.ts).
  */
 import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import type { Plugin, ResolvedConfig } from 'vite'
+import { build, type Plugin, type ResolvedConfig, type Rollup } from 'vite'
+import { NOTICES_FILE, shippedPackages } from './notices'
 
 export const EMBEDDED_MODE = 'embedded'
 export const EMBEDDED_BASE = '/maps/'
 export const EMBEDDED_OUT_DIR = 'dist-embedded'
 export const MANIFEST_NAME = 'precache-manifest.json'
 export const CAPACITOR_SCRIPT = '/capacitor.js'
+/** The crew app's person-removal script, next to index.html. */
+export const REMOVE_PERSON_SCRIPT = 'remove-person.js'
+export const REMOVE_PERSON_ENTRY = 'src/remove-person.ts'
 
 /** In public/ for the website only: the PWA's home-screen icons (its web
  * manifest isn't in this build) and the demo fire for `?kml=test-fire.kml`. */
@@ -113,6 +119,45 @@ export function precacheManifest(outDir: string, base: string, appVersion: strin
   }
 }
 
+/**
+ * Build src/remove-person.ts as one classic script with nothing to import, so
+ * the crew app can load it from any of its pages with a plain <script src>
+ * (or import() it): no map page, no signal, no module graph. Same browser
+ * floor as the page itself (Vite's default target). Returns the modules in it.
+ */
+export async function bundleRemovePerson(root: string, outDir: string): Promise<string[]> {
+  const result = (await build({
+    configFile: false,
+    root,
+    logLevel: 'warn',
+    mode: 'production',
+    publicDir: false,
+    build: {
+      outDir,
+      emptyOutDir: false,
+      copyPublicDir: false,
+      sourcemap: false,
+      modulePreload: false,
+      rollupOptions: {
+        input: resolve(root, REMOVE_PERSON_ENTRY),
+        output: { format: 'iife', entryFileNames: REMOVE_PERSON_SCRIPT, inlineDynamicImports: true },
+      },
+    },
+  })) as Rollup.RollupOutput | Rollup.RollupOutput[]
+  const outputs = (Array.isArray(result) ? result : [result]).flatMap((r) => r.output)
+  const written = outputs.map((o) => o.fileName)
+  if (written.join() !== REMOVE_PERSON_SCRIPT) throw new Error(`${REMOVE_PERSON_SCRIPT}: expected one file, got ${written.join(', ')}`)
+  return outputs.flatMap((o) => (o.type === 'chunk' ? Object.keys(o.modules) : []))
+}
+
+/** The packages in remove-person.js must already be in the notices file, which the main build wrote. */
+async function buildRemovePerson(root: string, outDir: string): Promise<void> {
+  const ids = await bundleRemovePerson(root, outDir)
+  const notices = readFileSync(join(outDir, NOTICES_FILE), 'utf8')
+  const unlisted = shippedPackages(ids, root).filter((p) => !notices.includes(`\n  ${p.name} `) && !notices.includes(`\n  ${p.name}:`))
+  if (unlisted.length) throw new Error(`${REMOVE_PERSON_SCRIPT} ships ${unlisted.map((p) => p.name).join(', ')}, missing from ${NOTICES_FILE}`)
+}
+
 export function embeddedBuild(): Plugin {
   let config: ResolvedConfig
   return {
@@ -129,9 +174,10 @@ export function embeddedBuild(): Plugin {
     },
     closeBundle: {
       order: 'post',
-      handler() {
+      async handler() {
         const outDir = resolve(config.root, config.build.outDir)
         for (const file of WEBSITE_ONLY_FILES) rmSync(join(outDir, file), { force: true })
+        await buildRemovePerson(config.root, outDir)
         const { version } = JSON.parse(readFileSync(resolve(config.root, 'package.json'), 'utf8')) as {
           version: string
         }

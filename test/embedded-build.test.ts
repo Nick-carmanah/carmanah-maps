@@ -22,6 +22,7 @@ import {
   EMBEDDED_BASE,
   EMBEDDED_MODE,
   MANIFEST_NAME,
+  REMOVE_PERSON_SCRIPT,
   WEBSITE_ONLY_FILES,
   inlineScriptSources,
   type PrecacheManifest,
@@ -251,5 +252,19 @@ describe('open-source notices in the crew app build', () => {
     const folders = new Set(files.filter((f) => f.includes('/')).map((f) => f.split('/').slice(0, f.startsWith('basemap/') ? 2 : 1).join('/')))
     // assets/: the scripts (the packages in them are listed); reference/: Carmanah's own built-in layers.
     for (const folder of folders) if (folder !== 'assets' && folder !== 'reference') expect(covered, folder).toContain(folder)
+  })
+})
+
+// Removing a person from the crew app's own page (src/remove-person.ts). What
+// it does is in test/remove-person.test.ts.
+describe('remove-person.js in the crew app build', () => {
+  it('is next to index.html, listed for the crew app to keep offline, and defines one function', () => {
+    expect(files).toContain(REMOVE_PERSON_SCRIPT)
+    expect(manifest.files.find((f) => f.path === REMOVE_PERSON_SCRIPT)?.url).toBe(`${EMBEDDED_BASE}${REMOVE_PERSON_SCRIPT}`)
+    const script = readFileSync(join(out, REMOVE_PERSON_SCRIPT), 'utf8')
+    expect(script).toContain('carmanahMapsRemovePerson')
+    expect(script).not.toMatch(/\bimport\s*\(|\bimport\s*["'{]/)
+    // The page itself never loads it.
+    expect(html).not.toContain(REMOVE_PERSON_SCRIPT)
   })
 })
