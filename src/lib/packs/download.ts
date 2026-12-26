@@ -17,6 +17,7 @@ import {
   type PackSource,
 } from './manifest.ts'
 import { JOB_FILE, MANIFEST_FILE, type JobSummary } from './registry'
+import { fetchWithin } from '../net'
 
 /**
  * Downloading packs onto the phone, resumably.
@@ -102,6 +103,9 @@ class HttpStatus extends Error {
   }
 }
 
+/** How long a read from a pack's server may go without an answer, or without more of it. */
+export const PACK_READ_WAIT_MS = 20_000
+
 export interface Deps {
   fetch: typeof fetch
   /** Wait before retrying; resolves early when the phone comes back online. */
@@ -109,7 +113,12 @@ export interface Deps {
 }
 
 export const defaultDeps = (): Deps => ({
-  fetch: (...a) => fetch(...a),
+  // Each read under a time limit (src/lib/net.ts): a read that is never
+  // answered is a dropped connection, so the download waits and carries on
+  // ("Waiting for signal…") instead of hanging without a word. Longer than
+  // the app's usual 8 s: a read is up to 2 MB, and one that stops is read
+  // again from its start.
+  fetch: (input, init) => fetchWithin(String(input), init, { ms: PACK_READ_WAIT_MS }),
   wait: (ms, signal) =>
     new Promise((resolve) => {
       const done = () => {

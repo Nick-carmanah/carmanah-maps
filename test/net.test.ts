@@ -1,0 +1,157 @@
+/**
+ * The app's one time limit for outside servers (src/lib/net.ts): a
+ * connection that is accepted and never answered gives up in about 8 s, says
+ * why, and a slow answer that keeps coming is never cut off.
+ */
+import { createServer, type Server, type Socket } from 'node:net'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { ANSWER_WAIT_MS, fetchWithin, isCancelled, netError, netFailure } from '../src/lib/net'
+
+/** A fetch whose answer never comes, and which doesn't even notice its signal. */
+const neverAnswers = vi.fn(() => new Promise<Response>(() => {}))
+
+/** A body that sends `chunks`, waiting `gapMs` before each, then (if `stall`) stops without ending. */
+function slowBody(chunks: number, gapMs: number, stall = false): ReadableStream<Uint8Array> {
+  let sent = 0
+  return new ReadableStream({
+    async pull(out) {
+      if (sent === chunks) {
+        if (stall) return new Promise(() => {})
+        out.close()
+        return
+      }
+      await new Promise((r) => setTimeout(r, gapMs))
+      sent++
+      out.enqueue(new Uint8Array([sent]))
+    },
+  })
+}
+
+describe('fetchWithin', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('waits about 8 s', () => {
+    expect(ANSWER_WAIT_MS).toBe(8000)
+  })
+
+  it('gives up on a server that never answers, at 8 s and not before, and says so', async () => {
+    vi.useFakeTimers()
+    const got = fetchWithin('https://services6.arcgis.com/x', {}, { fetch: neverAnswers as unknown as typeof fetch })
+    let settled = false
+    got.then(
+      () => (settled = true),
+      () => (settled = true),
+    )
+    await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS - 100)
+    expect(settled).toBe(false)
+    await vi.advanceTimersByTimeAsync(200)
+    const err = await got.catch((e) => e)
+    expect(netFailure(err)).toBe('no-answer')
+    expect(err.message).toMatch(/services6\.arcgis\.com/)
+    // Not a cancellation: a pack download retries it ("Waiting for signal…") rather than stopping.
+    expect(isCancelled(err)).toBe(false)
+  })
+
+  it('cancels the request it gave up on', async () => {
+    vi.useFakeTimers()
+    let signal: AbortSignal | undefined
+    const honours = vi.fn((_: unknown, init?: RequestInit) => {
+      signal = init?.signal ?? undefined
+      return new Promise<Response>((_, reject) => signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))
+    })
+    const got = fetchWithin('https://x.test/', {}, { fetch: honours as unknown as typeof fetch }).catch((e) => e)
+    await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS)
+    expect(netFailure(await got)).toBe('no-answer')
+    expect(signal?.aborted).toBe(true)
+  })
+
+  it('no connection at all is "offline"', async () => {
+    const refused = vi.fn(async () => {
+      throw new TypeError('Failed to fetch')
+    })
+    const err = await fetchWithin('https://x.test/', {}, { fetch: refused as unknown as typeof fetch }).catch((e) => e)
+    expect(netFailure(err)).toBe('offline')
+  })
+
+  it('an answer in time passes through, error statuses included', async () => {
+    const ok = vi.fn(async () => new Response('hello', { status: 200, headers: { 'content-type': 'text/plain' } }))
+    const res = await fetchWithin('https://x.test/', {}, { fetch: ok as unknown as typeof fetch })
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe('text/plain')
+    expect(await res.text()).toBe('hello')
+    const missing = vi.fn(async () => new Response('gone', { status: 404 }))
+    expect((await fetchWithin('https://x.test/', {}, { fetch: missing as unknown as typeof fetch })).status).toBe(404)
+  })
+
+  it('the caller can still cancel: that is a cancellation, not a failure', async () => {
+    const caller = new AbortController()
+    const honours = vi.fn(
+      (_: unknown, init?: RequestInit) =>
+        new Promise<Response>((_, reject) => init!.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))),
+    )
+    const got = fetchWithin('https://x.test/', { signal: caller.signal }, { fetch: honours as unknown as typeof fetch }).catch((e) => e)
+    caller.abort()
+    const err = await got
+    expect(isCancelled(err)).toBe(true)
+    expect(netFailure(err)).toBeNull()
+  })
+
+  it('an answer that stops part way gives up 8 s after the last part', async () => {
+    vi.useFakeTimers()
+    const stalls = vi.fn(async () => new Response(slowBody(2, 1000, true)))
+    const res = await fetchWithin('https://x.test/', {}, { fetch: stalls as unknown as typeof fetch })
+    const body = res.arrayBuffer().catch((e) => e)
+    await vi.advanceTimersByTimeAsync(2000 + ANSWER_WAIT_MS + 100)
+    expect(netFailure(await body)).toBe('no-answer')
+  })
+
+  it('a slow answer that keeps coming is never cut off', async () => {
+    vi.useFakeTimers()
+    // 10 parts, 5 s apart: 50 s in all, never 8 s without a word.
+    const slow = vi.fn(async () => new Response(slowBody(10, 5000)))
+    const res = await fetchWithin('https://x.test/', {}, { fetch: slow as unknown as typeof fetch })
+    const body = res.arrayBuffer()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(new Uint8Array(await body)).toEqual(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]))
+  })
+
+  it('its errors are plain Errors that keep their reason, as MapLibre passes errors between threads', () => {
+    const err = netError('no-answer', 'x')
+    expect(err.constructor).toBe(Error)
+    expect(Object.keys(err)).toContain('failure')
+    expect(netFailure({ ...err, message: err.message })).toBe('no-answer')
+  })
+})
+
+describe('against a real connection that is accepted and never answered', () => {
+  let server: Server
+  let port = 0
+  const sockets = new Set<Socket>()
+  beforeAll(async () => {
+    server = createServer((socket) => {
+      sockets.add(socket)
+      socket.on('error', () => {})
+      socket.on('close', () => sockets.delete(socket))
+    })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+    port = (server.address() as { port: number }).port
+  })
+  afterAll(async () => {
+    for (const s of sockets) s.destroy()
+    await new Promise((r) => server.close(r))
+  })
+
+  it('gives up in the time given', async () => {
+    const t0 = Date.now()
+    const err = await fetchWithin(`http://127.0.0.1:${port}/tile.pbf`, {}, { ms: 400 }).catch((e) => e)
+    const took = Date.now() - t0
+    expect(netFailure(err)).toBe('no-answer')
+    expect(took).toBeGreaterThanOrEqual(380)
+    expect(took).toBeLessThan(3000)
+    // The server did get the connection: it was accepted, then never answered.
+    expect(sockets.size).toBeGreaterThan(0)
+  })
+})

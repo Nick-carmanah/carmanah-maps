@@ -89,6 +89,13 @@ html, body, #root {
   background: var(--primary-bg-press);
 }
 
+/* Can't be tapped now: faded, so it doesn't look as if it would do
+   something. (Sunlight draws it dashed instead: sunlight.css.) */
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 /* ---- Sheets ---- */
 .sheet-wrap {
   position: absolute;
@@ -991,3 +998,66 @@ html, body, #root {
   flex: 1;
   font-weight: 600;
 }
+
+/* ---- Profile and settings: which build this is (src/lib/build-info.ts) ---- */
+.settings-version {
+  margin-top: 16px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* ---- The safety screen: when drawing the app fails (components/SafetyScreen.tsx) ---- */
+.safety-screen {
+  height: 100%;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: var(--bg);
+  color: var(--text);
+}
+
+.safety-card {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.safety-card h1 {
+  margin: 0;
+  font-size: 22px;
+  color: var(--text-strong);
+}
+
+.safety-card p {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.safety-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.safety-actions .btn {
+  min-height: 48px;
+  padding: 0 20px;
+  font-size: 16px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.safety-card .safety-version {
+  color: var(--text-hint);
+  font-size: 13px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+

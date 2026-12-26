@@ -13,7 +13,7 @@ import {
 } from './geopdf-write'
 import { renderArea, type PrintLayers, type TileCheck } from '../map/print-render'
 
-export { areaMapProblems } from './send-area-problems'
+export { areaMapProblems, tileNote } from './send-area-problems'
 
 /**
  * "Send this area as a map": the glue between the sheet (SendAreaSheet), the

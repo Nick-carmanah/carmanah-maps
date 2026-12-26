@@ -1,3 +1,5 @@
+import type { TileCheck } from '../map/print-render'
+import type { NetFailure } from './net'
 import { symbolLabel } from './symbol-set'
 
 /**
@@ -22,4 +24,46 @@ export function areaMapProblems(result: {
     )
   }
   return parts.length ? `Map made, but ${parts.join('. Also, ')}.` : null
+}
+
+/** "No signal", or the weak-bar case, as the start of a sentence. */
+function noSignal(why: NetFailure | null): string {
+  if (why === 'no-answer') return 'the signal is too weak to download it'
+  if (why === 'server') return "the map server isn't working right now"
+  return 'there is no signal'
+}
+
+/**
+ * What the Send this area sheet says about the tiles under the box, and
+ * whether "Create map" is switched off (`block`) because the map could only
+ * come out blank. Each says what the person can do next.
+ */
+export function tileNote(t: TileCheck | null): { text: string; warn: boolean; block?: boolean } | null {
+  if (!t) return null
+  if (!t.tilesUrl) {
+    if (t.offline && t.why === 'server') {
+      return { text: "the map server isn't working right now, and no map is saved on this phone. Try again later.", warn: true, block: true }
+    }
+    return {
+      text: `no map is saved on this phone yet, and ${noSignal(t.why)}. Save this area in More → Offline maps when you have signal, then make the map.`,
+      warn: true,
+      block: true,
+    }
+  }
+  if (t.notSaved === null) return null
+  if (t.offline) {
+    if (t.basemapBlank !== null && t.basemapBlank >= t.basemapTotal) {
+      return {
+        text: `none of this area is saved on this phone, and ${noSignal(t.why)}, so the map would be blank. Save it in More → Offline maps when you have signal, or move the box onto a saved area.`,
+        warn: true,
+        block: true,
+      }
+    }
+    if (t.basemapBlank) {
+      const pct = Math.max(1, Math.round((t.basemapBlank / t.basemapTotal) * 100))
+      return { text: `about ${pct}% of this area isn't saved on this phone and will be blank`, warn: true }
+    }
+    return { text: t.coarser ? 'no signal: parts drawn from less detailed saved tiles' : 'no signal: this area is saved', warn: false }
+  }
+  return t.notSaved > 0 ? { text: `${t.notSaved} map tiles will download`, warn: false } : null
 }

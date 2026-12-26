@@ -4,6 +4,7 @@ import {
   initialSatelliteKind,
   type SatelliteKind,
 } from '../map/satellite-source'
+import { fetchWithin, type NetFailure } from './net'
 
 /**
  * Satellite imagery needs signal. Esri's terms for World Imagery don't allow
@@ -34,6 +35,7 @@ export interface SignalDeps {
 
 export class SatelliteSignal {
   private failures = 0
+  private lastFailure: NetFailure | null = null
   private readonly listeners = new Set<() => void>()
 
   constructor(private readonly deps: SignalDeps) {}
@@ -50,22 +52,33 @@ export class SatelliteSignal {
     return this.deps.isOnline() && this.failures >= FAILURES_FOR_NO_SIGNAL
   }
 
+  /** Why satellite can't load, as far as is known: no signal at all, a
+   * connection too weak to answer, or the server answering with errors. */
+  why(): NetFailure | null {
+    if (!this.deps.isOnline()) return 'offline'
+    return this.ok() ? null : (this.lastFailure ?? 'offline')
+  }
+
   tileLoaded(): void {
     this.setFailures(0)
   }
 
-  tileFailed(): void {
+  /** A tile didn't load; `failure` says why, when known (src/lib/net.ts). */
+  tileFailed(failure: NetFailure | null = null): void {
+    if (failure) this.lastFailure = failure
     this.setFailures(this.failures + 1)
   }
 
   /** The imagery source itself couldn't load (no answer at all): no signal. */
-  sourceFailed(): void {
+  sourceFailed(failure: NetFailure | null = null): void {
+    if (failure) this.lastFailure = failure
     this.setFailures(Math.max(this.failures, FAILURES_FOR_NO_SIGNAL))
   }
 
   /** The phone went online or offline: start afresh. */
   networkChanged(): void {
     this.failures = 0
+    this.lastFailure = null
     this.emit()
   }
 
@@ -103,16 +116,21 @@ export function setSatelliteKind(next: SatelliteKind): void {
 
 async function probeSatellite(): Promise<boolean> {
   if (kind === 'sentinel') return (await checkSentinelFile()) === 'ok'
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 5000)
   try {
     const url = ESRI_IMAGERY_TILE_URL.replace('{z}', '0').replace('{x}', '0').replace('{y}', '0')
-    return (await fetch(url, { cache: 'no-store', signal: controller.signal })).ok
+    const res = await fetchWithin(url, { cache: 'no-store' })
+    void res.body?.cancel().catch(() => {})
+    return res.ok
   } catch {
     return false
-  } finally {
-    clearTimeout(timer)
   }
+}
+
+/** What to say when the map shows streets because satellite can't load. */
+export function satelliteFallbackMessage(why: NetFailure | null): string {
+  if (why === 'no-answer') return "Satellite isn't loading: the signal is too weak. Showing streets."
+  if (why === 'server') return "The satellite server isn't working right now. Showing streets."
+  return 'Satellite needs signal. Showing streets.'
 }
 
 /** The app's one satellite signal. */

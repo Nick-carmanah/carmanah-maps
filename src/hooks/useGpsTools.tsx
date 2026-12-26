@@ -11,6 +11,7 @@ import { formatCoord } from '../lib/coords'
 import { getUnitSettings } from '../lib/units'
 import { writeBatch } from '../lib/store'
 import { useBackLayer } from './useBackLayer'
+import { lowerFirst, plainError } from '../lib/plain-errors'
 
 export interface ToolEntry {
   icon: string
@@ -69,7 +70,7 @@ export function useGpsTools(deps: GpsToolsDeps): { tools: ToolEntry[]; view: Rea
       const { message, isError } = plotSummary(plot)
       depsRef.current.notify(message, isError)
     } catch (err) {
-      depsRef.current.notify(`Could not plot photos: ${(err as Error).message}`, true)
+      depsRef.current.notify(`Could not plot photos: ${lowerFirst(plainError(err))}`, true)
     }
   }, [])
 

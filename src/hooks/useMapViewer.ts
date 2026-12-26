@@ -14,6 +14,7 @@ import {
   type MapChoice,
 } from '../lib/library/viewer'
 import { mapLayerOf, type MapLayer } from './useMapsLibrary'
+import { lowerFirst, plainError } from '../lib/plain-errors'
 
 /** What the hook needs from the Maps library. */
 interface Library {
@@ -137,7 +138,7 @@ export function useMapViewer(library: Library, fit: FitMap, notify: (message: st
         url = URL.createObjectURL(blob)
         setImage({ id: map.id, url })
       })
-      .catch((err) => live && notifyRef.current(`"${map.name}" can't be shown: ${(err as Error).message}`, true))
+      .catch((err) => live && notifyRef.current(`"${map.name}" can't be shown: ${lowerFirst(plainError(err))}`, true))
     return () => {
       live = false
       if (url) URL.revokeObjectURL(url)

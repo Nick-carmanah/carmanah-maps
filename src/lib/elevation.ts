@@ -2,6 +2,7 @@ import type { Position } from 'geojson'
 import type { RasterDEMSourceSpecification } from 'maplibre-gl'
 import { MAP_STYLE } from '../map/basemap'
 import { packTileForUrl } from './packs/protocol'
+import { fetchWithin } from './net'
 
 /**
  * Ground elevation at a point, read from the terrain tiles that draw the
@@ -28,7 +29,9 @@ async function loadTile(url: string): Promise<Uint8ClampedArray | null> {
     let blob: Blob
     if (packed) blob = new Blob([packed], { type: 'image/png' })
     else {
-      const res = await fetch(url)
+      // Within the app's time limit (src/lib/net.ts): a weak bar gives no
+      // height after about 8 s instead of keeping the sheet waiting.
+      const res = await fetchWithin(url)
       if (!res.ok) return null
       blob = await res.blob()
     }

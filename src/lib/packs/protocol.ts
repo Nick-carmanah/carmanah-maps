@@ -1,4 +1,5 @@
 import type { RequestParameters, ResourceType } from 'maplibre-gl'
+import { fetchWithin, netError, serverError } from '../net'
 import { getSharedCache, setSharedCache } from '../storage/shared-db'
 import { packRegistry, type PackRegistry } from './registry'
 import type { PackSource } from './manifest'
@@ -19,6 +20,8 @@ export const PACK_PROTOCOL = 'carmanah-pack'
 /** Same as src/map/basemap.ts (not imported: that pulls in the whole style). */
 export const TILEJSON_URL = 'https://tiles.openfreemap.org/planet'
 const TILEJSON_CACHE_KEY = 'openfreemap-tilejson'
+/** Shorter than the app's usual time limit (src/lib/net.ts): a saved copy is
+ * waiting, and the map can't start drawing until this is settled. */
 const TILEJSON_TIMEOUT_MS = 4000
 
 // With or without the weekly build version (the service worker's cache keys drop it).
@@ -84,12 +87,8 @@ const defaultDeps = (): ProtocolDeps => ({
 })
 
 async function tileJson(abort: AbortController, deps: ProtocolDeps): Promise<unknown> {
-  const timeout = new AbortController()
-  const timer = setTimeout(() => timeout.abort(), TILEJSON_TIMEOUT_MS)
-  const onAbort = () => timeout.abort()
-  abort.signal.addEventListener('abort', onAbort)
   try {
-    const res = await deps.fetch(TILEJSON_URL, { signal: timeout.signal })
+    const res = await fetchWithin(TILEJSON_URL, { signal: abort.signal }, { ms: TILEJSON_TIMEOUT_MS, fetch: deps.fetch })
     if (res.ok) {
       const json = (await res.json()) as { tiles?: unknown }
       if (Array.isArray(json.tiles) && json.tiles.length) {
@@ -100,14 +99,11 @@ async function tileJson(abort: AbortController, deps: ProtocolDeps): Promise<unk
     }
   } catch {
     // Offline, or no answer in time: use a saved copy.
-  } finally {
-    clearTimeout(timer)
-    abort.signal.removeEventListener('abort', onAbort)
   }
   if (abort.signal.aborted) throw new DOMException('aborted', 'AbortError')
   const saved = await savedTileJson(deps)
   if (saved) return saved
-  throw new Error('The basemap needs signal the first time (or an offline map)')
+  throw netError('offline', 'The basemap needs signal the first time (or an offline map)')
 }
 
 /** The basemap TileJSON without the network: the last one fetched, or one built from the packs. */
@@ -137,8 +133,9 @@ export async function handlePackRequest(
   }
   const data = await deps.registry.tile(source as PackSource, +z, +x, +y)
   if (data) return { data }
-  const res = await deps.fetch(fallback, { signal: abort.signal })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  // Not in a pack: the network, within the app's time limit (src/lib/net.ts).
+  const res = await fetchWithin(fallback, { signal: abort.signal }, { fetch: deps.fetch })
+  if (!res.ok) throw serverError(res, new URL(fallback).host)
   return { data: await res.arrayBuffer() }
 }
 

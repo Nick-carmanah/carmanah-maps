@@ -374,6 +374,49 @@
   opacity: 0.45;
 }
 
+/* ---- What the map says about its base map (components/MapNotice.tsx) ----
+   "No map saved here" when it has nothing to draw, and the quiet one-line
+   "not saved" while there is signal. Under the map's buttons, in the same
+   layout, so they never cover anything. */
+.map-notice-text {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.map-notice-text strong {
+  font-weight: 750;
+}
+
+.map-hint {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 4px 4px 12px;
+}
+
+.map-hint-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.map-hint .btn {
+  flex: none;
+  min-height: 44px;
+  padding: 0 12px;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.map-hint .map-hint-close {
+  min-width: 44px;
+  padding: 0;
+}
+
 /* ---- Track being recorded: under the coordinate bar, clear of the buttons ---- */
 .app .track-chip {
   position: absolute;

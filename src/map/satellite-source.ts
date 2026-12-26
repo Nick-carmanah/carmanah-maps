@@ -1,4 +1,5 @@
 import type { RasterSourceSpecification } from 'maplibre-gl'
+import { fetchWithin } from '../lib/net'
 
 /**
  * Our own satellite imagery: Copernicus Sentinel-2 over BC (10 m, newest
@@ -52,16 +53,11 @@ export function satelliteSource(kind: SatelliteKind, url = SATELLITE_PMTILES_URL
  */
 export async function checkSentinelFile(
   url = SATELLITE_PMTILES_URL,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = (input, init) => fetch(input, init),
 ): Promise<'ok' | 'missing' | 'unreachable'> {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 8000)
   try {
-    const res = await fetchImpl(url, {
-      headers: { Range: 'bytes=0-126' },
-      cache: 'no-store',
-      signal: controller.signal,
-    })
+    // Within the app's time limit (src/lib/net.ts): no answer is no signal.
+    const res = await fetchWithin(url, { headers: { Range: 'bytes=0-126' }, cache: 'no-store' }, { fetch: fetchImpl })
     if (!res.ok) return 'missing'
     const bytes = new Uint8Array(await res.arrayBuffer())
     // "PMTiles" magic, spec version 3.
@@ -69,7 +65,5 @@ export async function checkSentinelFile(
     return magic === 'PMTiles' && bytes[7] === 3 ? 'ok' : 'missing'
   } catch {
     return 'unreachable'
-  } finally {
-    clearTimeout(timer)
   }
 }

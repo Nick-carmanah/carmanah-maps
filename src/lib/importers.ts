@@ -24,6 +24,7 @@ import {
 import { parseCoordinate } from './coords'
 import { isPdfBytes, PDF_HEADER_WINDOW } from './pdf-sniff'
 import { isOwnCsvHeader, isOwnGpxCreator, symbolFromText, symbolKeyFromName } from './symbols'
+import { fetchWithin, netFailure } from './net'
 
 type Ctx = { fileName: string; url?: string }
 
@@ -467,18 +468,70 @@ export async function parseImportedFile(file: File, url?: string): Promise<Impor
 export async function fetchFileFromUrl(url: string): Promise<File> {
   let response: Response
   try {
-    response = await fetch(url)
-  } catch {
-    throw new Error(
-      'Could not download from that link — the server may block in-app downloads. ' +
-        'Download the file in your browser and use Import instead.',
-    )
+    // Within the app's time limit (src/lib/net.ts): a weak bar that never
+    // answers ends in about 8 s, with a message that says so.
+    response = await fetchWithin(url)
+  } catch (err) {
+    throw new Error(await linkProblem(url, err))
   }
-  if (!response.ok) throw new Error(`Download failed (HTTP ${response.status})`)
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => {})
+    throw new Error(linkRefused(response.status))
+  }
   const pathname = new URL(url, location.href).pathname
   const fileName = safeDecode(pathname.split('/').pop() ?? '') || 'Imported map'
-  const blob = await response.blob()
+  let blob: Blob
+  try {
+    blob = await response.blob()
+  } catch (err) {
+    throw new Error(
+      netFailure(err) === 'no-answer'
+        ? "The download stopped part way: the signal is too weak. Try again with a better signal."
+        : 'The download stopped part way: the signal dropped. Try again when you have signal.',
+    )
+  }
   return new File([blob], fileName, { type: blob.type })
+}
+
+/** Why a link couldn't be downloaded, in words that say what to do next. */
+export async function linkProblem(
+  url: string,
+  err: unknown,
+  probe: (url: string) => Promise<boolean> = reachesServer,
+): Promise<string> {
+  const failure = netFailure(err)
+  if (failure === 'no-answer') {
+    return "Couldn't download the map: the signal is too weak and the server didn't answer. Try again with a better signal."
+  }
+  const noSignal = "Couldn't download the map: there is no signal. Try again when you have signal."
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return noSignal
+  // The phone says it's online and the download still failed: either there's
+  // no internet behind the Wi-Fi, or the website doesn't let apps download
+  // its files. Asking it again without reading the answer tells them apart.
+  return (await probe(url))
+    ? "That website doesn't let apps download its files. Open the link in your browser, save the file, then use Import."
+    : noSignal
+}
+
+/** Can the server be reached at all (an answer we may not read)? */
+async function reachesServer(url: string): Promise<boolean> {
+  try {
+    const res = await fetchWithin(url, { mode: 'no-cors', cache: 'no-store' })
+    void res.body?.cancel().catch(() => {})
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** What to say when the website answered a link with an error. */
+export function linkRefused(status: number): string {
+  if (status === 404 || status === 410) return 'Nothing is at that link any more. Ask for a new link or QR code.'
+  if (status === 401 || status === 403) {
+    return 'That link needs a sign-in this app can’t do. Open it in your browser, save the file, then use Import.'
+  }
+  if (status >= 500) return "The website with the map isn't working right now. Try again later."
+  return "The website wouldn't give the map to the app. Open the link in your browser, save the file, then use Import."
 }
 
 /** Fetch a layer file from a link (e.g. decoded from a fire's QR code). */

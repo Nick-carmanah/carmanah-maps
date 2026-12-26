@@ -1,4 +1,5 @@
 import type { FeatureCollection } from 'geojson'
+import { netFailure, fetchWithin, serverError } from './net'
 
 // BC Wildfire Service public feature services (CORS-enabled, no key needed).
 const BASE = 'https://services6.arcgis.com/ubm4tcTYICKBpist/ArcGIS/rest/services'
@@ -17,10 +18,10 @@ async function queryLayer(service: string): Promise<FeatureCollection> {
     geometryPrecision: '5',
     f: 'geojson',
   })
-  const res = await fetch(`${BASE}/${service}/FeatureServer/0/query?${params}`)
-  if (!res.ok) {
-    throw new Error(`BC Wildfire Service returned HTTP ${res.status}`)
-  }
+  // Within the app's time limit (src/lib/net.ts): a weak bar that never
+  // answers is told apart from no signal, and both end in about 8 s.
+  const res = await fetchWithin(`${BASE}/${service}/FeatureServer/0/query?${params}`)
+  if (!res.ok) throw serverError(res, 'BC Wildfire Service')
   return res.json()
 }
 
@@ -30,6 +31,24 @@ export async function fetchLiveFires(): Promise<LiveFires> {
     queryLayer('BCWS_FirePerimeters_PublicView'),
   ])
   return { fetchedAt: Date.now(), points, perimeters }
+}
+
+/**
+ * What to say when live fires couldn't be updated: why, and whether fires
+ * saved earlier are still on the map (`savedAt`, when they were fetched) or
+ * there are none to show.
+ */
+export function liveFiresProblem(err: unknown, savedAt: number | null): string {
+  const failure = netFailure(err)
+  const why =
+    failure === 'no-answer'
+      ? "the signal is too weak: BC Wildfire Service didn't answer"
+      : failure === 'server'
+        ? "BC Wildfire Service isn't working right now"
+        : 'there is no signal'
+  return savedAt != null
+    ? `Couldn't update live fires: ${why}. Showing the fires saved ${formatAge(savedAt)}.`
+    : `Couldn't load live fires: ${why}. None are saved on this phone yet. Tap ↻ in Layers to try again when you have signal.`
 }
 
 /** "Out of Control" → red, etc. Mirrors BCWS map conventions. */

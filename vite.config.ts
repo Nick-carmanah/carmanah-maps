@@ -4,6 +4,7 @@ import { VitePWA } from 'vite-plugin-pwa'
 import { EMBEDDED_BASE, EMBEDDED_MODE, EMBEDDED_OUT_DIR, embeddedBuild } from './build/embedded'
 import { referencePacks } from './build/reference'
 import { themeBoot } from './build/theme-boot'
+import { buildInfoPlugin } from './build/build-info'
 
 /** Tile hosts the service worker keeps (cache-first) for offline use. */
 export const TILE_CACHE_PATTERN =
@@ -47,6 +48,8 @@ export default defineConfig(({ mode }) => ({
     react(),
     // The look (Dark or Sunlight) is set before the first paint: build/theme-boot.ts.
     themeBoot(),
+    // Which build this is, shown in Profile and settings: build/build-info.ts.
+    buildInfoPlugin(),
     // Built-in layers (build/reference.ts). Before the two below: each lists
     // the build's files, after this one has taken out what this build must
     // not ship (the sample pack; in the website build, private local packs).

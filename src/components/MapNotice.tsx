@@ -1,0 +1,70 @@
+import type { MapNotice } from '../lib/no-map'
+import { formatDistance } from '../lib/units'
+
+/**
+ * On the map, under its buttons: "No map saved here" when the base map has
+ * nothing to draw (src/lib/no-map.ts), with a way to the nearest saved area
+ * and to Offline maps. It sits in the map's own layout (phone-ui.css), so it
+ * never covers the buttons, and taps elsewhere still reach the map.
+ */
+export function NoMapCard({
+  notice,
+  onShowArea,
+  onZoomIn,
+  onOffline,
+  onRetry,
+}: {
+  notice: MapNotice
+  /** Fit the map to a saved area. */
+  onShowArea: (bbox: [number, number, number, number]) => void
+  /** Zoom in to where a saved area starts. */
+  onZoomIn: (zoom: number) => void
+  onOffline: () => void
+  /** Ask for the map again (a weak signal may answer now); absent when that can't help. */
+  onRetry?: () => void
+}) {
+  return (
+    <div className="map-dock map-notice" role="status" data-notice={notice.kind}>
+      <p className="map-notice-text">
+        <strong>{notice.title}.</strong> {notice.text}
+      </p>
+      <div className="dock-actions">
+        {notice.kind === 'zoom-in' && (
+          <button className="btn primary" onClick={() => onZoomIn(notice.area.minzoom)}>
+            Zoom in
+          </button>
+        )}
+        {notice.kind === 'no-map' && notice.nearest && (
+          <button className="btn primary" onClick={() => onShowArea(notice.nearest!.area.bbox)}>
+            {notice.nearest.metres < 50
+              ? `Show ${notice.nearest.area.name}`
+              : `Go to ${notice.nearest.area.name} · ${formatDistance(notice.nearest.metres)}`}
+          </button>
+        )}
+        {onRetry && (
+          <button className="btn" onClick={onRetry}>
+            Try again
+          </button>
+        )}
+        <button className="btn" onClick={onOffline}>
+          Offline maps
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** While there is signal: this view won't be there offline. One line, closed with ✕ for the rest of the visit. */
+export function UnsavedHint({ onSave, onClose }: { onSave: () => void; onClose: () => void }) {
+  return (
+    <div className="map-dock map-hint" role="status">
+      <span className="map-hint-text">This view isn't saved for offline use.</span>
+      <button className="btn" onClick={onSave}>
+        Save it
+      </button>
+      <button className="btn map-hint-close" onClick={onClose} aria-label="Hide this until the app is opened again">
+        ✕
+      </button>
+    </div>
+  )
+}

@@ -6,6 +6,7 @@ import type { GeoPdfRegion } from '../lib/geopdf'
 import type { Corners, LibraryMap } from '../lib/library/types'
 import { pageOwnerId, readMapsContext } from '../lib/storage/owner'
 import { getProfile } from '../lib/naming'
+import { lowerFirst, plainError } from '../lib/plain-errors'
 
 /** What the map view needs to draw one library map. */
 export interface MapLayer {
@@ -67,7 +68,7 @@ export function useMapsLibrary(notify: Notify) {
       })
       .catch((err) => {
         if (live) setOpenFailed(true)
-        notifyRef.current(`Couldn't open your saved maps: ${(err as Error).message}`, true)
+        notifyRef.current(`Couldn't open your saved maps: ${lowerFirst(plainError(err))}`, true)
       })
     return () => {
       live = false
@@ -82,7 +83,7 @@ export function useMapsLibrary(notify: Notify) {
     (id: string, patch: Partial<Omit<LibraryMap, 'id'>>, persist = true) => {
       setMaps((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m)))
       if (persist && library) {
-        library.update(id, patch).catch((err) => notifyRef.current(`Couldn't save: ${(err as Error).message}`, true))
+        library.update(id, patch).catch((err) => notifyRef.current(`Couldn't save: ${lowerFirst(plainError(err))}`, true))
       }
     },
     [library],
@@ -114,7 +115,7 @@ export function useMapsLibrary(notify: Notify) {
       const how = await shareOrDownloadFile(file)
       if (how === 'downloaded') notifyRef.current(`Downloaded ${file.name}`)
     } catch (err) {
-      notifyRef.current(`Couldn't share ${file.name}: ${(err as Error).message}`, true)
+      notifyRef.current(`Couldn't share ${file.name}: ${lowerFirst(plainError(err))}`, true)
     }
   }, [])
 
@@ -151,7 +152,7 @@ export function useMapsLibrary(notify: Notify) {
           notifyRef.current(saved ? `Import stopped — ${saved} map${saved > 1 ? 's' : ''} saved` : 'Import cancelled')
         } else if (result.failed.length) {
           notifyRef.current(
-            `${file.name}: ${result.failed.length} map${result.failed.length > 1 ? 's' : ''} not saved (${result.failed[0].error})`,
+            `${file.name}: ${result.failed.length} map${result.failed.length > 1 ? 's' : ''} not saved. ${result.failed[0].error}`,
             true,
           )
         } else if (result.drawErrors.length) {
@@ -197,7 +198,7 @@ export function useMapsLibrary(notify: Notify) {
         notifyRef.current(`"${map.name}" is now sharp to about ${next.raster.kind === 'tiles' ? next.raster.dpi : 300} DPI`)
       } catch (err) {
         if ((err as DOMException).name === 'AbortError') notifyRef.current('Stopped — the map is unchanged')
-        else notifyRef.current(`Couldn't sharpen "${map.name}": ${(err as Error).message}`, true)
+        else notifyRef.current(`Couldn't sharpen "${map.name}": ${lowerFirst(plainError(err))}`, true)
       } finally {
         setImportStatus(null)
       }

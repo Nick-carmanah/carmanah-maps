@@ -1,0 +1,165 @@
+// @vitest-environment jsdom
+/**
+ * Every kind of request the app makes to a server outside the phone, against
+ * a connection that is accepted and never answered (one weak bar): each gives
+ * up at the app's one time limit (src/lib/net.ts), not before, says why, and
+ * falls back to what the person can still use.
+ */
+import 'fake-indexeddb/auto'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ANSWER_WAIT_MS, netFailure } from '../src/lib/net'
+
+vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+URL.createObjectURL ??= () => 'blob:'
+
+/** The connection is accepted; the answer never comes, and the fetch doesn't even notice its signal. */
+const neverAnswers = vi.fn((_input?: unknown, _init?: RequestInit) => new Promise<Response>(() => {}))
+
+/** Run `work` on fake time: it must not have settled just before the limit, and must have just after. */
+async function settlesAt<T>(work: () => Promise<T>, ms: number): Promise<{ value?: T; error?: unknown }> {
+  let out: { value?: T; error?: unknown } | null = null
+  work().then(
+    (value) => (out = { value }),
+    (error) => (out = { error }),
+  )
+  await vi.advanceTimersByTimeAsync(ms - 200)
+  expect(out, `settled before ${ms} ms`).toBeNull()
+  await vi.advanceTimersByTimeAsync(400)
+  expect(out, `not settled by ${ms + 200} ms`).not.toBeNull()
+  return out!
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.stubGlobal('fetch', neverAnswers)
+  neverAnswers.mockClear()
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+})
+
+describe('live fires', () => {
+  it('give up at 8 s, and say whether saved fires are shown or there are none', async () => {
+    const { fetchLiveFires, liveFiresProblem } = await import('../src/lib/livefires')
+    const { error } = await settlesAt(() => fetchLiveFires(), ANSWER_WAIT_MS)
+    expect(netFailure(error)).toBe('no-answer')
+    expect(liveFiresProblem(error, null)).toBe(
+      "Couldn't load live fires: the signal is too weak: BC Wildfire Service didn't answer. None are saved on this phone yet. Tap ↻ in Layers to try again when you have signal.",
+    )
+    const threeHoursAgo = Date.now() - 3 * 3600_000
+    expect(liveFiresProblem(error, threeHoursAgo)).toBe(
+      "Couldn't update live fires: the signal is too weak: BC Wildfire Service didn't answer. Showing the fires saved 3 h ago.",
+    )
+  })
+})
+
+describe('a link or fire QR code that fetches a file', () => {
+  it('gives up at 8 s and says the signal is too weak', async () => {
+    const { fetchFileFromUrl } = await import('../src/lib/importers')
+    const { error } = await settlesAt(() => fetchFileFromUrl('https://example.test/fire/K61067.kmz'), ANSWER_WAIT_MS)
+    expect((error as Error).message).toBe(
+      "Couldn't download the map: the signal is too weak and the server didn't answer. Try again with a better signal.",
+    )
+  })
+})
+
+describe('terrain', () => {
+  it('a height gives up at 8 s (none shown) instead of waiting for ever', async () => {
+    const { elevationAt } = await import('../src/lib/elevation')
+    const { value } = await settlesAt(() => elevationAt([-123.4, 48.4]), ANSWER_WAIT_MS)
+    expect(value).toBeNull()
+  })
+
+  it('terrain tiles go through the time limit, as do streets tiles', async () => {
+    const { mapTransformRequest, handleNetRequest } = await import('../src/lib/outside-tiles')
+    const { packRegistry } = await import('../src/lib/packs/registry')
+    await packRegistry.load() // no packs here: tiles go straight to the network
+    for (const url of [
+      'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/10/160/350.png',
+      'https://tiles.openfreemap.org/planet/20261220_001001_pt/12/650/1400.pbf',
+    ]) {
+      const sent = mapTransformRequest(url)!
+      expect(sent.url).toMatch(/^carmanah-net:\/\/tile\?u=/)
+      const { error } = await settlesAt(() => handleNetRequest(sent, new AbortController()), ANSWER_WAIT_MS)
+      expect(netFailure(error)).toBe('no-answer')
+    }
+  })
+
+  it('a tile a saved area might hold but doesn’t falls back to the network within the limit too', async () => {
+    const { handlePackRequest } = await import('../src/lib/packs/protocol')
+    const { PackRegistry } = await import('../src/lib/packs/registry')
+    const empty = new PackRegistry(async () => null)
+    const deps = { registry: empty, fetch: neverAnswers as unknown as typeof fetch, getCache: async () => undefined, setCache: async () => {} }
+    const url = `carmanah-pack://tile/basemap/12/650/1400?u=${encodeURIComponent('https://tiles.openfreemap.org/planet/b/12/650/1400.pbf')}`
+    const { error } = await settlesAt(() => handlePackRequest({ url }, new AbortController(), deps), ANSWER_WAIT_MS)
+    expect(netFailure(error)).toBe('no-answer')
+  })
+
+  it('the map still starts from its saved copy when the map server never answers, sooner than the usual limit', async () => {
+    vi.resetModules()
+    const { handlePackRequest } = await import('../src/lib/packs/protocol')
+    const { PackRegistry } = await import('../src/lib/packs/registry')
+    const saved = { tiles: ['https://tiles.openfreemap.org/planet/b/{z}/{x}/{y}.pbf'] }
+    const deps = { registry: new PackRegistry(async () => null), fetch: neverAnswers as unknown as typeof fetch, getCache: async () => saved, setCache: async () => {} }
+    const { value } = await settlesAt(() => handlePackRequest({ url: 'carmanah-pack://tilejson' }, new AbortController(), deps), 4000)
+    expect(value?.data).toEqual(saved)
+  })
+})
+
+describe('satellite', () => {
+  it('its tiles give up at 8 s; three in a row and the map shows streets, saying the signal is too weak', async () => {
+    const { mapTransformRequest, handleNetRequest } = await import('../src/lib/outside-tiles')
+    const { SatelliteSignal, satelliteFallbackMessage } = await import('../src/lib/satellite-signal')
+    const { ESRI_IMAGERY_TILE_URL } = await import('../src/map/satellite-source')
+    const tile = ESRI_IMAGERY_TILE_URL.replace('{z}', '12').replace('{y}', '1400').replace('{x}', '650')
+    const sent = mapTransformRequest(tile)!
+    expect(sent.url).toMatch(/^carmanah-net:\/\/tile\?u=/)
+    const signal = new SatelliteSignal({ isOnline: () => true, probe: async () => false })
+    const tries = [1, 2, 3].map(() => handleNetRequest(sent, new AbortController()).catch((e) => e))
+    await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS + 100)
+    for (const t of tries) signal.tileFailed(netFailure(await t))
+    expect(signal.ok()).toBe(false)
+    expect(signal.why()).toBe('no-answer')
+    expect(satelliteFallbackMessage(signal.why())).toBe("Satellite isn't loading: the signal is too weak. Showing streets.")
+    expect(satelliteFallbackMessage('offline')).toBe('Satellite needs signal. Showing streets.')
+  })
+
+  it('the protocol fetches only map tiles from the map servers, whatever it is handed', async () => {
+    const { handleNetRequest, mapTransformRequest } = await import('../src/lib/outside-tiles')
+    expect(mapTransformRequest('https://example.test/other.png')).toBeUndefined()
+    expect(mapTransformRequest('/basemap/sprites/ofm.json')).toBeUndefined()
+    for (const target of ['https://evil.test/1/2/3.png', 'https://server.arcgisonline.com/ArcGIS/rest/services/Other/MapServer/tile/1/2/3']) {
+      await expect(handleNetRequest({ url: `carmanah-net://tile?u=${encodeURIComponent(target)}` }, new AbortController())).rejects.toThrow(/bad outside tile/)
+    }
+    expect(neverAnswers).not.toHaveBeenCalled()
+  })
+})
+
+describe('Send this area as a map', () => {
+  it('its check ends at 8 s (it used to take over 30), and says what can be done next', async () => {
+    vi.stubGlobal('caches', undefined)
+    const { checkTiles } = await import('../src/map/print-render')
+    const { tileNote } = await import('../src/lib/send-area-problems')
+    const area = { zoom: 12, x0: 650 * 512, y0: 1400 * 512, w: 1024, h: 768 }
+    const { value } = await settlesAt(() => checkTiles(area), ANSWER_WAIT_MS)
+    expect(value).toMatchObject({ offline: true, why: 'no-answer', tilesUrl: null })
+    const note = tileNote(value!)!
+    expect(note.block).toBe(true)
+    expect(note.text).toBe(
+      'no map is saved on this phone yet, and the signal is too weak to download it. Save this area in More → Offline maps when you have signal, then make the map.',
+    )
+  })
+})
+
+describe('downloads of saved areas', () => {
+  it('a read that is never answered counts as a dropped connection (wait and carry on), after 20 s', async () => {
+    const { defaultDeps, PACK_READ_WAIT_MS } = await import('../src/lib/packs/download')
+    expect(PACK_READ_WAIT_MS).toBe(20_000)
+    const { error } = await settlesAt(() => defaultDeps().fetch('https://packs.test/basemap.pmtiles', { headers: { Range: 'bytes=0-9' } }), PACK_READ_WAIT_MS)
+    expect(netFailure(error)).toBe('no-answer')
+    // Not an AbortError: those stop the download as paused; this one is retried.
+    expect((error as Error).name).not.toBe('AbortError')
+  })
+})
