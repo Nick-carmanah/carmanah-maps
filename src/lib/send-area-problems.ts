@@ -50,7 +50,9 @@ export function tileNote(t: TileCheck | null): { text: string; warn: boolean; bl
       block: true,
     }
   }
-  if (t.notSaved === null) return null
+  // Terrain has its own server: down while streets work, the map comes out without hill shading.
+  const hills = t.terrainWhy ? `hill shading won't be on it: ${terrainDown(t.terrainWhy)}` : null
+  if (t.notSaved === null) return hills && !t.offline ? { text: hills, warn: true } : null
   if (t.offline) {
     if (t.basemapBlank !== null && t.basemapBlank >= t.basemapTotal) {
       return {
@@ -65,5 +67,13 @@ export function tileNote(t: TileCheck | null): { text: string; warn: boolean; bl
     }
     return { text: t.coarser ? 'no signal: parts drawn from less detailed saved tiles' : 'no signal: this area is saved', warn: false }
   }
-  return t.notSaved > 0 ? { text: `${t.notSaved} map tiles will download`, warn: false } : null
+  const download = t.notSaved > 0 ? `${t.notSaved} map tiles will download` : null
+  if (hills) return { text: download ? `${download}, but ${hills}` : hills, warn: true }
+  return download ? { text: download, warn: false } : null
+}
+
+function terrainDown(why: NetFailure): string {
+  if (why === 'no-answer') return "its server isn't answering"
+  if (why === 'server') return "its server isn't working right now"
+  return "its server can't be reached"
 }

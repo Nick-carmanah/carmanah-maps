@@ -151,10 +151,13 @@ export interface TileCheck {
    * hillshade just looks a little softer.
    */
   coarser: number
+  /** The streets map can't download here (its tiles that aren't saved stay blank or coarser). */
   offline: boolean
-  /** Why it's offline: no signal, a connection too weak to answer, or a
-   * server error (src/lib/net.ts). null when online. */
+  /** Why streets can't download: no signal, a connection too weak to answer,
+   * or a server error (src/lib/net.ts). null when they can. */
   why: NetFailure | null
+  /** Why terrain (hill shading) can't download, or null when it can (or is saved). */
+  terrainWhy: NetFailure | null
 }
 
 const VECTOR_MAX_Z = 14
@@ -292,9 +295,11 @@ async function unreachable(url: string): Promise<NetFailure | null> {
  * saved one if there is one (saved areas keep terrain only to z12, so close-up
  * maps always use that); only tiles with nothing saved come out blank.
  *
- * Takes about the app's time limit at most (src/lib/net.ts): the TileJSON and
- * a tile the page needs are asked for at the same time, so a connection that
- * never answers is known in about 8 s.
+ * Streets and terrain come from different servers, so each is asked for one
+ * tile of its own that the page needs and isn't saved: either can be down
+ * while the other works. Takes about the app's time limit at most
+ * (src/lib/net.ts): the terrain tile is asked for while the TileJSON is on its
+ * way, and a TileJSON that got no answer is answer enough for streets.
  */
 export async function checkTiles(area: MapArea): Promise<TileCheck> {
   const vectorZ = Math.max(0, Math.min(VECTOR_MAX_Z, Math.floor(area.zoom)))
@@ -302,17 +307,16 @@ export async function checkTiles(area: MapArea): Promise<TileCheck> {
   const tileJson = vectorTilesUrl()
   const terrain = await coverage(area, terrainZ, TERRAIN_URL)
   const phoneOffline = typeof navigator !== 'undefined' && navigator.onLine === false
-  // Ask for a terrain tile that isn't saved while the TileJSON is on its way.
-  const terrainProbe = !phoneOffline && terrain.firstNotSaved ? unreachable(terrain.firstNotSaved) : null
+  const terrainProbe = phoneOffline || !terrain.firstNotSaved ? null : unreachable(terrain.firstNotSaved)
   terrainProbe?.catch(() => {})
   const { url: tilesUrl, failure } = await tileJson
   const vector = tilesUrl ? await coverage(area, vectorZ, tilesUrl, tileCacheKey) : null
 
+  // Streets: no signal, or the TileJSON got no answer, says it; else one
+  // street tile that isn't saved does.
   let why: NetFailure | null = phoneOffline ? 'offline' : failure === 'offline' || failure === 'no-answer' ? failure : null
-  if (!why) {
-    const probe = terrainProbe ?? (vector?.firstNotSaved ? unreachable(vector.firstNotSaved) : null)
-    if (probe) why = await probe
-  }
+  if (!why && vector?.firstNotSaved) why = await unreachable(vector.firstNotSaved)
+  const terrainWhy: NetFailure | null = phoneOffline ? (terrain.firstNotSaved ? 'offline' : null) : terrainProbe ? await terrainProbe : null
   const offline = why !== null
 
   const both = [vector, terrain].filter((c) => c !== null)
@@ -328,6 +332,7 @@ export async function checkTiles(area: MapArea): Promise<TileCheck> {
     coarser: offline ? (vector?.coarser ?? 0) : 0,
     offline,
     why,
+    terrainWhy,
   }
 }
 

@@ -40,6 +40,7 @@ import { phoneKind, type PickerPlatform } from './import-accept'
 import { isPdfBytes } from './pdf-sniff'
 import { filesystemPlugin, nativeCapacitor, type CapacitorGlobal } from './storage/capacitor'
 import { MAPS_CONTEXT_KEY, parseMapsContext } from './storage/owner'
+import { lowerFirst, PHONE_FULL, plainError } from './plain-errors'
 
 /** localStorage key for files the host saved before it opened the page: a
  * JSON array of {@link IncomingUrl}. The page takes each entry off the list
@@ -271,7 +272,11 @@ const EMPTY = 'is empty. Ask the sender to send it again.'
 const NOT_LOCAL = "isn't a file on this device. For a web link, use My Maps → + → From a link."
 const GAVE_UP = "wasn't imported: the app stopped twice while reading it. It may be too large for this phone."
 const NOT_IMPORTED = "wasn't imported."
-const unreadable = (detail?: string) => `couldn't be read${detail ? ` (${detail})` : ''}. Try sending it again.`
+/** Why a handed-over file couldn't be taken, in plain words (no raw error text: src/lib/plain-errors.ts). */
+const unreadable = (err?: unknown) =>
+  err !== undefined && plainError(err) === PHONE_FULL
+    ? `couldn't be saved: ${lowerFirst(PHONE_FULL)}`
+    : "couldn't be read. Try sending it again."
 
 class Refusal extends Error {}
 
@@ -610,7 +615,7 @@ export class FileReceiver {
         try {
           result = await this.run(job, this.target)
         } catch (err) {
-          result = { accepted: [], rejected: [{ name: FALLBACK_NAME, reason: unreadable((err as Error)?.message) }] }
+          result = { accepted: [], rejected: [{ name: FALLBACK_NAME, reason: unreadable(err) }] }
         }
         job.resolve(result)
       }
@@ -668,7 +673,7 @@ export class FileReceiver {
     try {
       received = await this.toFile(item)
     } catch (err) {
-      const reason = err instanceof Refusal ? err.message : unreadable((err as Error)?.message)
+      const reason = err instanceof Refusal ? err.message : unreadable(err)
       return { name: labelOf(item), reason, told: false, copy: null }
     }
     const { file, copy } = received
@@ -678,7 +683,7 @@ export class FileReceiver {
       const reason = outcome === null ? null : typeof outcome === 'string' && outcome ? outcome : NOT_IMPORTED
       return { name: file.name, reason, told: true, copy }
     } catch (err) {
-      return { name: file.name, reason: unreadable((err as Error)?.message), told: false, copy: null }
+      return { name: file.name, reason: unreadable(err), told: false, copy: null }
     }
   }
 
@@ -717,7 +722,7 @@ export class FileReceiver {
     } catch {
       throw new Refusal(unreadable())
     }
-    if (!response.ok) throw new Refusal(unreadable(`HTTP ${response.status}`))
+    if (!response.ok) throw new Refusal(unreadable())
     return { blob: await response.blob(), fileUri }
   }
 

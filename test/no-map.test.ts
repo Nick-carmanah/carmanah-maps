@@ -14,6 +14,7 @@ import {
   HINT_MIN_ZOOM,
   mapNotice,
   metresToBox,
+  movedEnough,
   roughDistance,
   roundDistance,
   tileAt,
@@ -60,13 +61,46 @@ describe('is the base map drawn in view?', () => {
     expect(watch.cover(v)).toBe('drawn')
   })
 
-  it('a coarser tile the map still has counts as drawn (MapLibre draws it in place)', () => {
+  it('a tile up to two zooms coarser the map still has counts as drawn (MapLibre draws it in place)', () => {
     const watch = new BasemapWatch()
     const v = view(INSIDE, 11)
     const [x, y] = tileAt(INSIDE[0], INSIDE[1], 9)
     watch.tileLoaded(9, x, y)
     for (const [tx, ty] of v.tiles) watch.tileFailed(11, tx, ty, 'offline')
     expect(watch.cover(v)).toBe('drawn')
+  })
+
+  it('a zoom-6 tile under a zoom-11 view is no map: a saved area’s whole zoom-6 tile reaches far past it', () => {
+    const watch = new BasemapWatch()
+    const v = view(OUTSIDE, 11)
+    const [x, y] = tileAt(OUTSIDE[0], OUTSIDE[1], 6)
+    watch.tileLoaded(6, x, y)
+    for (const [tx, ty] of v.tiles) watch.tileFailed(11, tx, ty, 'offline')
+    expect(watch.cover(v)).toBe('blank')
+    // The same from what MapLibre says it is drawing.
+    expect(watch.cover(v, [{ z: 6, x, y }])).toBe('blank')
+  })
+
+  it('goes by what MapLibre is drawing, when it can say: not tiles it has let go', () => {
+    const watch = new BasemapWatch()
+    const v = view(OUTSIDE, 12)
+    const [x, y] = v.tiles[0]
+    watch.tileLoaded(12, x, y) // seen once, since dropped by MapLibre
+    watch.tileFailed(12, v.tiles[1][0], v.tiles[1][1], 'offline')
+    expect(watch.cover(v)).toBe('drawn')
+    expect(watch.cover(v, [])).toBe('blank')
+    expect(watch.cover(v, [{ z: 12, x, y }])).toBe('drawn')
+    // Zoomed out, children MapLibre keeps drawing count too.
+    expect(watch.cover(view(OUTSIDE, 11), [{ z: 12, x, y }])).toBe('drawn')
+  })
+
+  it('a failed tile MapLibre is asking for again has nothing to draw yet', () => {
+    const watch = new BasemapWatch()
+    const v = view(OUTSIDE, 12)
+    for (const [x, y] of v.tiles) watch.tileFailed(12, x, y, 'no-answer')
+    const [x, y] = v.tiles[0]
+    expect(watch.cover(v, [{ z: 12, x, y }])).toBe('blank')
+    expect(watch.failedTiles()).toContainEqual({ z: 12, x, y })
   })
 
   it('past z14 the z14 tiles are drawn, enlarged', () => {
@@ -92,6 +126,16 @@ describe('is the base map drawn in view?', () => {
   it('a view reaching the horizon is judged by its middle', () => {
     const wide = viewTiles({ west: -170, east: 170, south: -60, north: 70, center: INSIDE }, 12)
     expect(wide.tiles).toEqual([tileAt(INSIDE[0], INSIDE[1], 12)])
+  })
+})
+
+describe('where the map is looking', () => {
+  it('changes with a real move, not with a redraw in place (a GPS point, the blue dot)', () => {
+    const here = { center: OUTSIDE, zoom: 12 }
+    expect(movedEnough(here, { center: [OUTSIDE[0] + 0.00001, OUTSIDE[1]], zoom: 12 })).toBe(false)
+    expect(movedEnough(here, { center: OUTSIDE, zoom: 12.01 })).toBe(false)
+    expect(movedEnough(here, { center: [OUTSIDE[0] + 0.01, OUTSIDE[1]], zoom: 12 })).toBe(true)
+    expect(movedEnough(here, { center: OUTSIDE, zoom: 12.5 })).toBe(true)
   })
 })
 

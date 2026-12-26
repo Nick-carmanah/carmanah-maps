@@ -1,12 +1,16 @@
 /**
- * Which build this is, set when the app is built: the date and the short
- * commit, so support can tell which version a phone has. Shown under
- * More → Profile and settings (src/lib/build-info.ts). Both builds and the dev
- * server; no package needed, only git.
+ * Which build this is, set when the app is built: the commit it was built
+ * from and that commit's date, so support can tell which version a phone has.
+ * Shown under More → Profile and settings (src/lib/build-info.ts). Both builds
+ * and the dev server; no package needed, only git.
  *
- * The commit comes from git in the checkout. Where the app is built from a
- * copy without git (a CI job, the crew app's own build), CARMANAH_MAPS_COMMIT
- * or GitHub's GITHUB_SHA give it instead.
+ * The commit is this repo's, from git in the checkout, even when another
+ * project's build runs ours (the crew app's own workflow would otherwise give
+ * its own commit). CARMANAH_MAPS_COMMIT overrides it, for a copy without git;
+ * GITHUB_SHA is the last resort. The date is the commit's, not the day of the
+ * build, so the same commit always builds the same files (the crew app's
+ * file list changes only when the code does). Without git it comes from
+ * SOURCE_DATE_EPOCH, or is left out.
  */
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -16,27 +20,36 @@ import type { Plugin } from 'vite'
 export interface BuildInfo {
   /** package.json's version. */
   version: string
-  /** The day it was built, YYYY-MM-DD (UTC). */
+  /** The commit's date, YYYY-MM-DD (UTC), or '' when unknown. */
   date: string
   /** The commit it was built from, 7 characters, or '' when unknown. */
   commit: string
 }
 
-function gitCommit(root: string): string {
+function git(root: string, args: string[]): string {
   try {
-    return execFileSync('git', ['rev-parse', '--short=7', 'HEAD'], { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] })
-      .toString()
-      .trim()
+    return execFileSync('git', args, { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()
   } catch {
     return ''
   }
 }
 
-export function buildInfo(root: string, env: NodeJS.ProcessEnv = process.env, now = new Date()): BuildInfo {
+const SHORT = /^[0-9a-f]{7,40}$/i
+
+export function buildInfo(root: string, env: NodeJS.ProcessEnv = process.env): BuildInfo {
   const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as { version?: string }
-  const fromEnv = (env.CARMANAH_MAPS_COMMIT || env.GITHUB_SHA || '').trim()
-  const commit = (fromEnv || gitCommit(root)).slice(0, 7)
-  return { version: pkg.version ?? '', date: now.toISOString().slice(0, 10), commit: /^[0-9a-f]{7}$/i.test(commit) ? commit : '' }
+  const override = (env.CARMANAH_MAPS_COMMIT ?? '').trim()
+  const fromGit = git(root, ['rev-parse', 'HEAD'])
+  const commit = [override, fromGit, (env.GITHUB_SHA ?? '').trim()].find((c) => SHORT.test(c)) ?? ''
+  // The commit's own date, when git knows the commit.
+  const committed = commit ? git(root, ['show', '-s', '--format=%cI', commit]) : ''
+  const epoch = Number(env.SOURCE_DATE_EPOCH)
+  const when = committed ? new Date(committed) : Number.isFinite(epoch) && epoch > 0 ? new Date(epoch * 1000) : null
+  return {
+    version: pkg.version ?? '',
+    date: when && !Number.isNaN(when.getTime()) ? when.toISOString().slice(0, 10) : '',
+    commit: commit.slice(0, 7).toLowerCase(),
+  }
 }
 
 /** Puts __BUILD_INFO__ into the app. */

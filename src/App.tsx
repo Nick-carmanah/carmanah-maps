@@ -18,7 +18,7 @@ import MyMaps, { CurrentMapSection } from './components/MapsLibrary'
 import { ImportChip, PagePicker } from './components/PagePicker'
 import { buildExport, shareOrDownload, type ExportOptions } from './lib/export'
 import { DEFAULT_LAYERS, featuresToGeoJSON, type UserFeature } from './lib/features'
-import { fetchFileFromUrl, isPdfFile, parseImportedFile, withPdfName } from './lib/importers'
+import { fetchFileFromUrl, isPdfFile, linkSlow, parseImportedFile, withPdfName } from './lib/importers'
 import { importAccept } from './lib/import-accept'
 import {
   childLayers,
@@ -240,7 +240,7 @@ export default function App() {
           history.replaceState(history.state, '', location.pathname) // its state is Back's (back-stack.ts)
           if (data.layers.some((l) => l.source?.url === kmlParam)) return
           showToast('Downloading map…')
-          fetchFileFromUrl(kmlParam)
+          fetchFileFromUrl(kmlParam, { onSlow: () => showToast(linkSlow(kmlParam)) })
             .then((file) => importFileRef.current(file, kmlParam))
             .catch((err) => showToast(plainError(err), true))
         }
@@ -439,7 +439,7 @@ export default function App() {
       }
       showToast('Downloading map…')
       try {
-        await importFile(await fetchFileFromUrl(text), text)
+        await importFile(await fetchFileFromUrl(text, { onSlow: () => showToast(linkSlow(text)) }), text)
       } catch (err) {
         showToast(plainError(err), true)
       }

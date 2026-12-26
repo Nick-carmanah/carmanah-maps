@@ -13,6 +13,7 @@ export function NoMapCard({
   onZoomIn,
   onOffline,
   onRetry,
+  retrying = false,
 }: {
   notice: MapNotice
   /** Fit the map to a saved area. */
@@ -22,6 +23,8 @@ export function NoMapCard({
   onOffline: () => void
   /** Ask for the map again (a weak signal may answer now); absent when that can't help. */
   onRetry?: () => void
+  /** A try is under way. */
+  retrying?: boolean
 }) {
   return (
     <div className="map-dock map-notice" role="status" data-notice={notice.kind}>
@@ -47,8 +50,8 @@ export function NoMapCard({
           </button>
         )}
         {onRetry && (
-          <button className="btn" onClick={onRetry}>
-            Try again
+          <button className="btn" onClick={onRetry} disabled={retrying}>
+            {retrying ? 'Trying again…' : 'Try again'}
           </button>
         )}
         <button className="btn" onClick={onOffline}>

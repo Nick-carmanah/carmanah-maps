@@ -7,7 +7,7 @@
  */
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ANSWER_WAIT_MS, netFailure } from '../src/lib/net'
+import { ANSWER_WAIT_MS, forgetServers, netFailure } from '../src/lib/net'
 
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
 URL.createObjectURL ??= () => 'blob:'
@@ -32,11 +32,13 @@ async function settlesAt<T>(work: () => Promise<T>, ms: number): Promise<{ value
 beforeEach(() => {
   vi.useFakeTimers()
   vi.stubGlobal('fetch', neverAnswers)
-  neverAnswers.mockClear()
+  neverAnswers.mockReset()
+  neverAnswers.mockImplementation(() => new Promise<Response>(() => {}))
 })
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  forgetServers()
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
 })
 
@@ -56,12 +58,31 @@ describe('live fires', () => {
 })
 
 describe('a link or fire QR code that fetches a file', () => {
-  it('gives up at 8 s and says the signal is too weak', async () => {
-    const { fetchFileFromUrl } = await import('../src/lib/importers')
-    const { error } = await settlesAt(() => fetchFileFromUrl('https://example.test/fire/K61067.kmz'), ANSWER_WAIT_MS)
+  it('says "still waiting" at 8 s (a website can be slow to start), and gives up at 30 s without blaming only the signal', async () => {
+    const { fetchFileFromUrl, LINK_WAIT_MS, linkSlow } = await import('../src/lib/importers')
+    expect(LINK_WAIT_MS).toBe(30_000)
+    const onSlow = vi.fn()
+    let out: unknown = null
+    fetchFileFromUrl('https://example.test/fire/K61067.kmz', { onSlow }).catch((e) => (out = e))
+    await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS + 100)
+    expect(onSlow).toHaveBeenCalledTimes(1)
+    expect(linkSlow('https://www.example.test/fire/K61067.kmz')).toBe('Still waiting for example.test. The signal may be weak, or the website slow.')
+    expect(out).toBeNull()
+    const { error } = await settlesAt(async () => {
+      while (!out) await new Promise((r) => setTimeout(r, 100))
+      throw out
+    }, LINK_WAIT_MS - ANSWER_WAIT_MS - 100)
     expect((error as Error).message).toBe(
-      "Couldn't download the map: the signal is too weak and the server didn't answer. Try again with a better signal.",
+      "Couldn't download the map: example.test didn't answer in 30 s. The signal may be too weak, or the website busy. Try again later.",
     )
+  })
+
+  it('a website that starts sending after 12 s still gives the file', async () => {
+    const { fetchFileFromUrl } = await import('../src/lib/importers')
+    neverAnswers.mockImplementationOnce(() => new Promise((r) => setTimeout(() => r(new Response('<kml/>')), 12_000)))
+    const got = fetchFileFromUrl('https://example.test/fire/K61067.kml')
+    await vi.advanceTimersByTimeAsync(12_100)
+    expect((await got).name).toBe('K61067.kml')
   })
 })
 
@@ -138,11 +159,13 @@ describe('satellite', () => {
 })
 
 describe('Send this area as a map', () => {
+  const area = { zoom: 12, x0: 650 * 512, y0: 1400 * 512, w: 1024, h: 768 }
+
   it('its check ends at 8 s (it used to take over 30), and says what can be done next', async () => {
+    vi.resetModules()
     vi.stubGlobal('caches', undefined)
     const { checkTiles } = await import('../src/map/print-render')
     const { tileNote } = await import('../src/lib/send-area-problems')
-    const area = { zoom: 12, x0: 650 * 512, y0: 1400 * 512, w: 1024, h: 768 }
     const { value } = await settlesAt(() => checkTiles(area), ANSWER_WAIT_MS)
     expect(value).toMatchObject({ offline: true, why: 'no-answer', tilesUrl: null })
     const note = tileNote(value!)!
@@ -150,6 +173,46 @@ describe('Send this area as a map', () => {
     expect(note.text).toBe(
       'no map is saved on this phone yet, and the signal is too weak to download it. Save this area in More → Offline maps when you have signal, then make the map.',
     )
+  })
+
+  /** Streets and terrain from their own servers, each answering as given. */
+  function servers(streets: 'ok' | 'error', terrain: 'ok' | 'never') {
+    vi.stubGlobal('caches', { match: async () => undefined })
+    neverAnswers.mockImplementation((input: unknown) => {
+      const url = String(input)
+      if (url === 'https://tiles.openfreemap.org/planet') {
+        return Promise.resolve(Response.json({ tiles: ['https://tiles.openfreemap.org/planet/b/{z}/{x}/{y}.pbf'] }))
+      }
+      if (url.startsWith('https://tiles.openfreemap.org/')) {
+        return Promise.resolve(streets === 'ok' ? new Response(new Uint8Array(10)) : new Response('', { status: 503 }))
+      }
+      if (url.startsWith('https://s3.amazonaws.com/') && terrain === 'ok') return Promise.resolve(new Response(new Uint8Array(10)))
+      return new Promise<Response>(() => {})
+    })
+  }
+
+  it('terrain’s server down, streets fine: says only that hill shading won’t be on it, and lets the map be made', async () => {
+    vi.resetModules()
+    servers('ok', 'never')
+    const { checkTiles } = await import('../src/map/print-render')
+    const { tileNote } = await import('../src/lib/send-area-problems')
+    const { value } = await settlesAt(() => checkTiles(area), ANSWER_WAIT_MS)
+    expect(value).toMatchObject({ offline: false, why: null, terrainWhy: 'no-answer' })
+    const note = tileNote(value!)!
+    expect(note.block).toBeFalsy()
+    expect(note.text).toMatch(/^\d+ map tiles will download, but hill shading won't be on it: its server isn't answering$/)
+  })
+
+  it('streets’ server failing, terrain fine: says the map would be blank, not that tiles will download', async () => {
+    vi.resetModules()
+    servers('error', 'ok')
+    const { checkTiles } = await import('../src/map/print-render')
+    const { tileNote } = await import('../src/lib/send-area-problems')
+    const value = await checkTiles(area)
+    expect(value).toMatchObject({ offline: true, why: 'server', terrainWhy: null })
+    const note = tileNote(value)!
+    expect(note.block).toBe(true)
+    expect(note.text).toMatch(/^none of this area is saved on this phone, and the map server isn't working right now/)
   })
 })
 

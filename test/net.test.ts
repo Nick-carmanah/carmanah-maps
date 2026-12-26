@@ -5,7 +5,7 @@
  */
 import { createServer, type Server, type Socket } from 'node:net'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { ANSWER_WAIT_MS, fetchWithin, isCancelled, netError, netFailure } from '../src/lib/net'
+import { ANSWER_WAIT_MS, fetchWithin, forgetServers, heardFromLately, isCancelled, netError, netFailure } from '../src/lib/net'
 
 /** A fetch whose answer never comes, and which doesn't even notice its signal. */
 const neverAnswers = vi.fn(() => new Promise<Response>(() => {}))
@@ -31,6 +31,7 @@ describe('fetchWithin', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
+    forgetServers()
   })
 
   it('waits about 8 s', () => {
@@ -116,6 +117,66 @@ describe('fetchWithin', () => {
     const body = res.arrayBuffer()
     await vi.advanceTimersByTimeAsync(60_000)
     expect(new Uint8Array(await body)).toEqual(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]))
+  })
+
+  it('waits its turn while its server is still sending to another request (a slow connection, not a dead one)', async () => {
+    vi.useFakeTimers()
+    // One request trickles in for 30 s (a part every 3 s); another, to the
+    // same server, waits behind it in the browser's queue and is answered at 25 s.
+    const trickle = vi.fn(async () => new Response(slowBody(10, 3000)))
+    let answer: (r: Response) => void = () => {}
+    const queued = vi.fn(() => new Promise<Response>((r) => (answer = r)))
+    const first = await fetchWithin('https://s3.amazonaws.com/a.png', {}, { fetch: trickle as unknown as typeof fetch })
+    const reading = first.arrayBuffer()
+    let late: unknown = 'pending'
+    fetchWithin('https://s3.amazonaws.com/b.png', {}, { fetch: queued as unknown as typeof fetch }).then(
+      (r) => (late = r.status),
+      (e) => (late = netFailure(e)),
+    )
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(late).toBe('pending')
+    answer(new Response('b'))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(late).toBe(200)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect((await reading).byteLength).toBe(10)
+  })
+
+  it('a dead server: everything to it gives up together, at 8 s', async () => {
+    vi.useFakeTimers()
+    const tries = [1, 2, 3].map((n) =>
+      fetchWithin(`https://s3.amazonaws.com/${n}.png`, {}, { fetch: neverAnswers as unknown as typeof fetch }).catch((e) => netFailure(e)),
+    )
+    await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS + 50)
+    expect(await Promise.all(tries)).toEqual(['no-answer', 'no-answer', 'no-answer'])
+  })
+
+  it('another server answering doesn’t keep a dead one waiting', async () => {
+    vi.useFakeTimers()
+    const alive = vi.fn(async () => new Response(slowBody(10, 2000)))
+    const other = await fetchWithin('https://tiles.openfreemap.org/planet', {}, { fetch: alive as unknown as typeof fetch })
+    void other.arrayBuffer()
+    const dead = fetchWithin('https://s3.amazonaws.com/x.png', {}, { fetch: neverAnswers as unknown as typeof fetch }).catch((e) => netFailure(e))
+    await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS + 50)
+    expect(await dead).toBe('no-answer')
+    expect(heardFromLately('tiles.openfreemap.org', 3000)).toBe(true)
+    expect(heardFromLately('s3.amazonaws.com', 3000)).toBe(false)
+  })
+
+  it('a longer wait can say "still waiting" at 8 s, and still be answered later', async () => {
+    vi.useFakeTimers()
+    let answer: (r: Response) => void = () => {}
+    const slowStart = vi.fn(() => new Promise<Response>((r) => (answer = r)))
+    const onSlow = vi.fn()
+    const got = fetchWithin('https://example.test/fire.kmz', {}, { ms: 30_000, slowMs: ANSWER_WAIT_MS, onSlow, fetch: slowStart as unknown as typeof fetch })
+    await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS - 100)
+    expect(onSlow).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(onSlow).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(10_000)
+    answer(new Response('kmz'))
+    expect(await (await got).text()).toBe('kmz')
+    expect(onSlow).toHaveBeenCalledTimes(1)
   })
 
   it('its errors are plain Errors that keep their reason, as MapLibre passes errors between threads', () => {

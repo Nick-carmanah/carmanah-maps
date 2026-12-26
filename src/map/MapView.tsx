@@ -44,14 +44,8 @@ import { registerPackProtocol } from '../lib/packs/protocol'
 import { mapTransformRequest, registerNetProtocol } from '../lib/outside-tiles'
 import { netFailure } from '../lib/net'
 import { packRegistry } from '../lib/packs/registry'
-import {
-  BasemapWatch,
-  mapNotice,
-  unsavedHint,
-  viewTiles,
-  type MapCover,
-  type SavedArea,
-} from '../lib/no-map'
+import { mapNotice, unsavedHint, type SavedArea } from '../lib/no-map'
+import { useBasemapStatus, useShownAfter, type StatusMap } from '../hooks/useBasemapStatus'
 import { NoMapCard, UnsavedHint } from '../components/MapNotice'
 import { packDownloads, type SmallSources } from '../lib/packs/manager'
 import OfflineMapsSheet from '../components/OfflineMapsSheet'
@@ -216,16 +210,12 @@ export default function MapView({
   // Offline maps (fire packs): the sheet. (Its progress shows on the tool bar: hooks/useDownloadStatus.ts.)
   const [offlineOpen, setOfflineOpen] = useState(false)
 
-  // "No map saved here" (src/lib/no-map.ts): which base map tiles loaded and
-  // which failed, and what that means for the view once the map has settled.
-  const watchRef = useRef(new BasemapWatch())
-  const [cover, setCover] = useState<MapCover>('loading')
-  const [look, setLook] = useState<{ center: [number, number]; zoom: number }>({ center: [-123.37, 48.43], zoom: 6 })
+  // "No map saved here" and the quiet "not saved" line (src/lib/no-map.ts):
+  // what the base map's tiles did, and what that means for the view.
+  const basemapStatus = useBasemapStatus()
+  const attachStatusRef = useRef(basemapStatus.attach)
   const [savedAreas, setSavedAreas] = useState<SavedArea[]>([])
-  const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine !== false)
-  const [hintShown, setHintShown] = useState(false)
   const [hintClosed, setHintClosed] = useState(false)
-  const retryTilesRef = useRef<() => void>(() => {})
 
   // The saved areas on this phone, for "Go to the nearest saved area".
   useEffect(() => {
@@ -403,18 +393,6 @@ export default function MapView({
         else void satelliteSourceFailed()
         return
       }
-      if (sourceId === 'openmaptiles') {
-        const tile = (e as { tile?: { tileID?: { canonical?: { z: number; x: number; y: number } } } }).tile
-        const at = tile?.tileID?.canonical
-        if (at) watchRef.current.tileFailed(at.z, at.x, at.y, failure)
-        else watchRef.current.sourceFailed(failure ?? 'offline')
-        settleSoon()
-      }
-      // MapLibre draws again (and so fires 'load' and 'idle') only when
-      // something changed on screen, and a tile that failed changes nothing.
-      // Without this, the map's own layers (pins, tracks) waited for the
-      // next touch after the last tile gave up.
-      if (sourceId) map.triggerRepaint()
       console.error('[map error]', e.error?.message ?? e)
     })
     // The Sentinel-2 file couldn't be opened. Not uploaded yet (the server
@@ -435,67 +413,10 @@ export default function MapView({
     }
     map.on('sourcedata', (e) => {
       if (e.sourceId === 'satellite' && e.tile) satelliteSignal.tileLoaded()
-      if (e.sourceId === 'openmaptiles' && e.tile) {
-        const at = (e.tile as { tileID?: { canonical?: { z: number; x: number; y: number } } }).tileID?.canonical
-        if (at) watchRef.current.tileLoaded(at.z, at.x, at.y)
-        settleSoon()
-      }
     })
-
-    // Is the base map drawn in view? "No map" is said only once every base
-    // map tile in view has answered (loaded or failed), so never while they
-    // are still on their way; it is taken back as soon as the map is drawn.
-    const viewNow = () => {
-      const b = map.getBounds()
-      const c = map.getCenter()
-      return viewTiles({ west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth(), center: [c.lng, c.lat] }, map.getZoom())
-    }
-    const basemapSettled = () => {
-      try {
-        return map.isSourceLoaded('openmaptiles')
-      } catch {
-        return false
-      }
-    }
-    const settle = () => {
-      if (mapRef.current !== map) return
-      const watch = watchRef.current
-      const now = watch.cover(viewNow())
-      if (now === 'drawn') setCover('drawn')
-      else if (watch.isDown() || basemapSettled()) {
-        const c = map.getCenter()
-        setLook({ center: [c.lng, c.lat], zoom: map.getZoom() })
-        setCover(now)
-      }
-    }
-    let settleTimer: ReturnType<typeof setTimeout> | undefined
-    const settleSoon = () => {
-      clearTimeout(settleTimer)
-      settleTimer = setTimeout(settle, 150)
-    }
-    map.on('idle', () => {
-      const c = map.getCenter()
-      setLook({ center: [c.lng, c.lat], zoom: map.getZoom() })
-      settle()
-    })
-    map.on('moveend', settleSoon)
-    // Signal back: ask again for the tiles that failed in view.
-    const onOnline = () => {
-      setOnline(true)
-      retryTiles()
-    }
-    const onOffline = () => setOnline(false)
-    const retryTiles = () => {
-      const view = viewNow()
-      try {
-        map.refreshTiles('openmaptiles', view.tiles.map(([x, y]) => ({ z: view.z, x, y })))
-      } catch {
-        // The base map isn't there yet: nothing to ask again.
-      }
-    }
-    retryTilesRef.current = retryTiles
-    window.addEventListener('online', onOnline)
-    window.addEventListener('offline', onOffline)
+    // What the base map's tiles do, for "No map saved here"; it also asks the
+    // map to draw again after a tile fails (hooks/useBasemapStatus.ts).
+    const detachStatus = attachStatusRef.current(map as unknown as StatusMap)
 
     // Pin symbols are drawn the first time a pin on the map needs one.
     serveSymbolImages(map)
@@ -614,10 +535,7 @@ export default function MapView({
 
     return () => {
       loadedRef.current = false
-      clearTimeout(settleTimer)
-      window.removeEventListener('online', onOnline)
-      window.removeEventListener('offline', onOffline)
-      retryTilesRef.current = () => {}
+      detachStatus()
       onMapReadyRef.current?.(null)
       setReadyMap(null)
       clearTimeout(foldCredits)
@@ -763,26 +681,20 @@ export default function MapView({
 
   // What the map says about its base map: "No map saved here", or, with
   // signal, the quiet line that this view isn't saved (src/lib/no-map.ts).
+  const { cover, look, online, why, down } = basemapStatus
   const importedCovers = mapLayers.some((m) => m.visible && cornersHold(m.corners, look.center))
   const busy = quiet || pinMode || measureMode || offlineOpen
-  const why = !online ? 'offline' : watchRef.current.why()
   const notice = busy
     ? null
     : mapNotice({ basemap, cover, center: look.center, zoom: look.zoom, importedCovers, saved: savedAreas, why })
   const hintWanted =
     !busy &&
     !notice &&
-    unsavedHint({ basemap, cover, center: look.center, zoom: look.zoom, importedCovers, saved: savedAreas, online, dismissed: hintClosed })
-  // It waits for the map to stay still a while, then stays until it no longer applies.
-  useEffect(() => {
-    if (!hintWanted) {
-      setHintShown(false)
-      return
-    }
-    if (hintShown) return
-    const timer = setTimeout(() => setHintShown(true), HINT_AFTER_MS)
-    return () => clearTimeout(timer)
-  }, [hintWanted, hintShown, look])
+    unsavedHint({ basemap, cover, center: look.center, zoom: look.zoom, importedCovers, saved: savedAreas, online: online && !down, dismissed: hintClosed })
+  // It waits for the map to stay on a place a while, then stays while it applies.
+  const hintShown = useShownAfter(hintWanted, look, HINT_AFTER_MS)
+  // Try again helps a weak signal, a server that failed, or a map that never started.
+  const canRetry = down || why === 'no-answer' || why === 'server'
 
   const distanceM = pathLengthMeters(measurePoints)
   const areaM2 = ringAreaSqMeters(measurePoints)
@@ -827,15 +739,13 @@ export default function MapView({
               onShowArea={([w, s, e, n]) => mapRef.current?.fitBounds([[w, s], [e, n]], { padding: 40, duration: 800 })}
               onZoomIn={(z) => mapRef.current?.easeTo({ zoom: z + 0.5, duration: 600 })}
               onOffline={() => setOfflineOpen(true)}
-              onRetry={why === 'no-answer' || why === 'server' ? () => retryTilesRef.current() : undefined}
+              onRetry={canRetry ? basemapStatus.retry : undefined}
+              retrying={basemapStatus.retrying}
             />
           )}
-          {hintWanted && hintShown && (
+          {hintShown && (
             <UnsavedHint
-              onSave={() => {
-                setHintShown(false)
-                setOfflineOpen(true)
-              }}
+              onSave={() => setOfflineOpen(true)}
               onClose={() => setHintClosed(true)}
             />
           )}

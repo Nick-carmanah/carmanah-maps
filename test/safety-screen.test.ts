@@ -6,7 +6,8 @@
  * src/lib/build-info.ts) that tells support which build a phone has.
  */
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -80,27 +81,38 @@ describe('the safety screen', () => {
 })
 
 describe('the version line', () => {
-  it('says the version, the day it was built and its commit, and which build', () => {
+  it('says the version, the commit and the day it was made, and which build', () => {
     expect(versionLine({ version: '0.1.0', date: '2026-12-26', commit: '9ff44e0' }, true)).toBe(
-      'Version 0.1.0 · built 26 Dec 2026 · 9ff44e0 · crew app',
+      'Version 0.1.0 · 9ff44e0 of 26 Dec 2026 · crew app',
     )
-    expect(versionLine({ version: '0.1.0', date: '2026-01-05', commit: '' }, false)).toBe('Version 0.1.0 · built 5 Jan 2026 · website')
+    expect(versionLine({ version: '0.1.0', date: '2026-01-05', commit: '' }, false)).toBe('Version 0.1.0 · 5 Jan 2026 · website')
     // In the tests no build has set it.
     expect(versionLine(undefined, false)).toBe('Version unknown · website')
   })
 
-  it('is set when the app is built: package version, today’s date, the short commit', () => {
-    const info = buildInfo(ROOT, {}, new Date('2026-12-26T21:30:00Z'))
-    expect(info.version).toBe(JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version)
-    expect(info.date).toBe('2026-12-26')
+  it('is this repo’s commit and that commit’s date, the same however often it is built', () => {
     const head = execFileSync('git', ['rev-parse', '--short=7', 'HEAD'], { cwd: ROOT }).toString().trim()
-    expect(info.commit).toBe(head)
+    const day = new Date(execFileSync('git', ['show', '-s', '--format=%cI', 'HEAD'], { cwd: ROOT }).toString().trim()).toISOString().slice(0, 10)
+    const info = buildInfo(ROOT, {})
+    expect(info).toEqual({ version: JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version, commit: head, date: day })
+    // Another project's build running ours (its own GITHUB_SHA) still shows ours.
+    expect(buildInfo(ROOT, { GITHUB_SHA: 'abcdef0123456789abcdef0123456789abcdef01' }).commit).toBe(head)
+    // The same commit, built again: the same line.
+    expect(buildInfo(ROOT, {})).toEqual(info)
   })
 
-  it('a build without git takes the commit from the build’s settings', () => {
-    expect(buildInfo(ROOT, { GITHUB_SHA: 'abcdef0123456789' }).commit).toBe('abcdef0')
-    expect(buildInfo(ROOT, { CARMANAH_MAPS_COMMIT: '1234567' }).commit).toBe('1234567')
-    expect(buildInfo(ROOT, { CARMANAH_MAPS_COMMIT: 'not a commit' }).commit).toBe('')
+  it('CARMANAH_MAPS_COMMIT names the commit where there is no git; GITHUB_SHA is the last resort', () => {
+    const copy = mkdtempSync(join(tmpdir(), 'maps-copy-'))
+    try {
+      writeFileSync(join(copy, 'package.json'), JSON.stringify({ version: '0.1.0' }))
+      expect(buildInfo(copy, { CARMANAH_MAPS_COMMIT: '1234567' })).toEqual({ version: '0.1.0', commit: '1234567', date: '' })
+      expect(buildInfo(copy, { GITHUB_SHA: 'abcdef0123456789' }).commit).toBe('abcdef0')
+      expect(buildInfo(copy, { CARMANAH_MAPS_COMMIT: 'not a commit' }).commit).toBe('')
+      // A date for a build without git, when the build gives one.
+      expect(buildInfo(copy, { SOURCE_DATE_EPOCH: String(Date.UTC(2026, 11, 20) / 1000) }).date).toBe('2026-12-20')
+    } finally {
+      rmSync(copy, { recursive: true, force: true })
+    }
   })
 
   it('goes into the app as __BUILD_INFO__, and shows in Profile and settings', () => {

@@ -24,7 +24,7 @@ import {
 import { parseCoordinate } from './coords'
 import { isPdfBytes, PDF_HEADER_WINDOW } from './pdf-sniff'
 import { isOwnCsvHeader, isOwnGpxCreator, symbolFromText, symbolKeyFromName } from './symbols'
-import { fetchWithin, netFailure } from './net'
+import { ANSWER_WAIT_MS, fetchWithin, netFailure } from './net'
 
 type Ctx = { fileName: string; url?: string }
 
@@ -464,13 +464,24 @@ export async function parseImportedFile(file: File, url?: string): Promise<Impor
   return parseBytes(new Uint8Array(await file.arrayBuffer()), { fileName: file.name, url })
 }
 
-/** Download the file behind a link (a fire's QR code, "From a link", ?kml=). */
-export async function fetchFileFromUrl(url: string): Promise<File> {
+/** How long a website may send nothing before a link's download gives up. */
+export const LINK_WAIT_MS = 30_000
+
+/** "Still waiting": said when a link's website has sent nothing for the app's usual limit. */
+export function linkSlow(url: string): string {
+  return `Still waiting for ${hostName(url)}. The signal may be weak, or the website slow.`
+}
+
+/**
+ * Download the file behind a link (a fire's QR code, "From a link", ?kml=).
+ * A website can take a while to start sending a file, so this waits longer
+ * than the app's usual 8 s (src/lib/net.ts): `onSlow` is told at 8 s, so the
+ * person hears something, and it gives up at LINK_WAIT_MS.
+ */
+export async function fetchFileFromUrl(url: string, opts: { onSlow?: () => void } = {}): Promise<File> {
   let response: Response
   try {
-    // Within the app's time limit (src/lib/net.ts): a weak bar that never
-    // answers ends in about 8 s, with a message that says so.
-    response = await fetchWithin(url)
+    response = await fetchWithin(url, {}, { ms: LINK_WAIT_MS, slowMs: ANSWER_WAIT_MS, onSlow: opts.onSlow })
   } catch (err) {
     throw new Error(await linkProblem(url, err))
   }
@@ -486,7 +497,7 @@ export async function fetchFileFromUrl(url: string): Promise<File> {
   } catch (err) {
     throw new Error(
       netFailure(err) === 'no-answer'
-        ? "The download stopped part way: the signal is too weak. Try again with a better signal."
+        ? `The download stopped part way: nothing more came from ${hostName(url)} for ${LINK_WAIT_MS / 1000} s. Try again with a better signal.`
         : 'The download stopped part way: the signal dropped. Try again when you have signal.',
     )
   }
@@ -501,7 +512,7 @@ export async function linkProblem(
 ): Promise<string> {
   const failure = netFailure(err)
   if (failure === 'no-answer') {
-    return "Couldn't download the map: the signal is too weak and the server didn't answer. Try again with a better signal."
+    return `Couldn't download the map: ${hostName(url)} didn't answer in ${LINK_WAIT_MS / 1000} s. The signal may be too weak, or the website busy. Try again later.`
   }
   const noSignal = "Couldn't download the map: there is no signal. Try again when you have signal."
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return noSignal
@@ -537,6 +548,15 @@ export function linkRefused(status: number): string {
 /** Fetch a layer file from a link (e.g. decoded from a fire's QR code). */
 export async function fetchImportFromUrl(url: string): Promise<ImportResult> {
   return parseImportedFile(await fetchFileFromUrl(url), url)
+}
+
+/** The website's name, as people read it: "example.org". */
+function hostName(url: string): string {
+  try {
+    return new URL(url, location.href).hostname.replace(/^www\./, '') || 'the website'
+  } catch {
+    return 'the website'
+  }
 }
 
 function safeDecode(s: string): string {

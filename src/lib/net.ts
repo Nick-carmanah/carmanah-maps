@@ -5,14 +5,16 @@
  *
  * With one weak bar a phone often gets a connection that is accepted and then
  * never answered. A plain fetch() waits for that forever, so the app looked
- * busy, or blank, and said nothing. fetchWithin() gives up when nothing has
- * come back for ANSWER_WAIT_MS: no answer at all, or an answer that stopped
- * part way. A slow answer that keeps arriving is never cut off, so a big file
- * on a weak signal still downloads.
+ * busy, or blank, and said nothing. fetchWithin() gives up when the server
+ * has sent nothing for ANSWER_WAIT_MS, to this request or any other: no
+ * answer at all, or an answer that stopped part way. A slow answer that keeps
+ * arriving is never cut off, so a big file on a weak signal still downloads,
+ * and requests waiting their turn behind it aren't given up on either.
  *
- * Downloads of saved areas (src/lib/packs/download.ts) use it too, for each
- * read: a read that never answers counts as a dropped connection there, and
- * the download waits and carries on as it always has.
+ * Some waits are longer: a file behind a link (30 s, saying "still waiting"
+ * at 8 s: a website can be slow to start sending), and each read of a saved
+ * area's download (20 s: a read that never answers counts as a dropped
+ * connection there, and the download waits and carries on as it always has).
  *
  * Errors say why, in `failure`, so the screen can say what is going on:
  * no signal, a connection too weak to answer, or a server that answered with
@@ -75,39 +77,81 @@ function hostOf(url: string): string {
   }
 }
 
+/** When each outside server last sent anything, to any request (Date.now()). */
+const heardFrom = new Map<string, number>()
+
+/** Has this server sent anything, to any request, in the last `ms`? */
+export function heardFromLately(host: string, ms: number): boolean {
+  return Date.now() - (heardFrom.get(host) ?? 0) < ms
+}
+
+/** Forget what servers were heard from (tests). */
+export function forgetServers(): void {
+  heardFrom.clear()
+}
+
 export interface WaitOptions {
-  /** How long to wait; ANSWER_WAIT_MS unless a saved copy is waiting to be used instead. */
+  /** How long a server may send nothing before giving up; ANSWER_WAIT_MS unless said otherwise. */
   ms?: number
+  /** Call `onSlow` once nothing has come for this long, and keep waiting (up to `ms`). */
+  slowMs?: number
+  onSlow?: () => void
   /** The fetch to use (tests, or a fetch that is already wrapped). */
   fetch?: typeof fetch
 }
 
 /**
- * fetch(), giving up when the server hasn't answered, or hasn't sent more of
- * its answer, for `ms`. The caller's own `signal` still cancels it (an
- * AbortError, as with fetch). Giving up rejects with a NetError, 'no-answer';
- * no connection at all is 'offline'. An answer with an error status is
- * returned as it is, as fetch does: the caller decides what it means.
+ * fetch(), giving up when its server has sent nothing for `ms`: not to this
+ * request, and not to any other. The browser makes requests to one server
+ * wait their turn (about six at a time), and on a slow connection the waiting
+ * ones hear nothing for a long time while the others are still arriving; they
+ * aren't given up on while that server is still sending. A connection that is
+ * accepted and never answers sends nothing to anyone, and everything to that
+ * server gives up together.
+ *
+ * The caller's own `signal` still cancels it (an AbortError, as with fetch).
+ * Giving up rejects with a NetError, 'no-answer'; no connection at all is
+ * 'offline'. An answer with an error status is returned as it is, as fetch
+ * does: the caller decides what it means.
  */
 export async function fetchWithin(url: string, init: RequestInit = {}, opts: WaitOptions = {}): Promise<Response> {
   const ms = opts.ms ?? ANSWER_WAIT_MS
+  const slowMs = opts.onSlow ? Math.min(opts.slowMs ?? ms, ms) : Infinity
   const doFetch = opts.fetch ?? ((input: RequestInfo | URL, request?: RequestInit) => fetch(input, request))
   const outer = init.signal ?? undefined
   if (outer?.aborted) throw cancelled()
+  const host = hostOf(url)
 
   const controller = new AbortController()
   let gaveUp = false
+  let saidSlow = false
+  let waitingSince = Date.now()
   let timer: ReturnType<typeof setTimeout> | undefined
   const stopClock = () => {
     clearTimeout(timer)
     timer = undefined
   }
-  const startClock = () => {
-    stopClock()
-    timer = setTimeout(() => {
+  // How long since this request, or anything else from its server, was heard.
+  const check = () => {
+    const quiet = Date.now() - Math.max(waitingSince, heardFrom.get(host) ?? 0)
+    if (!saidSlow && quiet >= slowMs) {
+      saidSlow = true
+      opts.onSlow?.()
+    }
+    if (quiet >= ms) {
       gaveUp = true
       controller.abort()
-    }, ms)
+      return
+    }
+    timer = setTimeout(check, Math.max(1, (saidSlow ? ms : slowMs) - quiet))
+  }
+  const startClock = () => {
+    stopClock()
+    waitingSince = Date.now()
+    timer = setTimeout(check, Math.min(ms, slowMs))
+  }
+  const heard = () => {
+    heardFrom.set(host, Date.now())
   }
   const onOuterAbort = () => {
     stopClock()
@@ -119,7 +163,7 @@ export async function fetchWithin(url: string, init: RequestInit = {}, opts: Wai
     outer?.removeEventListener('abort', onOuterAbort)
   }
   const whyStopped = (): Error =>
-    gaveUp ? netError('no-answer', `No answer from ${hostOf(url)} in ${Math.round(ms / 1000)} s`) : cancelled()
+    gaveUp ? netError('no-answer', `No answer from ${host} in ${Math.round(ms / 1000)} s`) : cancelled()
   // Settles when the clock runs out or the caller cancels, even with a fetch
   // that never notices its signal.
   const stopped = new Promise<never>((_, reject) =>
@@ -135,10 +179,11 @@ export async function fetchWithin(url: string, init: RequestInit = {}, opts: Wai
     finish()
     if (gaveUp) throw whyStopped()
     if (outer?.aborted || isCancelled(err)) throw isCancelled(err) ? err : cancelled()
-    throw netError('offline', `Couldn't reach ${hostOf(url)}: ${(err as Error)?.message ?? err}`)
+    throw netError('offline', `Couldn't reach ${host}: ${(err as Error)?.message ?? err}`)
   }
   stopClock()
-  return watchBody(res, { startClock, stopClock, finish, stopped })
+  heard()
+  return watchBody(res, { startClock, stopClock, finish, heard, stopped })
 }
 
 /**
@@ -148,7 +193,7 @@ export async function fetchWithin(url: string, init: RequestInit = {}, opts: Wai
  */
 function watchBody(
   res: Response,
-  clock: { startClock(): void; stopClock(): void; finish(): void; stopped: Promise<never> },
+  clock: { startClock(): void; stopClock(): void; finish(): void; heard(): void; stopped: Promise<never> },
 ): Response {
   const body = res.body
   if (!body || typeof ReadableStream !== 'function' || typeof body.getReader !== 'function') {
@@ -163,6 +208,7 @@ function watchBody(
         try {
           const next = await Promise.race([reader.read(), clock.stopped])
           clock.stopClock()
+          clock.heard()
           if (next.done) {
             clock.finish()
             out.close()

@@ -5,7 +5,7 @@
  * ("the server may block in-app downloads" with no signal, "showing last
  * saved data" with none saved) say what is really going on.
  */
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { netError } from '../src/lib/net'
@@ -73,13 +73,48 @@ describe('the app’s own messages', () => {
     expect(lowerFirst('BC Wildfire Service is down')).toBe('BC Wildfire Service is down')
   })
 
-  it('no message on screen still shows an error’s raw text', () => {
-    const files = ['App.tsx', 'components/OfflineMapsSheet.tsx', 'components/SendAreaSheet.tsx', 'hooks/useMark.tsx', 'hooks/useMapsLibrary.ts', 'hooks/useMapViewer.ts', 'hooks/useGpsTools.tsx', 'hooks/useReferenceLayers.ts']
-    for (const f of files) {
-      const text = readFileSync(join(SRC, f), 'utf8')
-      const raw = text.split('\n').filter((l) => /(notify|showToast|onNotify)\w*\(.*\(err as Error\)\.message/.test(l))
-      expect(raw, f).toEqual([])
+  /** An error's message handed to something that shows it: onNotify((err as Error).message), this.onFail(name, e.message)… */
+  const RAW_ARG =
+    /\b(notify\w*|showToast|onNotify|onFail|onError|setCheck|Refusal)\((?:[^()]|\((?:err|error|e)\b[^()]*\))*?\(?\s*\b(?:err|error|e)\b(?:\s+as\s+\w+)?\s*\)?\??\.message\b/g
+
+  it('the check for raw text finds it in the forms it takes', () => {
+    for (const bad of ['onNotify((err as Error).message, true)', 'this.onFail(name, (err as Error).message)', 'showToast(err.message)', 'notify( (err as Error)?.message )']) {
+      expect(bad.match(RAW_ARG), bad).not.toBeNull()
     }
+    expect('onNotify(plainError(err), true)'.match(RAW_ARG)).toBeNull()
+  })
+
+  it('no message anywhere in src/ puts an error’s raw text on screen', () => {
+    const walk = (dir: string): string[] =>
+      readdirSync(join(SRC, dir), { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory() ? walk(`${dir}/${e.name}`) : /\.tsx?$/.test(e.name) ? [`${dir}/${e.name}`.replace(/^\.\//, '')] : [],
+      )
+    // Where raw text is allowed: logs for whoever looks at the console, and
+    // messages that reach the screen only through plainError().
+    const ALLOWED: Record<string, string> = {
+      'lib/plain-errors.ts': 'turns raw text into words',
+      'lib/net.ts': 'its errors go through plainError() or the callers’ own words',
+      'lib/storage/delete-owner.ts': 'a report for the crew app, not the screen',
+      'lib/storage/legacy-migration.ts': 'shown only through plainError() (App)',
+      'lib/store.ts': 'the same error, shown only through plainError() (App)',
+    }
+    const found: string[] = []
+    for (const file of walk('.')) {
+      if (ALLOWED[file]) continue
+      const text = readFileSync(join(SRC, file), 'utf8')
+      const lines = text.split('\n')
+      // `${…message…}` in a string, on any line that isn't a log.
+      lines.forEach((line, i) => {
+        if (/console\.(log|warn|error)|warnOnce\(/.test(line)) return
+        if (/\$\{[^{}]*\.message\b[^{}]*\}/.test(line)) found.push(`src/${file}:${i + 1}: ${line.trim()}`)
+      })
+      // An error's message handed straight to something that shows it, over any number of lines.
+      const flat = text.replace(/\s+/g, ' ')
+      for (const m of flat.matchAll(RAW_ARG)) {
+        found.push(`src/${file}: ${m[0].slice(0, 120)}`)
+      }
+    }
+    expect(found).toEqual([])
   })
 })
 
@@ -135,6 +170,7 @@ describe('Send this area as a map', () => {
     coarser: 0,
     offline: true,
     why: 'offline',
+    terrainWhy: null,
     ...over,
   })
 

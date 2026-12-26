@@ -28,8 +28,13 @@ export interface ViewTiles {
 
 /** The base map's vector tiles: 512 px, so MapLibre asks for floor(zoom), up to z14 and enlarged past it. */
 export const BASEMAP_MAX_ZOOM = 14
-/** How many zoom levels up a loaded tile still stands in for a missing one (MapLibre draws the coarser tile). */
-const PARENT_LEVELS = 5
+/**
+ * How many zoom levels coarser a drawn tile still counts as a map here.
+ * MapLibre draws a coarser tile in place of a missing one, and a saved area
+ * holds whole zoom-6 tiles hundreds of km wide: one of those under a zoom-11
+ * view is a near-empty screen, which a person would call no map.
+ */
+export const COARSER_LEVELS = 2
 /** Tiles remembered: enough for a long day of moving about, not unbounded. */
 const REMEMBERED = 6000
 /** A pitched view can reach the horizon: past this many tiles, look at the middle only. */
@@ -106,18 +111,73 @@ export class BasemapWatch {
     return this.lastFailure
   }
 
-  /** Is the base map drawn in this view? */
-  cover(view: ViewTiles): MapCover {
-    if (this.down) return 'blank'
-    let failed = false
-    for (const [x, y] of view.tiles) {
-      for (let up = 0; up <= PARENT_LEVELS && view.z - up >= 0; up++) {
-        if (this.loaded.has(key(view.z - up, x >> up, y >> up))) return 'drawn'
-      }
-      if (this.failed.has(key(view.z, x, y))) failed = true
-    }
-    return failed ? 'blank' : 'loading'
+  /** The tiles that failed and haven't loaded since: what "Try again" asks for. */
+  failedTiles(): Tile[] {
+    return [...this.failed].map((k) => {
+      const [z, x, y] = k.split('/').map(Number)
+      return { z, x, y }
+    })
   }
+
+  /**
+   * Is the base map drawn in this view? `drawn` is what MapLibre is drawing
+   * right now (its renderable tiles), when it can say; else the tiles this
+   * watcher saw load, which can include some MapLibre has since let go.
+   */
+  cover(view: ViewTiles, drawn: Tile[] | null = null): MapCover {
+    if (this.down) return 'blank'
+    if (drawn) {
+      // A failed tile being asked for again counts as drawable to MapLibre while it waits; it has nothing to draw.
+      const real = (t: Tile) => !this.failed.has(key(t.z, t.x, t.y))
+      if (drawn.some((t) => t.z >= view.z - COARSER_LEVELS && tileInView(t, view) && real(t))) return 'drawn'
+    } else {
+      for (const [x, y] of view.tiles) {
+        for (let up = 0; up <= COARSER_LEVELS && view.z - up >= 0; up++) {
+          if (this.loaded.has(key(view.z - up, x >> up, y >> up))) return 'drawn'
+        }
+      }
+    }
+    return view.tiles.some(([x, y]) => this.failed.has(key(view.z, x, y))) ? 'blank' : 'loading'
+  }
+}
+
+/** A tile: zoom, column, row. */
+export interface Tile {
+  z: number
+  x: number
+  y: number
+}
+
+/** Does a tile, at any zoom, cover part of the view? */
+export function tileInView(t: Tile, view: ViewTiles): boolean {
+  if (t.z <= view.z) {
+    const d = view.z - t.z
+    return view.tiles.some(([x, y]) => x >> d === t.x && y >> d === t.y)
+  }
+  const d = t.z - view.z
+  return view.tiles.some(([x, y]) => t.x >> d === x && t.y >> d === y)
+}
+
+/** Pixels the map would have to move before it is looking at a different place. */
+const MOVED_PX = 32
+
+/**
+ * Has the map moved enough to be looking somewhere else? MapLibre says it
+ * has settled every time it draws (a new GPS point on a track, the blue
+ * dot), so the "not saved" line waits for a real move, not a redraw.
+ */
+export function movedEnough(
+  before: { center: [number, number]; zoom: number },
+  after: { center: [number, number]; zoom: number },
+): boolean {
+  if (Math.abs(before.zoom - after.zoom) >= 0.05) return true
+  const scale = 512 * 2 ** after.zoom
+  const x = (lng: number) => ((lng + 180) / 360) * scale
+  const y = (lat: number) => {
+    const r = (Math.max(-85.0511, Math.min(85.0511, lat)) * Math.PI) / 180
+    return ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * scale
+  }
+  return Math.hypot(x(after.center[0]) - x(before.center[0]), y(after.center[1]) - y(before.center[1])) >= MOVED_PX
 }
 
 function trim(set: Set<string>) {

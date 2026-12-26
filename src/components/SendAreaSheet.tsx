@@ -209,7 +209,7 @@ export default function SendAreaSheet({ map, layers, basemap, onClose, onNotify 
       // Offline gaps were warned about before; this is for surprises (a
       // network drop mid-way), and for pins whose symbol couldn't be drawn.
       const problems = areaMapProblems({
-        tilesMissing: result.incomplete || (result.failedTiles > 0 && !fresh.offline),
+        tilesMissing: result.incomplete || (result.failedTiles > 0 && !fresh.offline && !fresh.terrainWhy),
         symbolsNotDrawn: result.symbolsNotDrawn,
       })
       setPhase({ name: 'done', result, problems })
