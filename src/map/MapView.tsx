@@ -408,7 +408,13 @@ export default function MapView({
         const at = tile?.tileID?.canonical
         if (at) watchRef.current.tileFailed(at.z, at.x, at.y, failure)
         else watchRef.current.sourceFailed(failure ?? 'offline')
+        settleSoon()
       }
+      // MapLibre draws again (and so fires 'load' and 'idle') only when
+      // something changed on screen, and a tile that failed changes nothing.
+      // Without this, the map's own layers (pins, tracks) waited for the
+      // next touch after the last tile gave up.
+      if (sourceId) map.triggerRepaint()
       console.error('[map error]', e.error?.message ?? e)
     })
     // The Sentinel-2 file couldn't be opened. Not uploaded yet (the server
@@ -432,27 +438,47 @@ export default function MapView({
       if (e.sourceId === 'openmaptiles' && e.tile) {
         const at = (e.tile as { tileID?: { canonical?: { z: number; x: number; y: number } } }).tileID?.canonical
         if (at) watchRef.current.tileLoaded(at.z, at.x, at.y)
-        showIfDrawn()
+        settleSoon()
       }
     })
 
-    // Is the base map drawn in view? Said only once the map has settled
-    // ('idle': every tile has loaded or failed), so never while tiles are
-    // still on their way; taken back as soon as the map is drawn.
+    // Is the base map drawn in view? "No map" is said only once every base
+    // map tile in view has answered (loaded or failed), so never while they
+    // are still on their way; it is taken back as soon as the map is drawn.
     const viewNow = () => {
       const b = map.getBounds()
       const c = map.getCenter()
       return viewTiles({ west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth(), center: [c.lng, c.lat] }, map.getZoom())
     }
-    const showIfDrawn = () => {
-      if (watchRef.current.cover(viewNow()) === 'drawn') setCover('drawn')
+    const basemapSettled = () => {
+      try {
+        return map.isSourceLoaded('openmaptiles')
+      } catch {
+        return false
+      }
+    }
+    const settle = () => {
+      if (mapRef.current !== map) return
+      const watch = watchRef.current
+      const now = watch.cover(viewNow())
+      if (now === 'drawn') setCover('drawn')
+      else if (watch.isDown() || basemapSettled()) {
+        const c = map.getCenter()
+        setLook({ center: [c.lng, c.lat], zoom: map.getZoom() })
+        setCover(now)
+      }
+    }
+    let settleTimer: ReturnType<typeof setTimeout> | undefined
+    const settleSoon = () => {
+      clearTimeout(settleTimer)
+      settleTimer = setTimeout(settle, 150)
     }
     map.on('idle', () => {
       const c = map.getCenter()
       setLook({ center: [c.lng, c.lat], zoom: map.getZoom() })
-      setCover(watchRef.current.cover(viewNow()))
+      settle()
     })
-    map.on('moveend', showIfDrawn)
+    map.on('moveend', settleSoon)
     // Signal back: ask again for the tiles that failed in view.
     const onOnline = () => {
       setOnline(true)
@@ -530,7 +556,10 @@ export default function MapView({
     // UTM grid follows the view.
     map.on('moveend', () => updateGrid(map, showGridRef.current))
 
-    map.on('load', () => {
+    // Our layers go on as soon as the style is read, not at 'load': that
+    // waits for every outside tile in view to answer, and on one weak bar
+    // pins, tracks and live fires stayed off the map until they did.
+    map.on('style.load', () => {
       loadedRef.current = true
       syncMapLayers(map, mapLayersRef.current)
       addGridLayers(map)
@@ -585,6 +614,7 @@ export default function MapView({
 
     return () => {
       loadedRef.current = false
+      clearTimeout(settleTimer)
       window.removeEventListener('online', onOnline)
       window.removeEventListener('offline', onOffline)
       retryTilesRef.current = () => {}

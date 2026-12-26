@@ -96,6 +96,11 @@ export class BasemapWatch {
     if (failure) this.lastFailure = failure
   }
 
+  /** Has the base map failed to start at all? */
+  isDown(): boolean {
+    return this.down
+  }
+
   /** Why tiles last failed, when known. */
   why(): NetFailure | null {
     return this.lastFailure

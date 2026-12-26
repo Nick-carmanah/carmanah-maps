@@ -1,5 +1,5 @@
 import type { RequestParameters, ResourceType } from 'maplibre-gl'
-import { fetchWithin, netError, serverError } from '../net'
+import { fetchWithin, netError, netFailure, serverError, type NetFailure } from '../net'
 import { getSharedCache, setSharedCache } from '../storage/shared-db'
 import { packRegistry, type PackRegistry } from './registry'
 import type { PackSource } from './manifest'
@@ -87,6 +87,7 @@ const defaultDeps = (): ProtocolDeps => ({
 })
 
 async function tileJson(abort: AbortController, deps: ProtocolDeps): Promise<unknown> {
+  let failure: NetFailure = 'offline'
   try {
     const res = await fetchWithin(TILEJSON_URL, { signal: abort.signal }, { ms: TILEJSON_TIMEOUT_MS, fetch: deps.fetch })
     if (res.ok) {
@@ -97,13 +98,15 @@ async function tileJson(abort: AbortController, deps: ProtocolDeps): Promise<unk
         return json
       }
     }
-  } catch {
+  } catch (err) {
     // Offline, or no answer in time: use a saved copy.
+    failure = netFailure(err) ?? 'offline'
   }
   if (abort.signal.aborted) throw new DOMException('aborted', 'AbortError')
   const saved = await savedTileJson(deps)
   if (saved) return saved
-  throw netError('offline', 'The basemap needs signal the first time (or an offline map)')
+  // Says why (no signal, or one too weak to answer), for the map's "No map saved here".
+  throw netError(failure, 'The basemap needs signal the first time (or an offline map)')
 }
 
 /** The basemap TileJSON without the network: the last one fetched, or one built from the packs. */
