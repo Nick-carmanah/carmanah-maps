@@ -15,7 +15,7 @@ import 'fake-indexeddb/auto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { REMOVE_PERSON_SCRIPT, bundleRemovePerson } from '../build/embedded'
 import { memoryStorage, mockCapacitor } from './helpers/mock-capacitor'
 
@@ -68,10 +68,17 @@ let storage: Storage
 let cap: ReturnType<typeof mockCapacitor>
 const fetches: string[] = []
 
-/** The crew app's page: Capacitor, localStorage, no signal, and only this script. */
-function loadScript(): RemovePerson {
+/**
+ * The crew app's page: Capacitor (unless `capacitor` says otherwise),
+ * localStorage, no signal, and only this script.
+ */
+function loadScript(capacitor: 'app' | 'no Filesystem' | 'none' = 'app'): RemovePerson {
   vi.stubGlobal('localStorage', storage)
-  cap.install()
+  if (capacitor === 'app') cap.install()
+  // The store app's Capacitor, built without the Filesystem plugin.
+  if (capacitor === 'no Filesystem') {
+    vi.stubGlobal('Capacitor', { isNativePlatform: () => true, convertFileSrc: (s: string) => s, Plugins: {}, PluginHeaders: [{ name: 'Share' }] })
+  }
   vi.stubGlobal('fetch', async (url: unknown) => {
     fetches.push(String(url))
     throw new TypeError('Network request failed (no signal)')
@@ -82,6 +89,11 @@ function loadScript(): RemovePerson {
 }
 
 const file = (path: string, text: string) => cap.files.set(`LIBRARY_NO_CLOUD/${path}`, new TextEncoder().encode(text))
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
 
 beforeEach(async () => {
   for (const name of await databases()) await req(indexedDB.deleteDatabase(name!))
@@ -189,4 +201,97 @@ describe('remove-person.js', () => {
     expect(cap.paths().some((p) => p.startsWith('maps/u1/'))).toBe(false)
     expect(cap.paths().filter((p) => p.startsWith('maps/u12/'))).toHaveLength(2)
   })
+
+  it('in the store app without Capacitor Filesystem, says the files are still there, and finishes once it can', async () => {
+    const removePerson = loadScript('no Filesystem')
+    await expect(removePerson('u1')).rejects.toThrow(/u1.*files: the phone's file storage can't be reached/)
+    // Their database and settings went; their files are still on the phone, so the call failed.
+    expect(await databases()).toEqual(['carmanah-maps', 'carmanah-maps.u12'])
+    expect(keys(storage).some((k) => k.startsWith('carmanah-maps.u1.'))).toBe(false)
+    expect(cap.paths().filter((p) => p.startsWith('maps/u1/'))).toHaveLength(2)
+    // Run again with Filesystem there: done.
+    vi.unstubAllGlobals()
+    await loadScript('app')('u1')
+    expect(cap.paths().some((p) => p.startsWith('maps/u1/'))).toBe(false)
+  })
+
+  it('on an iPhone page of the store app where /capacitor.js hasn’t loaded, says to load it', async () => {
+    vi.stubGlobal('location', { protocol: 'capacitor:', hostname: 'localhost', href: 'capacitor://localhost/' })
+    const removePerson = loadScript('none')
+    await expect(removePerson('u1')).rejects.toThrow(/files: the phone's file storage can't be reached: load \/capacitor\.js before this script/)
+  })
+
+  it('on an Android page of the store app where Capacitor isn’t there, says the same', async () => {
+    vi.stubGlobal('location', { protocol: 'https:', hostname: 'localhost', href: 'https://localhost/' })
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 9; wv) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36' })
+    const removePerson = loadScript('none')
+    await expect(removePerson('u1')).rejects.toThrow(/load \/capacitor\.js before this script/)
+  })
+
+  it('on the website, removes the person’s files from the browser’s own storage (OPFS) and only theirs', async () => {
+    const opfs = memoryOpfs({ maps: { u1: { 'library/map.pdf': 'pdf of u1' }, u12: { 'library/map.pdf': 'pdf of u12' }, _packs: { 'k1/pack.json': '{}' } } })
+    vi.stubGlobal('location', { protocol: 'https:', hostname: 'maps.example.test', href: 'https://maps.example.test/' })
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Macintosh) Chrome/131.0', storage: { getDirectory: async () => opfs.root } })
+    const removePerson = loadScript('none')
+    await removePerson('u1')
+    expect(opfs.paths()).toEqual(['maps/_packs/k1/pack.json', 'maps/u12/library/map.pdf'])
+    expect(await databases()).toEqual(['carmanah-maps', 'carmanah-maps.u12'])
+  })
+
+  it('when another page holds the person’s database, says so after 10 s, and the database goes once that page lets go', async () => {
+    const removePerson = loadScript()
+    // An old tab of the map, open as u1, that doesn't let go when asked.
+    const holder = await req(indexedDB.open('carmanah-maps.u1'))
+    holder.onversionchange = () => {}
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const result = removePerson('u1').then(() => 'resolved', (err: Error) => err.message)
+    await vi.waitFor(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(await Promise.race([result, Promise.resolve('pending')])).not.toBe('pending')
+    })
+    expect(await result).toMatch(/database: another open page is still using this data/)
+    // Files and settings went anyway.
+    expect(cap.paths().some((p) => p.startsWith('maps/u1/'))).toBe(false)
+    expect(keys(storage).some((k) => k.startsWith('carmanah-maps.u1.'))).toBe(false)
+    vi.useRealTimers()
+    holder.close()
+    await vi.waitFor(async () => expect(await databases()).toEqual(['carmanah-maps', 'carmanah-maps.u12']))
+  })
 })
+
+/** Just enough of the browser's own file storage (OPFS) for removing a folder. */
+function memoryOpfs(tree: Record<string, unknown>) {
+  type Node = { kind: 'directory'; children: Map<string, Node> } | { kind: 'file' }
+  const dir = (): Node & { kind: 'directory' } => ({ kind: 'directory', children: new Map() })
+  const top = dir()
+  const add = (at: Node & { kind: 'directory' }, path: string[]) => {
+    const [head, ...rest] = path
+    if (!rest.length) return void at.children.set(head, { kind: 'file' })
+    if (!at.children.has(head)) at.children.set(head, dir())
+    add(at.children.get(head) as Node & { kind: 'directory' }, rest)
+  }
+  for (const [first, files] of Object.entries(tree)) {
+    for (const [owner, inside] of Object.entries(files as Record<string, Record<string, string>>)) {
+      for (const path of Object.keys(inside)) add(top, [first, owner, ...path.split('/')])
+    }
+  }
+  const handle = (node: Node & { kind: 'directory' }): unknown => ({
+    kind: 'directory',
+    async getDirectoryHandle(name: string) {
+      const child = node.children.get(name)
+      if (!child) throw new DOMException(`${name} not found`, 'NotFoundError')
+      if (child.kind !== 'directory') throw new DOMException(`${name} is a file`, 'TypeMismatchError')
+      return handle(child)
+    },
+    async removeEntry(name: string, opts?: { recursive?: boolean }) {
+      const child = node.children.get(name)
+      if (!child) throw new DOMException(`${name} not found`, 'NotFoundError')
+      if (child.kind === 'directory' && child.children.size && !opts?.recursive) throw new DOMException('not empty', 'InvalidModificationError')
+      node.children.delete(name)
+    },
+  })
+  const paths = (node: Node, prefix: string): string[] =>
+    node.kind === 'file' ? [prefix] : [...node.children].flatMap(([name, child]) => paths(child, prefix ? `${prefix}/${name}` : name))
+  return { root: handle(top), paths: () => paths(top, '').sort() }
+}
+

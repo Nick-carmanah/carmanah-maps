@@ -24,7 +24,7 @@ import {
   buildNotices,
   licenceAllowed,
   packageOfPath,
-  shippedPackages,
+  shippedCode,
   type OtherPart,
 } from '../build/notices'
 import { browserCheckScript } from '../build/browser-check'
@@ -68,23 +68,55 @@ describe('on a made-up node_modules', () => {
   }
   const id = (path: string) => join(root, path)
   const parts: OtherPart[] = [{ name: 'A font', what: 'labels', licence: 'OFL-1.1', textFile: 'fonts/OFL.txt' }]
+  // What the real build reads from build/notices.ts, made up for these packages.
+  const tables = {
+    ownSources: { bundler: ['src/'], stranger: ['src/'] },
+    noSourcemap: { plain: 'read', '@scope/kit': 'read', nolicence: 'read', copyleft: 'read', claimed: 'read' },
+    compiledIn: {
+      bundler: [
+        { name: 'Zlib port', what: 'inflate', licence: 'Zlib', textFile: 'licences/zlib.txt', paths: ['external/zlib/'] },
+        { name: 'Old hash', what: 'a hash', licence: 'MIT', textFile: 'licences/hash.txt', mark: 'Hash Author' },
+      ],
+    },
+  }
+  const notices = (moduleIds: string[], more: Partial<Parameters<typeof buildNotices>[0]> = {}) =>
+    buildNotices({ appName: 'T', appVersion: '1', moduleIds, root, otherParts: parts, tables, ...more })
 
   beforeAll(() => {
     root = mkdtempSync(join(tmpdir(), 'carmanah-notices-'))
     write('fonts/OFL.txt', 'SIL Open Font License 1.1 text\n')
+    write('licences/zlib.txt', 'Copyright (C) 1995 Jean-loup Gailly and Mark Adler\nZlib text\n')
+    write('licences/hash.txt', 'Copyright (c) 2001 Hash Author\nMIT text\n')
     pkg('node_modules/plain', { name: 'plain', version: '1.2.3', license: 'MIT' }, 'Copyright (c) Plain Person\nMIT text\n')
     pkg('node_modules/@scope/kit', { name: '@scope/kit', version: '0.1.0', license: '(MIT OR Apache-2.0)' }, 'Kit licence\n')
-    // A prebuilt file with two packages compiled in; only the minified one is imported.
+    // A prebuilt file with two packages and a third-party folder compiled in,
+    // and a file of its own that carries someone else's code; only the
+    // minified file is imported, so its unminified twin's sourcemap is read.
     pkg('node_modules/bundler', { name: 'bundler', version: '2.0.0', license: 'BSD-3-Clause' }, 'Bundler licence\n')
     write('node_modules/bundler/dist/b.min.js', 'x')
     write(
       'node_modules/bundler/dist/b.js.map',
-      JSON.stringify({ version: 3, sources: ['../src/own.ts', '../node_modules/inner/index.js', '../node_modules/@deep/inner2/a.js'] }),
+      JSON.stringify({
+        version: 3,
+        sources: ['../src/own.ts', '../src/hash.ts', '../node_modules/inner/index.js', '../node_modules/@deep/inner2/a.js', '../external/zlib/inflate.js'],
+        sourcesContent: ['own()', '/* Copyright (c) 2001 Hash Author */ hash()', 'inner()', 'inner2()', '/* Copyright (C) 1995 Jean-loup Gailly */ inflate()'],
+      }),
     )
     pkg('node_modules/bundler/node_modules/inner', { name: 'inner', version: '9.9.9', license: 'ISC' }, 'Inner licence\n')
     pkg('node_modules/@deep/inner2', { name: '@deep/inner2', version: '1.0.0', license: 'MIT' }, 'Inner2 licence\n')
     pkg('node_modules/nolicence', { name: 'nolicence', version: '1.0.0', license: 'MIT' })
     pkg('node_modules/copyleft', { name: 'copyleft', version: '1.0.0', license: 'GPL-3.0-only' }, 'GPL text\n')
+    // A prebuilt file whose sourcemap names a folder nobody has read.
+    pkg('node_modules/stranger', { name: 'stranger', version: '1.0.0', license: 'MIT' }, 'Stranger licence\n')
+    write('node_modules/stranger/dist/s.js', 'x')
+    write('node_modules/stranger/dist/s.js.map', JSON.stringify({ version: 3, sources: ['../src/s.ts', '../vendor/thing/thing.js'] }))
+    // A script with no sourcemap that nobody has read; one naming a sourcemap that isn't there.
+    pkg('node_modules/unread', { name: 'unread', version: '1.0.0', license: 'MIT' }, 'Unread licence\n')
+    pkg('node_modules/pointer', { name: 'pointer', version: '1.0.0', license: 'MIT' }, 'Pointer licence\n')
+    write('node_modules/pointer/index.js', 'export default 1\n//# sourceMappingURL=index.js.map\n')
+    // Read, no sourcemap, but someone else's copyright inside that no notice answers.
+    pkg('node_modules/claimed', { name: 'claimed', version: '1.0.0', license: 'MIT' }, 'Claimed licence\n')
+    write('node_modules/claimed/index.js', '/* Copyright 2019 Mystery Person */\nexport default 1\n')
     write('src/main.ts', 'x')
   })
   afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -94,11 +126,10 @@ describe('on a made-up node_modules', () => {
     id('node_modules/plain/index.js'),
     `\0${id('node_modules/@scope/kit/index.js')}?commonjs-exports`,
     id('node_modules/bundler/dist/b.min.js'),
-    '\0vite/preload-helper.js',
   ]
 
-  it('lists every package a module came from, and what is compiled into them', () => {
-    const names = shippedPackages(base(), root).map((p) => [p.name, p.inside ?? ''])
+  it('lists every package a module came from, what is compiled into them, and Vite’s own helpers', () => {
+    const names = shippedCode([...base(), '\0vite/preload-helper.js'], root, [], tables).packages.map((p) => [p.name, p.inside ?? ''])
     expect(names).toEqual([
       ['@deep/inner2', 'bundler'],
       ['@scope/kit', ''],
@@ -109,36 +140,57 @@ describe('on a made-up node_modules', () => {
     ])
   })
 
-  it('writes each one with its licence text, then the other parts', () => {
-    // vite isn't installed in the made-up root: give its text through the extra parts instead.
-    const ids = base().filter((i) => !i.startsWith('\0vite'))
-    const { text, packages } = buildNotices({ appName: 'Test app', appVersion: '1.0', moduleIds: ids, root, otherParts: parts })
+  it('finds third-party code in a package by where its sourcemap puts it, and by the copyright line that marks it', () => {
+    const code = shippedCode(base(), root, [], tables)
+    expect(code.problems).toEqual([])
+    expect(code.parts.map((p) => [p.part.name, p.inside])).toEqual([
+      ['Old hash', ['bundler']],
+      ['Zlib port', ['bundler']],
+    ])
+    expect([...code.holders.keys()].sort()).toEqual(['Hash Author', 'Jean-loup Gailly'])
+  })
+
+  it('writes each one with its licence text: packages, the code inside them, then the other parts', () => {
+    const { text, packages } = notices(base(), { appName: 'Test app', appVersion: '1.0' })
     expect(packages.map((p) => p.name)).toEqual(['@deep/inner2', '@scope/kit', 'bundler', 'inner', 'plain'])
     expect(text).toMatch(/^Test app 1\.0\nOpen-source notices\n/)
     expect(text).toContain('  plain 1.2.3: MIT')
     expect(text).toContain('  inner (compiled into bundler): ISC')
+    expect(text).toContain('  Zlib port (in bundler): Zlib')
+    expect(text).toContain('Copyright (C) 1995 Jean-loup Gailly and Mark Adler')
     expect(text).toContain('Copyright (c) Plain Person')
     expect(text).toContain('Inner licence')
     expect(text).toContain('  A font: OFL-1.1')
     expect(text).toContain('SIL Open Font License 1.1 text')
+    expect(text.indexOf('Zlib text')).toBeGreaterThan(text.indexOf('Inner licence'))
+  })
+
+  it('fails the build on code in a sourcemap that is neither the package’s own nor listed', () => {
+    expect(() => notices([id('node_modules/stranger/dist/s.js')])).toThrow(/sourcemap names "vendor\/thing\/thing\.js"/)
+  })
+
+  it('fails the build on a script with no sourcemap that nobody has read', () => {
+    expect(() => notices([id('node_modules/unread/index.js')])).toThrow(/unread\/index\.js has no sourcemap/)
+  })
+
+  it('fails the build on a sourcemap that is named but missing, instead of skipping it', () => {
+    expect(() => notices([id('node_modules/pointer/index.js')])).toThrow(/names a sourcemap that isn't there/)
+  })
+
+  it('fails the build on a copyright line in shipped code that no notice answers', () => {
+    expect(() => notices([id('node_modules/claimed/index.js')])).toThrow(/copyright of "Mystery Person"/)
   })
 
   it('fails the build on a package with no licence text', () => {
-    expect(() =>
-      buildNotices({ appName: 'T', appVersion: '1', moduleIds: [id('node_modules/nolicence/index.js')], root, otherParts: parts }),
-    ).toThrow(/nolicence: no licence text/)
+    expect(() => notices([id('node_modules/nolicence/index.js')])).toThrow(/nolicence: no licence text/)
   })
 
   it('fails the build on a licence that is not on the list', () => {
-    expect(() =>
-      buildNotices({ appName: 'T', appVersion: '1', moduleIds: [id('node_modules/copyleft/index.js')], root, otherParts: parts }),
-    ).toThrow(/copyleft: licence "GPL-3\.0-only" isn't on the allowed list/)
+    expect(() => notices([id('node_modules/copyleft/index.js')])).toThrow(/copyleft: licence "GPL-3\.0-only" isn't on the allowed list/)
   })
 
   it('fails the build on a package that is not installed and has no supplied text', () => {
-    expect(() =>
-      buildNotices({ appName: 'T', appVersion: '1', moduleIds: [], root, otherParts: parts, extraPackages: ['missing-pkg'] }),
-    ).toThrow(/missing-pkg/)
+    expect(() => notices([], { extraPackages: ['missing-pkg'] })).toThrow(/missing-pkg/)
   })
 })
 
@@ -167,10 +219,31 @@ function walk(dir: string, rel = ''): string[] {
   })
 }
 
-/** Package names in a sourcemap's sources, with the folder each resolves to. */
-function packagesInMap(mapFile: string): string[] {
-  const { sources } = JSON.parse(readFileSync(mapFile, 'utf8')) as { sources: string[] }
-  return sources.map((s) => packageOfPath(s)?.name).filter((n): n is string => !!n)
+/**
+ * What a sourcemap says a shipped file holds, read here with this test's own
+ * code (not build/notices.ts's): for each source, the npm package it's from,
+ * or the third-party folder it's in (pdf.js's `external/<name>/`, webpack's
+ * runtime), and every copyright line in the sources' text.
+ */
+function readMap(mapFile: string) {
+  const map = JSON.parse(readFileSync(mapFile, 'utf8')) as { sources: string[]; sourcesContent?: (string | null)[] }
+  const packages = new Set<string>()
+  const folders = new Set<string>()
+  map.sources.forEach((source) => {
+    const pkg = /node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(source)?.[1]
+    if (pkg) return void packages.add(pkg)
+    const path = source.replace(/^webpack:\/\/[^/]*\//, '').replace(/^(\.\.?\/)+/, '')
+    if (path.startsWith('external/')) folders.add(path.split('/')[1])
+    if (path.startsWith('webpack/')) folders.add('webpack')
+  })
+  return { packages, folders, texts: (map.sourcesContent ?? []).filter((t): t is string => typeof t === 'string') }
+}
+
+/** The first name in each copyright line with a year or (c): "Copyright 2017 Google Inc." gives "Google". */
+function copyrightNames(text: string): string[] {
+  return [...text.matchAll(/Copyright\s*(?:\(c\)|\(C\)|©)?\s*(\d{4}[\d\s,–-]*)?\s*([A-Z][\w&]+)/g)]
+    .filter((m) => m[1] || /\(c\)|©/i.test(m[0]))
+    .map((m) => m[2])
 }
 
 describe('the website build', () => {
@@ -217,24 +290,42 @@ describe('the website build', () => {
     expect(readFileSync(join(out, 'sw.js'), 'utf8')).toContain(`"${NOTICES_FILE}"`)
   })
 
-  it('lists every package any built script came from, and what is compiled into them', () => {
-    const maps = walk(out).filter((f) => f.endsWith('.js.map'))
-    expect(maps.length).toBeGreaterThan(1)
-    const shipped = new Set<string>()
-    for (const map of maps) {
-      for (const name of packagesInMap(join(out, map))) shipped.add(name)
+  it('names everything any built script is made of: every package, every third-party folder, every copyright', () => {
+    const packages = new Set<string>()
+    const folders = new Set<string>()
+    const names = new Map<string, string>()
+    const take = (read: ReturnType<typeof readMap>, where: string) => {
+      read.packages.forEach((p) => packages.add(p))
+      read.folders.forEach((f) => folders.add(f))
+      for (const text of read.texts) for (const name of copyrightNames(text)) names.set(name, where)
     }
-    // Prebuilt files with other packages compiled in carry sourcemaps of their own.
-    const prebuilt = [
-      'node_modules/maplibre-gl/dist/maplibre-gl.js.map',
-      'node_modules/pdfjs-dist/legacy/build/pdf.mjs.map',
-      'node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs.map',
-    ]
-    for (const map of prebuilt) for (const name of packagesInMap(join(ROOT, map))) shipped.add(name)
-    for (const name of ['maplibre-gl', 'react', 'react-dom', 'pdfjs-dist', 'earcut', 'core-js']) expect(shipped).toContain(name)
+    // What the sourcemaps the build wrote say the scripts are made of...
+    const shippedFiles = new Set<string>()
+    for (const map of walk(out).filter((f) => f.endsWith('.js.map'))) {
+      take(readMap(join(out, map)), map)
+      const { sources } = JSON.parse(readFileSync(join(out, map), 'utf8')) as { sources: string[] }
+      // The build ran outside the repo: take each package file from the repo's own node_modules.
+      for (const source of sources) {
+        if (source.includes('node_modules/')) shippedFiles.add(join(ROOT, 'node_modules', source.slice(source.lastIndexOf('node_modules/') + 13)))
+      }
+    }
+    expect(shippedFiles.size).toBeGreaterThan(20)
+    // ...and what each of those files is made of: its text, and its own sourcemap or its unminified twin's.
+    for (const file of shippedFiles) {
+      if (!existsSync(file)) continue
+      const where = file.split('node_modules/').pop()!
+      for (const name of copyrightNames(readFileSync(file, 'utf8'))) names.set(name, where)
+      const map = [`${file}.map`, `${file.replace(/\.min(\.m?js)$/, '$1')}.map`].find((f) => existsSync(f))
+      if (map) take(readMap(map), where)
+    }
+    for (const name of ['maplibre-gl', 'react', 'pdfjs-dist', 'earcut', 'core-js', 'jsqr']) expect(packages).toContain(name)
+    expect([...folders].sort()).toEqual(['brotli', 'jbig2', 'openjpeg', 'qcms', 'webpack'])
     const inNotices = listed()
-    const missing = [...shipped].filter((name) => !inNotices.has(name) && !(name === 'tslib' && inNotices.has('tslib')))
-    expect(missing).toEqual([])
+    expect([...packages].filter((name) => !inNotices.has(name))).toEqual([])
+    const lower = notices.toLowerCase()
+    expect([...folders].filter((folder) => !lower.includes(folder))).toEqual([])
+    expect([...names].filter(([name]) => !lower.includes(name.toLowerCase())).map(([name, where]) => `${name} (${where})`)).toEqual([])
+    for (const name of ['Google', 'Glyph', 'Bernie', 'Niklas', 'Devon', 'Opera']) expect([...names.keys()]).toContain(name)
   })
 
   it('lists every dependency in package.json and the service worker’s own packages', () => {

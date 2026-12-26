@@ -177,7 +177,9 @@ export function embeddedBuild(): Plugin {
     },
     closeBundle: {
       order: 'post',
-      async handler() {
+      async handler(error?: Error) {
+        // Rollup runs this even when the build failed: leave its error to be seen.
+        if (error) return
         const outDir = resolve(config.root, config.build.outDir)
         for (const file of WEBSITE_ONLY_FILES) rmSync(join(outDir, file), { force: true })
         await buildRemovePerson(config.root, outDir)

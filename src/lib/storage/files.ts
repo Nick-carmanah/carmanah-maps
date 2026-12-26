@@ -687,6 +687,19 @@ export function openSharedPackFiles(): Promise<FileStore | null> {
 }
 
 /**
+ * A page of the store app on which Capacitor isn't there: the iPhone app's
+ * own address scheme, or Android's web view serving the app at
+ * https://localhost. (Capacitor's bridge is normally on every page of the
+ * app; this catches a page where it isn't.)
+ */
+function inStoreAppWithoutCapacitor(): boolean {
+  if (typeof location === 'undefined') return false
+  if (location.protocol === 'capacitor:') return true
+  const agent = typeof navigator === 'undefined' ? '' : (navigator.userAgent ?? '')
+  return location.protocol === 'https:' && location.hostname === 'localhost' && /Android/.test(agent) && /; wv\)/.test(agent)
+}
+
+/**
  * Delete one person's file folder, `maps/<ownerId>/`, wherever this page can
  * see one: the native app's and the website's (OPFS). Their IndexedDB files
  * go with their database. `maps/_packs/` and other people's folders stay.
@@ -697,6 +710,16 @@ export async function removeOwnerFiles(ownerId: string): Promise<void> {
   const dir = `${FILES_ROOT}/${ownerId}`
   const cap = nativeCapacitor()
   const fs = cap && filesystemPlugin(cap)
+  // In the store app the person's files are in the phone's own storage, which
+  // only the Filesystem plugin reaches. Without it they would stay behind
+  // while everything else went, and the caller would never know to retry.
+  if (!fs && (cap || inStoreAppWithoutCapacitor())) {
+    throw new Error(
+      cap
+        ? "the phone's file storage can't be reached (no Capacitor Filesystem plugin in this app)"
+        : "the phone's file storage can't be reached: load /capacitor.js before this script",
+    )
+  }
   if (fs) {
     await fs.rmdir({ path: dir, directory: LIBRARY_NO_CLOUD, recursive: true }).catch((err) => {
       if (!isNotFound(err)) throw err

@@ -21,7 +21,7 @@
  * No new dependency: plain Node and Vite's plugin hooks.
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { Plugin } from 'vite'
 
 export const NOTICES_FILE = 'open-source-notices.txt'
@@ -177,7 +177,7 @@ export function licenceAllowed(expression: string, allowed: readonly string[] = 
     .some((alternative) => alternative.split(/\s+AND\s+/i).every((id) => allowed.includes(id.trim())))
 }
 
-// ---------- Which packages ship ----------
+// ---------- What a package's files hold ----------
 
 /** The package a file belongs to: the part after its last `node_modules/`. */
 export function packageOfPath(file: string): { name: string; dir: string } | null {
@@ -190,6 +190,172 @@ export function packageOfPath(file: string): { name: string; dir: string } | nul
   return { name, dir: path.slice(0, at + 'node_modules/'.length) + name }
 }
 
+/**
+ * Code inside a package's shipped files that is neither the package's own
+ * nor an npm package of its own: found by where it sits in the package's
+ * sourcemap (`paths`, relative to the package), by the copyright line that
+ * marks it inside the package's own files (`mark`), or, for a package that
+ * ships no sourcemap, always (`always`).
+ */
+export interface CompiledPart {
+  name: string
+  what: string
+  licence: string
+  /** Its notice, under the repo root. */
+  textFile: string
+  paths?: string[]
+  mark?: string
+  always?: true
+}
+
+const WEBPACK_RUNTIME = {
+  name: 'webpack runtime',
+  what: 'the few lines webpack writes into a bundle to load its modules',
+  licence: 'MIT',
+  textFile: 'build/licences/webpack.txt',
+}
+
+/**
+ * What each package's files carry that isn't its own code. Read from the
+ * packages themselves (their sourcemaps and file headers) and from their
+ * projects' licence files, 2026-12-26. pdf.js's parts are in its `external/`
+ * folder (github.com/mozilla/pdf.js, tag v6.2.108).
+ */
+export const COMPILED_IN: Record<string, CompiledPart[]> = {
+  'pdfjs-dist': [
+    { ...WEBPACK_RUNTIME, paths: ['webpack/'] },
+    {
+      name: 'Brotli decoder',
+      what: 'decompresses Brotli streams in PDF files (external/brotli)',
+      licence: 'MIT',
+      textFile: 'build/licences/pdfjs-brotli.txt',
+      paths: ['external/brotli/'],
+    },
+    {
+      name: 'qcms',
+      what: 'colour management for PDF images (external/qcms; its WebAssembly part is not shipped)',
+      licence: 'MIT AND BSD-2-Clause AND Apache-2.0',
+      textFile: 'build/licences/pdfjs-qcms.txt',
+      paths: ['external/qcms/'],
+    },
+    {
+      name: 'OpenJPEG',
+      what: 'JPEG 2000 image decoder for PDF files (external/openjpeg; its WebAssembly part is not shipped)',
+      licence: 'BSD-2-Clause',
+      textFile: 'build/licences/pdfjs-openjpeg.txt',
+      paths: ['external/openjpeg/'],
+    },
+    {
+      name: 'PDFium JBIG2 decoder',
+      what: 'JBIG2 image decoder for PDF files (external/jbig2; its WebAssembly part is not shipped)',
+      licence: 'BSD-3-Clause AND Apache-2.0',
+      textFile: 'build/licences/pdfjs-jbig2.txt',
+      paths: ['external/jbig2/'],
+    },
+    {
+      name: 'Emscripten',
+      what: 'generated the loader code of the JBIG2 and OpenJPEG decoders',
+      licence: 'MIT',
+      textFile: 'build/licences/emscripten.txt',
+      paths: ['external/jbig2/', 'external/openjpeg/'],
+    },
+    {
+      name: 'MurmurHash3 (Opera Software)',
+      what: 'a hash function in pdf.js (src/shared/murmurhash3.js)',
+      licence: 'Apache-2.0',
+      textFile: 'build/licences/pdfjs-murmurhash3.txt',
+      mark: 'Opera Software',
+    },
+  ],
+  'maplibre-gl': [
+    {
+      name: 'grid-index',
+      what: 'a spatial index copied into MapLibre (src/util/transferable_grid_index.ts)',
+      licence: 'ISC',
+      textFile: 'build/licences/grid-index.txt',
+      paths: ['src/util/transferable_grid_index.ts'],
+    },
+  ],
+  'pdf-lib': [
+    {
+      name: 'base64-arraybuffer',
+      what: 'base64 code in pdf-lib (es/utils/base64.js)',
+      licence: 'MIT',
+      textFile: 'build/licences/base64-arraybuffer.txt',
+      mark: 'Niklas von Hertzen',
+    },
+    {
+      name: 'PDFKit path code',
+      what: 'SVG path drawing in pdf-lib (es/api/svgPath.js)',
+      licence: 'MIT',
+      textFile: 'build/licences/pdfkit-path.txt',
+      mark: 'Devon Govett',
+    },
+    {
+      name: 'pdf.js and XPDF stream code',
+      what: 'PDF stream decoding in pdf-lib (es/core/streams/)',
+      licence: 'Apache-2.0',
+      textFile: 'build/licences/pdf-lib-streams.txt',
+      mark: 'Glyph & Cog',
+    },
+  ],
+  proj4: [
+    {
+      name: 'Equal Earth projection',
+      what: 'one map projection in proj4 (lib/projections/eqearth.js)',
+      licence: 'Apache-2.0',
+      textFile: 'build/licences/proj4-eqearth.txt',
+      mark: 'Bernie Jenny',
+    },
+  ],
+  jsqr: [{ ...WEBPACK_RUNTIME, always: true }],
+}
+
+/**
+ * The folders of each package's own code, as its sourcemap names them
+ * (relative to the package). A package whose shipped files have a
+ * sourcemap must be here: anything its sourcemap names outside these, that
+ * isn't an npm package or a part in COMPILED_IN, stops the build.
+ */
+export const OWN_SOURCES: Record<string, string[]> = {
+  'maplibre-gl': ['src/', 'build/'],
+  'pdfjs-dist': ['src/'],
+  'pdf-lib': ['src/'],
+  pmtiles: ['src/'],
+  '@tmcw/togeojson': ['lib/'],
+  mgrs: ['mgrs.js'],
+}
+
+/**
+ * Packages whose shipped scripts carry no sourcemap, and what reading them
+ * found. Without a sourcemap the build can't see what is compiled in, so a
+ * new one stops the build until someone reads its files and adds it here
+ * (and anything compiled in to COMPILED_IN, with `always`).
+ */
+export const NO_SOURCEMAP: Record<string, string> = {
+  react: 'its own production build',
+  'react-dom': 'its own production build',
+  scheduler: 'its own production build',
+  '@pdf-lib/standard-fonts': 'its own code and font metrics',
+  '@pdf-lib/upng': "UPNG.js, the package's own code",
+  'but-unzip': 'its own code, minified',
+  fflate: 'its own code',
+  idb: 'its own code',
+  jsqr: "a webpack bundle of jsQR's own code (webpack runtime in COMPILED_IN)",
+  mgrs: 'mgrs.js is its own source file',
+  pako: 'its own code (a port of zlib, credited in its licence)',
+  parsedbf: 'its own code',
+  proj4: 'its own code; the one file from elsewhere is in COMPILED_IN',
+  shpjs: 'its own code',
+  tslib: 'its own code',
+  'wkt-parser': 'its own code',
+}
+
+/** pdf.js's licence file is the bare Apache text: its own files' notice goes above it. */
+const PACKAGE_HEADERS: Record<string, string> = {
+  'pdfjs-dist': 'Copyright 2024 Mozilla Foundation (the notice at the top of pdf.js\'s own files)',
+}
+
 /** A module id from Rollup as a file path: no `\0` prefix, no `?query`. */
 const fileOfId = (id: string) => id.replace(/^\0/, '').replace(/[?#].*$/, '')
 
@@ -197,10 +363,86 @@ const fileOfId = (id: string) => id.replace(/^\0/, '').replace(/[?#].*$/, '')
  * module preload polyfill and helpers, and the CommonJS helpers. */
 const VITE_HELPER = /^\0(vite\/|commonjsHelpers)/
 
-/** Sourcemap files that describe a shipped file: its own, else its unminified twin's. */
-function sourcemapsOf(file: string): string[] {
-  const twin = file.replace(/\.min(\.m?js)$/, '$1')
-  return [`${file}.map`, `${twin}.map`].filter((f, i, all) => all.indexOf(f) === i && existsSync(f))
+const readJson = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+
+interface SourceMap {
+  file: string
+  sources: string[]
+  sourcesContent: (string | null)[]
+  sourceRoot: string
+}
+
+/**
+ * The sourcemap of a shipped script: the one its `sourceMappingURL` names,
+ * else `<file>.map`, else (for a minified file) its unminified twin's, which
+ * describes the same build. A named sourcemap that is missing or unreadable is
+ * a problem, never skipped.
+ */
+function sourcemapOf(file: string, problems: string[], where: string): SourceMap | null {
+  const text = readFileSync(file, 'utf8')
+  const named = /[#@][ \t]*sourceMappingURL=([^\s*]+)[ \t]*(?:\*\/)?\s*$/.exec(text.slice(-1000))?.[1]
+  const candidates: string[] = []
+  if (named) {
+    if (named.startsWith('data:')) {
+      try {
+        const data = named.slice(named.indexOf(',') + 1)
+        const json = named.includes(';base64,') ? Buffer.from(data, 'base64').toString('utf8') : decodeURIComponent(data)
+        return asSourceMap(JSON.parse(json), file)
+      } catch {
+        problems.push(`${where}: its inline sourcemap can't be read`)
+        return null
+      }
+    }
+    const path = join(dirname(file), decodeURIComponent(named))
+    if (!existsSync(path)) {
+      problems.push(`${where}: names a sourcemap that isn't there (${named})`)
+      return null
+    }
+    candidates.push(path)
+  }
+  candidates.push(`${file}.map`, `${file.replace(/\.min(\.m?js)$/, '$1')}.map`)
+  const path = candidates.find((p) => existsSync(p))
+  if (!path) return null
+  try {
+    return asSourceMap(readJson(path), path)
+  } catch {
+    problems.push(`${where}: its sourcemap ${path.split('node_modules/').pop()} can't be read`)
+    return null
+  }
+}
+
+function asSourceMap(json: Record<string, unknown>, file: string): SourceMap {
+  if (!Array.isArray(json.sources)) throw new Error('no sources')
+  return {
+    file,
+    sources: json.sources.map(String),
+    sourcesContent: Array.isArray(json.sourcesContent) ? (json.sourcesContent as (string | null)[]) : [],
+    sourceRoot: typeof json.sourceRoot === 'string' ? json.sourceRoot : '',
+  }
+}
+
+/** A sourcemap source as a path inside its package (`src/core/x.js`), or outside it (`../x`). */
+function sourceInPackage(map: SourceMap, source: string, pkgDir: string): string {
+  if (/^webpack:\/\//.test(source)) return source.replace(/^webpack:\/\/[^/]*\//, '').replace(/^(\.\/)+/, '')
+  return relative(pkgDir, resolve(dirname(map.file), map.sourceRoot, source)).split(sep).join('/')
+}
+
+/**
+ * Who a copyright line names: `Copyright (c) 2012 Niklas von Hertzen` →
+ * `Niklas von Hertzen`. Only lines with a year or (c)/©, so the word
+ * "Copyright" in code or prose isn't read as one.
+ */
+export function copyrightHolders(text: string): string[] {
+  const out: string[] = []
+  for (const m of text.matchAll(/\bCopyright\b[ \t]*(\(c\)|\(C\)|©)?[ \t]*((?:\d{4}(?:[ \t]*[-–][ \t]*\d{4})?[ \t]*,?[ \t]*)*)([A-Z][^\n\r*"'`]{1,100})/g)) {
+    if (!m[1] && !m[2].trim()) continue
+    const holder = m[3]
+      .split(/,|\.(?:\s|$)| All [Rr]ights| and (?:other|its|the)\b| and affiliates|<|\(|https?:/)[0]
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (holder.length >= 3) out.push(holder)
+  }
+  return out
 }
 
 export interface ShippedPackage {
@@ -212,54 +454,113 @@ export interface ShippedPackage {
   inside?: string
 }
 
-const readJson = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+export interface ShippedCode {
+  packages: ShippedPackage[]
+  /** Parts from COMPILED_IN found, with the packages they were found in. */
+  parts: { part: CompiledPart; inside: string[] }[]
+  /** Copyright holders named in the shipped code, with where. */
+  holders: Map<string, string>
+  problems: string[]
+}
 
 /**
- * Every package the given module files belong to, plus every package compiled
- * into them (read from their sourcemaps), sorted by name.
+ * Everything the given module files are made of: their packages, the
+ * packages and other parts compiled into those (from their sourcemaps and
+ * file headers), and every copyright holder their code names.
  */
-export function shippedPackages(moduleIds: Iterable<string>, root: string, extraPackages: string[] = []): ShippedPackage[] {
+export function shippedCode(
+  moduleIds: Iterable<string>,
+  root: string,
+  extraPackages: string[] = [],
+  tables: { compiledIn?: typeof COMPILED_IN; ownSources?: typeof OWN_SOURCES; noSourcemap?: typeof NO_SOURCEMAP } = {},
+): ShippedCode {
+  const compiledIn = tables.compiledIn ?? COMPILED_IN
+  const ownSources = tables.ownSources ?? OWN_SOURCES
+  const noSourcemap = tables.noSourcemap ?? NO_SOURCEMAP
   const found = new Map<string, ShippedPackage>()
-  const files = new Set<string>()
+  const filesOf = new Map<string, Set<string>>()
+  // By name and notice, so a part found in two packages (webpack's runtime) is listed once.
+  const parts = new Map<string, { part: CompiledPart; inside: Set<string> }>()
+  const holders = new Map<string, string>()
+  const problems: string[] = []
   const ids = [...moduleIds]
+  const versionAt = (dir: string) => (existsSync(join(dir, 'package.json')) ? (readJson(join(dir, 'package.json')).version as string) : undefined)
   const named = [...extraPackages, ...(ids.some((id) => VITE_HELPER.test(id)) ? ['vite'] : [])]
   for (const name of named) {
     const dir = join(root, 'node_modules', name)
-    const version = existsSync(join(dir, 'package.json')) ? (readJson(join(dir, 'package.json')).version as string) : undefined
-    found.set(name, { name, dir: existsSync(dir) ? dir : undefined, version })
+    found.set(name, { name, dir: existsSync(dir) ? dir : undefined, version: versionAt(dir) })
   }
   for (const id of ids) {
     const file = fileOfId(id)
     const pkg = packageOfPath(file)
     if (!pkg || !existsSync(file)) continue
-    files.add(file)
-    if (!found.has(pkg.name)) {
-      const version = existsSync(join(pkg.dir, 'package.json')) ? (readJson(join(pkg.dir, 'package.json')).version as string) : undefined
-      found.set(pkg.name, { name: pkg.name, dir: pkg.dir, version })
+    if (!found.has(pkg.name)) found.set(pkg.name, { name: pkg.name, dir: pkg.dir, version: versionAt(pkg.dir) })
+    if (!filesOf.has(pkg.name)) filesOf.set(pkg.name, new Set())
+    filesOf.get(pkg.name)!.add(file)
+  }
+  const note = (part: CompiledPart, pkg: string) => {
+    const key = `${part.name}\n${part.textFile}`
+    if (!parts.has(key)) parts.set(key, { part, inside: new Set() })
+    parts.get(key)!.inside.add(pkg)
+  }
+  const readHolders = (text: string, where: string, pkg: string) => {
+    for (const holder of copyrightHolders(text)) {
+      if (!holders.has(holder)) holders.set(holder, where)
+      for (const part of compiledIn[pkg] ?? []) if (part.mark && holder.includes(part.mark)) note(part, pkg)
     }
   }
-  for (const file of files) {
-    const outer = packageOfPath(file)!
-    for (const map of sourcemapsOf(file)) {
-      let sources: unknown
-      try {
-        sources = readJson(map).sources
-      } catch {
+  for (const [name, files] of filesOf) {
+    const pkgDir = found.get(name)!.dir!
+    for (const part of compiledIn[name] ?? []) if (part.always) note(part, name)
+    for (const file of files) {
+      const where = `${name}/${relative(pkgDir, file).split(sep).join('/')}`
+      if (!/\.(m?js|cjs)$/.test(file)) continue
+      readHolders(readFileSync(file, 'utf8'), where, name)
+      const map = sourcemapOf(file, problems, where)
+      if (!map) {
+        if (!noSourcemap[name]) {
+          problems.push(`${where} has no sourcemap, so what is compiled into it can't be seen: read it, then add ${name} to NO_SOURCEMAP (and what it carries to COMPILED_IN)`)
+        }
         continue
       }
-      if (!Array.isArray(sources)) continue
-      for (const source of sources) {
-        const inner = typeof source === 'string' ? packageOfPath(source) : null
-        if (!inner || inner.name === outer.name || found.has(inner.name)) continue
-        // Its licence is read from an installed copy, nested first.
-        const dir = [join(outer.dir, 'node_modules', inner.name), join(root, 'node_modules', inner.name)].find((d) =>
-          existsSync(join(d, 'package.json')),
+      map.sources.forEach((source, i) => {
+        const content = map.sourcesContent[i]
+        const inner = packageOfPath(source)
+        if (inner) {
+          if (content) readHolders(content, `${source} in ${where}`, name)
+          if (inner.name === name || found.has(inner.name)) return
+          // Its licence is read from an installed copy, nested first.
+          const dir = [join(pkgDir, 'node_modules', inner.name), join(root, 'node_modules', inner.name)].find((d) =>
+            existsSync(join(d, 'package.json')),
+          )
+          found.set(inner.name, { name: inner.name, dir, inside: name })
+          return
+        }
+        const path = sourceInPackage(map, source, pkgDir)
+        if (content) readHolders(content, `${path} in ${where}`, name)
+        const listed = (compiledIn[name] ?? []).filter((p) => p.paths?.some((prefix) => path.startsWith(prefix)))
+        for (const part of listed) note(part, name)
+        if (listed.length) return
+        if ((ownSources[name] ?? []).some((prefix) => path === prefix || path.startsWith(prefix))) return
+        problems.push(
+          `${where}: its sourcemap names "${path}", which is neither ${name}'s own code (OWN_SOURCES) nor a part in COMPILED_IN: read it, then list it`,
         )
-        found.set(inner.name, { name: inner.name, dir, inside: outer.name })
-      }
+      })
     }
   }
-  return [...found.values()].sort((a, b) => a.name.localeCompare(b.name))
+  return {
+    packages: [...found.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    parts: [...parts.values()]
+      .map(({ part, inside }) => ({ part, inside: [...inside].sort() }))
+      .sort((a, b) => a.part.name.localeCompare(b.part.name)),
+    holders,
+    problems,
+  }
+}
+
+/** Every package the given module files are made of (shippedCode's packages). */
+export function shippedPackages(moduleIds: Iterable<string>, root: string, extraPackages: string[] = []): ShippedPackage[] {
+  return shippedCode(moduleIds, root, extraPackages).packages
 }
 
 // ---------- Licence texts ----------
@@ -274,14 +575,15 @@ function packageLicence(pkg: ShippedPackage, root: string): { licence: string; t
     (typeof meta.homepage === 'string' && meta.homepage) ||
     (typeof repo === 'string' ? repo : repo?.url)?.replace(/^git\+/, '').replace(/\.git$/, '') ||
     undefined
+  const header = PACKAGE_HEADERS[pkg.name] ? `${PACKAGE_HEADERS[pkg.name]}\n\n` : ''
   if (supplied) {
-    return { licence: supplied.licence, text: readFileSync(join(root, LICENCES_DIR, supplied.file), 'utf8'), homepage }
+    return { licence: supplied.licence, text: header + readFileSync(join(root, LICENCES_DIR, supplied.file), 'utf8'), homepage }
   }
   const declared = meta.license ?? (Array.isArray(meta.licenses) ? (meta.licenses as { type?: string }[]).map((l) => l.type).join(' OR ') : undefined)
   const licence = typeof declared === 'string' ? declared : typeof declared === 'object' && declared ? String((declared as { type?: unknown }).type ?? '') : ''
   const file = pkg.dir ? readdirSync(pkg.dir).find((f) => LICENCE_FILE.test(f)) : undefined
   const text = file ? readFileSync(join(pkg.dir!, file), 'utf8') : ''
-  return { licence, text, homepage }
+  return { licence, text: text ? header + text : '', homepage }
 }
 
 export interface NoticesInput {
@@ -296,6 +598,8 @@ export interface NoticesInput {
   extraPackages?: string[]
   /** Defaults to OTHER_PARTS (tests pass their own). */
   otherParts?: OtherPart[]
+  /** Default to COMPILED_IN, OWN_SOURCES and NO_SOURCEMAP (tests pass their own). */
+  tables?: Parameters<typeof shippedCode>[3]
 }
 
 export interface NoticesResult {
@@ -314,14 +618,22 @@ export function buildNotices({
   root,
   extraPackages = [],
   otherParts = OTHER_PARTS,
+  tables,
 }: NoticesInput): NoticesResult {
-  const problems: string[] = []
-  const packages = shippedPackages(moduleIds, root, extraPackages).map((pkg) => {
+  const shipped = shippedCode(moduleIds, root, extraPackages, tables)
+  const problems = [...shipped.problems]
+  const packages = shipped.packages.map((pkg) => {
     const { licence, text, homepage } = packageLicence(pkg, root)
     if (!licence) problems.push(`${pkg.name}: no licence named in its package.json`)
     else if (!licenceAllowed(licence)) problems.push(`${pkg.name}: licence "${licence}" isn't on the allowed list (build/notices.ts)`)
     if (!text.trim()) problems.push(`${pkg.name}: no licence text (add it to build/licences/ and SUPPLIED in build/notices.ts)`)
     return { ...pkg, licence, text, homepage }
+  })
+  const compiled = shipped.parts.map(({ part, inside }) => {
+    if (!licenceAllowed(part.licence)) problems.push(`${part.name}: licence "${part.licence}" isn't on the allowed list`)
+    const text = existsSync(join(root, part.textFile)) ? readFileSync(join(root, part.textFile), 'utf8') : ''
+    if (!text.trim()) problems.push(`${part.name}: ${part.textFile} is missing or empty`)
+    return { ...part, inside, text }
   })
   const others = otherParts.map((part) => {
     if (!licenceAllowed(part.licence)) problems.push(`${part.name}: licence "${part.licence}" isn't on the allowed list`)
@@ -329,10 +641,10 @@ export function buildNotices({
     if (part.textFile && !text.trim()) problems.push(`${part.name}: ${part.textFile} is empty`)
     return { ...part, text }
   })
-  if (problems.length) throw new Error(`Open-source notices: ${problems.length} problem(s)\n  ${problems.join('\n  ')}`)
 
   const label = (p: (typeof packages)[number]) =>
     `${p.name}${p.version && !p.inside ? ` ${p.version}` : ''}${p.inside ? ` (compiled into ${p.inside})` : ''}`
+  const partLabel = (c: (typeof compiled)[number]) => `${c.name} (in ${c.inside.join(' and ')})`
   const lines: string[] = [
     `${appName} ${appVersion}`,
     'Open-source notices',
@@ -344,6 +656,9 @@ export function buildNotices({
     'SOFTWARE',
     ...packages.map((p) => `  ${label(p)}: ${p.licence}`),
     '',
+    'CODE FROM OTHER PROJECTS INSIDE THE SOFTWARE ABOVE',
+    ...compiled.map((c) => `  ${partLabel(c)}: ${c.licence}`),
+    '',
     'FONTS, MAP STYLE, ICONS AND SYMBOLS',
     ...others.map((o) => `  ${o.name}: ${o.licence}`),
     '',
@@ -354,12 +669,24 @@ export function buildNotices({
   for (const p of packages) {
     lines.push(RULE, label(p), `Licence: ${p.licence}`, ...(p.homepage ? [p.homepage] : []), THIN, p.text.trimEnd(), '')
   }
+  for (const c of compiled) {
+    lines.push(RULE, partLabel(c), `What: ${c.what}`, `Licence: ${c.licence}`, THIN, c.text.trimEnd(), '')
+  }
   for (const o of others) {
     lines.push(RULE, o.name, `What: ${o.what}`, `Licence: ${o.licence}`, ...(o.note ? [o.note] : []))
     if (o.text) lines.push(THIN, o.text.trimEnd())
     lines.push('')
   }
-  return { text: lines.join('\n').replace(/\r\n?/g, '\n'), packages }
+  const text = lines.join('\n').replace(/\r\n?/g, '\n')
+  // Every copyright line in the shipped code must be answered by a notice.
+  const lower = text.toLowerCase()
+  for (const [holder, where] of shipped.holders) {
+    if (!lower.includes(holder.toLowerCase())) {
+      problems.push(`copyright of "${holder}" (${where}) isn't in any notice: find what that code is and credit it (COMPILED_IN)`)
+    }
+  }
+  if (problems.length) throw new Error(`Open-source notices: ${problems.length} problem(s)\n  ${problems.join('\n  ')}`)
+  return { text, packages }
 }
 
 // ---------- The Vite plugins ----------
