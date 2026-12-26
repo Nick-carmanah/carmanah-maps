@@ -43,6 +43,7 @@ import { symbolChoicePatch } from '../src/lib/symbols'
 import { FIELD_SYMBOLS, isFirstSetSymbol } from '../src/lib/symbol-set'
 import { referenceGeoJSON } from '../src/map/reference-layers'
 import { bytesOf, fakeImage } from './fixtures/layers'
+import { ALSO_CALLED, ASKED_FOR } from './fixtures/symbol-names'
 
 const FIELD_KEYS = FIELD_SYMBOLS.map((s) => s.key as string)
 const NWCG_KEYS = NWCG_SYMBOLS.map((n) => n.key)
@@ -278,6 +279,135 @@ describe('every symbol, every route', () => {
       { fileName: 'hop2.gpx' },
     )
     expect(symbolsByName(again.features)).toEqual(symbolsByName(input.features))
+  })
+})
+
+describe('the two symbols added after the first 64', () => {
+  // Every test above sends them with the rest. Here they are named, so that
+  // what each route writes for them can be read off.
+  const ADDED = ['rain-gauge', 'weather-unit']
+  const layer = newLayer('Weather', { order: 0, style: { color: '#a855f7' } })
+  const input: ExportInput = {
+    layers: [layer],
+    features: ADDED.map((key, i) => pin(i, layer.id, { name: `Made-up ${key}`, symbol: key })),
+    symbolPng: async (s) => pictureOf(s),
+  }
+  const want = { 'Made-up rain-gauge': 'rain-gauge', 'Made-up weather-unit': 'weather-unit' }
+
+  it('are field symbols that no older version draws', () => {
+    for (const key of ADDED) {
+      expect(FIELD_KEYS, key).toContain(key)
+      expect(isFirstSetSymbol(key), key).toBe(false)
+      expect(displaySymbol({ kind: 'pin', symbol: key }), key).toBe(key)
+    }
+  })
+
+  it('come back the same from KML, KMZ, GPX, CSV and Send by QR', async () => {
+    const kml = featuresToKml(input, optionsFor(input, 'kml'))
+    const kmzBytes = await bytesOf(await featuresToKmz(input, optionsFor(input, 'kmz')))
+    const entries = unzipSync(kmzBytes)
+    const gpx = featuresToGpx(input, optionsFor(input, 'gpx'))
+    const csv = featuresToCsv(input, optionsFor(input, 'csv'))
+    for (const key of ADDED) {
+      // By key, in the attribute versions from before the field symbols do not read.
+      expect(kml, key).toContain(`sym="${key}"`)
+      expect(kml, key).not.toContain(`symbol="${key}"`)
+      expect(sha256Hex(entries[`files/${key}.png`]), key).toBe(sha256Hex(await bytesOf(pictureOf(key))))
+      expect(strFromU8(entries['doc.kml']), key).toContain(`<href>files/${key}.png</href>`)
+      expect(gpx, key).toContain(`<sym>${key}</sym>`)
+      expect(csv, key).toMatch(new RegExp(`,${key},#[0-9a-f]{6},`))
+    }
+    expect(symbolsByName(parseKmlBytes(strToU8(kml), { fileName: 'w.kml', format: 'kml' }).features)).toEqual(want)
+    const fromKmz = parseKmz(kmzBytes, { fileName: 'w.kmz', format: 'kmz' })
+    expect(symbolsByName(fromKmz.features)).toEqual(want)
+    // Known by name: neither picture is taken in as somebody's own icon.
+    expect(fromKmz.icons).toEqual([])
+    expect(symbolsByName(parseGpxBytes(strToU8(gpx), { fileName: 'w.gpx' }).features)).toEqual(want)
+    expect(symbolsByName(parseCsvText(csv, { fileName: 'w.csv' }).features)).toEqual(want)
+
+    // By QR they go as keys: a KML, no pictures.
+    const format = qrSendFormatFor([...input.layers.map((l) => l.style), ...input.features])
+    expect(format).toBe('kml')
+    const out = await buildExport(input, optionsFor(input, format))
+    const bytes = typeof out.content === 'string' ? strToU8(out.content) : await bytesOf(out.content)
+    const packed = packFile(out.filename, out.mime, bytes)
+    const plan = planTransfer(packed.length, QR_SEND_SIZES.find((s) => s.id === QR_SEND_DEFAULTS.size)!.version)
+    const sender = new QrSender(packed, plan.chunkSize)
+    const receiver = new QrReceiver()
+    for (let seq = 0; !receiver.complete; seq++) {
+      if (seq > plan.count * 6 + 60) throw new Error('not received')
+      receiver.accept(sender.frame(seq))
+    }
+    expect(symbolsByName((await parseImportedFile(receiver.file())).features)).toEqual(want)
+  })
+
+  it('come back from a KMZ another app handed on, by their pictures’ file names alone', async () => {
+    const entries = unzipSync(await bytesOf(await featuresToKmz(input, optionsFor(input, 'kmz'))))
+    const stripped = strFromU8(entries['doc.kml']).replace(/\s*<carmanah:[^>]*\/>/g, '').replace(/\s+xmlns:carmanah="[^"]*"/, '')
+    expect(stripped).not.toContain('carmanah:')
+    const back = parseKmz(zipSync({ ...entries, 'doc.kml': strToU8(stripped) }), { fileName: 'handed back.kmz', format: 'kmz' })
+    expect(symbolsByName(back.features)).toEqual(want)
+  })
+})
+
+describe('the names crews asked for, in a file from somewhere else', () => {
+  // A pin called "Heli spot" or "Hazard tree" in someone's GPX, spreadsheet or
+  // KML gets the symbol that name means, whoever wrote the file.
+  const NAMES = [...ASKED_FOR, ...ALSO_CALLED]
+  const xml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+
+  it('GPX: a waypoint whose <sym> is the name', () => {
+    for (const creator of ['Some Trail App 3.1', 'Carmanah Maps']) {
+      for (const [name, key] of NAMES) {
+        const gpx = `<?xml version="1.0"?><gpx version="1.1" creator="${creator}" xmlns="http://www.topografix.com/GPX/1/1">
+<wpt lat="51.2" lon="-121.3"><name>Made-up waypoint</name><sym>${xml(name)}</sym></wpt></gpx>`
+        const f = parseGpxBytes(strToU8(gpx), { fileName: 'theirs.gpx' }).features[0]
+        expect(f, `${creator}: ${name}`).toMatchObject({ name: 'Made-up waypoint', symbol: key })
+      }
+    }
+  })
+
+  it('CSV: a row whose symbol cell is the name, under any of the column names read for it', () => {
+    for (const column of ['Symbol', 'Icon', 'sym']) {
+      for (const [name, key] of NAMES) {
+        const csv = `Name,Latitude,Longitude,${column}\nMade-up row,51.2,-121.3,${name}\n`
+        const f = parseCsvText(csv, { fileName: 'theirs.csv' }).features[0]
+        expect(f, `${column}: ${name}`).toMatchObject({ name: 'Made-up row', symbol: key })
+      }
+    }
+  })
+
+  it('KML and KMZ: a placemark whose icon file is called the name', async () => {
+    const kml = (href: string) => `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>From another app</name>
+<Style id="s1"><IconStyle><Icon><href>${xml(href)}</href></Icon></IconStyle></Style>
+<Placemark><name>Made-up placemark</name><styleUrl>#s1</styleUrl><Point><coordinates>-121.3,51.2</coordinates></Point></Placemark>
+</Document></kml>`
+    for (const [name, key] of NAMES) {
+      // An icon on the web: drawn as our symbol, its link kept beside it.
+      const web = `http://maps.example.org/icons/${encodeURIComponent(name)}.png`
+      const linked = parseKmlBytes(strToU8(kml(web)), { fileName: 'theirs.kml', format: 'kml' }).features[0]
+      expect(linked, name).toMatchObject({ name: 'Made-up placemark', symbol: key, iconHref: web })
+      // A picture inside a KMZ.
+      for (const file of [`files/${name}.png`, `files/${name.replace(/ /g, '_').toUpperCase()}.PNG`]) {
+        const zip = zipSync({ 'doc.kml': strToU8(kml(file)), [file]: await bytesOf(fakeImage('png', `their ${name}`)) })
+        const packed = parseKmz(zip, { fileName: 'theirs.kmz', format: 'kmz' })
+        expect(packed.features[0], file).toMatchObject({ name: 'Made-up placemark', symbol: key })
+        expect(displaySymbol(packed.features[0]), file).toBe(key)
+      }
+    }
+  })
+
+  it('and once read, the pin is sent on by key like any other', () => {
+    const gpx = `<?xml version="1.0"?><gpx version="1.1" creator="Some Trail App 3.1" xmlns="http://www.topografix.com/GPX/1/1">
+${ASKED_FOR.map(([name], i) => `<wpt lat="${51.2 + i / 1000}" lon="-121.3"><name>Asked ${i}</name><sym>${xml(name)}</sym></wpt>`).join('\n')}</gpx>`
+    const here = parseGpxBytes(strToU8(gpx), { fileName: 'theirs.gpx' })
+    const want = Object.fromEntries(ASKED_FOR.map(([, key], i) => [`Asked ${i}`, key]))
+    expect(symbolsByName(here.features)).toEqual(want)
+    const model: ExportInput = { layers: here.layers, features: here.features }
+    expect(symbolsByName(parseKmlBytes(strToU8(featuresToKml(model, optionsFor(model, 'kml'))), { fileName: 'on.kml', format: 'kml' }).features)).toEqual(want)
+    expect(symbolsByName(parseGpxBytes(strToU8(featuresToGpx(model, optionsFor(model, 'gpx'))), { fileName: 'on.gpx' }).features)).toEqual(want)
+    expect(symbolsByName(parseCsvText(featuresToCsv(model, optionsFor(model, 'csv')), { fileName: 'on.csv' }).features)).toEqual(want)
   })
 })
 

@@ -7,7 +7,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useBackLayer } from '../src/hooks/useBackLayer'
 import { useMark } from '../src/hooks/useMark'
-import { MARK_MAX_AGE_MS, MARK_SETTLE_MS, markTypes } from '../src/lib/mark'
+import { MARK_MAX_AGE_MS, MARK_SETTLE_MS, MARK_STILL_MS, MARK_TYPE_KEYS, markTypes } from '../src/lib/mark'
 import { MAP_SCREEN_LAYER, MEASURE_LAYER } from '../src/lib/toolbar'
 import type { UserFeature } from '../src/lib/features'
 import { newLayer, type Layer } from '../src/lib/layers'
@@ -397,26 +397,228 @@ describe('one tap', () => {
     expect(sheet()).not.toBeNull()
   })
 
-  it('the six big buttons each show a symbol picture and a label', async () => {
+  it('the eighteen big buttons each show a symbol picture and a label, the six that always showed first', async () => {
     show()
     await mark()
     const buttons = [...document.querySelectorAll('.mark-type')]
-    expect(buttons.map((b) => b.querySelector('.mark-type-label')!.textContent)).toEqual(['Hotspot', 'Hazard', 'Danger tree', 'Water source', 'Structure', 'Pin'])
+    expect(buttons.map((b) => b.querySelector('.mark-type-label')!.textContent)).toEqual([
+      ...['Hotspot', 'Hazard', 'Danger tree', 'Pump site', 'Structure', 'Pin'],
+      ...['Cell signal', 'Staging', 'Radio tower', 'Camp', 'Bridge', 'Culvert'],
+      ...['Helispot', 'Command post', 'Medical', 'Mobile weather unit', 'Rain gauge', 'Safety zone'],
+    ])
+    expect(buttons.map((b) => b.getAttribute('data-type'))).toEqual(MARK_TYPE_KEYS.map((key) => key || 'pin'))
     for (const b of buttons) expect(b.querySelector('.symbol-picture .symbol-icon > svg'), b.textContent!).not.toBeNull()
+    // Water source left the sheet (it is still in the symbol picker).
+    expect(document.querySelector('.mark-type[data-type=water]')).toBeNull()
   })
 
   it('Undo, Photo, Edit and Done are a foot under the part that scrolls, never inside it', async () => {
     show()
     await mark()
-    // toolbar.css scrolls .mark-body when a small screen and large text leave
-    // no room; the row of actions has to stay whole under it.
+    // toolbar.css scrolls .mark-body, which holds more types than fit; the
+    // row of actions has to stay whole under it, and so do the photos just added.
     const body = sheet()!.querySelector('.mark-body')!
+    const bar = sheet()!.querySelector('.mark-scrollbar')!
     const foot = sheet()!.querySelector('.mark-actions')!
-    expect([...sheet()!.children]).toEqual([body, foot])
+    expect([...sheet()!.children]).toEqual([body, bar, foot])
     expect([...foot.querySelectorAll('button')].map((b) => b.getAttribute('data-act'))).toEqual(['undo', 'photo', 'edit', 'done'])
-    expect(body.querySelectorAll('.mark-type')).toHaveLength(6)
-    expect(body.querySelector('.mark-where')).not.toBeNull()
+    expect(body.querySelectorAll('.mark-type')).toHaveLength(18)
     expect(body.querySelector('[data-act]')).toBeNull()
+    // Where the pin went is the first thing in the part that scrolls, and a child of it:
+    // toolbar.css keeps it at the top (position: sticky), which only works one level down.
+    expect([...body.children].map((c) => c.className)).toEqual(['mark-where', 'mark-sub', 'mark-types'])
+    const css = readFileSync('src/components/toolbar.css', 'utf8')
+    const where = /\n\.mark-where \{([^}]*)\}/.exec(css)![1]
+    expect(where).toMatch(/position: sticky;\s*top: 0;/)
+    // Solid: --bg-sheet is a little see-through in Dark, and what is scrolled under would show.
+    expect(where).toMatch(/background: var\(--bg\);/)
+    // The scroll bar is a picture of where the types are, not a control: nothing to focus or to read out.
+    expect(bar.getAttribute('aria-hidden')).toBe('true')
+    expect(bar.querySelector('button, [tabindex]')).toBeNull()
+    await addPhotos(1)
+    const photos = sheet()!.querySelector('.mark-photos')!
+    expect([...sheet()!.children]).toEqual([body, bar, photos, foot])
+  })
+})
+
+describe('more types than fit: a drag to scroll them never chooses one', () => {
+  const body = () => sheet()!.querySelector<HTMLElement>('.mark-body')!
+  const type = (key: string) => document.querySelector<HTMLElement>(`.mark-type[data-type=${key}]`)!
+  /** A finger goes down on a type… */
+  const down = (el: Element, x: number, y: number) =>
+    act(async () => void el.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: x, clientY: y })))
+  /** …and the browser reports a click there (detail 1: a finger or a mouse, not a keyboard). */
+  const up = async (el: Element, x: number, y: number) => {
+    await act(async () => void el.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, clientX: x, clientY: y })))
+    await settle()
+  }
+  const scrollTo = (top: number) =>
+    act(async () => {
+      body().scrollTop = top
+      body().dispatchEvent(new Event('scroll'))
+    })
+
+  it('a tap chooses: down and up in the same place', async () => {
+    show()
+    await mark()
+    await down(type('bridge'), 60, 400)
+    await up(type('bridge'), 62, 403)
+    expect(state.features[0]).toMatchObject({ name: 'Bridge 1', symbol: 'bridge' })
+  })
+
+  it('the types moved under the finger: nothing is chosen, the pin stays as it was', async () => {
+    show()
+    await mark()
+    await down(type('bridge'), 60, 400)
+    await scrollTo(120)
+    // Some browsers still send a click when the finger comes up where it went down.
+    await up(type('bridge'), 60, 400)
+    expect(state.features[0].name).toBe('Pin 1')
+    expect(state.features[0].symbol).toBeUndefined()
+    expect(state.layers.map((l) => l.name)).toEqual(['Placemarks'])
+  })
+
+  it('the finger wandered: nothing is chosen', async () => {
+    show()
+    await mark()
+    await down(type('bridge'), 60, 400)
+    await up(type('bridge'), 60, 340)
+    expect(state.features[0].name).toBe('Pin 1')
+  })
+
+  it('a touch that stops the types still moving from a flick chooses nothing; the next tap does', async () => {
+    show()
+    await mark()
+    await scrollTo(200) // still rolling
+    await down(type('camp'), 60, 400)
+    await up(type('camp'), 60, 400)
+    expect(state.features[0].name).toBe('Pin 1')
+    // At rest: a tap is a tap again.
+    await act(async () => void (await new Promise((r) => setTimeout(r, MARK_STILL_MS + 30))))
+    await down(type('camp'), 60, 400)
+    await up(type('camp'), 60, 400)
+    expect(state.features[0]).toMatchObject({ name: 'Camp 1', symbol: 'camp' })
+  })
+
+  it('one drag does not spoil the next tap', async () => {
+    show()
+    await mark()
+    await down(type('culvert'), 60, 400)
+    await up(type('culvert'), 60, 300)
+    expect(state.features[0].name).toBe('Pin 1')
+    await down(type('culvert'), 60, 300)
+    await up(type('culvert'), 60, 300)
+    expect(state.features[0]).toMatchObject({ name: 'Culvert 1', symbol: 'culvert' })
+  })
+
+  it('a press from a keyboard or a switch (no finger went down) chooses', async () => {
+    show()
+    await mark()
+    await click('.mark-type[data-type=medical]')
+    expect(state.features[0]).toMatchObject({ name: 'Medical 1', symbol: 'medical' })
+  })
+
+  it('the hold after Mark applies to every type, also one from under the fold', async () => {
+    show()
+    await markOnly()
+    for (const key of ['hotspot', 'pin', 'cell-signal', 'safety-zone']) {
+      await down(type(key), 60, 400)
+      await up(type(key), 60, 400)
+    }
+    expect(state.features[0].name).toBe('Pin 1')
+    expect(state.features[0].symbol).toBeUndefined()
+    skew += MARK_SETTLE_MS
+    await down(type('safety-zone'), 60, 400)
+    await up(type('safety-zone'), 60, 400)
+    expect(state.features[0]).toMatchObject({ name: 'Safety zone 1', symbol: 'safety-zone' })
+  })
+})
+
+describe('each of the new types files its pin and can be taken back', () => {
+  const NEW_TYPES: [key: string, name: string, layer: string][] = [
+    ['pump', 'Pump site 1', 'Water & pumps'],
+    ['cell-signal', 'Cell signal 1', 'Communications & weather'],
+    ['staging', 'Staging 1', 'Operations'],
+    ['radio-tower', 'Radio tower 1', 'Communications & weather'],
+    ['camp', 'Camp 1', 'Operations'],
+    ['bridge', 'Bridge 1', 'Access'],
+    ['culvert', 'Culvert 1', 'Access'],
+    ['helispot', 'Helispot 1', 'Operations'],
+    ['command-post', 'Command post 1', 'Operations'],
+    ['medical', 'Medical 1', 'Safety'],
+    ['weather-unit', 'Mobile weather unit 1', 'Communications & weather'],
+    ['rain-gauge', 'Rain gauge 1', 'Communications & weather'],
+    ['safety-zone', 'Safety zone 1', 'Safety'],
+  ]
+  it('covers every type on the sheet that is not one of the old five or the plain pin', () => {
+    expect(NEW_TYPES.map(([key]) => key).sort()).toEqual(MARK_TYPE_KEYS.filter((k) => k && !['hotspot', 'hazard', 'danger-tree', 'structure'].includes(k)).sort())
+  })
+
+  for (const [key, name, layerName] of NEW_TYPES) {
+    it(`${name}, in ${layerName}; Undo takes the pin and the layer made for it`, async () => {
+      const mine = newLayer('Division A')
+      show('off', [mine])
+      await mark()
+      await click(`.mark-type[data-type=${key}]`)
+      expect(state.features[0]).toMatchObject({ name, symbol: key })
+      expect(state.layers.find((l) => l.id === state.features[0].layerId)!.name).toBe(layerName)
+      expect(state.layers.map((l) => l.name).sort()).toEqual(['Division A', layerName].sort())
+      expect(document.querySelector(`.mark-type[data-type=${key}]`)!.getAttribute('aria-pressed')).toBe('true')
+      await click('.mark-sheet [data-act=undo]')
+      expect(state.features).toEqual([])
+      expect(await listFeatures()).toEqual([])
+      expect(state.layers.map((l) => l.name)).toEqual(['Division A'])
+    })
+  }
+
+  it('another type chosen instead: the layer made for the first goes, the one for the second stays', async () => {
+    show()
+    await mark()
+    await click('.mark-type[data-type=bridge]')
+    expect(state.layers.map((l) => l.name).sort()).toEqual(['Access'])
+    await click('.mark-type[data-type=rain-gauge]')
+    expect(state.features[0]).toMatchObject({ name: 'Rain gauge 1', symbol: 'rain-gauge' })
+    expect(state.layers.map((l) => l.name)).toEqual(['Communications & weather'])
+    await click('.mark-type[data-type=pin]')
+    expect(state.features[0].symbol).toBeUndefined()
+    expect(state.layers.map((l) => l.name)).toEqual(['Placemarks'])
+  })
+
+  it('two types that share a layer: changing between them keeps it; a layer with another pin in it stays on Undo', async () => {
+    show()
+    await mark()
+    await click('.mark-type[data-type=camp]')
+    await click('.mark-type[data-type=staging]')
+    expect(state.layers.map((l) => l.name)).toEqual(['Operations'])
+    await click('.mark-sheet [data-act=done]')
+    await mark() // Staging 2, like the last one
+    expect(state.features.map((f) => f.name)).toEqual(['Staging 1', 'Staging 2'])
+    await click('.mark-sheet [data-act=undo]')
+    expect(state.features.map((f) => f.name)).toEqual(['Staging 1'])
+    expect(state.layers.map((l) => l.name)).toEqual(['Operations'])
+  })
+
+  it('a type from under the fold is used for the next mark, and its button is the yellow one as the sheet opens', async () => {
+    show()
+    await mark()
+    await click('.mark-type[data-type=helispot]')
+    await click('.mark-sheet [data-act=done]')
+    await mark()
+    expect(state.features.map((f) => f.name)).toEqual(['Helispot 1', 'Helispot 2'])
+    expect(text('.mark-sub span')).toBe('Saved as Helispot 2, like the last one.')
+    expect([...document.querySelectorAll('.mark-type[aria-pressed=true]')].map((b) => b.getAttribute('data-type'))).toEqual(['helispot'])
+  })
+
+  it('Water source remembered by a phone from before it left the sheet: the next mark is a plain pin', async () => {
+    // The key and the record that version wrote, word for word.
+    localStorage.setItem('carmanah-mark-last', JSON.stringify({ key: 'water', at: Date.now() - 60_000 }))
+    show()
+    await mark()
+    expect(state.features[0].name).toBe('Pin 1')
+    expect(state.features[0].symbol).toBeUndefined()
+    expect(text('.mark-sub span')).toBe('Saved already. What is it?')
+    expect(state.layers.map((l) => l.name)).toEqual(['Placemarks'])
+    expect(document.querySelector('.mark-type[aria-pressed=true]')!.getAttribute('data-type')).toBe('pin')
   })
 })
 
@@ -523,7 +725,7 @@ describe('Undo', () => {
     const mine = newLayer('Division A')
     show('off', [mine])
     await mark()
-    await click('.mark-type[data-type=water]')
+    await click('.mark-type[data-type=pump]')
     expect(state.layers.map((l) => l.name).sort()).toEqual(['Division A', 'Water & pumps'])
     await click('.mark-sheet [data-act=undo]')
     expect(state.layers.map((l) => l.name)).toEqual(['Division A'])
@@ -1074,7 +1276,7 @@ describe('Undo and the type that is remembered', () => {
   it('nothing was remembered before it: the next one is a plain pin', async () => {
     show()
     await mark()
-    await click('.mark-type[data-type=water]')
+    await click('.mark-type[data-type=pump]')
     await click('.mark-sheet [data-act=undo]')
     await mark()
     expect(state.features.map((f) => f.name)).toEqual(['Pin 1'])

@@ -18,10 +18,12 @@ import {
   SYMBOL_GROUPS,
   fieldSymbol,
   isDrawableSymbol,
+  isFieldSymbol,
   isFirstSetSymbol,
   isKnownSymbol,
   isSymbolKeyShaped,
   isUnknownSymbol,
+  nwcgSymbolFromName,
   searchSymbols,
   symbolChoiceGroups,
   symbolLabel,
@@ -45,8 +47,9 @@ import {
   symbolFromText,
   symbolKeyFromName,
 } from '../src/lib/symbols'
+import { ALSO_CALLED, ASKED_FOR } from './fixtures/symbol-names'
 
-/** The symbols the app had before the field symbol set: key, label and automatic layer. */
+/** The symbols the app had before the field symbol set: key, the name each had then, and automatic layer. */
 const BEFORE: [key: string, label: string, layer: string][] = [
   ['drop-point', 'Drop point', 'Operations'],
   ['helispot', 'Helispot', 'Operations'],
@@ -62,6 +65,18 @@ const BEFORE: [key: string, label: string, layer: string][] = [
   ['beehive', 'Beehive', 'Values at risk'],
   ['camp', 'Camp', 'Operations'],
 ]
+/** Reworded since. The key and the layer stay, and the old name still reads as the symbol. */
+const REWORDED: Record<string, string> = { pump: 'Pump site' }
+
+/**
+ * Field symbols whose key is also what an NWCG symbol answers to ("bridge" and
+ * "nwcg-bridge"). All of them came with the reader that tells the two apart.
+ * A key added later must not be one of these: see the test that uses this.
+ */
+const KEYS_NWCG_ANSWERS_TO = [
+  'aerial-hazard', 'bridge', 'camp', 'culvert', 'dip-site', 'drop-point', 'fire-origin', 'gate',
+  'hazard', 'helispot', 'lookout', 'medical', 'pump', 'safety-zone', 'stream-crossing', 'water-tank',
+]
 
 const keys = FIELD_SYMBOLS.map((s) => s.key as string)
 
@@ -72,14 +87,20 @@ describe('the field symbol list', () => {
     expect(new Set(keys).size).toBe(keys.length)
   })
 
-  it('keeps every symbol the app already had: same key, same name, same layer', () => {
-    for (const [key, label, layer] of BEFORE) {
+  it('keeps every symbol the app already had: same key, same layer, and the name it had still means it', () => {
+    for (const [key, was, layer] of BEFORE) {
+      const label = REWORDED[key] ?? was
       const s = fieldSymbol(key)
       expect(s, key).toBeDefined()
       expect([s!.label, s!.layer], key).toEqual([label, layer])
       expect(isFirstSetSymbol(key), key).toBe(true)
       expect(FIRE_SYMBOLS[key], key).toMatchObject({ label, layer })
+      // Versions from then named a symbol by its label in GPX and CSV: those files still read.
+      expect(symbolKeyFromName(was), was).toBe(key)
+      expect(symbolFromText(was), was).toBe(key)
     }
+    // Only Pump has been reworded ("Pump site").
+    expect(BEFORE.filter(([key, was]) => fieldSymbol(key)!.label !== was).map(([key]) => key)).toEqual(['pump'])
     // Nothing added since counts as one every version of the app knows.
     const first = new Set(BEFORE.map(([key]) => key))
     for (const key of keys) expect(isFirstSetSymbol(key), key).toBe(first.has(key))
@@ -93,8 +114,9 @@ describe('the field symbol list', () => {
       expect(s.key.startsWith('icon-') || s.key.startsWith('nwcg-'), s.key).toBe(false)
       expect(s.label.trim(), s.key).toBe(s.label)
       expect(s.label.length, s.key).toBeGreaterThan(1)
-      // A name has to fit under a picture in the picker's grid.
-      expect(s.label.length, s.key).toBeLessThanOrEqual(18)
+      // A name has to fit under a picture in the picker's grid, in two lines
+      // on the narrowest phone ("Mobile weather unit" is the longest).
+      expect(s.label.length, s.key).toBeLessThanOrEqual(19)
       expect(groups.has(s.group), s.key).toBe(true)
       expect(s.layer.length, s.key).toBeGreaterThan(0)
       expect(AUTO_LAYER_NAMES.has(s.layer), `${s.key} files into "${s.layer}"`).toBe(true)
@@ -125,6 +147,23 @@ describe('the field symbol list', () => {
     const nwcg = new Set(NWCG_SYMBOLS.map((n) => n.key))
     for (const key of keys) expect(nwcg.has(key), key).toBe(false)
     expect(new Set([...keys, ...nwcg]).size).toBe(keys.length + nwcg.size)
+  })
+
+  it('gives a symbol added since the first 64 a key that no NWCG name answers to', () => {
+    // A version of the app that does not know a key yet keeps it, shows a
+    // plain pin (or the picture in a KMZ) and passes it on. But first it asks
+    // whether the text names an NWCG symbol, and "mobile-weather-unit" does
+    // ("nwcg-mobile-weather-unit"): in a GPX or a CSV that version would turn
+    // the pin into the NWCG symbol for good, and in a KMZ drop its picture.
+    // So that symbol's key is "weather-unit". The sixteen below came in with
+    // the reader that tells the two apart; nothing may be added to them.
+    expect(keys.filter((key) => nwcgSymbolFromName(key) !== undefined).sort()).toEqual(KEYS_NWCG_ANSWERS_TO)
+    for (const key of ['rain-gauge', 'weather-unit']) {
+      expect(isFieldSymbol(key), key).toBe(true)
+      expect(nwcgSymbolFromName(key), key).toBeUndefined()
+    }
+    expect(nwcgSymbolFromName('mobile-weather-unit')).toBe('nwcg-mobile-weather-unit')
+    expect(isFieldSymbol('mobile-weather-unit')).toBe(false)
   })
 
   it('knows a symbol from a picture from a key it has never seen', () => {
@@ -212,12 +251,46 @@ describe('matching a name from a file to a symbol', () => {
     expect(symbolKeyFromName('Bridge')).toBe('bridge')
     expect(symbolKeyFromName('Aerial Hazard')).toBe('aerial-hazard')
     // A name only NWCG has is NWCG's.
-    expect(symbolKeyFromName('Repeater')).toBe('nwcg-repeater')
-    expect(symbolKeyFromName('Hazard Tree')).toBe('nwcg-hazard-tree')
     expect(symbolKeyFromName('hot-spot-or-spot-fire.png')).toBe('nwcg-hot-spot-or-spot-fire')
     expect(symbolKeyFromName('Staging Area')).toBe('nwcg-staging-area')
+    expect(symbolKeyFromName('Helibase')).toBe('nwcg-helibase')
     expect(symbolKeyFromName('nwcg-bridge')).toBe('nwcg-bridge')
     expect(symbolKeyFromName('files/nwcg-aerial-hazard.png')).toBe('nwcg-aerial-hazard')
+    // Four names that were NWCG's alone until crews' own names for a field
+    // symbol were added: the name now means the field symbol, like the rest.
+    expect(symbolKeyFromName('Repeater')).toBe('radio-tower')
+    expect(symbolKeyFromName('Hazard Tree')).toBe('danger-tree')
+    expect(symbolKeyFromName('Incident Command Post')).toBe('command-post')
+    expect(symbolKeyFromName('Mobile Weather Unit')).toBe('weather-unit')
+    // The NWCG symbols of those names are still named by key, as this app writes them.
+    for (const key of ['nwcg-repeater', 'nwcg-hazard-tree', 'nwcg-incident-command-post', 'nwcg-mobile-weather-unit']) {
+      expect(symbolKeyFromName(key), key).toBe(key)
+      expect(symbolKeyFromName(`files/${key}.png`), key).toBe(key)
+      expect(symbolFromText(key), key).toBe(key)
+    }
+  })
+
+  it('reads each name crews asked for, and the other ways it is said, as the symbol it means', () => {
+    expect(ASKED_FOR).toHaveLength(14)
+    for (const [name, key] of [...ASKED_FOR, ...ALSO_CALLED]) {
+      expect(isFieldSymbol(key), key).toBe(true)
+      const written = [
+        name,
+        name.toUpperCase(),
+        name.toLowerCase(),
+        name.replace(/ /g, '  '),
+        name.replace(/ /g, '_'),
+        name.replace(/ /g, '-'),
+        `${name}.png`,
+        `files/${name}.png`,
+        `files\\${name.replace(/ /g, '_')}.PNG`,
+        `http://maps.example.org/icons/${encodeURIComponent(name)}.png`,
+      ]
+      for (const text of written) expect(symbolKeyFromName(text), `"${text}"`).toBe(key)
+      // A GPX <sym> or a CSV cell, in anyone's file.
+      expect(symbolFromText(name), name).toBe(key)
+      expect(symbolFromText(`  ${name.toLowerCase()}  `), name).toBe(key)
+    }
   })
 
   it('does not take a search word, a stranger or nothing for a symbol', () => {
@@ -390,8 +463,8 @@ describe('searching the picker', () => {
     expect(found('bee’s nest')).toEqual(['wasp-nest'])
     expect(found("bee's nest")).toEqual(['wasp-nest'])
     expect(found('tower')[0]).toBe('radio-tower')
-    // A match on a name comes before a match on a search word.
-    expect(found('repeater')).toEqual(['nwcg-repeater', 'radio-tower'])
+    // "Repeater" is another name of the Radio tower, so it comes before the NWCG symbol of that name.
+    expect(found('repeater')).toEqual(['radio-tower', 'nwcg-repeater'])
     expect(found('pole')).toEqual(['power-line'])
     expect(found('telephone pole')).toEqual(['power-line'])
     expect(found('hydro')).toEqual(['power-line', 'power-site'])
@@ -449,6 +522,67 @@ describe('searching the picker', () => {
   it('needs every word typed to fit', () => {
     expect(found('wasp bridge')).toEqual([])
     expect(found('locked gate')).toEqual(['locked-gate'])
+  })
+
+  it('finds each name crews asked for, typed as it was written, with the right symbol first', () => {
+    for (const [name, key] of [...ASKED_FOR, ...ALSO_CALLED]) {
+      for (const typed of [name, name.toLowerCase(), name.toUpperCase(), `  ${name}  `]) {
+        expect(found(typed)[0], `"${typed}"`).toBe(key)
+      }
+    }
+    // The two new symbols by the other words for them.
+    for (const words of ['rain', 'rainfall', 'precipitation', 'gauge', 'gage', 'rain gage', 'mm']) {
+      expect(found(words)[0], words).toBe('rain-gauge')
+    }
+    for (const words of ['mwu', 'portable weather station', 'weather unit', 'quick deploy', 'remote weather', 'mobile weather']) {
+      expect(found(words)[0], words).toBe('weather-unit')
+    }
+    // "Weather" alone is still the fixed station first, then the mobile unit.
+    expect(found('weather').slice(0, 2)).toEqual(['weather-station', 'weather-unit'])
+    expect(found('wx')).toEqual(['weather-station', 'weather-unit'])
+    // Where NWCG has a symbol of the same name it comes straight after ours.
+    expect(found('hazard tree')).toEqual(['danger-tree', 'nwcg-hazard-tree'])
+    expect(found('mobile weather unit')).toEqual(['weather-unit', 'nwcg-mobile-weather-unit'])
+    expect(found('incident command post')).toEqual(['command-post', 'nwcg-incident-command-post'])
+    expect(found('pump site')).toEqual(['pump'])
+    expect(found('pump').slice(0, 2)).toEqual(['pump', 'nwcg-pump'])
+  })
+
+  it('lets a joining word pass: "or", "and", "the" never rule a symbol out', () => {
+    expect(found('repeater or radio tower')).toEqual(['radio-tower'])
+    expect(found('radio tower or repeater')).toEqual(['radio-tower'])
+    expect(found('gate or barrier')[0]).toBe('gate')
+    expect(found('cell and phone service')).toEqual(['cell-signal'])
+    expect(found('the bridge')[0]).toBe('bridge')
+    expect(found('top of the bridge')).toEqual([])
+    // Where it fits it still counts: "the black" is the Safety zone before the Bear.
+    expect(found('the black')[0]).toBe('safety-zone')
+    // On its own it is a word like any other: it finds what it fits, and only that.
+    expect(found('the')).toEqual(['safety-zone'])
+    expect(found('or')).toContain('fire-origin')
+    expect(found('of')).toContain('command-post')
+    expect(found('and')).toEqual([])
+    expect(found('and with')).toEqual([])
+    // A word that is not a joining word still has to fit: "no" is the heart of two symbols.
+    expect(found('no signal')[0]).toBe('no-signal')
+    expect(found('no bridge')).toEqual([])
+  })
+
+  it('finds a name typed as two words when it is written as one, and as one when it is written as two', () => {
+    expect(found('heli spot')).toEqual(['helispot', 'nwcg-helispot'])
+    expect(found('hot spot').slice(0, 2)).toEqual(['hotspot', 'nwcg-hot-spot-or-spot-fire'])
+    expect(found('look out')[0]).toBe('lookout')
+    expect(found('wash out')[0]).toBe('washout')
+    expect(found('check point')[0]).toBe('checkpoint')
+    expect(found('bee hive')).toContain('beehive')
+    expect(found('hoselay')).toEqual(['hose-lay'])
+    expect(found('safetyzone')[0]).toBe('safety-zone')
+    expect(found('raingauge')).toEqual(['rain-gauge'])
+    expect(found('helispots')[0]).toBe('helispot')
+    // Only into a word the symbol has: two words that fit nothing together find nothing.
+    expect(found('safety spot')).toEqual([])
+    expect(found('heli zone')).toEqual([])
+    expect(found('bridge culvert')).toEqual([])
   })
 
   it('finds nothing for nothing, and nothing for nonsense', () => {

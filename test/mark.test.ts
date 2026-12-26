@@ -11,18 +11,32 @@ import {
   MARK_MAX_AGE_MS,
   MARK_OFFER_LABEL,
   MARK_REMEMBER_MS,
+  MARK_CUT_MIN_PX,
+  MARK_FIRST_TYPES,
+  MARK_GAP_KEPT_PX,
+  MARK_PEEK_MIN_PX,
+  MARK_PEEK_LEAST_PX,
+  MARK_SLIVER_PX,
+  MARK_STILL_MS,
+  MARK_TAP_SLOP_PX,
   MARK_TYPE_KEYS,
+  markBodyHeight,
   markedPin,
   markHeadline,
   markName,
   markOffer,
+  markPlainCut,
+  markScrollThumb,
+  markScrollTo,
   markSubline,
   markTypes,
   placeMark,
   PLAIN_PIN,
   retypedPin,
   type MarkPlacement,
+  type MarkRow,
   MARK_SETTLE_MS,
+  tapChooses,
   tapIsMeant,
 } from '../src/lib/mark'
 import type { GpsFix } from '../src/lib/position'
@@ -238,16 +252,53 @@ describe('the sheet’s one extra button', () => {
   })
 })
 
+/** Every type on the sheet, in the order of its buttons: its key ('' is the plain pin), its label, its layer. */
+const ON_THE_SHEET: [key: string, label: string, layer: string][] = [
+  // The six that show before anything is scrolled, where the six have always been.
+  ['hotspot', 'Hotspot', 'Hotspots'],
+  ['hazard', 'Hazard', 'Hazards'],
+  ['danger-tree', 'Danger tree', 'Danger trees'],
+  ['pump', 'Pump site', 'Water & pumps'],
+  ['structure', 'Structure', 'Values at risk'],
+  ['', 'Pin', 'Placemarks'],
+  // The rest of what crews asked for by name, in the order they asked.
+  ['cell-signal', 'Cell signal', 'Communications & weather'],
+  ['staging', 'Staging', 'Operations'],
+  ['radio-tower', 'Radio tower', 'Communications & weather'],
+  ['camp', 'Camp', 'Operations'],
+  ['bridge', 'Bridge', 'Access'],
+  ['culvert', 'Culvert', 'Access'],
+  ['helispot', 'Helispot', 'Operations'],
+  ['command-post', 'Command post', 'Operations'],
+  ['medical', 'Medical', 'Safety'],
+  ['weather-unit', 'Mobile weather unit', 'Communications & weather'],
+  ['rain-gauge', 'Rain gauge', 'Communications & weather'],
+  ['safety-zone', 'Safety zone', 'Safety'],
+]
+
 describe('the types on the sheet', () => {
-  it('five symbols from the shared table, then a plain pin', () => {
+  it('eighteen, in the order of the buttons: the six that always showed, then the rest crews asked for', () => {
     const types = markTypes()
-    expect(types.map((t) => t.key)).toEqual(['hotspot', 'hazard', 'danger-tree', 'water', 'structure', ''])
-    expect(types.map((t) => t.label)).toEqual(['Hotspot', 'Hazard', 'Danger tree', 'Water source', 'Structure', 'Pin'])
-    expect(types[types.length - 1]).toEqual({ key: '', label: 'Pin', layer: DEFAULT_LAYERS.pin })
+    expect(types.map((t) => [t.key, t.label, t.layer])).toEqual(ON_THE_SHEET)
+    expect(types).toHaveLength(18)
+    expect(MARK_TYPE_KEYS).toEqual(ON_THE_SHEET.map(([key]) => key))
+    expect(new Set(MARK_TYPE_KEYS).size).toBe(MARK_TYPE_KEYS.length)
+  })
+
+  it('the first six are where they were, with Pump site in Water source’s place and the plain pin sixth', () => {
+    expect(MARK_FIRST_TYPES).toBe(6)
+    expect(markTypes().slice(0, MARK_FIRST_TYPES).map((t) => t.label)).toEqual(['Hotspot', 'Hazard', 'Danger tree', 'Pump site', 'Structure', 'Pin'])
+    expect(markTypes()[5]).toBe(PLAIN_PIN)
+    expect(PLAIN_PIN).toEqual({ key: '', label: 'Pin', layer: DEFAULT_LAYERS.pin })
+  })
+
+  it('Water source is off the sheet and still a symbol like any other', () => {
+    expect(MARK_TYPE_KEYS).not.toContain('water')
+    expect(FIRE_SYMBOLS.water).toMatchObject({ label: 'Water source', layer: 'Water & pumps' })
   })
 
   it('every key is a symbol the app draws, and takes its label and layer from it', () => {
-    for (const key of MARK_TYPE_KEYS) {
+    for (const key of MARK_TYPE_KEYS.filter(Boolean)) {
       expect(FIRE_SYMBOLS[key], key).toBeDefined()
       const type = markTypes().find((t) => t.key === key)!
       expect(type.label).toBe(FIRE_SYMBOLS[key].label)
@@ -256,8 +307,403 @@ describe('the types on the sheet', () => {
   })
 
   it('a key the symbol table no longer has is left out, not shown broken', () => {
-    const types = markTypes({ hotspot: { label: 'Hot spot', layer: 'Heat' } })
-    expect(types).toEqual([{ key: 'hotspot', label: 'Hot spot', layer: 'Heat' }, PLAIN_PIN])
+    const types = markTypes({ hotspot: { label: 'Hot spot', layer: 'Heat' }, bridge: { label: 'Bridge', layer: 'Access' } })
+    expect(types).toEqual([{ key: 'hotspot', label: 'Hot spot', layer: 'Heat' }, PLAIN_PIN, { key: 'bridge', label: 'Bridge', layer: 'Access' }])
+  })
+
+  it('the plain pin is always one of them: where the list has it, or last when a list leaves it out', () => {
+    expect(markTypes(FIRE_SYMBOLS, ['hotspot', 'hazard']).map((t) => t.key)).toEqual(['hotspot', 'hazard', ''])
+    expect(markTypes(FIRE_SYMBOLS, ['', 'hotspot']).map((t) => t.key)).toEqual(['', 'hotspot'])
+    expect(markTypes({}, MARK_TYPE_KEYS)).toEqual([PLAIN_PIN])
+  })
+})
+
+// ---- More types than fit: what shows, where the sheet is scrolled to, and what a touch means ----
+
+/** Rows of buttons `height` tall with `gap` between, the first `head` under the top of what scrolls. */
+const rowsOf = (count: number, head: number, height: number, gap = 8): MarkRow[] =>
+  Array.from({ length: count }, (_, i) => ({ top: head + i * (height + gap), bottom: head + i * (height + gap) + height }))
+const endOf = (rows: MarkRow[]) => rows[rows.length - 1].bottom
+
+describe('how much of the types shows', () => {
+  // A small phone: a 60 px line about where the pin went, six rows of 58 px buttons.
+  const rows = rowsOf(6, 60, 58)
+  const whole = (height: number) => rows.filter((r) => r.bottom <= height).length
+  /** How much of the first row that is not whole shows. */
+  const peek = (height: number) => Math.max(0, height - rows[whole(height)].top)
+
+  it('the first six whole and the top of the row under them: a sheet that does not look complete', () => {
+    const height = markBodyHeight({ rows, firstRows: 2, end: endOf(rows), room: 0, cap: 1000 })!
+    expect(whole(height)).toBe(2)
+    expect(peek(height)).toBe(26) // 45% of the row: its top edge and the tops of its pictures
+    expect(peek(height)).toBeGreaterThanOrEqual(MARK_PEEK_MIN_PX)
+    expect(rows[2].bottom - height).toBeGreaterThanOrEqual(MARK_CUT_MIN_PX)
+  })
+
+  it('never fewer than the first six, however little room the map would like', () => {
+    for (const room of [-200, 0, 100, 191]) expect(whole(markBodyHeight({ rows, firstRows: 2, end: endOf(rows), room, cap: 1000 })!)).toBe(2)
+  })
+
+  it('a taller phone shows more rows, each time with the top of the next', () => {
+    const shown = (room: number) => {
+      const height = markBodyHeight({ rows, firstRows: 2, end: endOf(rows), room, cap: 1000 })
+      return height == null ? 'all' : `${whole(height)} + ${peek(height)}`
+    }
+    expect(shown(217)).toBe('2 + 26')
+    expect(shown(218)).toBe('2 + 26') // the third row and the top of the fourth need 284
+    expect(shown(283)).toBe('2 + 26')
+    expect(shown(284)).toBe('3 + 26')
+    expect(shown(350)).toBe('4 + 26')
+    expect(shown(416)).toBe('5 + 26')
+    // The last row has nothing under it to cut: it shows whole, and then nothing is limited.
+    expect(shown(endOf(rows) - 1)).toBe('5 + 26')
+    expect(shown(endOf(rows))).toBe('all')
+  })
+
+  it('every row fits: nothing to limit, and nothing to scroll', () => {
+    const two = rowsOf(2, 60, 58)
+    expect(markBodyHeight({ rows: two, firstRows: 2, end: endOf(two), room: 0, cap: 1000 })).toBeNull()
+    expect(markBodyHeight({ rows: [], firstRows: 2, end: 60, room: 0, cap: 1000 })).toBeNull()
+  })
+
+  it('a thin row still shows enough to be seen as one', () => {
+    const thin = rowsOf(6, 60, 40)
+    const height = markBodyHeight({ rows: thin, firstRows: 2, end: endOf(thin), room: 0, cap: 1000 })!
+    expect(height - thin[2].top).toBe(MARK_PEEK_MIN_PX)
+  })
+
+  describe('where the six and the top of the next row do not fit (large text, a long line about the pin)', () => {
+    // The stylesheet keeps 190 px of map, so the sheet is `cap` tall and no more.
+    const height = (cap: number) => markBodyHeight({ rows, firstRows: 2, end: endOf(rows), room: 0, cap })
+
+    it('the six show as whole as the screen lets them: nothing is taken off them to make a point', () => {
+      // The cut in the second row, under it, in the gap, and a little into the third.
+      for (const cap of [140, 160, 180, 184, 188, 192, 200, 213]) expect(height(cap), `cap ${cap}`).toBeNull()
+      // And in the line about the pin, above every type.
+      expect(height(40)).toBeNull()
+      expect(height(70)).toBeNull()
+    })
+
+    it('the six and enough of the third row to see it: as it is', () => {
+      expect(height(rows[2].top + MARK_PEEK_MIN_PX)).toBeNull()
+      expect(height(rows[2].top + 25)).toBeNull()
+      // One more pixel and it is the height it would have had anyway.
+      expect(height(rows[2].top + 26)).toBe(rows[2].top + 26)
+    })
+
+    it('is never taller than the stylesheet allows', () => {
+      for (let cap = 30; cap <= 500; cap += 7) {
+        for (const room of [0, 250, 400]) {
+          const h = markBodyHeight({ rows, firstRows: 2, end: endOf(rows), room, cap })
+          if (h != null) expect(h, `cap ${cap} room ${room}`).toBeLessThanOrEqual(cap)
+        }
+      }
+    })
+  })
+
+  describe('beside the map (phone on its side): as tall as the screen', () => {
+    // 56 px buttons, 6 px apart, under a 70 px line about the pin. The first two rows hold the six.
+    const side = rowsOf(6, 70, 56, 6)
+    const height = (cap: number) => markPlainCut(side, 2, cap)
+
+    it('the cut falls through a row as it is: the height the stylesheet gives', () => {
+      expect(height(side[2].top + 30)).toBeNull()
+      expect(height(side[3].top + MARK_PEEK_MIN_PX)).toBeNull()
+      expect(height(side[3].bottom - MARK_CUT_MIN_PX)).toBeNull()
+    })
+
+    it('the cut would fall between two rows, or leave a row whole to the eye: its foot is taken off', () => {
+      // Exactly under the third row, in the gap, and a little into the fourth: all read as "that is all".
+      for (const cap of [side[2].bottom, side[2].bottom + 3, side[3].top, side[3].top + 10, side[3].top + MARK_PEEK_MIN_PX - 1]) {
+        const h = height(cap)!
+        expect(h, `cap ${cap}`).toBe(side[2].bottom - MARK_CUT_MIN_PX)
+        expect(h).toBeLessThanOrEqual(cap)
+      }
+      // A little less than whole: the same.
+      expect(height(side[2].bottom - 4)).toBe(side[2].bottom - MARK_CUT_MIN_PX)
+    })
+
+    it('never a row of the six: a small phone on its side keeps all the height it has for them', () => {
+      // Under the second row, in the gap, a sliver of the third: the six are whole as it is.
+      // Taking the foot off the second row would cost a row of height and cut Pin, the sixth.
+      for (const cap of [side[1].bottom, side[1].bottom + 3, side[2].top, side[2].top + 10, side[2].top + MARK_PEEK_MIN_PX - 1]) expect(height(cap), `cap ${cap}`).toBeNull()
+      // Less than the six: as much of them as there is.
+      expect(height(side[1].bottom - 4)).toBeNull()
+      expect(height(side[0].bottom + 2)).toBeNull()
+    })
+
+    it('no rows promised (a list with nothing to keep whole): any row gives its foot', () => {
+      expect(markPlainCut(side, 0, side[1].bottom + 3)).toBe(side[1].bottom - MARK_CUT_MIN_PX)
+      expect(markPlainCut(side, 0, side[0].bottom + 2)).toBe(side[0].bottom - MARK_CUT_MIN_PX)
+    })
+
+    it('the cut is above the types, in the line about the pin: nothing to line up with', () => {
+      expect(height(40)).toBeNull()
+      expect(height(side[0].top + 10)).toBeNull()
+    })
+
+    it('the last row has nothing under it: it is never cut', () => {
+      expect(height(endOf(side))).toBeNull()
+      expect(height(endOf(side) - 3)).toBeNull()
+    })
+  })
+})
+
+describe('the sheet opens with the pin’s type in view', () => {
+  const rows = rowsOf(6, 60, 58)
+  const end = endOf(rows)
+  const viewport = 210 // two rows and the top of the third
+  const to = (row: number, view = viewport) => markScrollTo({ rows, row, viewport: view, end })
+
+  it('a type among the first six: nothing is scrolled, the line about the pin stays', () => {
+    expect(to(0)).toBe(0)
+    expect(to(1)).toBe(0)
+  })
+
+  it('a type further down (the last one chosen, used again): its row whole, and the top of the row under it', () => {
+    for (const row of [2, 3, 4]) {
+      const top = to(row)
+      expect(rows[row].top, `row ${row}`).toBeGreaterThanOrEqual(top)
+      expect(rows[row].bottom).toBeLessThanOrEqual(top + viewport)
+      // The row under it is cut, not hidden and not whole.
+      expect(top + viewport - rows[row + 1].top).toBe(26)
+    }
+  })
+
+  it('no further than that: as much as can be of what is above stays', () => {
+    // Row 3 (the fourth): rows 2 and 3 whole above the cut, not row 3 alone at the top.
+    expect(to(3)).toBe(rows[4].top + 26 - viewport)
+    expect(to(3)).toBeLessThan(rows[3].top - 58)
+  })
+
+  it('the last row: the end of the list, and no further', () => {
+    expect(to(5)).toBe(end - viewport)
+  })
+
+  it('the first six under the fold (large text on a small phone): the same, the top of the line about the pin gives way', () => {
+    // 150 px: the line about the pin and one row and a bit.
+    expect(to(1, 150)).toBe(rows[2].top + 26 - 150)
+    expect(to(0, 150)).toBe(0)
+  })
+
+  it('a sheet too short for the row and the one under it shows the row from its top', () => {
+    expect(to(3, 70)).toBe(rows[3].top)
+  })
+
+  describe('the line about where the pin went stays at the top, over what is scrolled', () => {
+    const under = (row: number, head: number, view = viewport) => markScrollTo({ rows, row, viewport: view, end, head })
+
+    it('room for it, the row and the top of the next: the row whole under the line, the next one cut', () => {
+      for (const row of [2, 3, 4]) {
+        const at = under(row, 26)
+        // The row's top is clear of the line and its foot above the fold; the row under it shows, cut.
+        expect(rows[row].top - at, `row ${row}`).toBeGreaterThanOrEqual(26)
+        expect(rows[row].bottom - at).toBeLessThanOrEqual(viewport)
+        expect(at + viewport - rows[row + 1].top).toBeGreaterThanOrEqual(26)
+        expect(rows[row + 1].bottom - at).toBeGreaterThan(viewport)
+      }
+    })
+
+    it('a row left with only its foot under the line is a sliver: on to the gap over the next row', () => {
+      // With no line, 44 px of the first row would show at the top, its label whole: left as it is.
+      expect(to(2)).toBe(rows[3].top + 26 - viewport)
+      expect(rows[0].bottom - to(2)).toBe(44)
+      // Under a 26 px line 18 px of it would show, the label cut through. The row goes; the gap over the next stays.
+      expect(under(2, 26)).toBe(rows[1].top - 26 - MARK_GAP_KEPT_PX)
+      expect(rows[2].bottom - under(2, 26)).toBeLessThanOrEqual(viewport)
+      // A thinner line leaves the label whole: nothing to tidy.
+      expect(rows[0].bottom - (to(2) + 10)).toBeGreaterThanOrEqual(MARK_SLIVER_PX)
+      expect(under(2, 10)).toBe(to(2))
+      // At the end of the list there is no further to go: the last row, and what is over it as it falls.
+      expect(rows[3].bottom - (to(5) + 60)).toBeLessThan(MARK_SLIVER_PX)
+      expect(under(5, 60)).toBe(end - viewport)
+    })
+
+    it('a long line on a short sheet: the row starts right under it, whole if it can be', () => {
+      // 120 px of sheet, 52 px of line: 68 left, the row is 58.
+      const top = under(3, 52, 120)
+      expect(rows[3].top - top).toBe(52)
+      expect(rows[3].bottom - top).toBeLessThanOrEqual(120)
+    })
+
+    it('nothing to scroll for a row that shows as the sheet opens', () => {
+      expect(under(0, 52)).toBe(0)
+      expect(under(1, 52)).toBe(0)
+    })
+
+    it('one of the first six under the fold: the six whole from the first, where they fit under that line', () => {
+      // Large text, a three-line line about the pin (79 px), 73 px buttons.
+      const big = rowsOf(6, 190, 73, 6)
+      const at = (view: number, row = 1) => markScrollTo({ rows: big, row, viewport: view, end: endOf(big), head: 79, first: 2 })
+      const shows = (view: number) => at(view) + view - big[2].top // of the row under the six
+      // The second row and the top of the third would put the first row part under the line…
+      expect(big[2].top + 33 - 268 + 79).toBeGreaterThan(big[0].top)
+      // …so it stops where the first row is whole, 8 px under the line; the second is whole too,
+      expect(big[0].top - (at(268) + 79)).toBe(MARK_GAP_KEPT_PX)
+      expect(big[1].bottom - at(268)).toBeLessThanOrEqual(268)
+      // and what is left of the sheet still shows enough of the third to be seen as a row.
+      expect(shows(268)).toBeGreaterThanOrEqual(MARK_PEEK_MIN_PX)
+      // A little less sheet, and that gap would leave too little of the third: the gap goes to it.
+      expect(big[0].top - (at(266) + 79)).toBe(0)
+      expect(shows(266)).toBe(shows(268) - 2 + MARK_GAP_KEPT_PX)
+      // Less: the first row right under the line, the six whole, and what there is of the third.
+      expect(big[0].top - (at(240) + 79)).toBe(0)
+      expect(big[1].bottom - at(240)).toBeLessThanOrEqual(240)
+      expect(shows(240)).toBeGreaterThan(0)
+      expect(shows(240)).toBeLessThan(MARK_PEEK_MIN_PX)
+      // The six and no more: still the six whole (the bar beside them says there are more).
+      expect(big[0].top - (at(232) + 79)).toBe(0)
+      expect(big[1].bottom - at(232)).toBeLessThanOrEqual(232)
+      expect(shows(232)).toBeLessThanOrEqual(0)
+      // Less still (a small phone on its side): the two rows and the line do not fit. The chosen
+      // row is whole, with the top of the one under it; the row above is part under the line.
+      const tight = at(200)
+      expect(big[1].bottom - tight).toBeLessThanOrEqual(200)
+      expect(big[1].top - tight).toBeGreaterThanOrEqual(79)
+      expect(big[0].bottom - tight).toBeGreaterThan(79)
+      expect(big[0].top - tight).toBeLessThan(79)
+      // Room for the six and the top of the third without any of that: as before.
+      expect(at(330)).toBe(big[2].top + 33 - 330)
+      expect(big[0].top - (at(330) + 79)).toBeGreaterThan(MARK_GAP_KEPT_PX)
+    })
+
+    it('one of the six, where they do not fit under the line: the row above keeps what shows of it, however little', () => {
+      // The first row holds the types used most. A sliver of it says they are there; none would hide them.
+      const big = rowsOf(6, 190, 73, 6)
+      const to = markScrollTo({ rows: big, row: 1, viewport: 205, end: endOf(big), head: 79, first: 2 })
+      // Its own row whole and the top of the row under it, and 8 px of the first row left under the line.
+      expect(to).toBe(big[2].top + 33 - 205)
+      expect(big[0].bottom - (to + 79)).toBe(8)
+      // A type from further down the same list: the sliver of the row above it goes, and nothing of that row
+      // is left in the gap (6 px between these rows, less than the 8 kept over a first row).
+      const further = markScrollTo({ rows: big, row: 2, viewport: 205, end: endOf(big), head: 79, first: 2 })
+      expect(further + 79).toBe(big[1].bottom)
+      expect(big[2].top - (further + 79)).toBe(6)
+    })
+
+    describe('words and a button between that line and the types', () => {
+      // Beside the map, a long line about where the pin went: a 46 px line that stays; under it a line of
+      // words (46 to 66) and, 4 px lower, a button (70 to 114); then rows of 58 with 6 between, from 116.
+      const side = rowsOf(6, 116, 58, 6)
+      const stops = [46, 66]
+      const at = (viewport: number, more: { row?: number; first?: number; stops?: number[] | null } = {}) =>
+        markScrollTo({ rows: side, row: more.row ?? 1, viewport, end: endOf(side), head: 46, first: more.first ?? 2, stops: more.stops === null ? undefined : (more.stops ?? stops) })
+      const peek = (viewport: number) => at(viewport) + viewport - side[2].top
+
+      it('the six and a row seen cut off under them: nothing moves', () => {
+        expect(at(254)).toBe(0) // 10 px of the third row
+        expect(at(270)).toBe(0)
+      })
+
+      it('the six fit, but the sheet would look complete: the words go, the button stays whole', () => {
+        // 6 px of the third row, or the cut in the gap under the six.
+        for (const viewport of [250, 244, 240]) {
+          expect(at(viewport)).toBe(66 - 46)
+          expect(peek(viewport)).toBeGreaterThanOrEqual(MARK_PEEK_LEAST_PX)
+        }
+        // Whichever of the six the pin has.
+        expect(at(250, { row: 0 })).toBe(66 - 46)
+      })
+
+      it('the six do not quite fit under all of it: the line that stays cuts through neither words nor button', () => {
+        // 2 px short. To the start of the button, not 34 px down through the middle of it.
+        expect(at(236)).toBe(66 - 46)
+        expect(peek(236)).toBe(12)
+        expect(at(236, { stops: null })).toBe(34) // (told of no lines: just as far as it takes)
+        // Too short for the button as well: all of it goes, and the gap over the first row is kept.
+        expect(at(226)).toBe(side[0].top - 46 - 8)
+        expect(peek(226)).toBe(44)
+      })
+
+      it('only for the first types: a type from further down in view stays as it is', () => {
+        expect(at(250, { first: 0 })).toBe(0)
+        expect(at(310, { row: 2 })).toBe(0)
+      })
+    })
+
+    it('a type from further down: its row and the top of the next, with the row above cut as a scrolled list is', () => {
+      const big = rowsOf(6, 190, 73, 6)
+      const to = markScrollTo({ rows: big, row: 3, viewport: 266, end: endOf(big), head: 79, first: 2 })
+      expect(to).toBe(big[4].top + 33 - 266)
+      expect(big[3].top - to).toBeGreaterThanOrEqual(79)
+    })
+
+    it('no sliver of what is between that line and the types: a little further, to the gap over the first row', () => {
+      // Large text on a small phone: a 52 px line, then 100 px of words and a button, then the rows.
+      const tall = rowsOf(6, 162, 60, 6)
+      const at = (view: number) => markScrollTo({ rows: tall, row: 1, viewport: view, end: endOf(tall), head: 52 })
+      const shows = (view: number) => tall[0].top - (at(view) + 52)
+      // 240 px: the second row and the top of the third need 321, so 81 is scrolled; 29 px still shows: left.
+      expect(at(240)).toBe(81)
+      expect(shows(240)).toBe(29)
+      // 230 px: 19 px would show, the foot of the button. On to the 8 px gap.
+      expect(shows(230)).toBe(MARK_GAP_KEPT_PX)
+      expect(at(230)).toBe(91 + 11)
+      // The second row is still whole, and the third still cut.
+      expect(tall[1].bottom - at(230)).toBeLessThanOrEqual(230)
+      expect(tall[2].bottom - at(230)).toBeGreaterThan(230 + MARK_CUT_MIN_PX)
+      // Just the gap, or less: nothing to tidy.
+      expect(shows(212)).toBeLessThanOrEqual(MARK_GAP_KEPT_PX)
+      expect(at(212)).toBe(tall[2].top + 27 - 212)
+    })
+  })
+
+  it('no such row: nothing is scrolled', () => {
+    expect(to(-1)).toBe(0)
+    expect(to(9)).toBe(0)
+  })
+})
+
+describe('a drag to scroll the types never chooses one', () => {
+  const down = { x: 100, y: 400, scrollTop: 0, moving: false }
+
+  it('a tap: down and up in the same place', () => {
+    expect(tapChooses(down, { x: 100, y: 400, scrollTop: 0 })).toBe(true)
+    expect(tapChooses(down, { x: 104, y: 394, scrollTop: 0 })).toBe(true)
+  })
+
+  it('a finger that wandered is not a tap', () => {
+    expect(MARK_TAP_SLOP_PX).toBe(10)
+    expect(tapChooses(down, { x: 100, y: 410, scrollTop: 0 })).toBe(true)
+    expect(tapChooses(down, { x: 100, y: 411, scrollTop: 0 })).toBe(false)
+    expect(tapChooses(down, { x: 108, y: 408, scrollTop: 0 })).toBe(false)
+    expect(tapChooses(down, { x: 100, y: 340, scrollTop: 0 })).toBe(false)
+  })
+
+  it('the types moved under the finger: not a tap, wherever the finger ended', () => {
+    expect(tapChooses(down, { x: 100, y: 400, scrollTop: 40 })).toBe(false)
+    expect(tapChooses({ ...down, scrollTop: 120 }, { x: 100, y: 400, scrollTop: 80 })).toBe(false)
+    // Half a pixel of rounding is not a scroll.
+    expect(tapChooses({ ...down, scrollTop: 120 }, { x: 100, y: 400, scrollTop: 120.5 })).toBe(true)
+  })
+
+  it('a touch that stops a list still moving from a flick chooses nothing', () => {
+    expect(MARK_STILL_MS).toBeGreaterThanOrEqual(100)
+    expect(tapChooses({ ...down, moving: true }, { x: 100, y: 400, scrollTop: 0 })).toBe(false)
+  })
+
+  it('no finger went down (a keyboard, a switch): the press is meant', () => {
+    expect(tapChooses(null, { x: 0, y: 0, scrollTop: 0 })).toBe(true)
+  })
+})
+
+describe('the scroll bar beside the types', () => {
+  it('nothing to scroll: no bar', () => {
+    expect(markScrollThumb({ viewport: 200, content: 200, scrollTop: 0 })).toBeNull()
+    expect(markScrollThumb({ viewport: 200, content: 200.6, scrollTop: 0 })).toBeNull()
+    expect(markScrollThumb({ viewport: 0, content: 400, scrollTop: 0 })).toBeNull()
+  })
+
+  it('its thumb is as much of the track as shows of the types, and at the top before anything is scrolled', () => {
+    expect(markScrollThumb({ viewport: 200, content: 400, scrollTop: 0 })).toEqual({ top: 0, height: 100 })
+    expect(markScrollThumb({ viewport: 200, content: 400, scrollTop: 100 })).toEqual({ top: 50, height: 100 })
+    expect(markScrollThumb({ viewport: 200, content: 400, scrollTop: 200 })).toEqual({ top: 100, height: 100 })
+  })
+
+  it('never off its track (the bounce at the ends on an iPhone), and never too small to see', () => {
+    expect(markScrollThumb({ viewport: 200, content: 400, scrollTop: -30 })).toEqual({ top: 0, height: 100 })
+    expect(markScrollThumb({ viewport: 200, content: 400, scrollTop: 260 })).toEqual({ top: 100, height: 100 })
+    expect(markScrollThumb({ viewport: 100, content: 2000, scrollTop: 1900 })).toEqual({ top: 76, height: 24 })
   })
 })
 
@@ -292,7 +738,7 @@ describe('names', () => {
 
 const layer = (id: string, name: string, over: Partial<Layer> = {}): Layer => ({ ...newLayer(name), id, ...over })
 const hotspot = () => markTypes().find((t) => t.key === 'hotspot')!
-const water = () => markTypes().find((t) => t.key === 'water')!
+const pump = () => markTypes().find((t) => t.key === 'pump')!
 
 describe('the pin Mark saves', () => {
   it('a plain pin in Placemarks, in the layer’s colour', () => {
@@ -369,10 +815,30 @@ describe('choosing what it is', () => {
     }
   })
 
+  // Each of the eighteen, by the name of its layer and the name of its first pin, written out.
+  for (const [key, label, layerName] of ON_THE_SHEET) {
+    it(`${label}: "${label} 1", in ${layerName}`, () => {
+      const type = markTypes().find((t) => t.key === key)!
+      // Chosen on the sheet for a pin that was saved plain…
+      const { o, made } = opts({ taken: ['Pin 3'] })
+      const next = retypedPin(base, type, o)
+      expect(next.name).toBe(key ? `${label} 1` : 'Pin 4')
+      expect(next.symbol).toBe(key || undefined)
+      expect(o.getLayers().find((l) => l.id === next.layerId)!.name).toBe(layerName)
+      expect(made).toEqual(key ? [layerName] : [])
+      // …and saved as that type from the start, when it is the last one chosen.
+      const pin = markedPin({ id: 'b', position: CROSS, type, layer: layer('Lx', layerName), layerId: 'Lx', taken: [`${label} 1`, 'Pin 9'], now: NOW })
+      expect(pin.name).toBe(key ? `${label} 2` : 'Pin 10')
+      expect(pin.symbol).toBe(key || undefined)
+      // The words on the sheet name it.
+      expect(markSubline(pin, type, 'chosen')).toContain(pin.name)
+    })
+  }
+
   it('a pin someone moved into a layer of their own stays there', () => {
     const { o, made } = opts()
-    const next = retypedPin({ ...base, layerId: 'L9' }, water(), o)
-    expect(next).toMatchObject({ layerId: 'L9', symbol: 'water', name: 'Water source 1' })
+    const next = retypedPin({ ...base, layerId: 'L9' }, pump(), o)
+    expect(next).toMatchObject({ layerId: 'L9', symbol: 'pump', name: 'Pump site 1' })
     expect(made).toEqual([])
   })
 
@@ -418,7 +884,7 @@ describe('choosing what it is', () => {
 
   it('uses the naming convention when one is set', () => {
     const { o } = opts({ convention: (what) => `${what}_DEC25_C21` })
-    expect(retypedPin(base, water(), o).name).toBe('Water source_DEC25_C21')
+    expect(retypedPin(base, pump(), o).name).toBe('Pump site_DEC25_C21')
   })
 })
 
@@ -456,6 +922,19 @@ describe('remembering the last type', () => {
 
   it('choosing Pin ends the row', () => {
     expect(lastTypeFrom(lastTypeRecord('', NOW), NOW + 1000)).toBe('')
+  })
+
+  it('any of the eighteen is remembered, also one from under the fold', () => {
+    for (const key of MARK_TYPE_KEYS) expect(lastTypeFrom(lastTypeRecord(key, NOW), NOW + 1000), key).toBe(key)
+  })
+
+  it('Water source, remembered by a phone from before it left the sheet: a plain pin, and no error', () => {
+    // What that version stored, word for word.
+    const stored = JSON.stringify({ key: 'water', at: NOW })
+    expect(lastTypeRecord('water', NOW)).toBe(stored)
+    expect(lastTypeFrom(stored, NOW + 1000)).toBe('')
+    // The pin the next Mark starts from is then the plain one.
+    expect(markTypes().find((t) => t.key === lastTypeFrom(stored, NOW + 1000))).toBe(PLAIN_PIN)
   })
 
   it('nothing stored, rubbish stored, a type that no longer exists, a clock set back: a plain pin', () => {

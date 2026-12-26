@@ -61,6 +61,10 @@ const flame = (x: number, y: number, s = 1) => {
   )
 }
 
+/** A falling drop, point up, about 4 wide and 5.6 tall, its point at (x, y). */
+const raindrop = (x: number, y: number) =>
+  `M${x} ${y}c1.3 1.7 2 2.7 2 3.6a2 2 0 0 1-4 0c0-.9.7-1.9 2-3.6z`
+
 const U_TURN: GlyphPart[] = [
   { d: 'M7 20.5V10.5a4.5 4.5 0 0 1 9 0V14', stroke: 3 },
   'M10.9 13.5h10.2L16 20.8z',
@@ -232,6 +236,23 @@ export const GLYPHS = {
   'cell-signal': own([BARS]),
   'no-signal': own([BARS, ...slash(3, 3.5, 21.5, 21)]),
   'weather-station': from('temaki:windsock', { fit: 1.02 }),
+  'rain-gauge': own([
+    // rain, and the gauge it falls into: a wide rim, a tube, the water in it with two marks
+    raindrop(6, 0.6),
+    raindrop(12, 0.6),
+    raindrop(18, 0.6),
+    { d: 'M4.9 9.8h14.2', stroke: 2.4 },
+    { d: 'M8 9.8v10.4a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V9.8', stroke: 2.4 },
+    'M8 14.6h8v5.6a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2z',
+    { d: 'M17.2 16.9h-4M17.2 19.9h-4', stroke: 1.4, cut: true },
+  ]),
+  'weather-unit': own([
+    // a tripod, a mast, and the wind cups turning on top
+    { d: 'M12 12L5.4 22M12 12l6.6 10M12 12v10', stroke: 2.3 },
+    { d: 'M12 12V4.4M5.6 4.4h12.8', stroke: 2.1 },
+    dot(5.2, 4.4, 2.7),
+    dot(18.8, 4.4, 2.7),
+  ], { fit: 1.06 }),
 
   // ---- Medical ----
   medical: own(['M8.8 3h6.4v5.8H21v6.4h-5.8V21H8.8v-5.8H3V8.8h5.8z']),

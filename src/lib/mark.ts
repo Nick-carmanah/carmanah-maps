@@ -222,18 +222,282 @@ export interface MarkType {
   layer: string
 }
 
-/** The types on the sheet, in order. The symbol table says what each is called and where it is filed. */
-export const MARK_TYPE_KEYS = ['hotspot', 'hazard', 'danger-tree', 'water', 'structure']
+/**
+ * The types on the sheet, in the order of its buttons, three to a row. '' is
+ * the plain pin. The symbol table says what each is called and where it is
+ * filed.
+ *
+ * The first six are the ones the sheet shows before anything is scrolled, in
+ * the places they have always had (Pump site where Water source was). The
+ * twelve after them are the rest of what crews asked for by name, in the
+ * order they asked. A key that is taken off this list stays a symbol like
+ * any other; only Mark stops offering it.
+ */
+export const MARK_TYPE_KEYS = [
+  'hotspot',
+  'hazard',
+  'danger-tree',
+  'pump',
+  'structure',
+  '',
+  'cell-signal',
+  'staging',
+  'radio-tower',
+  'camp',
+  'bridge',
+  'culvert',
+  'helispot',
+  'command-post',
+  'medical',
+  'weather-unit',
+  'rain-gauge',
+  'safety-zone',
+]
+
+/** How many of them show before the sheet is scrolled: two rows of three. */
+export const MARK_FIRST_TYPES = 6
 
 export const PLAIN_PIN: MarkType = { key: '', label: 'Pin', layer: DEFAULT_LAYERS.pin }
 
-export function markTypes(symbols: Record<string, { label: string; layer: string }> = FIRE_SYMBOLS): MarkType[] {
-  const typed = MARK_TYPE_KEYS.filter((key) => symbols[key]).map((key) => ({
-    key,
-    label: symbols[key].label,
-    layer: symbols[key].layer,
-  }))
-  return [...typed, PLAIN_PIN]
+/**
+ * The sheet's types, in order. The plain pin is always one of them: where
+ * the list has it, or last when a list leaves it out.
+ */
+export function markTypes(
+  symbols: Record<string, { label: string; layer: string }> = FIRE_SYMBOLS,
+  keys: readonly string[] = MARK_TYPE_KEYS,
+): MarkType[] {
+  const types: MarkType[] = []
+  for (const key of keys) {
+    if (!key) types.push(PLAIN_PIN)
+    else if (symbols[key]) types.push({ key, label: symbols[key].label, layer: symbols[key].layer })
+  }
+  return types.includes(PLAIN_PIN) ? types : [...types, PLAIN_PIN]
+}
+
+// ---- The sheet with more types than fit: what shows, and what a touch means ----
+
+/**
+ * A row of type buttons, measured in px from the top of the part of the sheet
+ * that scrolls (the line that says where the pin went is above the first row).
+ */
+export interface MarkRow {
+  top: number
+  bottom: number
+}
+
+/** Where a row more than the first ones is shown, the map above the sheet keeps at least this much (px). */
+export const MARK_MAP_KEEPS_PX = 300
+
+/** How much of the next row shows under the last whole one: this share of its height, and never less than… */
+export const MARK_PEEK_SHARE = 0.45
+/** …this (px): the top edge of its buttons and the tops of their pictures. */
+export const MARK_PEEK_MIN_PX = 22
+/** Less than this of the row under the last whole one is not seen as a row (px): the line of its top edge at most. */
+export const MARK_PEEK_LEAST_PX = 10
+/** A row counts as cut off when at least this much of its foot is missing (px): its bottom edge and half its label. */
+export const MARK_CUT_MIN_PX = 10
+
+/**
+ * Less than this of what is right under the line that stays (the words over
+ * the types, or a row scrolled part under it) is a sliver, not worth showing (px)…
+ */
+export const MARK_SLIVER_PX = 26
+/** …and this much is left over the row after it when it goes (px). */
+export const MARK_GAP_KEPT_PX = 8
+
+/** How much of a row shows when it is the one cut off under the last whole row. */
+function peekOf(row: MarkRow): number {
+  return Math.max(MARK_PEEK_MIN_PX, Math.round((row.bottom - row.top) * MARK_PEEK_SHARE))
+}
+
+/**
+ * How tall the part of the sheet that scrolls is, upright: the rows of the first types
+ * whole, then every further row there is room for, and under the last whole
+ * row the top of the next one, cut off. A sheet that ends on a whole row
+ * looks complete; a row that is cut says there is more below without a word.
+ *
+ * @param rows      every row of types, top to bottom
+ * @param firstRows how many rows hold the types that show before scrolling
+ * @param end       where what scrolls ends (the bottom of the last row)
+ * @param room      how tall this part may be before a row more than the first
+ *   ones is left out (upright: while the map keeps MARK_MAP_KEEPS_PX)
+ * @param cap       how tall the stylesheet lets it be at all (the map never
+ *   has less than its 190 px)
+ * @returns the height, or null when there is nothing to limit: every row
+ *   shows, or the stylesheet's own height is the best there is
+ */
+export function markBodyHeight(input: { rows: MarkRow[]; firstRows: number; end: number; room: number; cap: number }): number | null {
+  const { rows, end, cap } = input
+  if (!rows.length) return null
+  const room = Math.min(input.room, cap)
+  const first = Math.max(0, Math.min(input.firstRows, rows.length))
+  /** The height that shows `count` rows whole and the top of the one after. */
+  const cutAfter = (count: number): number => (count >= rows.length ? end : rows[count].top + peekOf(rows[count]))
+  let shown = first
+  while (shown < rows.length && cutAfter(shown + 1) <= room) shown++
+  if (shown >= rows.length && end <= cap) return null
+  const height = cutAfter(shown)
+  return height <= cap ? height : markPlainCut(rows, first, cap)
+}
+
+/**
+ * The height is what the stylesheet gives (the rows that should show and the
+ * top of the next do not fit: large text, a long line about where the pin
+ * went; or the sheet stands beside the map and is as tall as the screen),
+ * less the little it takes for the cut to fall through a row and not between
+ * two. Never at the cost of the first rows: those show as whole as the
+ * screen lets them, and the scroll bar beside them says the rest.
+ *
+ * @param first how many rows are never cut on purpose: those of the first types
+ * @param cap   the height the stylesheet gives
+ * @returns a height a little under `cap`, or null when `cap` is right as it is
+ */
+export function markPlainCut(rows: MarkRow[], first: number, cap: number): number | null {
+  // The last row that starts above the cut.
+  let at = -1
+  for (let i = 0; i < rows.length; i++) if (rows[i].top < cap) at = i
+  if (at < 0) return null // the cut is above the types: nothing to line up with
+  const row = rows[at]
+  /** Take the foot off row `i`, unless it is one of the first rows or the last of all. */
+  const footOff = (i: number): number | null => (i >= first && i < rows.length - 1 ? rows[i].bottom - MARK_CUT_MIN_PX : null)
+  // Too little of it shows to be seen as a row: cut the one above instead.
+  if (cap - row.top < MARK_PEEK_MIN_PX) return at > 0 ? footOff(at - 1) : null
+  // Whole, or nearly: take its foot off.
+  if (cap > row.bottom - MARK_CUT_MIN_PX) return footOff(at)
+  return null
+}
+
+/**
+ * Where the types are scrolled to as the sheet opens, so the type the pin
+ * has is in view: no further than it takes to show its row whole and the top
+ * of the row under it, so as much as can be of what is above it stays.
+ *
+ * @param row      which row the chosen type is in
+ * @param viewport how tall the part that scrolls is
+ * @param end      where what scrolls ends
+ * @param head     how tall the line about where the pin went is: it stays at
+ *   the top of the part that scrolls, over whatever is scrolled under it
+ * @param first    how many rows hold the first types, the ones that show
+ *   together where they can
+ * @param stops    where each line of what is between that line and the types
+ *   starts (words, a button): the line that stays cuts through none of them
+ * @returns the scroll position (0 when the row shows without scrolling)
+ */
+export function markScrollTo(input: {
+  rows: MarkRow[]
+  row: number
+  viewport: number
+  end: number
+  head?: number
+  first?: number
+  stops?: number[]
+}): number {
+  const { rows, viewport, end, head = 0 } = input
+  const row = rows[input.row]
+  if (!row) return 0
+  const first = Math.min(input.first ?? 0, rows.length)
+  const ofTheFirst = input.row < first
+  // What is to show whole: the row of the pin's type; for one of the first types, their rows down to the last.
+  const whole = ofTheFirst ? rows[first - 1] : row
+  /** How much shows of the row the foot of the view cuts, with the types scrolled to `at`. */
+  const cutShows = (at: number) => {
+    const under = rows.find((r) => r.bottom > at + viewport)
+    return under ? at + viewport - under.top : Infinity
+  }
+  // In view as the sheet is. For the first types there is one thing more: a
+  // row seen cut off under them, or the sheet looks complete.
+  if (whole.bottom <= viewport && (!ofTheFirst || cutShows(0) >= MARK_PEEK_LEAST_PX)) return 0
+  /** The first row at the top of the view: with the gap over it, and without. */
+  const fromTheFirst = [MARK_GAP_KEPT_PX, 0].map((gap) => Math.max(0, rows[0].top - head - gap))
+  const next = rows[rows.indexOf(whole) + 1]
+  const foot = next ? next.top + peekOf(next) : end
+  // Never with its top under the line that stays, on a sheet too short for the row and the one under it.
+  const last = Math.max(0, Math.min(row.top - head, end - viewport))
+  let to = Math.max(0, Math.min(foot - viewport, last))
+  // One of the first types (large text on a small phone, where even they do
+  // not all show as the sheet opens): the rows of the first types whole, from
+  // the first, if the chosen one is still whole then. The gap over them is
+  // kept where enough of the row under them still shows to be seen as a row;
+  // where it does not, the gap goes to that row, which is what says there
+  // are more.
+  if (ofTheFirst && to + head > rows[0].top) {
+    const backs = fromTheFirst.filter((back) => back < to && row.bottom <= back + viewport)
+    if (backs.length) to = backs.find((back) => cutShows(back) >= MARK_PEEK_MIN_PX) ?? backs[backs.length - 1]
+  }
+  // Among what is between the line that stays and the types (words, a button)
+  // that line cuts through nothing: each line of it shows whole or not at
+  // all. Back to where one starts, if what is to show whole still does and a
+  // row is seen cut off under it; if not, on to where the next one starts.
+  if (input.stops && to > 0 && to + head < rows[0].top - MARK_GAP_KEPT_PX) {
+    const starts = [...input.stops.map((top) => Math.max(0, top - head)), fromTheFirst[0]].sort((a, b) => a - b)
+    const back = starts.filter((at) => at <= to && whole.bottom <= at + viewport && cutShows(at) >= MARK_PEEK_LEAST_PX).pop()
+    to = back ?? Math.min(starts.find((at) => at >= to) ?? to, last)
+  }
+  // What shows right under that line: the words over the types, or a row with
+  // its top under the line. A sliver of either (the tails of a line of words,
+  // the foot of a button with its label cut through) is worse than none: on
+  // to the gap over the row after it. Never past the top of the chosen row.
+  // And not when the pin's type is one of the first ones: then the row cut
+  // by the line is one of theirs, the types used most, and a sliver of it
+  // says they are there.
+  const line = to + head
+  const cut = rows.find((r) => r.top < line && r.bottom > line)
+  const shows = cut ? cut.bottom - line : rows[0].top - line
+  const under = cut ? rows[rows.indexOf(cut) + 1] : rows[0]
+  const tidy = cut ? !ofTheFirst : shows > MARK_GAP_KEPT_PX
+  if (under && shows < MARK_SLIVER_PX && tidy) {
+    // The gap over that row: what there is between two rows, and no more, or the foot of the row above would show in it.
+    const gap = cut ? Math.min(MARK_GAP_KEPT_PX, under.top - cut.bottom) : MARK_GAP_KEPT_PX
+    to = Math.max(to, Math.min(under.top - head - gap, last))
+  }
+  return to
+}
+
+/** A finger may wander this far between going down and coming up, and still have tapped (px). */
+export const MARK_TAP_SLOP_PX = 10
+/** A finger that comes down this soon after the types last moved has landed on a moving list: it stops it (ms). */
+export const MARK_STILL_MS = 150
+
+/** A finger going down on the types. */
+export interface MarkPress {
+  x: number
+  y: number
+  /** How far the types were scrolled. */
+  scrollTop: number
+  /** The types were still moving (a flick that had not come to rest). */
+  moving: boolean
+}
+
+/**
+ * Was that a tap on a type, and not a drag to scroll the types or a touch
+ * that stopped them moving? The browser tells the two apart itself; this is
+ * the second lock, because a wrong type renames and refiles the pin.
+ *
+ * @param down where the finger went down, or null when nothing did (the
+ *   button was pressed from a keyboard or a switch)
+ */
+export function tapChooses(down: MarkPress | null, up: { x: number; y: number; scrollTop: number }): boolean {
+  if (!down) return true
+  if (down.moving) return false
+  if (Math.abs(up.scrollTop - down.scrollTop) > 1) return false
+  return Math.hypot(up.x - down.x, up.y - down.y) <= MARK_TAP_SLOP_PX
+}
+
+/**
+ * The scroll bar beside the types: a phone hides its own until the list is
+ * moved, and this one always shows, so its thumb, shorter than its track,
+ * says there is more. Lengths in px along the track.
+ *
+ * @returns null when everything shows and there is nothing to scroll
+ */
+export function markScrollThumb(input: { viewport: number; content: number; scrollTop: number }): { top: number; height: number } | null {
+  const { viewport, content } = input
+  if (!(viewport > 0) || content <= viewport + 1) return null
+  const height = Math.max(24, Math.round((viewport * viewport) / content))
+  const travel = viewport - height
+  const scrolled = Math.min(1, Math.max(0, input.scrollTop / (content - viewport)))
+  return { top: Math.round(travel * scrolled), height }
 }
 
 /**

@@ -14,8 +14,9 @@
  *   alone (two groups that share a shape differ in the picture's meaning,
  *   not just the colour: see docs/symbols.md).
  * - Labels are the plain words crews use. `words` are the other words people
- *   search by ("bees", "repeater", "hydro"). `aliases` are other names the
- *   symbol is read by from a file, exactly like its label.
+ *   search by ("bees", "tower", "hydro"). `aliases` are other names the
+ *   symbol goes by ("Hazard tree", "Repeater"): read from a file exactly like
+ *   its label, and ranked as a name by the picker's search.
  *
  * A pin's symbol is one of: a key from this list, an NWCG key ('nwcg-…',
  * ../nwcg.ts), 'icon-<id>' for a picture that came in a KMZ, or a key this
@@ -90,7 +91,10 @@ export interface FieldSymbol {
   group: SymbolGroupId
   /** Everyday words the picker's search also finds it by. */
   words: readonly string[]
-  /** Other names it is read by from a file (a GPX <sym>, a CSV cell, an icon's file name). */
+  /**
+   * Other names it goes by: read from a file as it (a GPX <sym>, a CSV cell,
+   * an icon's file name), and names to the picker's search.
+   */
   aliases: readonly string[]
   /** Layer a new pin with this symbol is filed in, when layers are automatic. */
   layer: string
@@ -138,7 +142,8 @@ export const FIELD_SYMBOLS: readonly FieldSymbol[] = [
   sym('wasp-nest', 'Wasp nest', 'hazards', 'wasp, bee, bees, bee nest, hornet, yellowjacket, yellow jacket, sting, stings, nest', {
     aliases: ['Bee nest', 'Bees nest', 'Wasp or bee nest'],
   }),
-  sym('danger-tree', 'Danger tree', 'hazards', 'snag, hazard tree, widowmaker, widow maker, leaner, dead tree, dt', {
+  sym('danger-tree', 'Danger tree', 'hazards', 'snag, widowmaker, widow maker, leaner, dead tree, dt', {
+    aliases: ['Hazard tree'],
     layer: 'Danger trees',
   }),
   sym(
@@ -171,7 +176,8 @@ export const FIELD_SYMBOLS: readonly FieldSymbol[] = [
 
   // ---- Water ----
   sym('water', 'Water source', 'water', 'water, creek, lake, pond, river, draft, fill site, fill'),
-  sym('pump', 'Pump', 'water', 'pump site, portable pump, mark 3, wajax, wick'),
+  // "Pump" was its name until it became "Pump site"; files that say "Pump" still mean it.
+  sym('pump', 'Pump site', 'water', 'portable pump, water pump, mark 3, wajax, wick', { aliases: ['Pump'] }),
   sym('water-tank', 'Water tank', 'water', 'tank, bladder, pumpkin, porta tank, relay tank, reservoir, cistern'),
   sym('hydrant', 'Hydrant', 'water', 'fire hydrant, standpipe, municipal water'),
   sym('sprinkler', 'Sprinkler', 'water', 'sprinklers, structure protection, sps, irrigation'),
@@ -182,13 +188,15 @@ export const FIELD_SYMBOLS: readonly FieldSymbol[] = [
   sym('camp', 'Camp', 'operations', 'fire camp, base camp, spike camp, tents, sleep'),
   sym('staging', 'Staging', 'operations', 'staging area, muster, marshal, assembly'),
   sym('drop-point', 'Drop point', 'operations', 'drop, drop off, supplies, delivery, dp'),
-  sym('helispot', 'Helispot', 'operations', 'helipad, heli, helicopter, landing, lz, pad'),
+  sym('helispot', 'Helispot', 'operations', 'helipad, heli, helicopter, landing, lz, pad', { aliases: ['Heli spot'] }),
   sym('safety-zone', 'Safety zone', 'operations', 'safe, safety, sz, refuge, the black', {
     layer: 'Safety',
     fill: '#15803d',
   }),
   sym('lookout', 'Lookout', 'operations', 'look out, spotter, watch, viewpoint, binoculars'),
-  sym('command-post', 'Command post', 'operations', 'icp, command, incident command, ic, office, hq, flag'),
+  sym('command-post', 'Command post', 'operations', 'command, incident command, ic, office, hq, flag', {
+    aliases: ['Incident command post', 'Incident commander post', 'ICP'],
+  }),
   sym('fuel-cache', 'Fuel cache', 'operations', 'fuel, gas, diesel, jerry can, fuel site, tidy tank'),
   sym('equipment-cache', 'Equipment cache', 'operations', 'gear, tools, cache, equipment, supplies, tool cache'),
   sym('heavy-equipment', 'Heavy equipment', 'operations', 'dozer, bulldozer, cat, excavator, machine, skidder, iron, equipment'),
@@ -196,10 +204,26 @@ export const FIELD_SYMBOLS: readonly FieldSymbol[] = [
   sym('crew', 'Crew', 'operations', 'people, squad, firefighters, unit, crew location, personnel'),
 
   // ---- Communications and weather ----
-  sym('radio-tower', 'Radio tower', 'comms', 'tower, repeater, antenna, radio, comms, cell tower, mast'),
-  sym('cell-signal', 'Cell signal', 'comms', 'cell, service, reception, bars, signal, phone, coverage'),
+  sym('radio-tower', 'Radio tower', 'comms', 'tower, antenna, radio, comms, cell tower, mast', {
+    aliases: ['Repeater', 'Radio repeater', 'Repeater or radio tower'],
+  }),
+  sym('cell-signal', 'Cell signal', 'comms', 'cell, service, reception, bars, signal, phone, coverage', {
+    aliases: ['Cell phone service', 'Cell service', 'Phone service'],
+  }),
   sym('no-signal', 'No signal', 'comms', 'dead zone, no service, no cell, no reception, no coverage, no bars'),
   sym('weather-station', 'Weather station', 'comms', 'weather, wind, windsock, fire weather, wx, raws'),
+  // The key is not "mobile-weather-unit": a version of the app from before this
+  // symbol reads that text as the NWCG symbol of the same name (docs/symbols.md,
+  // "Adding a symbol").
+  sym(
+    'weather-unit',
+    'Mobile weather unit',
+    'comms',
+    'mwu, portable weather station, weather unit, quick deploy, remote weather, portable raws, fire weather, wx',
+  ),
+  sym('rain-gauge', 'Rain gauge', 'comms', 'rain, rainfall, precipitation, precip, gauge, gage, mm', {
+    aliases: ['Rain gage'],
+  }),
 
   // ---- Medical ----
   sym('medical', 'Medical', 'medical', 'first aid, firstaid, medic, first aid kit, attendant, aid station, ofa', {
@@ -422,10 +446,38 @@ function wordFits(typed: string, word: string): boolean {
   return word.length >= 3 && typed.startsWith(word) && typed.length - word.length <= 2 && /^e?s$/.test(typed.slice(word.length))
 }
 
+/**
+ * Little joining words. Typed, one of these never rules a symbol out
+ * ("repeater or radio tower" finds Radio tower); it still counts where it
+ * fits ("the black" is the Safety zone before it is the Bear).
+ */
+const JOINING: ReadonlySet<string> = new Set(['a', 'an', 'and', 'or', 'the', 'of', 'for', 'to', 'at', 'in', 'on', 'with'])
+
+/**
+ * The words of some names or phrases, and each two neighbours in a phrase run
+ * together, so one word typed finds a name written as two ("hoselay" finds
+ * "Hose lay").
+ */
+function wordsAndPairs(phrases: readonly string[]): string[] {
+  const out = new Set<string>()
+  for (const phrase of phrases) {
+    const words = searchWords(phrase)
+    words.forEach((w, i) => {
+      out.add(w)
+      if (i > 0) out.add(words[i - 1] + w)
+    })
+  }
+  return [...out]
+}
+
 interface Indexed {
   choice: SymbolChoice
   group: string
-  label: string[]
+  /** The first word of each of its names: its label, then the other names a file may call it. */
+  first: string[]
+  /** Every word of those names. */
+  name: string[]
+  /** Every word of its key and its search words. */
   other: string[]
 }
 
@@ -434,18 +486,21 @@ let searchIndex: Indexed[] | null = null
 function buildSearchIndex(): Indexed[] {
   const out: Indexed[] = []
   for (const s of FIELD_SYMBOLS) {
+    const names = [s.label, ...s.aliases]
     out.push({
       choice: { key: s.key, label: s.label, layer: s.layer },
       group: GROUP_BY_ID.get(s.group)!.label,
-      label: searchWords(s.label),
-      other: searchWords([s.key, ...s.aliases, ...s.words].join(' ')),
+      first: names.map((n) => searchWords(n)[0]).filter(Boolean),
+      name: wordsAndPairs(names),
+      other: wordsAndPairs([s.key, ...s.words]),
     })
   }
   for (const n of NWCG_SYMBOLS) {
     out.push({
       choice: { key: n.key, label: n.label, layer: n.layer },
       group: NWCG_GROUP_LABEL,
-      label: searchWords(n.label),
+      first: searchWords(n.label).slice(0, 1),
+      name: wordsAndPairs([n.label]),
       other: ['nwcg'],
     })
   }
@@ -458,10 +513,16 @@ export interface SymbolSearchHit extends SymbolChoice {
 }
 
 /**
- * Symbols that fit what was typed, best first. Every typed word has to fit
- * the symbol's name or one of its search words; a fit on the name ranks above
- * a fit on a search word, and field symbols above NWCG ones. Nothing typed
- * finds nothing.
+ * Symbols that fit what was typed, best first. Nothing typed finds nothing.
+ *
+ * Every typed word has to fit one of the symbol's names or search words,
+ * except a joining word ("or", "the"), which is let pass. A word fits by its
+ * start, by a plural, or with the word typed before it when the two run
+ * together into one of the symbol's words ("heli spot" fits "Helispot").
+ *
+ * A fit on a name ranks above a fit on a search word, and a symbol's other
+ * names (the ones a file may call it: "Hazard tree", "Repeater") count as
+ * names. Field symbols come before NWCG ones that fit as well.
  */
 export function searchSymbols(query: string): SymbolSearchHit[] {
   const typed = searchWords(query)
@@ -470,13 +531,16 @@ export function searchSymbols(query: string): SymbolSearchHit[] {
   const hits: { hit: SymbolSearchHit; score: number; order: number }[] = []
   index.forEach((entry, order) => {
     let score = 0
-    for (const t of typed) {
-      if (entry.label[0]?.startsWith(t)) score += 4
-      else if (entry.label.some((w) => wordFits(t, w))) score += 3
-      else if (entry.other.some((w) => wordFits(t, w))) score += 1
-      else return
+    for (let i = 0; i < typed.length; i++) {
+      const t = typed[i]
+      // The word, or the one before it and this one as a single word.
+      const fits = (word: string) => wordFits(t, word) || (i > 0 && wordFits(typed[i - 1] + t, word))
+      if (entry.first.some((w) => w.startsWith(t))) score += 4
+      else if (entry.name.some(fits)) score += 3
+      else if (entry.other.some(fits)) score += 1
+      else if (!JOINING.has(t)) return
     }
-    hits.push({ hit: { ...entry.choice, group: entry.group }, score, order })
+    if (score > 0) hits.push({ hit: { ...entry.choice, group: entry.group }, score, order })
   })
   return hits.sort((a, b) => b.score - a.score || a.order - b.order).map((h) => h.hit)
 }

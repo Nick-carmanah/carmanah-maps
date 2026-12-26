@@ -469,6 +469,8 @@ export function useMark(deps: MarkDeps): {
   const view =
     marking && pin ? (
       <LiveMarkSheet
+        // A new mark is a new sheet: its types start from the top, or at the type it was given.
+        key={marking.id}
         depsRef={depsRef}
         marking={marking}
         pin={pin}
