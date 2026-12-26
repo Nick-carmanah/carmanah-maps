@@ -13,6 +13,11 @@ export function newId(): string {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
 }
 
+/** signal.throwIfAborted(), which needs iOS 15.4 and Chrome 100. */
+export function throwIfAborted(signal: AbortSignal | undefined | null): void {
+  if (signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError')
+}
+
 /** The last of a list (Array.prototype.at(-1)). */
 export function last<T>(list: readonly T[]): T | undefined {
   return list[list.length - 1]

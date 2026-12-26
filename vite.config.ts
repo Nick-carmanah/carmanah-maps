@@ -93,7 +93,19 @@ export default defineConfig(({ mode }) => ({
             options: {
               cacheName: 'map-tiles',
               networkTimeoutSeconds: 4,
-              cacheableResponse: { statuses: [0, 200] }
+              cacheableResponse: { statuses: [0, 200] },
+              plugins: [
+                {
+                  // The copy from this cache, when the network is slow: marked,
+                  // as for tiles below (FROM_CACHE_HEADER in src/lib/net.ts).
+                  cachedResponseWillBeUsed: async ({ cachedResponse }) => {
+                    if (!cachedResponse || cachedResponse.type === 'opaque') return cachedResponse
+                    const headers = new Headers(cachedResponse.headers)
+                    headers.set('x-carmanah-from-cache', '1')
+                    return new Response(cachedResponse.body, { status: cachedResponse.status, statusText: cachedResponse.statusText, headers })
+                  },
+                },
+              ],
             }
           },
           {
@@ -123,6 +135,15 @@ export default defineConfig(({ mode }) => ({
                       /^(https:\/\/tiles\.openfreemap\.org\/planet)\/[^/]+(\/\d+\/\d+\/\d+\.pbf)$/,
                       '$1$2',
                     ),
+                  // An answer from this cache says nothing about the signal:
+                  // mark it, so the app doesn't count it as hearing from the
+                  // server (FROM_CACHE_HEADER in src/lib/net.ts).
+                  cachedResponseWillBeUsed: async ({ cachedResponse }) => {
+                    if (!cachedResponse || cachedResponse.type === 'opaque') return cachedResponse
+                    const headers = new Headers(cachedResponse.headers)
+                    headers.set('x-carmanah-from-cache', '1')
+                    return new Response(cachedResponse.body, { status: cachedResponse.status, statusText: cachedResponse.statusText, headers })
+                  },
                 },
               ],
             }

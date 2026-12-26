@@ -26,6 +26,7 @@ import {
   type MapArea,
   type MapImagePiece,
 } from '../lib/geopdf-write'
+import { throwIfAborted } from '../lib/compat'
 
 /**
  * Draws a map area for "Send this area as a map" with a second, hidden
@@ -314,7 +315,11 @@ export async function checkTiles(area: MapArea): Promise<TileCheck> {
 
   // Streets: no signal, or the TileJSON got no answer, says it; else one
   // street tile that isn't saved does.
-  let why: NetFailure | null = phoneOffline ? 'offline' : failure === 'offline' || failure === 'no-answer' ? failure : null
+  let why: NetFailure | null = phoneOffline
+    ? 'offline'
+    : failure === 'offline' || failure === 'no-answer' || (failure === 'server' && !tilesUrl)
+      ? failure
+      : null
   if (!why && vector?.firstNotSaved) why = await unreachable(vector.firstNotSaved)
   const terrainWhy: NetFailure | null = phoneOffline ? (terrain.firstNotSaved ? 'offline' : null) : terrainProbe ? await terrainProbe : null
   const offline = why !== null
@@ -495,6 +500,8 @@ export interface RenderResult {
   pieces: MapImagePiece[]
   /** Tiles that failed to load (missing offline, or a network error). */
   failedTiles: number
+  /** Of those, how many were streets and how many terrain: one can fail while the other works. */
+  failedBySource: { basemap: number; terrain: number }
   /** A piece timed out and was taken before every tile arrived. */
   incomplete: boolean
   /** Symbol keys whose picture could not be drawn: their pins are plain grey pins on this map. */
@@ -573,20 +580,27 @@ async function renderAreaOnce(options: RenderOptions & { maxCanvas: number }): P
 
     const pieces: MapImagePiece[] = []
     for (let i = 0; i < plan.length; i++) {
-      signal?.throwIfAborted()
+      throwIfAborted(signal)
       const p = plan[i]
       sizeTo(p)
       map.resize()
       map.jumpTo({ center: centreOf(p), zoom: area.zoom, bearing: 0, pitch: 0 })
       const shot = await capture(map, p, pixelRatio, () => failed.size)
       incomplete ||= !shot.complete
-      signal?.throwIfAborted()
+      throwIfAborted(signal)
       pieces.push(await encodePiece(shot, p, options.format))
       options.onProgress?.(i + 1, plan.length)
       // Let the page repaint the progress before the next piece.
       await new Promise((r) => setTimeout(r, 0))
     }
-    return { pieces, failedTiles: failed.size, incomplete, symbolsNotDrawn }
+    const count = (source: string) => [...failed].filter((k) => k.startsWith(`${source}/`)).length
+    return {
+      pieces,
+      failedTiles: failed.size,
+      failedBySource: { basemap: count('openmaptiles'), terrain: count('terrain') },
+      incomplete,
+      symbolsNotDrawn,
+    }
   } finally {
     map?.remove()
     container.remove()

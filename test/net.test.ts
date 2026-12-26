@@ -3,9 +3,22 @@
  * connection that is accepted and never answered gives up in about 8 s, says
  * why, and a slow answer that keeps coming is never cut off.
  */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { createServer, type Server, type Socket } from 'node:net'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { ANSWER_WAIT_MS, fetchWithin, forgetServers, heardFromLately, isCancelled, netError, netFailure } from '../src/lib/net'
+import {
+  ANSWER_WAIT_MS,
+  fetchWithin,
+  forgetServers,
+  FROM_CACHE_HEADER,
+  heardFromLately,
+  isCancelled,
+  netError,
+  netFailure,
+  noteResumed,
+  REQUEST_CAP_MS,
+} from '../src/lib/net'
 
 /** A fetch whose answer never comes, and which doesn't even notice its signal. */
 const neverAnswers = vi.fn(() => new Promise<Response>(() => {}))
@@ -151,6 +164,72 @@ describe('fetchWithin', () => {
     expect((await reading).byteLength).toBe(10)
   })
 
+  it('no request waits past 30 s, however busy its server is', async () => {
+    vi.useFakeTimers()
+    expect(REQUEST_CAP_MS).toBe(30_000)
+    const trickle = vi.fn(async () => new Response(slowBody(30, 2000))) // 60 s of steady arrivals
+    void (await fetchWithin('https://s3.amazonaws.com/a.png', {}, { fetch: trickle as unknown as typeof fetch })).arrayBuffer()
+    let out: unknown = 'pending'
+    fetchWithin('https://s3.amazonaws.com/b.png', {}, { fetch: neverAnswers as unknown as typeof fetch }).catch((e) => (out = netFailure(e)))
+    await vi.advanceTimersByTimeAsync(REQUEST_CAP_MS - 200)
+    expect(out).toBe('pending')
+    await vi.advanceTimersByTimeAsync(400)
+    expect(out).toBe('no-answer')
+  })
+
+  it('a strict wait ignores its server’s other answers (the map’s TileJSON, with a saved copy ready)', async () => {
+    vi.useFakeTimers()
+    const trickle = vi.fn(async () => new Response(slowBody(10, 1000)))
+    void (await fetchWithin('https://tiles.openfreemap.org/t.pbf', {}, { fetch: trickle as unknown as typeof fetch })).arrayBuffer()
+    let out: unknown = 'pending'
+    fetchWithin('https://tiles.openfreemap.org/planet', {}, { ms: 4000, strict: true, fetch: neverAnswers as unknown as typeof fetch }).catch(
+      (e) => (out = netFailure(e)),
+    )
+    await vi.advanceTimersByTimeAsync(4100)
+    expect(out).toBe('no-answer')
+  })
+
+  it('an answer that stalls part way ends 8 s after its own last part, whatever else its server sends', async () => {
+    vi.useFakeTimers()
+    const stalls = vi.fn(async () => new Response(slowBody(1, 100, true)))
+    const busy = vi.fn(async () => new Response(slowBody(20, 1000)))
+    const stalled = (await fetchWithin('https://s3.amazonaws.com/a.png', {}, { fetch: stalls as unknown as typeof fetch })).arrayBuffer().catch((e) => netFailure(e))
+    void (await fetchWithin('https://s3.amazonaws.com/b.png', {}, { fetch: busy as unknown as typeof fetch })).arrayBuffer()
+    await vi.advanceTimersByTimeAsync(100 + ANSWER_WAIT_MS + 200)
+    expect(await stalled).toBe('no-answer')
+  })
+
+  it('goes by a clock that only moves forward: the phone’s date set back an hour changes nothing', async () => {
+    vi.useFakeTimers()
+    let out: unknown = 'pending'
+    fetchWithin('https://x.test/', {}, { fetch: neverAnswers as unknown as typeof fetch }).catch((e) => (out = netFailure(e)))
+    await vi.advanceTimersByTimeAsync(3000)
+    vi.setSystemTime(Date.now() - 3600_000)
+    await vi.advanceTimersByTimeAsync(5100)
+    expect(out).toBe('no-answer')
+  })
+
+  it('back from the background: a request in flight gets a fresh wait, not failed at once', async () => {
+    vi.useFakeTimers()
+    let out: unknown = 'pending'
+    fetchWithin('https://x.test/', {}, { fetch: neverAnswers as unknown as typeof fetch }).catch((e) => (out = netFailure(e)))
+    await vi.advanceTimersByTimeAsync(7000)
+    noteResumed()
+    await vi.advanceTimersByTimeAsync(7000)
+    expect(out).toBe('pending')
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(out).toBe('no-answer')
+  })
+
+  it('an answer from the website’s cache isn’t hearing from the server', async () => {
+    const cached = vi.fn(async () => new Response('x', { headers: { [FROM_CACHE_HEADER]: '1' } }))
+    await (await fetchWithin('https://tiles.openfreemap.org/a.pbf', {}, { fetch: cached as unknown as typeof fetch })).text()
+    expect(heardFromLately('tiles.openfreemap.org', 10_000)).toBe(false)
+    const live = vi.fn(async () => new Response('x'))
+    await (await fetchWithin('https://tiles.openfreemap.org/b.pbf', {}, { fetch: live as unknown as typeof fetch })).text()
+    expect(heardFromLately('tiles.openfreemap.org', 10_000)).toBe(true)
+  })
+
   it('a dead server: everything to it gives up together, at 8 s', async () => {
     vi.useFakeTimers()
     const tries = [1, 2, 3].map((n) =>
@@ -193,6 +272,14 @@ describe('fetchWithin', () => {
     expect(err.constructor).toBe(Error)
     expect(Object.keys(err)).toContain('failure')
     expect(netFailure({ ...err, message: err.message })).toBe('no-answer')
+  })
+})
+
+describe('the website’s service worker', () => {
+  it('marks every answer it takes from its own cache, tiles and the TileJSON, with the header the app reads', () => {
+    const config = readFileSync(join(import.meta.dirname, '..', 'vite.config.ts'), 'utf8')
+    const marks = [...config.matchAll(/cachedResponseWillBeUsed[\s\S]*?headers\.set\('([^']+)', '1'\)/g)].map((m) => m[1])
+    expect(marks).toEqual([FROM_CACHE_HEADER, FROM_CACHE_HEADER])
   })
 })
 

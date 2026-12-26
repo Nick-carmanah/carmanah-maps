@@ -79,7 +79,7 @@ describe('iOS 15', () => {
   // drawn; they are drawn from path data now (src/lib/symbol-set/draw.ts).
   it('no JavaScript it doesn’t have', () => {
     const newer =
-      /randomUUID|\.at\(|Object\.(hasOwn|groupBy)|\.findLast|\.to(Sorted|Reversed|Spliced)\(|AbortSignal\.(timeout|any)|canParse|withResolvers|fromAsync|\.roundRect\(/
+      /randomUUID|\.at\(|Object\.(hasOwn|groupBy)|\.findLast|\.to(Sorted|Reversed|Spliced)\(|AbortSignal\.(timeout|any)|\.throwIfAborted\(|canParse|withResolvers|fromAsync|\.roundRect\(/
     expect(found(/\.[cm]?[jt]sx?$/, newer).filter((f) => !/^src\/lib\/(compat|old-safari)\.ts/.test(f))).toEqual([])
   })
 

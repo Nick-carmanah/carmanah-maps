@@ -1,6 +1,7 @@
 import type { RequestParameters, ResourceType } from 'maplibre-gl'
 import { fetchWithin, netError, netFailure, serverError, type NetFailure } from '../net'
 import { getSharedCache, setSharedCache } from '../storage/shared-db'
+import { takePrefetched } from '../tile-prefetch'
 import { packRegistry, type PackRegistry } from './registry'
 import type { PackSource } from './manifest'
 
@@ -89,7 +90,8 @@ const defaultDeps = (): ProtocolDeps => ({
 async function tileJson(abort: AbortController, deps: ProtocolDeps): Promise<unknown> {
   let failure: NetFailure = 'offline'
   try {
-    const res = await fetchWithin(TILEJSON_URL, { signal: abort.signal }, { ms: TILEJSON_TIMEOUT_MS, fetch: deps.fetch })
+    // Strict: however busy the map server is with tiles, the saved copy is used after 4 s.
+    const res = await fetchWithin(TILEJSON_URL, { signal: abort.signal }, { ms: TILEJSON_TIMEOUT_MS, strict: true, fetch: deps.fetch })
     if (res.ok) {
       const json = (await res.json()) as { tiles?: unknown }
       if (Array.isArray(json.tiles) && json.tiles.length) {
@@ -136,6 +138,9 @@ export async function handlePackRequest(
   }
   const data = await deps.registry.tile(source as PackSource, +z, +x, +y)
   if (data) return { data }
+  // Fetched already, ahead of asking the map for it again (src/lib/tile-prefetch.ts).
+  const ready = takePrefetched(fallback)
+  if (ready) return { data: ready }
   // Not in a pack: the network, within the app's time limit (src/lib/net.ts).
   const res = await fetchWithin(fallback, { signal: abort.signal }, { fetch: deps.fetch })
   if (!res.ok) throw serverError(res, new URL(fallback).host)

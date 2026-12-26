@@ -11,7 +11,8 @@ import { act, createElement, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useBasemapStatus, useShownAfter, type BasemapStatus, type StatusMap } from '../src/hooks/useBasemapStatus'
-import { fetchWithin, forgetServers } from '../src/lib/net'
+import { fetchWithin, forgetServers, FROM_CACHE_HEADER } from '../src/lib/net'
+import { forgetPrefetched, takePrefetched } from '../src/lib/tile-prefetch'
 import { tileAt, viewTiles, type Tile } from '../src/lib/no-map'
 import { TILEJSON_URL } from '../src/lib/packs/protocol'
 
@@ -59,7 +60,9 @@ class FakeMap implements StatusMap {
     this.repaints++
   }
   getSource(id: string) {
-    return id === 'openmaptiles' ? { setUrl: this.setUrl } : undefined
+    if (id === 'openmaptiles') return { setUrl: this.setUrl, tiles: [STREETS] }
+    if (id === 'terrain') return { tiles: [TERRAIN] }
+    return undefined
   }
   get style() {
     const drawn = this.drawn
@@ -83,6 +86,16 @@ class FakeMap implements StatusMap {
   }
 }
 
+const STREETS = 'https://tiles.openfreemap.org/planet/b/{z}/{x}/{y}.pbf'
+const TERRAIN = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'
+const urlOf = (template: string, t: Tile) => template.replace('{z}', String(t.z)).replace('{x}', String(t.x)).replace('{y}', String(t.y))
+
+/** The network, for the tiles the hook fetches itself: these URLs answer, the rest never do. */
+const answering = new Set<string>()
+const network = vi.fn((input: unknown) =>
+  answering.has(String(input)) ? Promise.resolve(new Response(new Uint8Array(8))) : new Promise<Response>(() => {}),
+)
+
 const tileEvent = (sourceId: string, t: Tile, error?: object) => ({ sourceId, tile: { tileID: { canonical: t } }, ...(error ? { error } : {}) })
 const noAnswer = { message: 'No answer', failure: 'no-answer' }
 
@@ -104,6 +117,9 @@ const fire = (type: string, e: object = {}) => act(() => map.emit(type, e))
 
 beforeEach(() => {
   vi.useFakeTimers()
+  answering.clear()
+  network.mockClear()
+  vi.stubGlobal('fetch', network)
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
   map = new FakeMap()
@@ -114,7 +130,9 @@ afterEach(async () => {
   await act(async () => root.unmount())
   host.remove()
   vi.useRealTimers()
+  vi.unstubAllGlobals()
   forgetServers()
+  forgetPrefetched()
 })
 
 describe('after a tile fails', () => {
@@ -165,18 +183,34 @@ describe('"no map" is said only once every streets tile in view has answered', (
 })
 
 describe('Try again', () => {
-  it('asks only for the tiles that failed, never one that is drawn', async () => {
-    const [drawnTile, failedTile] = map.view().tiles
-    map.drawn = [{ z: 12, x: drawnTile[0], y: drawnTile[1] }]
-    await fire('sourcedata', tileEvent('openmaptiles', { z: 12, x: drawnTile[0], y: drawnTile[1] }))
-    await fire('error', tileEvent('openmaptiles', { z: 12, x: failedTile[0], y: failedTile[1] }, noAnswer))
+  it('fetches each failed tile first, and hands the map only those that came: never a drawn one, and a retry that fails takes nothing off the screen', async () => {
+    const [drawnTile, comes, never] = map.view().tiles
+    const t = (p: [number, number]) => ({ z: 12, x: p[0], y: p[1] })
+    map.drawn = [t(drawnTile)]
+    await fire('sourcedata', tileEvent('openmaptiles', t(drawnTile)))
+    await fire('error', tileEvent('openmaptiles', t(comes), noAnswer))
+    await fire('error', tileEvent('openmaptiles', t(never), noAnswer))
+    answering.add(urlOf(STREETS, t(comes)))
     await act(() => status.retry())
-    expect(map.refreshed).toEqual([['openmaptiles', [{ z: 12, x: failedTile[0], y: failedTile[1] }]]])
     expect(status.retrying).toBe(true)
-    // Signal coming back does the same.
-    map.refreshed = []
-    await act(() => void window.dispatchEvent(new Event('online')))
-    expect(map.refreshed).toEqual([['openmaptiles', [{ z: 12, x: failedTile[0], y: failedTile[1] }]]])
+    // Nothing is asked of the map while the tiles are on their way.
+    await wait(100)
+    expect(map.refreshed).toEqual([])
+    expect(network.mock.calls.map((c) => String(c[0])).sort()).toEqual([urlOf(STREETS, t(comes)), urlOf(STREETS, t(never))].sort())
+    // The one that never answers gives up at 8 s; the map is handed only the one that came.
+    await wait(8100)
+    expect(map.refreshed).toEqual([['openmaptiles', [t(comes)]]])
+    expect(status.retrying).toBe(false)
+    // The map gets it from memory, at once (src/lib/tile-prefetch.ts).
+    expect(takePrefetched(urlOf(STREETS, t(comes)))).not.toBeNull()
+  })
+
+  it('when nothing comes, the map isn’t touched', async () => {
+    const [x, y] = map.view().tiles[0]
+    await fire('error', tileEvent('openmaptiles', { z: 12, x, y }, noAnswer))
+    await act(() => status.retry())
+    await wait(8100)
+    expect(map.refreshed).toEqual([])
   })
 
   it('starts the streets map again when it never started (no TileJSON on a weak first start)', async () => {
@@ -197,7 +231,17 @@ describe('Try again', () => {
     expect(status.cover).toBe('drawn')
   })
 
-  it('a try counts as under way for a while at most', async () => {
+  it('the phone coming back online does the same: starts a map that never started, or asks for failed tiles', async () => {
+    await fire('error', { sourceId: 'openmaptiles', error: noAnswer })
+    await act(() => void window.dispatchEvent(new Event('online')))
+    expect(map.setUrl).toHaveBeenCalledWith(TILEJSON_URL)
+  })
+
+  it('a try counts as under way until its tiles have answered, 12 s at most', async () => {
+    await act(() => status.retry())
+    await wait(10)
+    expect(status.retrying).toBe(false) // nothing to ask for
+    await fire('error', { sourceId: 'openmaptiles', error: noAnswer })
     await act(() => status.retry())
     expect(status.retrying).toBe(true)
     await wait(12_100)
@@ -208,9 +252,10 @@ describe('Try again', () => {
 describe('tiles that failed while their server was slow', () => {
   const hear = (host: string) => fetchWithin(`https://${host}/x`, {}, { fetch: (async () => new Response('x')) as unknown as typeof fetch })
 
-  it('are asked for again once that server answers', async () => {
+  it('are asked for again once that server answers, fetched first', async () => {
     const [a, b] = map.view().tiles
     await fire('error', tileEvent('openmaptiles', { z: 12, x: b[0], y: b[1] }, noAnswer))
+    answering.add(urlOf(STREETS, { z: 12, x: b[0], y: b[1] }))
     await act(async () => void (await hear('tiles.openfreemap.org')))
     await fire('sourcedata', tileEvent('openmaptiles', { z: 12, x: a[0], y: a[1] }))
     await wait(1600)
@@ -220,22 +265,75 @@ describe('tiles that failed while their server was slow', () => {
   it('terrain too', async () => {
     const [x, y] = tileAt(map.center.lng, map.center.lat, 12)
     await fire('error', tileEvent('terrain', { z: 12, x, y }, noAnswer))
+    answering.add(urlOf(TERRAIN, { z: 12, x, y }))
     await act(async () => void (await hear('s3.amazonaws.com')))
     await fire('sourcedata', tileEvent('terrain', { z: 12, x: x + 1, y }))
     await wait(1600)
     expect(map.refreshed).toEqual([['terrain', [{ z: 12, x, y }]]])
   })
 
-  it('not because of a tile from a saved area: that says nothing about the server', async () => {
+  it('at most once every 10 s, however many tiles arrive', async () => {
     const [a, b] = map.view().tiles
     await fire('error', tileEvent('openmaptiles', { z: 12, x: b[0], y: b[1] }, noAnswer))
+    for (let i = 0; i < 5; i++) {
+      await act(async () => void (await hear('tiles.openfreemap.org')))
+      await fire('sourcedata', tileEvent('openmaptiles', { z: 12, x: a[0], y: a[1] }))
+      await wait(1000)
+    }
+    await wait(8100)
+    expect(network).toHaveBeenCalledTimes(1)
+    await act(async () => void (await hear('tiles.openfreemap.org')))
     await fire('sourcedata', tileEvent('openmaptiles', { z: 12, x: a[0], y: a[1] }))
     await wait(1600)
+    expect(network).toHaveBeenCalledTimes(2)
+  })
+
+  it('not because of a tile from a saved area, or the service worker’s cache: that says nothing about the server', async () => {
+    const [a, b] = map.view().tiles
+    await fire('error', tileEvent('openmaptiles', { z: 12, x: b[0], y: b[1] }, noAnswer))
+    // From the website's cache: marked by its service worker.
+    await act(async () =>
+      void (await fetchWithin('https://tiles.openfreemap.org/c', {}, {
+        fetch: (async () => new Response('x', { headers: { [FROM_CACHE_HEADER]: '1' } })) as unknown as typeof fetch,
+      })),
+    )
+    await fire('sourcedata', tileEvent('openmaptiles', { z: 12, x: a[0], y: a[1] }))
+    await wait(1600)
+    expect(network).not.toHaveBeenCalled()
     expect(map.refreshed).toEqual([])
   })
 })
 
+describe('what is drawn comes from MapLibre', () => {
+  it('a tile seen once but no longer drawn is no map', async () => {
+    const [a, b] = map.view().tiles
+    await fire('sourcedata', tileEvent('openmaptiles', { z: 12, x: a[0], y: a[1] }))
+    await fire('error', tileEvent('openmaptiles', { z: 12, x: b[0], y: b[1] }, noAnswer))
+    map.sourceLoaded = true
+    map.drawn = [] // MapLibre has let it go
+    await fire('idle')
+    expect(status.cover).toBe('blank')
+    map.drawn = null // MapLibre can't say: the watcher's own record
+    await fire('idle')
+    expect(status.cover).toBe('drawn')
+  })
+})
+
 describe('where the map is looking', () => {
+  it('moves with the map when it settles, not only when everything is in (stalled terrain holds back idle)', async () => {
+    for (const [x, y] of map.view().tiles) await fire('error', tileEvent('openmaptiles', { z: 12, x, y }, noAnswer))
+    map.sourceLoaded = true
+    await fire('idle')
+    const first = status.look
+    map.center = { lng: -120.5, lat: 54.3 }
+    for (const [x, y] of map.view().tiles) await fire('error', tileEvent('openmaptiles', { z: 12, x, y }, noAnswer))
+    await fire('moveend')
+    await wait(200)
+    expect(status.look).not.toBe(first)
+    expect(status.look.center).toEqual([-120.5, 54.3])
+    expect(status.cover).toBe('blank')
+  })
+
   it('stays the same through redraws in place (a track point, the blue dot), without a render for each', async () => {
     map.sourceLoaded = true
     map.drawn = null

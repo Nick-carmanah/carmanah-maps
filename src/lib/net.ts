@@ -77,23 +77,63 @@ function hostOf(url: string): string {
   }
 }
 
-/** When each outside server last sent anything, to any request (Date.now()). */
-const heardFrom = new Map<string, number>()
+/** How long any one request may wait for an answer, however busy its server is. */
+export const REQUEST_CAP_MS = 30_000
 
-/** Has this server sent anything, to any request, in the last `ms`? */
-export function heardFromLately(host: string, ms: number): boolean {
-  return Date.now() - (heardFrom.get(host) ?? 0) < ms
+/**
+ * The header the website's service worker puts on an answer it took from its
+ * own cache (vite.config.ts). Such an answer says nothing about the server or
+ * the signal, so it never counts as having heard from the server.
+ */
+export const FROM_CACHE_HEADER = 'x-carmanah-from-cache'
+
+/** A clock that only moves forward: the phone's date can be changed, or jump. */
+const clock = (): number => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now())
+
+/**
+ * When the app last came back to the front. A request in flight while the app
+ * was put away gets a fresh wait from here: whatever the clock did meanwhile,
+ * it is neither failed at once nor left waiting for the time it was away.
+ */
+let resumedAt = -Infinity
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') resumedAt = clock()
+  })
+}
+if (typeof window !== 'undefined') window.addEventListener('pageshow', () => (resumedAt = clock()))
+
+/** The app came back to the front (tests; the browser's own events do this). */
+export function noteResumed(): void {
+  resumedAt = clock()
 }
 
-/** Forget what servers were heard from (tests). */
+/** When each outside server last sent anything over the network, to any request (clock()). */
+const heardFrom = new Map<string, number>()
+
+/** Has this server sent anything over the network, to any request, in the last `ms`? */
+export function heardFromLately(host: string, ms: number): boolean {
+  return clock() - (heardFrom.get(host) ?? -Infinity) < ms
+}
+
+/** Forget what servers were heard from, and when the app last came back (tests). */
 export function forgetServers(): void {
   heardFrom.clear()
+  resumedAt = -Infinity
 }
 
 export interface WaitOptions {
-  /** How long a server may send nothing before giving up; ANSWER_WAIT_MS unless said otherwise. */
+  /** How long to wait with nothing heard; ANSWER_WAIT_MS unless said otherwise. */
   ms?: number
-  /** Call `onSlow` once nothing has come for this long, and keep waiting (up to `ms`). */
+  /**
+   * Strict: give up when this request has had no answer for `ms`, however
+   * busy its server is. For waits that must stay short (the map's TileJSON,
+   * with a saved copy ready) or that are retried anyway (a saved area's reads).
+   */
+  strict?: boolean
+  /** The longest any request waits for its answer, however busy its server (not strict). */
+  capMs?: number
+  /** Call `onSlow` once this request has waited this long, and keep waiting (up to `ms`). */
   slowMs?: number
   onSlow?: () => void
   /** The fetch to use (tests, or a fetch that is already wrapped). */
@@ -101,13 +141,20 @@ export interface WaitOptions {
 }
 
 /**
- * fetch(), giving up when its server has sent nothing for `ms`: not to this
- * request, and not to any other. The browser makes requests to one server
- * wait their turn (about six at a time), and on a slow connection the waiting
- * ones hear nothing for a long time while the others are still arriving; they
- * aren't given up on while that server is still sending. A connection that is
+ * fetch(), with an end to the wait.
+ *
+ * Waiting for the answer, it gives up when its server has sent nothing over
+ * the network for `ms` (to this request or any other), or when it has waited
+ * `capMs` (30 s) in all. The browser makes requests to one server wait their
+ * turn (about six at a time), and on a slow connection the waiting ones hear
+ * nothing for a while as the others arrive: those aren't failed while the
+ * server is still sending, but none waits past the cap. A connection that is
  * accepted and never answers sends nothing to anyone, and everything to that
- * server gives up together.
+ * server gives up together, at `ms`. A strict wait ignores the server's other
+ * answers: no answer to this request for `ms` and it gives up.
+ *
+ * Reading the answer, it gives up when this answer has sent nothing more for
+ * `ms`; a slow answer that keeps coming is never cut off.
  *
  * The caller's own `signal` still cancels it (an AbortError, as with fetch).
  * Giving up rejects with a NetError, 'no-answer'; no connection at all is
@@ -116,6 +163,8 @@ export interface WaitOptions {
  */
 export async function fetchWithin(url: string, init: RequestInit = {}, opts: WaitOptions = {}): Promise<Response> {
   const ms = opts.ms ?? ANSWER_WAIT_MS
+  const strict = opts.strict ?? false
+  const capMs = strict ? ms : Math.max(ms, opts.capMs ?? REQUEST_CAP_MS)
   const slowMs = opts.onSlow ? Math.min(opts.slowMs ?? ms, ms) : Infinity
   const doFetch = opts.fetch ?? ((input: RequestInfo | URL, request?: RequestInit) => fetch(input, request))
   const outer = init.signal ?? undefined
@@ -125,33 +174,39 @@ export async function fetchWithin(url: string, init: RequestInit = {}, opts: Wai
   const controller = new AbortController()
   let gaveUp = false
   let saidSlow = false
-  let waitingSince = Date.now()
+  let answered = false
+  let waitingSince = clock()
   let timer: ReturnType<typeof setTimeout> | undefined
   const stopClock = () => {
     clearTimeout(timer)
     timer = undefined
   }
-  // How long since this request, or anything else from its server, was heard.
   const check = () => {
-    const quiet = Date.now() - Math.max(waitingSince, heardFrom.get(host) ?? 0)
-    if (!saidSlow && quiet >= slowMs) {
+    const now = clock()
+    // This request's own wait, from when it started (or the app came back).
+    const own = now - Math.max(waitingSince, resumedAt)
+    // Silence from its server: nothing to this request, nor to any other.
+    const quiet = strict || answered ? own : now - Math.max(waitingSince, resumedAt, heardFrom.get(host) ?? -Infinity)
+    if (!saidSlow && !answered && own >= slowMs) {
       saidSlow = true
       opts.onSlow?.()
     }
-    if (quiet >= ms) {
+    if (quiet >= ms || own >= capMs) {
       gaveUp = true
       controller.abort()
       return
     }
-    timer = setTimeout(check, Math.max(1, (saidSlow ? ms : slowMs) - quiet))
+    const next = Math.min(ms - quiet, capMs - own, saidSlow || answered ? Infinity : slowMs - own)
+    timer = setTimeout(check, Math.max(1, next))
   }
   const startClock = () => {
     stopClock()
-    waitingSince = Date.now()
+    waitingSince = clock()
     timer = setTimeout(check, Math.min(ms, slowMs))
   }
+  let fromNetwork = true
   const heard = () => {
-    heardFrom.set(host, Date.now())
+    if (fromNetwork) heardFrom.set(host, clock())
   }
   const onOuterAbort = () => {
     stopClock()
@@ -182,12 +237,14 @@ export async function fetchWithin(url: string, init: RequestInit = {}, opts: Wai
     // The browser giving up on its own after a long silence (its own limit
     // for a secure connection that never finishes is 30 s) is no answer too,
     // not no signal.
-    if (Date.now() - waitingSince >= Math.min(ms, ANSWER_WAIT_MS)) {
+    if (clock() - Math.max(waitingSince, resumedAt) >= Math.min(ms, ANSWER_WAIT_MS)) {
       throw netError('no-answer', `No answer from ${host}: ${(err as Error)?.message ?? err}`)
     }
     throw netError('offline', `Couldn't reach ${host}: ${(err as Error)?.message ?? err}`)
   }
   stopClock()
+  answered = true
+  fromNetwork = res.headers.get(FROM_CACHE_HEADER) !== '1'
   heard()
   return watchBody(res, { startClock, stopClock, finish, heard, stopped })
 }

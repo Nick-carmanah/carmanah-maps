@@ -481,7 +481,7 @@ export function linkSlow(url: string): string {
 export async function fetchFileFromUrl(url: string, opts: { onSlow?: () => void } = {}): Promise<File> {
   let response: Response
   try {
-    response = await fetchWithin(url, {}, { ms: LINK_WAIT_MS, slowMs: ANSWER_WAIT_MS, onSlow: opts.onSlow })
+    response = await fetchWithin(url, {}, { ms: LINK_WAIT_MS, strict: true, slowMs: ANSWER_WAIT_MS, onSlow: opts.onSlow })
   } catch (err) {
     throw new Error(await linkProblem(url, err))
   }

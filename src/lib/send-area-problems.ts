@@ -26,6 +26,23 @@ export function areaMapProblems(result: {
   return parts.length ? `Map made, but ${parts.join('. Also, ')}.` : null
 }
 
+/**
+ * Did tiles fail in a way the person wasn't warned about before the map was
+ * made? Streets and terrain are counted apart: a known terrain outage
+ * (hill shading) doesn't hide streets that dropped part way, nor the other
+ * way round.
+ */
+export function tilesFailedUnwarned(
+  result: { incomplete: boolean; failedBySource: { basemap: number; terrain: number } },
+  check: Pick<TileCheck, 'offline' | 'terrainWhy'>,
+): boolean {
+  return (
+    result.incomplete ||
+    (result.failedBySource.basemap > 0 && !check.offline) ||
+    (result.failedBySource.terrain > 0 && !check.terrainWhy && !check.offline)
+  )
+}
+
 /** "No signal", or the weak-bar case, as the start of a sentence. */
 function noSignal(why: NetFailure | null): string {
   if (why === 'no-answer') return 'the signal is too weak to download it'

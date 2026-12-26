@@ -129,6 +129,70 @@ describe('terrain', () => {
   })
 })
 
+describe('a tile fetched ahead of asking the map for it again', () => {
+  it('is handed to the map from memory by either tile protocol, without asking the network', async () => {
+    const { prefetchTile, takePrefetched } = await import('../src/lib/tile-prefetch')
+    const { handleNetRequest } = await import('../src/lib/outside-tiles')
+    const { handlePackRequest } = await import('../src/lib/packs/protocol')
+    const { PackRegistry } = await import('../src/lib/packs/registry')
+    const url = 'https://tiles.openfreemap.org/planet/b/12/650/1400.pbf'
+    expect(await prefetchTile(url, (async () => new Response(new Uint8Array([1, 2, 3]))) as unknown as typeof fetch)).toBe(true)
+    const got = await handleNetRequest({ url: `carmanah-net://tile?u=${encodeURIComponent(url)}` }, new AbortController())
+    expect(new Uint8Array(got.data)).toEqual(new Uint8Array([1, 2, 3]))
+    expect(neverAnswers).not.toHaveBeenCalled()
+    await prefetchTile(url, (async () => new Response(new Uint8Array([4]))) as unknown as typeof fetch)
+    const deps = { registry: new PackRegistry(async () => null), fetch: neverAnswers as unknown as typeof fetch, getCache: async () => undefined, setCache: async () => {} }
+    const viaPack = await handlePackRequest({ url: `carmanah-pack://tile/basemap/12/650/1400?u=${encodeURIComponent(url)}` }, new AbortController(), deps)
+    expect(new Uint8Array(viaPack.data as ArrayBuffer)).toEqual(new Uint8Array([4]))
+    expect(takePrefetched(url)).toBeNull() // once only
+  })
+
+  it('a tile that doesn’t come isn’t kept', async () => {
+    const { prefetchTile, takePrefetched } = await import('../src/lib/tile-prefetch')
+    const url = 'https://tiles.openfreemap.org/planet/b/12/651/1400.pbf'
+    let came: boolean | null = null
+    prefetchTile(url).then((v) => (came = v))
+    await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS + 100)
+    expect(came).toBe(false)
+    expect(takePrefetched(url)).toBeNull()
+  })
+})
+
+describe('waits that stay strict', () => {
+  it('the map’s TileJSON: the saved copy at 4 s, even while the map server is busy sending tiles (saved areas must draw)', async () => {
+    vi.resetModules()
+    const { fetchWithin } = await import('../src/lib/net')
+    const { handlePackRequest } = await import('../src/lib/packs/protocol')
+    const { PackRegistry } = await import('../src/lib/packs/registry')
+    // A saved area being downloaded keeps tiles arriving from the same server.
+    const trickle = new ReadableStream({
+      async pull(c) {
+        await new Promise((r) => setTimeout(r, 500))
+        c.enqueue(new Uint8Array(1))
+      },
+    })
+    void (await fetchWithin('https://tiles.openfreemap.org/planet/b/1/1/1.pbf', {}, { fetch: (async () => new Response(trickle)) as unknown as typeof fetch })).arrayBuffer()
+    const saved = { tiles: ['https://tiles.openfreemap.org/planet/b/{z}/{x}/{y}.pbf'] }
+    const deps = { registry: new PackRegistry(async () => null), fetch: neverAnswers as unknown as typeof fetch, getCache: async () => saved, setCache: async () => {} }
+    const { value } = await settlesAt(() => handlePackRequest({ url: 'carmanah-pack://tilejson' }, new AbortController(), deps), 4000)
+    expect(value?.data).toEqual(saved)
+  })
+
+  it('a saved area’s read that stalls ends at 20 s even while the other reads arrive', async () => {
+    const { defaultDeps, PACK_READ_WAIT_MS } = await import('../src/lib/packs/download')
+    const { fetchWithin } = await import('../src/lib/net')
+    const trickle = new ReadableStream({
+      async pull(c) {
+        await new Promise((r) => setTimeout(r, 1000))
+        c.enqueue(new Uint8Array(1))
+      },
+    })
+    void (await fetchWithin('https://packs.test/other', {}, { fetch: (async () => new Response(trickle)) as unknown as typeof fetch })).arrayBuffer()
+    const { error } = await settlesAt(() => defaultDeps().fetch('https://packs.test/basemap.pmtiles', { headers: { Range: 'bytes=0-9' } }), PACK_READ_WAIT_MS)
+    expect(netFailure(error)).toBe('no-answer')
+  })
+})
+
 describe('satellite', () => {
   it('its tiles give up at 8 s; three in a row and the map shows streets, saying the signal is too weak', async () => {
     const { mapTransformRequest, handleNetRequest } = await import('../src/lib/outside-tiles')
@@ -215,6 +279,30 @@ describe('Send this area as a map', () => {
     expect(note.text).toBe(
       "none of this area is saved on this phone, and the map server isn't working right now, so the map would be blank. Try again later, or move the box onto a saved area.",
     )
+  })
+})
+
+describe('Send this area as a map, after making it', () => {
+  it('missing streets are said even when terrain was known to be down, and the other way round', async () => {
+    const { tilesFailedUnwarned } = await import('../src/lib/send-area-problems')
+    const known = { offline: false, terrainWhy: 'no-answer' as const }
+    expect(tilesFailedUnwarned({ incomplete: false, failedBySource: { basemap: 0, terrain: 30 } }, known)).toBe(false)
+    expect(tilesFailedUnwarned({ incomplete: false, failedBySource: { basemap: 3, terrain: 30 } }, known)).toBe(true)
+    expect(tilesFailedUnwarned({ incomplete: false, failedBySource: { basemap: 0, terrain: 2 } }, { offline: false, terrainWhy: null })).toBe(true)
+    expect(tilesFailedUnwarned({ incomplete: false, failedBySource: { basemap: 9, terrain: 9 } }, { offline: true, terrainWhy: 'offline' })).toBe(false)
+  })
+
+  it('the map server answering with an error, nothing saved: says so, not "no signal"', async () => {
+    vi.resetModules()
+    vi.stubGlobal('caches', undefined)
+    neverAnswers.mockImplementation(() => Promise.resolve(new Response('', { status: 503 })))
+    const { checkTiles } = await import('../src/map/print-render')
+    const { tileNote } = await import('../src/lib/send-area-problems')
+    let value: Awaited<ReturnType<typeof checkTiles>> | null = null
+    void checkTiles({ zoom: 12, x0: 650 * 512, y0: 1400 * 512, w: 1024, h: 768 }).then((v) => (value = v))
+    for (let i = 0; i < 50 && !value; i++) await vi.advanceTimersByTimeAsync(100)
+    expect(value).toMatchObject({ tilesUrl: null, offline: true, why: 'server' })
+    expect(tileNote(value!)!.text).toBe("the map server isn't working right now, and no map is saved on this phone. Try again later.")
   })
 })
 

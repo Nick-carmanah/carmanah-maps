@@ -1,6 +1,7 @@
 import type { RequestParameters, ResourceType } from 'maplibre-gl'
 import { fetchWithin, netError, serverError } from './net'
 import { packTransformRequest, tileOfUrl } from './packs/protocol'
+import { takePrefetched } from './tile-prefetch'
 
 /**
  * Map tiles from outside servers, with the app's one time limit
@@ -57,6 +58,9 @@ export async function handleNetRequest(
   const m = NET_URL.exec(params.url)
   const target = m ? safeDecode(m[1]) : null
   if (!target || !isOutsideTile(target)) throw new Error(`bad outside tile: ${params.url}`)
+  // Fetched already, ahead of asking the map for it again (src/lib/tile-prefetch.ts).
+  const ready = takePrefetched(target)
+  if (ready) return { data: ready }
   const res = await fetchWithin(target, { signal: abort.signal }, { fetch: deps.fetch })
   if (!res.ok) throw serverError(res, new URL(target).host)
   try {

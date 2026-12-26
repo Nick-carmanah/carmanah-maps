@@ -118,7 +118,8 @@ export const defaultDeps = (): Deps => ({
   // ("Waiting for signal…") instead of hanging without a word. Longer than
   // the app's usual 8 s: a read is up to 2 MB, and one that stops is read
   // again from its start.
-  fetch: (input, init) => fetchWithin(String(input), init, { ms: PACK_READ_WAIT_MS }),
+  // Strict: a read that stalls ends at 20 s even while the other reads arrive.
+  fetch: (input, init) => fetchWithin(String(input), init, { ms: PACK_READ_WAIT_MS, strict: true }),
   wait: (ms, signal) =>
     new Promise((resolve) => {
       const done = () => {

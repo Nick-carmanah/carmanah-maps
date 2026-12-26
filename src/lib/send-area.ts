@@ -12,8 +12,9 @@ import {
   type PageSizeId,
 } from './geopdf-write'
 import { renderArea, type PrintLayers, type TileCheck } from '../map/print-render'
+import { throwIfAborted } from './compat'
 
-export { areaMapProblems, tileNote } from './send-area-problems'
+export { areaMapProblems, tileNote, tilesFailedUnwarned } from './send-area-problems'
 
 /**
  * "Send this area as a map": the glue between the sheet (SendAreaSheet), the
@@ -96,6 +97,8 @@ export interface AreaMap {
   ms: number
   pieces: number
   failedTiles: number
+  /** Failed tiles by source (src/map/print-render.ts). */
+  failedBySource: { basemap: number; terrain: number }
   incomplete: boolean
   /** Symbol keys whose picture could not be drawn: their pins are plain grey pins on this map. */
   symbolsNotDrawn: string[]
@@ -119,7 +122,7 @@ export async function createAreaMap(options: AreaMapOptions): Promise<AreaMap> {
     onProgress: (done, total) =>
       report(total > 1 ? `Drawing the map, part ${Math.min(done + 1, total)} of ${total}…` : 'Drawing the map…'),
   })
-  options.signal?.throwIfAborted()
+  throwIfAborted(options.signal)
   report('Building the PDF…')
   const pdf = await buildGeoPdf({
     title: options.title,
@@ -142,6 +145,7 @@ export async function createAreaMap(options: AreaMapOptions): Promise<AreaMap> {
     ms: Math.round(performance.now() - started),
     pieces: rendered.pieces.length,
     failedTiles: rendered.failedTiles,
+    failedBySource: rendered.failedBySource,
     incomplete: rendered.incomplete,
     symbolsNotDrawn: rendered.symbolsNotDrawn,
   }

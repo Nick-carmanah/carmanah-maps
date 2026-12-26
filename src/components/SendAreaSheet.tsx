@@ -19,6 +19,7 @@ import { checkTiles, type PrintLayers, type TileCheck } from '../map/print-rende
 import {
   areaMapProblems,
   tileNote,
+  tilesFailedUnwarned,
   createAreaMap,
   defaultTitle,
   downloadMapFile,
@@ -209,7 +210,7 @@ export default function SendAreaSheet({ map, layers, basemap, onClose, onNotify 
       // Offline gaps were warned about before; this is for surprises (a
       // network drop mid-way), and for pins whose symbol couldn't be drawn.
       const problems = areaMapProblems({
-        tilesMissing: result.incomplete || (result.failedTiles > 0 && !fresh.offline && !fresh.terrainWhy),
+        tilesMissing: tilesFailedUnwarned(result, fresh),
         symbolsNotDrawn: result.symbolsNotDrawn,
       })
       setPhase({ name: 'done', result, problems })
