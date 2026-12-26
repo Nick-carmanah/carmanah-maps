@@ -143,7 +143,6 @@
 /* ---- Selected: yellow, and a frame twice as thick ---- */
 :root[data-theme='sunlight'] .layer-panel .layer-row .basemap-choice button.selected,
 :root[data-theme='sunlight'] .btn.active,
-:root[data-theme='sunlight'] .nwcg-btn.selected,
 :root[data-theme='sunlight'] .page-card.chosen {
   box-shadow: inset 0 0 0 2px var(--selected-line);
 }
@@ -167,12 +166,6 @@
 /* The map that is open, in My Maps: a bar down its left edge. */
 :root[data-theme='sunlight'] .map-row.current {
   box-shadow: inset 6px 0 0 var(--selected-line);
-}
-
-/* A pin's symbol, picked: a white band inside the black ring, so the ring
-   shows on a dark symbol too. */
-:root[data-theme='sunlight'] .symbol-btn.selected {
-  box-shadow: inset 0 0 0 2px var(--bg);
 }
 
 /* ---- Pin symbols: the row in the pin form, and the picker ----
@@ -258,6 +251,40 @@
   box-shadow:
     0 0 0 2px var(--on-accent),
     0 1px 6px var(--shadow-55);
+}
+
+/* ---- The tool bar under the map, and the Mark sheet ----
+   Dark says what a tool is doing by turning its picture and label yellow.
+   Yellow on white is too faint to carry that, so here it is said with
+   frames, drawn inside the button (its edge is there in Dark, see-through).
+   Mark itself is yellow with a black edge, from theme.css. */
+
+/* A tool that is on (measuring): a frame twice as thick. */
+:root[data-theme='sunlight'] .bar-btn[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px var(--chrome-state);
+}
+
+/* Something of this tool is going on: a track recording, paused or waiting
+   to be saved, navigating, an offline map being saved. An edge with a yellow
+   band inside it, as on the map's buttons. (Dark leaves a recording track's
+   label white and shows it by the red dot alone, 7 px wide: too little to
+   find in the sun, so it is framed here too.) */
+:root[data-theme='sunlight'] .bar-btn[data-state] {
+  border-color: var(--chrome-line);
+  box-shadow: inset 0 0 0 3px var(--chrome-on-bg);
+}
+
+/* The type chosen on the Mark sheet: yellow, and a frame twice as thick. */
+:root[data-theme='sunlight'] .mark-type[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px var(--chrome-on);
+}
+
+/* Close at the foot of a list of tools (More, Track, Go to). A patch under
+   the button hides the list as it scrolls past; it starts at the inside of
+   the button's bottom edge and so covers that edge. One pixel of grey in
+   Dark; here it is the button's black line, so the patch starts below it. */
+:root[data-theme='sunlight'] .tool-sheet .sheet-close-btn::after {
+  top: calc(100% + var(--line-w));
 }
 
 /* Not used by a screen today; white on the red if one does. */

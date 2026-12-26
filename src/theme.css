@@ -50,9 +50,6 @@
   --area-box-edge: #1a1a1a;
   --area-dim: rgba(0, 0, 0, 0.42);
 
-  /* A pin's symbol: its own colour (not ours to change) with white on it. */
-  --symbol-text: #fff;
-
   /* The QR code that is sent: black on white with its quiet margin, always. */
   --qr-paper: #fff;
   --qr-text: #444;
@@ -105,6 +102,9 @@
   --bg-band: rgba(255, 255, 255, 0.03);
   --bg-open: rgba(255, 255, 255, 0.025);
   --bg-qr-screen: #161616;
+  /* Where the solid foot of a sheet thins out to the sheet's own see-through
+     (toolbar.css: the part of a sheet that lies over the tool bar is --bg). */
+  --bg-thin: rgba(26, 26, 26, 0);
   /* ... while a finger is on them */
   --bg-press: #383838;
   --bg-press-row: #303030;
@@ -118,6 +118,7 @@
   --text-bright: #d4d4d4;
   --text-muted: #c4c4c4;
   --text-hint: #bdbdbd;
+  --text-sub: #c9c9c9;
   --text-dim: #bbb;
   --text-label: #ccc;
   --text-faint: #999;
@@ -140,6 +141,8 @@
   --line-hover: #888;
   --line-dot: #666;
   --line-check: #d4d4d4;
+  /* The tool bar's edge against the map. */
+  --line-bar: #5a5a5a;
   /* Hairlines between the rows of a list */
   --divider: #2e2e2e;
   --divider-soft: #2a2a2a;
@@ -160,7 +163,6 @@
   --warning-btn-bg: #111;
   --accent-native: #facc15;
   --pick-ring: #fff;
-  --symbol-btn-bg: #2a2a2a;
   /* The field being typed in */
   --focus-line: #facc15;
   --focus-glow: rgba(250, 204, 21, 0.45);
@@ -219,7 +221,8 @@
   --nav-pointer: #4ade80;
   --nav-pointer-line: #052e16;
 
-  /* On the map: coordinate bar, buttons, the bar of the tool in use, compass */
+  /* On the map: coordinate bar, buttons, the bar of the tool in use, compass.
+     Under it: the tool bar, and what is chosen on the Mark sheet. */
   --chrome-bg: #161616;
   --chrome-text: #fff;
   --chrome-line: #fff;
@@ -229,6 +232,7 @@
   --chrome-disabled: #8a8a8a;
   --chrome-on-bg: #facc15;
   --chrome-on: #161616;
+  --chrome-on-press: #d9ad0a;
   --chrome-state: #facc15;
   --chrome-alert-bg: #7f1d1d;
   --chrome-readout: #facc15;
@@ -260,6 +264,8 @@
   --bg-band: #eee;
   --bg-open: #f2f2f2;
   --bg-qr-screen: #fff;
+  /* Nothing thins out: a sheet is solid white from top to foot. */
+  --bg-thin: #fff;
   --bg-press: #d9d9d9;
   --bg-press-row: #d9d9d9;
   --bg-press-menu: #d9d9d9;
@@ -272,6 +278,7 @@
   --text-bright: #000;
   --text-muted: #333;
   --text-hint: #333;
+  --text-sub: #333;
   --text-dim: #333;
   --text-label: #333;
   --text-faint: #333;
@@ -293,6 +300,7 @@
   --line-hover: #000;
   --line-dot: #000;
   --line-check: #000;
+  --line-bar: #000;
   --divider: #595959;
   --divider-soft: #595959;
   --divider-strong: #595959;
@@ -313,7 +321,6 @@
   --warning-btn-bg: #000;
   --accent-native: #000;
   --pick-ring: #000;
-  --symbol-btn-bg: #333;
   --focus-line: #000;
   --focus-glow: #1d4ed8;
 
@@ -377,6 +384,7 @@
   --chrome-disabled: #424242;
   --chrome-on-bg: #facc15;
   --chrome-on: #000;
+  --chrome-on-press: #d9ad0a;
   --chrome-state: #000;
   --chrome-alert-bg: #991b1b;
   --chrome-readout: #000;

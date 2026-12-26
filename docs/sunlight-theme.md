@@ -20,7 +20,11 @@ More pictures, each with Dark above Sunlight:
 [export, Send by QR, offline maps, navigation and location help](phone-ui/sunlight-send-offline-nav.jpg),
 [over a light map, a dark map and a white GeoPDF](phone-ui/sunlight-over-the-map.jpg),
 [an error, navigating, location off, recording, and the screens that stay as they are](phone-ui/sunlight-states-and-fixed-screens.jpg),
-[pin symbols: the pin form's symbol field, the picker, its search, and what is said when a symbol can't be shown](phone-ui/sunlight-symbols.jpg).
+[pin symbols: the pin form's symbol field, the picker, its search, and what is said when a symbol can't be shown](phone-ui/sunlight-symbols.jpg),
+[the tool bar under the map and what each button says while its tool is working](phone-ui/sunlight-toolbar.jpg),
+[one-tap Mark](phone-ui/sunlight-mark-sheet.jpg),
+[the sheets that open over the bar](phone-ui/sunlight-toolbar-sheets.jpg),
+[the bar and the Mark sheet with the phone on its side](phone-ui/sunlight-toolbar-landscape.jpg).
 The dark map in those pictures is the streets map darkened, so that nobody's
 satellite imagery is published here.
 
@@ -29,7 +33,7 @@ satellite imagery is published here.
 | File | What is in it |
 |---|---|
 | `src/theme.css` | Every colour the interface uses, as a variable, in three blocks: the same in both looks, Dark, Sunlight. |
-| `src/sunlight.css` | What only Sunlight draws: the heavier frame of what is selected, the blue focus ring, dashed switched-off buttons, an edge on buttons that Dark shows by their fill alone (the pin symbol buttons), the strip under the phone's clock. Every rule starts with `:root[data-theme='sunlight']`. |
+| `src/sunlight.css` | What only Sunlight draws: the heavier frame of what is selected, the blue focus ring, dashed switched-off buttons, an edge on buttons that Dark shows by their fill alone (the pin symbol buttons), the frames that say what a tool on the bar is doing, the strip under the phone's clock. Every rule starts with `:root[data-theme='sunlight']`. |
 | `src/lib/theme.ts` | The setting, and keeping `<html data-theme>` and `<meta name="theme-color">` right while the page is open. It reads the stored choice again whenever the page comes back in front, so a choice written elsewhere (another tab, the crew app) is picked up without a reload. |
 | `src/lib/theme-boot.ts` | The few lines that set the look before the first paint. `build/theme-boot.ts` writes them into `index.html`. |
 | `src/components/ThemeSetting.tsx` | The three buttons, used in the three places. |
@@ -55,6 +59,44 @@ satellite imagery is published here.
    the phone's clock too: add it to the strip rule at the top of
    `src/sunlight.css`. The test names any that is missing.
 6. Look at the screen in both looks before it goes in.
+
+## The tool bar and the Mark sheet
+
+The bar under the map ([tool-bar-and-mark.md](tool-bar-and-mark.md)) uses
+the map buttons' colours (`--chrome-*`), with an edge of its own against the
+map (`--line-bar`). Dark says what a tool is doing by turning its picture
+and label yellow. Yellow on white cannot carry that, so Sunlight says it
+with frames, drawn inside the button so nothing moves:
+
+| On the bar | Dark | Sunlight |
+|---|---|---|
+| Mark | yellow button | yellow button with a black edge |
+| Measure, while measuring | yellow outline, yellow label | black outline twice as thick |
+| Track: recording | red middle that beats, the time as its label | the same, and a black edge with a yellow band inside |
+| Track: paused, or stopped and not saved yet | yellow picture and label | black edge with a yellow band inside |
+| Go to, while navigating | yellow picture and label | black edge with a yellow band inside |
+| More, while an offline map is being saved | yellow, with the percent in a yellow tag | black edge with a yellow band inside; the tag has a black edge |
+
+On the Mark sheet the type that was chosen is yellow in both looks; in
+Sunlight it also has a black frame twice as thick, as everything selected
+has. The offer beside the status line ("Turn on location", "Move it to
+where you are") is a yellow outline in Dark and a black one in Sunlight.
+
+**The foot of a sheet over the bar.** In Dark a sheet is a few percent
+see-through, so the part of it that lies over the bar is made solid by a
+gradient (`toolbar.css`): `--bg` for as deep as the bar, thinning to
+`--bg-thin`. In Dark those are the sheet's colour at full strength and the
+same colour with nothing of it. In Sunlight a sheet is solid white already,
+so both are white and the gradient draws nothing; a darker or see-through
+`--bg-thin` there would put a band across the foot of every sheet. A new
+sheet that opens from the bottom joins that one rule; the test fails on a
+gradient anywhere else.
+
+**Close at the foot of More, Track and Go to** stays put while the list
+scrolls, with a patch under it that hides the list as it passes
+(`phone-ui.css`). The patch starts at the inside of the button's bottom
+edge. In Sunlight that edge is a 2 px black line, so there the patch starts
+one edge lower (`sunlight.css`), or the button would have no bottom line.
 
 ## Left alone on purpose
 
@@ -130,5 +172,9 @@ satellite imagery is published here.
   why (the plain pin, the position dot's heading cone);
 - fails if a screen that covers the strip under the phone's clock has no
   strip of its own, and if a pin symbol's button loses its edge in Sunlight;
+- fails if a tool on the bar that is on or working is shown in Sunlight by
+  colour alone, if the foot of a sheet over the bar would show a band in
+  Sunlight or is not the sheet's own colour in Dark, and if Close at the foot
+  of a list of tools loses its bottom edge;
 - runs the script that is written into the page against the app's own rules
   for whose setting it is and which look it gives.

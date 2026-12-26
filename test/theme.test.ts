@@ -171,6 +171,8 @@ const SURFACES = [
   '--bg-band',
   '--bg-open',
   '--bg-qr-screen',
+  // What a sheet's solid foot thins out to (toolbar.css): in Dark the sheet's own fill shows there.
+  '--bg-thin',
 ]
 /** The same while a finger is on them. */
 const PRESSED = ['--bg-press', '--bg-press-row', '--bg-press-menu', '--bg-press-list']
@@ -187,6 +189,7 @@ const READING = [
   '--text-bright',
   '--text-muted',
   '--text-hint',
+  '--text-sub',
   '--text-dim',
   '--text-label',
   '--text-faint',
@@ -268,10 +271,12 @@ const CHECKS: Check[] = [
   },
   { name: 'a map button that is switched off', kind: 'text', of: ['--chrome-disabled'], on: ['--chrome-bg', '--chrome-press', '--chrome-press-btn'] },
   { name: 'a map button that is on', kind: 'text', of: ['--chrome-on'], on: ['--chrome-on-bg'] },
+  // The tool bar under the map (toolbar.css). Its buttons are the map buttons' colours; these two pairs are its own.
+  { name: 'Mark on the tool bar, under a finger', kind: 'text', of: ['--chrome-on'], on: ['--chrome-on-press'] },
+  { name: 'a type on the Mark sheet, under a finger', kind: 'text', of: ['--text-strong'], on: ['--chrome-press'] },
   { name: 'messages', kind: 'text', of: ['--toast-text'], on: ['--toast-bg'] },
   { name: 'the scale bar and map credits', kind: 'text', of: ['--scale-text', '--credits-text'], on: ['--scale-bg', '--credits-bg'] },
   { name: 'the words under a QR code', kind: 'text', of: ['--qr-text'], on: ['--qr-paper'] },
-  { name: 'a symbol in the picker', kind: 'text', of: ['--symbol-text'], on: ['--symbol-btn-bg'] },
 
   {
     name: 'outlines of buttons, fields, cards and sheets',
@@ -288,6 +293,7 @@ const CHECKS: Check[] = [
       '--line-hover',
       '--line-dot',
       '--line-check',
+      '--line-bar',
     ],
     on: SURFACES,
   },
@@ -310,7 +316,7 @@ const CHECKS: Check[] = [
   {
     name: 'filled buttons against the sheet',
     kind: 'line',
-    of: ['--primary-bg', '--primary-line', '--primary-bg-press', '--delete-bg', '--danger-bg', '--warning-btn-bg', '--symbol-btn-bg'],
+    of: ['--primary-bg', '--primary-line', '--primary-bg-press', '--delete-bg', '--danger-bg', '--warning-btn-bg'],
     on: SURFACES,
   },
   { name: 'progress bars: the track', kind: 'line', of: ['--bar-track-import', '--bar-track-gps', '--bar-track-pack'], on: SURFACES },
@@ -339,6 +345,8 @@ const CHECKS: Check[] = [
  */
 const ON_THE_MAP: { name: string; fill: string; edges: string[] }[] = [
   { name: 'coordinate bar and map buttons', fill: '--chrome-bg', edges: ['--chrome-line'] },
+  // Not on the map but against it: the map ends where the bar begins, at this line.
+  { name: 'the tool bar under the map', fill: '--chrome-bg', edges: ['--line-bar'] },
   // On: yellow, with an edge in the icon's colour. Showing or working: the plain button with its edge in the state colour.
   { name: 'a map button that is on', fill: '--chrome-on-bg', edges: ['--chrome-on'] },
   { name: 'a map button that is showing or working', fill: '--chrome-bg', edges: ['--chrome-state'] },
@@ -459,17 +467,19 @@ const DARK_TODAY: Record<string, string> = {
   'the same while pressed': '4.66 --compass-n on --chrome-press-btn',
   'a map button that is switched off': '2.56 --chrome-disabled on --chrome-press-btn',
   'a map button that is on': '11.81 --chrome-on on --chrome-on-bg',
+  'Mark on the tool bar, under a finger': '8.55 --chrome-on on --chrome-on-press',
+  'a type on the Mark sheet, under a finger': '11.37 --text-strong on --chrome-press',
   messages: '18.88 --toast-text on --toast-bg',
   'the scale bar and map credits': '14.35 --scale-text on --scale-bg',
   'the words under a QR code': '9.73 --qr-text on --qr-paper',
-  'a symbol in the picker': '14.35 --symbol-text on --symbol-btn-bg',
   'outlines of buttons, fields, cards and sheets': '1.00 --line-card on --bg-control-strong',
   'lines between rows': '1.00 --divider-soft on --bg-control',
   'selected and focus marks': '2.90 --focus-glow on --bg-control-strong',
   'the edge of a selected row or button': '5.66 --selected-line on --selected-bg-strong',
   'error, warning and phone-number outlines': '1.26 --danger-line on --bg-control-strong',
   'the edge of a warning or an error box': '2.42 --invalid-line on --warn-bg',
-  'filled buttons against the sheet': '1.00 --symbol-btn-bg on --bg-control',
+  // Was 1.00, for the round button under a pin's letter in the old pin form; that button and its colour are gone.
+  'filled buttons against the sheet': '1.02 --warning-btn-bg on --bg-page',
   'progress bars: the track': '1.00 --bar-track-gps on --bg-control',
   'progress bars: how far': '8.25 --bar-fill-import on --bar-track-import',
   'progress bars: how far (GPS)': '6.70 --bar-fill-gps on --bar-track-gps',
@@ -488,6 +498,7 @@ const DARK_TODAY: Record<string, string> = {
  * shape (the icon, the readout) still reads; it is the outline that is faint.
  */
 const DARK_LOST_ON_THE_MAP_TODAY: string[] = [
+  'the tool bar under the map over forest: 2.37',
   'the navigation readout over dark satellite: 2.95',
   'the navigation readout over forest: 2.28',
   'sheets and the import chip over dark satellite: 1.85',
@@ -569,7 +580,8 @@ describe('src/theme.css', () => {
 
   it('counts every fill as something text can be on, or says what is drawn there instead', () => {
     const under = new Set([...CHECKS.filter((c) => c.kind === 'text').flatMap((c) => c.on), ...NOTHING_WRITTEN_ON])
-    const missed = [...usedFor(/^background(-color)?$/)].filter(([name]) => !under.has(name) && !notChecked.has(name))
+    // background-image too: a gradient is a fill (the solid foot of a sheet over the tool bar).
+    const missed = [...usedFor(/^background(-color|-image)?$/)].filter(([name]) => !under.has(name) && !notChecked.has(name))
     expect(missed.map(([name, where]) => `${name} (${where})`)).toEqual([])
   })
 
@@ -620,7 +632,7 @@ describe('Sunlight: contrast', () => {
     expect(contrast(parseColour(SUN['--chrome-line'])!, parseColour(SUN['--chrome-on-bg'])!)).toBeGreaterThanOrEqual(7)
     // sunlight.css adds the heavier frame.
     const css = code(read('sunlight.css'))
-    for (const selected of ['.btn.active', '.basemap-choice button.selected', '.seg button.selected', ".coord-formats button[aria-pressed='true']", ".map-btn[aria-pressed='true']"]) {
+    for (const selected of ['.btn.active', '.basemap-choice button.selected', '.seg button.selected', ".coord-formats button[aria-pressed='true']", ".map-btn[aria-pressed='true']", ".bar-btn[aria-pressed='true']", ".mark-type[aria-pressed='true']"]) {
       expect(css, selected).toContain(selected)
     }
   })
@@ -925,6 +937,110 @@ describe('src/sunlight.css', () => {
       ['border-color', 'var(--selected-line)'],
       ['box-shadow', 'inset 0 0 0 2px var(--selected-line)'],
     ])
+  })
+
+  // The tool bar under the map (components/toolbar.css). Dark says what a tool is doing by turning its picture
+  // and label yellow; in Sunlight that colour is the same black as every other label.
+  it('says what a tool on the bar is doing with a frame, where Dark says it with yellow', () => {
+    const bar = rules(read('components/toolbar.css'))
+    const decl = (list: Rule[], selector: string, property: string) => list.find((r) => r.selector === selector)?.decls.find(([p]) => p === property)?.[1]
+    const yellowWords = bar.filter((r) => r.selector.includes('.bar-btn') && r.decls.some(([p, v]) => p === 'color' && v === 'var(--chrome-state)'))
+    expect(yellowWords.flatMap((r) => selectors(r.selector)).sort()).toEqual([
+      ".bar-btn[aria-pressed='true']",
+      ".bar-btn[data-state='busy']",
+      ".bar-btn[data-state='paused']",
+      ".bar-btn[data-state='review']",
+    ])
+    expect(SUN['--chrome-state']).toBe(SUN['--chrome-text'])
+    // On: the edge it has in Dark, and as much again inside it.
+    expect(decl(bar, '.bar-btn', 'border')).toBe('2px solid transparent')
+    expect(decl(bar, ".bar-btn[aria-pressed='true']", 'border-color')).toBe('var(--chrome-state)')
+    expect(decl(sunlight, `${SUNLIGHT} .bar-btn[aria-pressed='true']`, 'box-shadow')).toBe('inset 0 0 0 2px var(--chrome-state)')
+    // Going on: every state a button can be given, the recording one too (Dark shows that by a red dot alone).
+    const going = sunlight.find((r) => r.selector === `${SUNLIGHT} .bar-btn[data-state]`)
+    expect(going?.decls).toEqual([
+      ['border-color', 'var(--chrome-line)'],
+      ['box-shadow', 'inset 0 0 0 3px var(--chrome-on-bg)'],
+    ])
+    expect(contrast(parseColour(SUN['--chrome-line'])!, parseColour(SUN['--chrome-bg'])!)).toBeGreaterThanOrEqual(7)
+    expect(contrast(parseColour(SUN['--chrome-line'])!, parseColour(SUN['--chrome-on-bg'])!)).toBeGreaterThanOrEqual(7)
+    // Mark, the filled one: yellow is nearly white, so its edge is what shows it. See-through in Dark (the bar's own colour).
+    expect(decl(bar, ".bar-btn[data-ctl='bar-mark']", 'border-color')).toBe('var(--chrome-on)')
+    expect(DARK['--chrome-on']).toBe(DARK['--chrome-bg'])
+    expect(contrast(parseColour(SUN['--chrome-on'])!, parseColour(SUN['--chrome-bg'])!)).toBeGreaterThanOrEqual(7)
+    expect(contrast(parseColour(SUN['--chrome-on'])!, parseColour(SUN['--chrome-on-bg'])!)).toBeGreaterThanOrEqual(7)
+    // The red middle of the Track button while it records: a shape, 3:1 on the bar at rest and under a finger.
+    expect(decl(bar, ".bar-btn[data-state='recording'] .track-core", 'fill')).toBe('var(--rec-dot)')
+    for (const under of ['--chrome-bg', '--chrome-press']) {
+      expect(contrast(parseColour(SUN['--rec-dot'])!, parseColour(SUN[under])!), under).toBeGreaterThanOrEqual(3)
+    }
+    // The bar's edge against the map, upright and on its side: an outline, so as thick as the look's outlines.
+    const edges = bar.filter((r) => r.selector === '.tool-bar').flatMap((r) => r.decls.filter(([p, v]) => /^border-(top|right)$/.test(p) && v !== 'none'))
+    expect(edges).toEqual([
+      ['border-top', 'var(--line-w) solid var(--line-bar)'],
+      ['border-right', 'var(--line-w) solid var(--line-bar)'],
+    ])
+    // The type chosen on the Mark sheet: yellow with a frame twice as thick.
+    expect(decl(bar, '.mark-type', 'border')).toBe('2px solid var(--line-sheet-strong)')
+    expect(decl(bar, ".mark-type[aria-pressed='true']", 'border-color')).toBe('var(--chrome-on)')
+    expect(decl(sunlight, `${SUNLIGHT} .mark-type[aria-pressed='true']`, 'box-shadow')).toBe('inset 0 0 0 2px var(--chrome-on)')
+  })
+
+  // Close stays at the foot of a list of tools (More, Track, Go to) with a patch under it that hides the list as
+  // it scrolls past (phone-ui.css). The patch starts at the inside of the button's bottom edge, so it lies over
+  // that edge: a pixel of grey in Dark, the button's whole black line in Sunlight.
+  it('keeps the bottom edge of Close at the foot of a list of tools', () => {
+    const phone = rules(read('phone-ui.css'))
+    const decl = (list: Rule[], selector: string, property: string) => list.find((r) => r.selector === selector)?.decls.find(([p]) => p === property)?.[1]
+    expect(decl(phone, '.tool-sheet .sheet-close-btn', 'position')).toBe('sticky')
+    expect(decl(phone, '.tool-sheet .sheet-close-btn::after', 'position')).toBe('absolute')
+    expect(decl(phone, '.tool-sheet .sheet-close-btn::after', 'top')).toBe('100%')
+    expect(decl(phone, '.tool-sheet .sheet-close-btn::after', 'background')).toBe('var(--bg)')
+    // Sunlight: the patch starts one edge lower, clear of the line.
+    expect(sunlight.find((r) => r.selector === `${SUNLIGHT} .tool-sheet .sheet-close-btn::after`)?.decls).toEqual([['top', 'calc(100% + var(--line-w))']])
+    expect(SUN['--line-w']).toBe('2px')
+    expect(contrast(parseColour(SUN['--line-bold'])!, parseColour(SUN['--bg'])!)).toBeGreaterThanOrEqual(7)
+  })
+
+  // A sheet is a little see-through in Dark, so the part of it that lies over the tool bar is made solid by a
+  // gradient in the sheet's own colour (toolbar.css). In Sunlight a sheet is solid white already: the gradient
+  // has to be that same white from end to end, or every sheet has a band across its foot.
+  it('leaves no band at the foot of a sheet that lies over the tool bar', () => {
+    const feet = sheets
+      .filter((s) => s !== 'theme.css')
+      .flatMap((sheet) => rules(read(sheet)).map((rule) => ({ sheet, rule })))
+      // (The two small pictures of a base map in My Maps are gradients of their own colours: FIXED_COLOURS.)
+      .filter(({ sheet, rule }) => rule.decls.some(([, v]) => /gradient\(/.test(v)) && !FIXED_COLOURS.some((f) => f.sheet === sheet && f.selector === rule.selector))
+    // Upright (the bar is under a sheet's foot) and on its side (under its left edge).
+    expect(feet.map(({ sheet, rule }) => `${sheet} ${[...rule.within, rule.selector].join(' ')}`)).toEqual([
+      'components/toolbar.css .app :is(.tool-sheet, .feature-sheet, .layer-panel, .offline-sheet)',
+      'components/toolbar.css @media (max-height: 480px) and (min-width: 560px) .app :is(.tool-sheet, .feature-sheet, .layer-panel, .offline-sheet)',
+    ])
+    for (const { rule } of feet) {
+      const [property, value] = rule.decls.find(([, v]) => /gradient\(/.test(v))!
+      expect(property).toBe('background-image')
+      expect([...value.matchAll(/var\((--[\w-]+)\)/g)].map((m) => m[1])).toEqual(['--bg', '--bg-thin'])
+    }
+    // Dark: the sheet's colour with nothing see-through, thinning to the same colour with nothing of it.
+    const sheet = parseColour(DARK['--bg-sheet'])!
+    expect(sheet[3]).toBeLessThan(1)
+    expect(parseColour(DARK['--bg'])).toEqual([sheet[0], sheet[1], sheet[2], 1])
+    expect(parseColour(DARK['--bg-thin'])).toEqual([sheet[0], sheet[1], sheet[2], 0])
+    // Sunlight: one white, whatever the sheet.
+    expect(parseColour(SUN['--bg'])).toEqual(WHITE)
+    expect(parseColour(SUN['--bg-thin'])).toEqual(WHITE)
+    const own = feet.flatMap(({ rule }) => selectors(rule.selector.replace(/^\.app :is\((.*)\)$/, '$1')))
+    expect([...new Set(own)].sort()).toEqual(['.feature-sheet', '.layer-panel', '.offline-sheet', '.tool-sheet'])
+    for (const selector of new Set(own)) {
+      const fill = sheets
+        .filter((s) => s !== 'theme.css' && s !== 'sunlight.css')
+        .flatMap((s) => rules(read(s)))
+        .filter((r) => r.selector === selector && r.within.length === 0)
+        .flatMap((r) => r.decls.filter(([p]) => p === 'background'))
+        .map(([, v]) => /^var\((--[\w-]+)\)$/.exec(v)?.[1])
+      expect(fill.length, selector).toBeGreaterThan(0)
+      for (const name of fill) expect(parseColour(SUN[name!]), `${selector} ${name}`).toEqual(WHITE)
+    }
   })
 
   // Fading is fine on a dark page; on white it leaves a pale grey shape nobody can see in the sun.

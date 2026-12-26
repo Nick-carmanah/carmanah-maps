@@ -389,24 +389,6 @@ html, body, #root {
   flex-shrink: 0;
 }
 
-/* A pin's symbol in place of the kind icon (FeatureIcon). */
-.kind-icon .symbol-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  color: var(--symbol-text);
-  font-size: 9px;
-  font-weight: 700;
-  line-height: 1;
-  vertical-align: middle;
-}
-
-.kind-icon img.symbol-badge {
-  object-fit: contain;
-}
-
 /* ---- Feature edit sheet ---- */
 .feature-sheet {
   position: absolute;
@@ -445,31 +427,6 @@ html, body, #root {
    starts to scroll. */
 .feature-sheet .sheet-scroll > * {
   flex-shrink: 0;
-}
-
-.symbol-row {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.symbol-btn {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  border: 2px solid transparent;
-  background: var(--symbol-btn-bg);
-  color: var(--symbol-text);
-  font-size: 14px;
-  font-weight: 700;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.symbol-btn.selected {
-  border-color: var(--pick-ring);
 }
 
 .fence-row {
@@ -623,54 +580,6 @@ html, body, #root {
   color: var(--text-hint);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
-}
-
-.nwcg-picker {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.nwcg-picker input {
-  background: var(--bg-control);
-  border: var(--line-w) solid var(--line);
-  border-radius: 8px;
-  color: var(--text);
-  font-size: 13px;
-  padding: 8px 10px;
-}
-
-.nwcg-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
-  gap: 6px;
-  max-height: 260px;
-  overflow-y: auto;
-}
-
-.nwcg-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  background: var(--bg-row);
-  border: var(--line-w) solid var(--line-card);
-  border-radius: 8px;
-  color: var(--text-soft);
-  font-size: 12px;
-  padding: 8px 4px;
-  cursor: pointer;
-  text-align: center;
-}
-
-.nwcg-btn img {
-  width: 28px;
-  height: 28px;
-}
-
-.nwcg-btn.selected {
-  border-color: var(--selected-line);
-  background: var(--selected-bg-soft);
 }
 
 .attr-section {
@@ -1042,12 +951,6 @@ html, body, #root {
   padding: 6px 8px;
   resize: vertical;
   font-family: inherit;
-}
-
-.symbol-btn .imported-icon {
-  width: 22px;
-  height: 22px;
-  object-fit: contain;
 }
 
 .export-layers {

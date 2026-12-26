@@ -3,6 +3,12 @@
  * ones both looks share, then Dark's own). These are the colours the
  * stylesheets held before there was a second look.
  *
+ * Changed on purpose since: four values the tool bar and the Mark sheet
+ * brought (--bg-thin, --text-sub, --line-bar, --chrome-on-press), each the
+ * colour written in their stylesheet; and two taken out with the pin form's
+ * old symbol buttons, which nothing draws now (--symbol-text,
+ * --symbol-btn-bg).
+ *
  * test/theme.test.ts fails when src/theme.css and this list differ, so Dark
  * cannot change by accident. To change Dark on purpose, change both, and say
  * so in the pull request.
@@ -30,7 +36,6 @@ export const DARK_LOOK: Record<string, string> = {
   '--area-box': '#fb923c',
   '--area-box-edge': '#1a1a1a',
   '--area-dim': 'rgba(0, 0, 0, 0.42)',
-  '--symbol-text': '#fff',
   '--qr-paper': '#fff',
   '--qr-text': '#444',
   '--camera-bg': '#000',
@@ -62,6 +67,7 @@ export const DARK_LOOK: Record<string, string> = {
   '--bg-band': 'rgba(255, 255, 255, 0.03)',
   '--bg-open': 'rgba(255, 255, 255, 0.025)',
   '--bg-qr-screen': '#161616',
+  '--bg-thin': 'rgba(26, 26, 26, 0)',
   '--bg-press': '#383838',
   '--bg-press-row': '#303030',
   '--bg-press-menu': '#2a2a2a',
@@ -72,6 +78,7 @@ export const DARK_LOOK: Record<string, string> = {
   '--text-bright': '#d4d4d4',
   '--text-muted': '#c4c4c4',
   '--text-hint': '#bdbdbd',
+  '--text-sub': '#c9c9c9',
   '--text-dim': '#bbb',
   '--text-label': '#ccc',
   '--text-faint': '#999',
@@ -92,6 +99,7 @@ export const DARK_LOOK: Record<string, string> = {
   '--line-hover': '#888',
   '--line-dot': '#666',
   '--line-check': '#d4d4d4',
+  '--line-bar': '#5a5a5a',
   '--divider': '#2e2e2e',
   '--divider-soft': '#2a2a2a',
   '--divider-strong': '#333',
@@ -109,7 +117,6 @@ export const DARK_LOOK: Record<string, string> = {
   '--warning-btn-bg': '#111',
   '--accent-native': '#facc15',
   '--pick-ring': '#fff',
-  '--symbol-btn-bg': '#2a2a2a',
   '--focus-line': '#facc15',
   '--focus-glow': 'rgba(250, 204, 21, 0.45)',
   '--primary-bg': '#c2410c',
@@ -161,6 +168,7 @@ export const DARK_LOOK: Record<string, string> = {
   '--chrome-disabled': '#8a8a8a',
   '--chrome-on-bg': '#facc15',
   '--chrome-on': '#161616',
+  '--chrome-on-press': '#d9ad0a',
   '--chrome-state': '#facc15',
   '--chrome-alert-bg': '#7f1d1d',
   '--chrome-readout': '#facc15',
