@@ -8,6 +8,7 @@ import { areaBbox, bboxRing, ringsFromGeoJSON, ringsHectares, type Bbox, type Lo
 import { loadCatalog, resolveUrl, sourceFor, PACKS_URL, type LoadedCatalog } from '../lib/packs/catalog'
 import { OFM_MAX_TILES, planCut, planSmall, planWhole, type PlannedDownload } from '../lib/packs/download'
 import { packDownloads, type SmallSources } from '../lib/packs/manager'
+import { myAreaRequest } from '../lib/packs/my-area'
 import { packRegistry } from '../lib/packs/registry'
 import { formatMB } from '../lib/packs/format'
 import { formatArea } from '../lib/units'
@@ -126,10 +127,12 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
       return f ? { name: f.name, fireNumber: f.fireNumber, area: { rings: f.rings, bufferM } } : null
     }
     if (choice === 'area') {
+      // Offline maps are shared by everyone on the phone: the pack gets the
+      // box around the area and a name by where it is, never the person's
+      // shape or the name they gave it (lib/packs/my-area.ts).
       const f = areas.find((x) => x.id === areaId)
       if (!f) return null
-      const ring = (f.coordinates as Position[]).map(([x, y]) => [x, y] as LonLat)
-      return { name: f.name || 'My area', area: { rings: [ring], bufferM } }
+      return myAreaRequest((f.coordinates as Position[]).map(([x, y]) => [x, y] as LonLat), bufferM)
     }
     const b = map?.getBounds()
     if (!b) return null
@@ -345,6 +348,12 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
               ) : (
                 <p className="offline-note">No areas in My Data yet. Draw one, or import a perimeter (KML, KMZ, shapefile).</p>
               ))}
+            {choice === 'area' && areas.length > 0 && (
+              <p className="offline-note">
+                Saved for everyone on this phone as a box around your area, named by where it is. The area’s name and shape
+                stay yours.
+              </p>
+            )}
             {choice === 'view' && <p className="offline-note">Everything on screen now.</p>}
 
             <div className="offline-seg" aria-label="Buffer">
