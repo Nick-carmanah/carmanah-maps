@@ -26,10 +26,12 @@ hand-off (the website, or a signed-out phone) the owner is `guest`.
 | What | Where | Personal? |
 |---|---|---|
 | Layers, features (pins, lines, areas, tracks), photos, KMZ icons, personal flags | IndexedDB `carmanah-maps.<ownerId>` (stores `layers`, `features`, `photos`, `icons`, `kv`) | yes |
+| The track being recorded, until it is saved or discarded ([navigation.md](navigation.md#recording-a-track)) | same database, `kv`: `track-recording` and `track-recording/<page>` | yes |
 | Maps library records | same database, `maps` | yes |
 | Pre-layers imports (`overlays`) and pre-library GeoPDF images (`rasters`) | same database | yes |
 | Imported map files: originals, PMTiles pyramids | Files under `maps/<ownerId>/`: Capacitor Filesystem `Directory.LibraryNoCloud` in the app (iOS `Library/NoCloud`: not backed up, not in the Files app), OPFS on the website, or the `files` store of the owner's database on browsers without OPFS | yes |
 | Units of measurement, call-sign profile | localStorage `carmanah-maps.<ownerId>.units`, `carmanah-maps.<ownerId>.profile` | yes |
+| The last points of a track being recorded, kept as Maps leaves the screen in case the database write doesn't finish | localStorage `carmanah-maps.<ownerId>.track-tail` (gone once the database has them) | yes |
 | Live-fire cache (BC Wildfire Service data) | IndexedDB `carmanah-maps` → `kv` (`livefires`) | no, shared |
 | Basemap packs | `maps/_packs/<packId>/` | no, shared |
 | Display toggles: grid, basemap choice, live-fire layer on/off | localStorage `carmanah-grid`, `carmanah-basemap`, `carmanah-live-*` | no, per phone |

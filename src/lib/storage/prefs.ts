@@ -48,6 +48,15 @@ export function writeOwnerPref(name: string, value: string): void {
   }
 }
 
+/** Remove one of this page's person's settings (best effort). */
+export function removeOwnerPref(name: string): void {
+  try {
+    storage()?.removeItem(ownerPrefKey(name))
+  } catch {
+    // ignore
+  }
+}
+
 function adopted(): string[] {
   try {
     const list: unknown = JSON.parse(readStoredKey(ADOPTED_KEY) ?? '[]')

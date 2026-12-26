@@ -28,7 +28,7 @@ const RASTER = 'raster-opened-geopdf'
 const GRID = ['grid-lines', 'grid-refs']
 const LIVE = ['live-perim-fill', 'live-perim-line', 'live-pts', 'live-pts-label']
 const MY_DATA = ['uf-fill', 'uf-line', 'uf-pts', 'uf-sym', 'uf-label']
-const ON_TOP = ['fence-line', 'track-casing', 'track-line', 'nav-line']
+const ON_TOP = ['fence-line', 'track-casing', 'track-tail-casing', 'track-line', 'track-tail-line', 'nav-line']
 const MAPVIEW_LAYERS = [RASTER, ...GRID, ...LIVE, ...MY_DATA, ...ON_TOP]
 
 type Listener = () => void

@@ -147,6 +147,220 @@ export function trackStats(points: TrackPoint[]): TrackStats {
   }
 }
 
+// ---- Live recording: one fix at a time, at the same cost at any length ----
+
+/**
+ * A fix the phone says is coarser than this is not recorded. GPS under
+ * forest canopy in steep ground reads 20–65 m; an iPhone's Wi-Fi position
+ * reads 65 m. Coarser is a cell-tower position (hundreds of metres to
+ * kilometres), which would zig-zag the line across the valley.
+ */
+export const MAX_FIX_ACCURACY_M = 100
+
+/**
+ * Faster than this between two fixes can't be real: 343 m/s is the speed of
+ * sound (about 1,235 km/h). Trucks, helicopters (under 300 km/h) and
+ * airliners (under 1,000 km/h) are all slower, so honest travel is never
+ * dropped. A position from far away or from yesterday is.
+ */
+export const MAX_SPEED_MPS = 343
+
+/**
+ * A break in the fixes longer than GAP_MS that ends more than GAP_M away
+ * starts a new segment: the line breaks there and the jump isn't counted.
+ * While Maps is on screen a phone gives about one fix a second, so a minute
+ * without one means the signal or the app stopped (the phone locked, Maps
+ * went to the background), not that the person did. Someone who stood still
+ * meanwhile comes back within GAP_M of where they were, and the line simply
+ * carries on. Further than that, the way they went is unknown, and a
+ * straight line would invent it.
+ */
+export const GAP_MS = 60_000
+export const GAP_M = 100
+
+/**
+ * Fixes dropped as impossible that agree with each other this many times in
+ * a row: it was the track's last fix that was wrong (a stale position at the
+ * start), so the track carries on from them in a new segment.
+ */
+export const AGREEING_WILD_FIXES = 3
+
+/** A recording as it grows. Adding a fix touches only its end. */
+export interface LiveTrack {
+  /** Appended to in place; only the last point's `pausedAfter` ever changes. */
+  points: TrackPoint[]
+  /** The first point of each later segment (what trackSegmentStarts would say), kept as it goes. */
+  starts: number[]
+  /** The next fix kept starts a new segment (after a pause, or carrying on after a restart). */
+  breakNext: boolean
+  /** Running totals, gaps left out: always what trackStats(points) would say. */
+  distanceM: number
+  durationMs: number
+  elevGainM: number | null
+  /** Fixes dropped as impossible since the last one kept, the last of them, and how many agree. */
+  wild: { run: number; last: TrackPoint | null }
+}
+
+/** What became of a fix: kept on the line, kept as the start of a new segment, or dropped and why. */
+export type FixOutcome = 'kept' | 'new-segment' | 'jitter' | 'rough' | 'wild'
+
+export interface RecordedFix {
+  position: Position
+  time: number
+  altitude?: number | null
+  /** Metres, as the phone reports it; null or missing if it doesn't. */
+  accuracy?: number | null
+}
+
+export function newLiveTrack(): LiveTrack {
+  return { points: [], starts: [], breakNext: false, distanceM: 0, durationMs: 0, elevGainM: null, wild: { run: 0, last: null } }
+}
+
+/** A recording rebuilt from its points (a restored track, or one just stopped): measured once. */
+export function liveFromPoints(points: TrackPoint[]): LiveTrack {
+  const stats = trackStats(points)
+  return {
+    points: [...points],
+    starts: trackSegmentStarts(points),
+    breakNext: false,
+    distanceM: stats.distanceM,
+    durationMs: stats.durationMs,
+    elevGainM: stats.elevGainM,
+    wild: { run: 0, last: null },
+  }
+}
+
+/** Could someone have gone `d` metres in `dt` ms? (A second at least: fix times are coarse.) */
+const possible = (d: number, dt: number) => (d / Math.max(dt, 1000)) * 1000 <= MAX_SPEED_MPS
+
+function startSegment(t: LiveTrack, point: TrackPoint): void {
+  const last = t.points[t.points.length - 1]
+  if (last) {
+    last.pausedAfter = true
+    t.starts.push(t.points.length)
+  }
+  t.points.push(point)
+  t.breakNext = false
+  t.wild = { run: 0, last: null }
+}
+
+/**
+ * Add one fix to a recording, in place. Costs the same at any length: it
+ * looks only at the last point, and the totals are kept as it goes.
+ *
+ * Dropped: a fix coarser than MAX_FIX_ACCURACY_M, one within MIN_MOVE_M of
+ * the last (jitter), and one that would need more than MAX_SPEED_MPS to
+ * reach. After a break in the fixes (GAP_MS, GAP_M) or a pause, the fix
+ * starts a new segment and the jump between them is not measured.
+ */
+export function addFix(t: LiveTrack, fix: RecordedFix): FixOutcome {
+  const { accuracy } = fix
+  if (accuracy != null && Number.isFinite(accuracy) && accuracy > MAX_FIX_ACCURACY_M) return 'rough'
+  const point: TrackPoint = { position: fix.position, time: fix.time, altitude: fix.altitude ?? null }
+  const last = t.points[t.points.length - 1]
+  if (!last) {
+    t.points.push(point)
+    t.breakNext = false
+    return 'kept'
+  }
+  if (t.breakNext) {
+    startSegment(t, point)
+    return 'new-segment'
+  }
+  const d = haversineMeters(last.position, point.position)
+  if (d < MIN_MOVE_M) {
+    // Next to the last fix: that one was real.
+    t.wild = { run: 0, last: null }
+    return 'jitter'
+  }
+  const dt = point.time - last.time
+  if (!possible(d, dt)) {
+    const prev = t.wild.last
+    const agrees = prev != null && possible(haversineMeters(prev.position, point.position), point.time - prev.time)
+    t.wild = { run: agrees ? t.wild.run + 1 : 1, last: point }
+    if (t.wild.run < AGREEING_WILD_FIXES) return 'wild'
+    startSegment(t, point)
+    return 'new-segment'
+  }
+  t.wild = { run: 0, last: null }
+  if (dt > GAP_MS && d > GAP_M) {
+    startSegment(t, point)
+    return 'new-segment'
+  }
+  t.points.push(point)
+  t.distanceM += d
+  t.durationMs += dt
+  if (last.altitude != null && point.altitude != null) {
+    t.elevGainM = (t.elevGainM ?? 0) + Math.max(0, point.altitude - last.altitude)
+  }
+  return 'kept'
+}
+
+/** Pause: the next fix kept starts a new segment. */
+export function breakLive(t: LiveTrack): void {
+  const last = t.points[t.points.length - 1]
+  if (last) last.pausedAfter = true
+  t.breakNext = true
+  t.wild = { run: 0, last: null }
+}
+
+/** trackStats of a recording, from its running totals. */
+export function liveStats(t: LiveTrack): TrackStats {
+  const hours = t.durationMs / 3600000
+  return {
+    distanceM: t.distanceM,
+    durationMs: t.durationMs,
+    avgSpeedKmh: hours > 0 ? t.distanceM / 1000 / hours : 0,
+    elevGainM: t.elevGainM,
+  }
+}
+
+/**
+ * The live line is drawn in two parts (map/MapView.tsx): everything up to a
+ * multiple of LIVE_CHUNK points, sent to the map once every LIVE_CHUNK
+ * fixes, and the rest after it, sent with every fix. So each fix sends at
+ * most LIVE_CHUNK points to the map however long the track is.
+ */
+export const LIVE_CHUNK = 512
+
+/** Index of the point where the settled part ends and the part sent with every fix begins. */
+export function liveSettledEnd(count: number): number {
+  return count <= 1 ? 0 : Math.floor((count - 1) / LIVE_CHUNK) * LIVE_CHUNK
+}
+
+/**
+ * Points `from` to `to` (both included) as lines, broken at the segment
+ * starts: each part has at least two positions. Costs the length of the
+ * part, not of the track.
+ */
+export function liveLineParts(
+  points: readonly { position: Position }[],
+  starts: readonly number[],
+  from: number,
+  to: number,
+): Position[][] {
+  const out: Position[][] = []
+  // The first segment start after `from` (starts are sorted).
+  let lo = 0
+  let hi = starts.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (starts[mid] <= from) lo = mid + 1
+    else hi = mid
+  }
+  let part: Position[] = []
+  for (let i = from, s = lo; i <= to && i < points.length; i++) {
+    if (s < starts.length && starts[s] === i) {
+      if (part.length >= 2) out.push(part)
+      part = []
+      s++
+    }
+    part.push(points[i].position)
+  }
+  if (part.length >= 2) out.push(part)
+  return out
+}
+
 /**
  * How long a track has been recording, pauses left out: `before` is what ran
  * up to the last pause, `since` when it last started running (0 = it isn't).

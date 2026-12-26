@@ -98,6 +98,12 @@ import type { LngLatBoundsLike } from 'maplibre-gl'
 // Last: it lays out what the parts above draw, for phones.
 import './phone-ui.css'
 
+const KIND_NOUN = { pin: 'pin', line: 'line', area: 'area' } as const
+
+/** A save the phone refused, in plain words. Almost always a full phone. */
+const couldNotSave = (what: string, keep = '') =>
+  `Couldn't save the ${what}. ${keep}The phone may be out of space: free some, then try again.`
+
 const LIVE_CACHE_KEY = 'livefires'
 const LIVE_ENABLED_KEY = 'carmanah-live-enabled'
 const LIVE_STALE_MS = 15 * 60 * 1000
@@ -455,7 +461,7 @@ export default function App() {
     const layer = newLayer(name, { order: Math.max(-1, ...roots.map((l) => l.order)) + 1 })
     layersRef.current = [...layersRef.current, layer]
     setLayers(layersRef.current)
-    saveLayer(layer)
+    saveLayer(layer).catch(() => showToastRef.current(couldNotSave(`layer “${name}”`), true))
     return layer.id
   }, [])
 
@@ -469,7 +475,7 @@ export default function App() {
 
   const handleLayerChange = useCallback((layer: Layer) => {
     setLayers((prev) => prev.map((l) => (l.id === layer.id ? layer : l)))
-    saveLayer(layer)
+    saveLayer(layer).catch(() => showToastRef.current(couldNotSave(`change to the layer “${layer.name}”`), true))
   }, [])
 
   const handleToggleLayer = useCallback(
@@ -508,14 +514,21 @@ export default function App() {
       }),
     )
     setLayers((prev) => prev.map((l) => (l.id === layerId ? next : l)))
-    writeBatch({ layers: [next], features: changed })
+    writeBatch({ layers: [next], features: changed }).catch(() =>
+      showToastRef.current(couldNotSave(`renamed field “${to}”`), true),
+    )
   }, [])
 
   const handleDeleteLayer = useCallback(
     async (id: string) => {
       const ids = subtreeIds(layersRef.current, id)
       const featureIds = userFeaturesRef.current.filter((f) => ids.has(f.layerId)).map((f) => f.id)
-      await deleteLayersAndFeatures([...ids], featureIds)
+      try {
+        await deleteLayersAndFeatures([...ids], featureIds)
+      } catch {
+        showToastRef.current("Couldn't delete the layer: the phone didn't take the change. Nothing was deleted. Try again.", true)
+        return
+      }
       const gone = new Set(featureIds)
       setLayers((prev) => prev.filter((l) => !ids.has(l.id)))
       setUserFeatures((prev) => prev.filter((f) => !gone.has(f.id)))
@@ -541,8 +554,10 @@ export default function App() {
         times?: number[]
         segmentStarts?: number[]
         attributes?: { k: string; v: string }[]
+        /** The caller says itself what a failed save means (it keeps what was to be saved). */
+        quiet?: boolean
       } = {},
-    ) => {
+    ): Promise<UserFeature | null> => {
       const layerId =
         opts.layerId && layersRef.current.some((l) => l.id === opts.layerId)
           ? opts.layerId
@@ -579,7 +594,14 @@ export default function App() {
         createdAt: Date.now(),
         updatedAt: Date.now(),
       }
-      await saveFeature(feature)
+      // Shown only once it is stored: a failed save says so (a full phone),
+      // and never leaves something on screen that is gone after a restart.
+      try {
+        await saveFeature(feature)
+      } catch {
+        if (!opts.quiet) showToastRef.current(couldNotSave(KIND_NOUN[kind]), true)
+        return null
+      }
       setUserFeatures((prev) => [...prev, feature])
       openInEditId.current = feature.id
       setEditingId(feature.id)
@@ -596,26 +618,45 @@ export default function App() {
     [createFeature],
   )
 
+  const savingMeasure = useRef(false)
   const handleSaveMeasure = useCallback(
-    (kind: 'line' | 'area', points: Position[]) => {
-      setMeasuring(false)
+    async (kind: 'line' | 'area', points: Position[]) => {
+      if (savingMeasure.current) return
       const stat =
         kind === 'line'
           ? formatDistance(pathLengthMeters(points))
           : formatArea(ringAreaSqMeters(points))
-      createFeature(kind, points, stat)
+      // The drawing stays on the map until it is stored: leaving Measure clears it.
+      savingMeasure.current = true
+      const saved = await createFeature(kind, points, stat, { quiet: true })
+      savingMeasure.current = false
+      if (saved) setMeasuring(false)
+      else showToast(couldNotSave(kind, "It's still on the map. "), true)
     },
-    [createFeature],
+    [createFeature, showToast],
   )
 
+  // ---- Track ----
+
+  /** A track being saved: its buttons wait. */
+  const [trackSaving, setTrackSaving] = useState(false)
+  const trackSavingRef = useRef(false)
+  /**
+   * Save the track (stopped first if it is running). It stays on screen, and
+   * stored on the phone as it was recorded, until the save has worked: a
+   * failed save says so and leaves it to try again.
+   */
   const handleSaveTrack = useCallback(
-    (as: 'line' | 'area') => {
-      const positions = track.points.map((p) => p.position)
+    async (as: 'line' | 'area') => {
+      if (trackSavingRef.current) return
+      const points = track.finish()
+      if (!points) return
+      const positions = points.map((p) => p.position)
       if (as === 'area' && positions.length < 3) {
         showToast('Need at least 3 points to make an area', true)
         return
       }
-      const stats = trackStats(track.points)
+      const stats = trackStats(points)
       // A snapshot in the units chosen at save time (notes are the crew's text).
       const notes = [
         formatDistance(stats.distanceM),
@@ -627,15 +668,25 @@ export default function App() {
       ]
         .filter(Boolean)
         .join(' · ')
-      createFeature(as, positions, notes, {
+      trackSavingRef.current = true
+      setTrackSaving(true)
+      const saved = await createFeature(as, positions, notes, {
         label: 'Track',
         color: '#38bdf8',
         layer: as === 'area' ? 'Areas' : 'Tracks',
-        times: as === 'line' ? track.points.map((p) => p.time) : undefined,
-        // Pauses stay gaps in the saved track.
-        segmentStarts: as === 'line' ? trackSegmentStarts(track.points) : undefined,
+        times: as === 'line' ? points.map((p) => p.time) : undefined,
+        // Pauses and breaks in the fixes stay gaps in the saved track.
+        segmentStarts: as === 'line' ? trackSegmentStarts(points) : undefined,
+        quiet: true,
       })
-      track.discard()
+      trackSavingRef.current = false
+      setTrackSaving(false)
+      if (saved) track.clear()
+      else
+        showToast(
+          `Couldn't save the track. It's still here. The phone may be out of space: free some, then tap ${as === 'area' ? 'Save as area' : 'Save track'} again.`,
+          true,
+        )
     },
     [track, createFeature, showToast],
   )
@@ -667,7 +718,12 @@ export default function App() {
     async (pin: ReferenceFeature) => {
       const layerName = referencePack(pin.packId)?.group ?? DEFAULT_LAYERS.pin
       const copy = copyToMyData(pin, ensureLayer(layerName))
-      await saveFeature(copy)
+      try {
+        await saveFeature(copy)
+      } catch {
+        showToast(couldNotSave('copy'), true)
+        return
+      }
       setUserFeatures((prev) => [...prev, copy])
       // Like any feature just made, the copy opens in the form: it is there to be changed.
       openInEditId.current = copy.id
@@ -700,26 +756,77 @@ export default function App() {
   // The feature sheet's Navigate button keeps its old wiring.
   const setNavTargetId = navTools.goToFeature
 
-  // The live track as the map draws it: positions, and where it resumed.
-  const liveTrack = useMemo(
-    () => ({
-      positions: track.points.map((p) => p.position),
-      breaks: trackSegmentStarts(track.points),
-    }),
-    [track.points],
-  )
-
-  const handleFeatureChange = useCallback((feature: UserFeature) => {
-    setUserFeatures((prev) => prev.map((f) => (f.id === feature.id ? feature : f)))
-    saveFeature(feature)
+  /**
+   * Features whose last change the phone couldn't store. The change stays on
+   * screen (the form keeps what was typed) and their sheet says so, with a
+   * way to try again; any later change that is stored puts it right, since
+   * each save writes the whole feature.
+   */
+  const [unsavedIds, setUnsavedIds] = useState<ReadonlySet<string>>(() => new Set())
+  const unsavedRef = useRef<ReadonlySet<string>>(unsavedIds)
+  /** The latest save of each feature: an older one finishing late doesn't decide. */
+  const saveSeq = useRef(new Map<string, number>())
+  const writeFeature = useCallback(async (feature: UserFeature): Promise<boolean> => {
+    const seq = (saveSeq.current.get(feature.id) ?? 0) + 1
+    saveSeq.current.set(feature.id, seq)
+    let ok = true
+    try {
+      await saveFeature(feature)
+    } catch {
+      ok = false
+    }
+    if (saveSeq.current.get(feature.id) !== seq) return ok
+    const was = unsavedRef.current.has(feature.id)
+    if (ok === was) {
+      const next = new Set(unsavedRef.current)
+      if (ok) next.delete(feature.id)
+      else next.add(feature.id)
+      unsavedRef.current = next
+      setUnsavedIds(next)
+    }
+    // Said once, not with every letter typed while the phone is full.
+    if (!ok && !was) {
+      const name = feature.name.trim()
+      showToastRef.current(
+        `Couldn't save the change to ${name ? `“${name}”` : `this ${KIND_NOUN[feature.kind]}`}. It's kept on screen for now. The phone may be out of space: free some, then tap Try again.`,
+        true,
+      )
+    }
+    return ok
   }, [])
 
+  const handleFeatureChange = useCallback(
+    (feature: UserFeature) => {
+      setUserFeatures((prev) => prev.map((f) => (f.id === feature.id ? feature : f)))
+      void writeFeature(feature)
+    },
+    [writeFeature],
+  )
+
+  /** Store a feature's latest state again (its sheet's Try again, and Done). */
+  const saveFeatureAgain = useCallback(
+    (id: string) => {
+      const feature = userFeaturesRef.current.find((f) => f.id === id)
+      return feature ? writeFeature(feature) : Promise.resolve(true)
+    },
+    [writeFeature],
+  )
+
+  /** Rejects if the phone didn't take it (Mark's Undo says so itself). */
   const handleFeatureDelete = useCallback(async (id: string) => {
     await deleteFeature(id)
     await deletePhotosForFeature(id)
     setUserFeatures((prev) => prev.filter((f) => f.id !== id))
     setEditingId(null)
   }, [])
+  /** Delete from the feature's own sheet: a failure is said there, and the sheet stays. */
+  const deleteFromSheet = useCallback(
+    (id: string) =>
+      void handleFeatureDelete(id).catch(() =>
+        showToastRef.current("Couldn't delete it: the phone didn't take the change. Try again.", true),
+      ),
+    [handleFeatureDelete],
+  )
 
   /** Put away the sheets a tap on the tool bar can find open beside it (phone on its side). */
   const closeOtherSheets = useCallback(() => {
@@ -793,17 +900,30 @@ export default function App() {
           blob: file,
           createdAt: Date.now(),
         }
-        await savePhoto(photo)
+        try {
+          await savePhoto(photo)
+        } catch {
+          showToast(couldNotSave('photo'), true)
+          return
+        }
         setPhotos((prev) => [...prev, { id: photo.id, url: URL.createObjectURL(file) }])
       }
     },
-    [editingId],
+    [editingId, showToast],
   )
 
-  const handleDeletePhoto = useCallback(async (id: string) => {
-    await deletePhoto(id)
-    setPhotos((prev) => prev.filter((p) => p.id !== id))
-  }, [])
+  const handleDeletePhoto = useCallback(
+    async (id: string) => {
+      try {
+        await deletePhoto(id)
+      } catch {
+        showToast("Couldn't delete the photo: the phone didn't take the change. Try again.", true)
+        return
+      }
+      setPhotos((prev) => prev.filter((p) => p.id !== id))
+    },
+    [showToast],
+  )
 
   const handleExport = useCallback(
     async (opts: ExportOptions, byQr = false) => {
@@ -888,7 +1008,8 @@ export default function App() {
   useBackLayer(scanning, () => setScanning(false))
   useBackLayer(maps.pendingPick != null, () => maps.pendingPick?.resolve(null))
   // The running track's numbers: on the tool bar, in its sheet and on the banner.
-  const trackNow = useMemo(() => trackStats(track.points), [track.points])
+  // Kept as it records: the same cost at any length (lib/track.ts).
+  const trackNow = track.stats
   // One time on screen for a running track (the bar, its sheet, the banner):
   // how long it has been recording. The time between its first and last point
   // stays at 0:00 until the phone moves. Once stopped, the time that is saved.
@@ -907,7 +1028,7 @@ export default function App() {
     if (markTools.barTapMeant()) run()
   }
   /** A row of a bar sheet: the sheet closes, then the row does its job. */
-  const closingFirst = (row: BarRow): BarRow => ({
+  const closingFirst = (row: BarRow): BarRow => row.stayOpen ? row : ({
     ...row,
     action: () => {
       setBarSheet(null)
@@ -978,8 +1099,9 @@ export default function App() {
           userFeatures={userFeatures}
           hiddenLayerIds={hiddenLayers}
           showGrid={gridOn}
-          trackPoints={liveTrack.positions}
-          trackBreaks={liveTrack.breaks}
+          trackPoints={track.points}
+          trackBreaks={track.starts}
+          trackVersion={track.version}
           navLine={navTools.navLine}
           pinMode={pinMode}
           onDropPin={handleDropPin}
@@ -1205,7 +1327,13 @@ export default function App() {
             status={
               <>
                 {track.phase === 'recording' && <span className="rec-dot" />}
-                {track.phase === 'recording' ? 'Recording' : track.phase === 'paused' ? 'Paused' : 'Stopped'}
+                {track.phase === 'recording'
+                  ? 'Recording'
+                  : track.recovered
+                    ? 'Not finished'
+                    : track.phase === 'paused'
+                      ? 'Paused'
+                      : 'Stopped'}
                 {' · '}
                 {formatDistance(trackNow.distanceM)} · {formatDuration(trackTimeMs)}
               </>
@@ -1219,9 +1347,10 @@ export default function App() {
                 stop: track.stop,
                 saveLine: () => handleSaveTrack('line'),
                 saveArea: () => handleSaveTrack('area'),
-                discard: track.discard,
+                discard: track.askDiscard,
               },
               track.points.length,
+              { discardArmed: track.discardArmed, recovered: track.recovered, saving: trackSaving },
             ).map(closingFirst)}
             onClose={() => setBarSheet(null)}
           />
@@ -1248,11 +1377,21 @@ export default function App() {
       {track.phase !== 'idle' &&
         (() => {
           const stats = trackNow
+          const recording = track.phase === 'recording'
+          // Brought back after Maps closed: carry on, save or discard.
+          const offered = track.recovered && track.phase === 'paused'
           return (
             <div className="track-chip">
+              {track.recovered && (
+                <div className="track-note">
+                  {offered
+                    ? `This track wasn't finished when Maps closed${startedLabel(track.startedAt)}. Carry on, save it or discard it.`
+                    : `This track wasn't saved when Maps closed${startedLabel(track.startedAt)}. Save it or discard it.`}
+                </div>
+              )}
               <span className="readout">
-                {track.phase === 'recording' && <span className="rec-dot" />}
-                {track.phase === 'paused' && 'Paused · '}
+                {recording && <span className="rec-dot" />}
+                {track.phase === 'paused' && !offered && 'Paused · '}
                 {formatDistance(stats.distanceM)} · {formatDuration(trackTimeMs)}
                 {stats.avgSpeedKmh > 0 && ` · ${formatSpeed(stats.avgSpeedKmh / 3.6)}`}
                 {track.phase === 'review' &&
@@ -1260,37 +1399,53 @@ export default function App() {
                   ` · ${formatPace(stats.durationMs, stats.distanceM)}`}
                 {stats.elevGainM != null && ` · +${formatAltitude(stats.elevGainM)}`}
               </span>
-              {track.phase === 'recording' && (
+              {recording && (
                 <button className="btn" onClick={track.pause}>
                   ⏸ Pause
                 </button>
               )}
               {track.phase === 'paused' && (
-                <button className="btn" onClick={track.resume}>
-                  ▶ Resume
+                <button className="btn" onClick={track.resume} disabled={trackSaving}>
+                  ▶ {offered ? 'Carry on' : 'Resume'}
                 </button>
               )}
-              {(track.phase === 'recording' || track.phase === 'paused') && (
+              {(recording || (track.phase === 'paused' && !offered)) && (
                 <button className="btn" onClick={track.stop}>
                   ⏹ Stop
                 </button>
               )}
+              {(track.phase === 'review' || offered) && (
+                <button className="btn" disabled={trackSaving} onClick={() => handleSaveTrack('line')}>
+                  {trackSaving ? 'Saving…' : 'Save track'}
+                </button>
+              )}
               {track.phase === 'review' && (
-                <>
-                  <button className="btn" onClick={() => handleSaveTrack('line')}>
-                    Save track
-                  </button>
-                  <button
-                    className="btn"
-                    disabled={track.points.length < 3}
-                    onClick={() => handleSaveTrack('area')}
-                  >
-                    Save as area
-                  </button>
-                  <button className="btn" onClick={track.discard}>
-                    Discard
-                  </button>
-                </>
+                <button
+                  className="btn"
+                  disabled={trackSaving || track.points.length < 3}
+                  onClick={() => handleSaveTrack('area')}
+                >
+                  Save as area
+                </button>
+              )}
+              {(track.phase === 'review' || offered) && (
+                // Two taps, like deleting a layer: the first only asks.
+                <button
+                  className={`btn${track.discardArmed ? ' danger' : ''}`}
+                  disabled={trackSaving}
+                  onClick={track.askDiscard}
+                >
+                  {track.discardArmed ? 'Tap again to discard' : 'Discard'}
+                </button>
+              )}
+              {recording && (
+                <div className="track-note">Recording pauses while the phone is locked or Maps is in the background.</div>
+              )}
+              {!track.journalOk && (
+                <div className="track-note warn">
+                  Not stored on the phone just now: closing Maps may lose some of this track. The phone may be out of
+                  space.
+                </div>
               )}
             </div>
           )
@@ -1326,7 +1481,9 @@ export default function App() {
               onAddPhotos={handleAddPhotos}
               onDeletePhoto={handleDeletePhoto}
               onChange={handleFeatureChange}
-              onDelete={handleFeatureDelete}
+              unsaved={unsavedIds.has(feature.id)}
+              onSaveAgain={() => saveFeatureAgain(feature.id)}
+              onDelete={deleteFromSheet}
               onNavigate={(id) => {
                 setEditingId(null)
                 setNavTargetId(id)
@@ -1430,6 +1587,15 @@ export default function App() {
       )}
     </div>
   )
+}
+
+/** " (started 14:32)", or " (started Tue 14:32)" on another day; "" if unknown. */
+function startedLabel(at: number): string {
+  if (!at) return ''
+  const when = new Date(at)
+  const time = when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  const sameDay = when.toDateString() === new Date().toDateString()
+  return ` (started ${sameDay ? '' : `${when.toLocaleDateString([], { weekday: 'short' })} `}${time})`
 }
 
 /** In the crew app: the call sign and fire number it handed over, which names use

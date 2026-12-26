@@ -180,6 +180,33 @@ export async function setCached(key: string, value: unknown): Promise<void> {
   await (await db()).put('kv', value, key)
 }
 
+/** Several personal key-value records in ONE transaction: all land or none do. */
+export async function putKv(entries: Record<string, unknown>): Promise<void> {
+  const tx = (await db()).transaction('kv', 'readwrite')
+  await Promise.all([...Object.entries(entries).map(([key, value]) => tx.store.put(value, key)), tx.done])
+}
+
+/** The personal key-value record `prefix`, and those under `prefix/` in key order: read together. */
+export async function getKvGroup(prefix: string): Promise<{ head: unknown; items: unknown[] }> {
+  const tx = (await db()).transaction('kv')
+  const [head, items] = await Promise.all([
+    tx.store.get(prefix),
+    tx.store.getAll(IDBKeyRange.bound(`${prefix}/`, `${prefix}/\uffff`)),
+    tx.done,
+  ])
+  return { head, items }
+}
+
+/** Delete the record `prefix` and every record under `prefix/`, in one transaction. */
+export async function deleteKvGroup(prefix: string): Promise<void> {
+  const tx = (await db()).transaction('kv', 'readwrite')
+  await Promise.all([
+    tx.store.delete(prefix),
+    tx.store.delete(IDBKeyRange.bound(`${prefix}/`, `${prefix}/\uffff`)),
+    tx.done,
+  ])
+}
+
 export async function listOverlays(): Promise<Overlay[]> {
   const all = await (await db()).getAll('overlays')
   return all.sort((a, b) => b.addedAt - a.addedAt)
