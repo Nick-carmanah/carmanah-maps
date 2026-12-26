@@ -123,6 +123,21 @@ export function lastFix(): GpsFix | null {
   return latest
 }
 
+/** A tool is watching GPS now (a track recording, navigation, a geofence…). */
+export function positionWatching(): boolean {
+  return watchId !== null
+}
+
+/**
+ * A fix from a watch that isn't this one: the map's Locate button runs
+ * MapLibre's own. Kept as the latest when it is the newer, so Mark (lib/mark.ts)
+ * knows where the phone is while only the blue dot is on. Subscribers aren't
+ * told: they hear from the shared watch.
+ */
+export function noteFix(fix: GpsFix): void {
+  if (!latest || fix.time >= latest.time) latest = fix
+}
+
 if (import.meta.env.DEV && typeof window !== 'undefined') {
   ;(window as unknown as Record<string, unknown>).__posFeed = (
     lng: number,

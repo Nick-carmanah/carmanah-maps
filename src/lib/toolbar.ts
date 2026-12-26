@@ -1,0 +1,185 @@
+/**
+ * The tool bar under the map (components/ToolBar.tsx): what is on it, what
+ * its sheets list, and where everything from the old Tools menu went. Nothing
+ * is drawn here, so the tests can check that no tool was lost and that each
+ * is still within two taps.
+ */
+
+export type BarButtonId = 'mark' | 'measure' | 'track' | 'goto' | 'more'
+
+export const BAR_BUTTONS: { id: BarButtonId; label: string }[] = [
+  { id: 'mark', label: 'Mark' },
+  { id: 'measure', label: 'Measure' },
+  { id: 'track', label: 'Track' },
+  { id: 'goto', label: 'Go to' },
+  { id: 'more', label: 'More' },
+]
+
+/** One row of a sheet the bar opens. */
+export interface BarRow {
+  key: string
+  icon: string
+  label: string
+  /** A second, smaller line. */
+  note?: string
+  disabled?: boolean
+  action: () => void
+}
+
+/** A tool another part of the app lists itself (hooks/useGpsTools.tsx). */
+export interface ListedTool {
+  icon: string
+  label: string
+  action: () => void
+}
+
+// ---- More ----
+
+export const MORE_LABELS = {
+  pin: 'Pin at a place on the map',
+  offline: 'Offline maps',
+  import: 'Import KML/KMZ, GPX, CSV, shapefile or GeoPDF',
+  sendArea: 'Send this area as a map',
+  settings: 'Profile and settings',
+} as const
+
+export type OwnMoreRow = keyof typeof MORE_LABELS
+
+/**
+ * More: everything that isn't on the bar itself. The GPS tools list
+ * themselves and are shown as they come, so one added there appears here.
+ *
+ * @param download short progress of an offline download ("45%", "Waiting"), or ''
+ */
+export function moreRows(input: {
+  actions: Record<OwnMoreRow, () => void>
+  gpsTools: ListedTool[]
+  download: string
+}): BarRow[] {
+  const { actions, gpsTools, download } = input
+  const own = (key: OwnMoreRow, icon: string, note?: string): BarRow => ({
+    key,
+    icon,
+    label: MORE_LABELS[key],
+    note,
+    action: actions[key],
+  })
+  return [
+    own('pin', '📍'),
+    // One line each, so the whole list fits a small phone; the second line is only for news.
+    own('offline', '📥', download ? `Saving a map now: ${download}` : undefined),
+    ...gpsTools.map((t) => ({ key: `gps:${t.label}`, icon: t.icon, label: t.label, action: t.action })),
+    own('import', '📂'),
+    own('sendArea', '🗺'),
+    own('settings', '⚙️'),
+  ]
+}
+
+// ---- Track ----
+
+export type TrackPhase = 'idle' | 'recording' | 'paused' | 'review'
+
+export const TRACK_LABELS = {
+  start: 'Record a track',
+  pause: 'Pause',
+  resume: 'Resume',
+  stop: 'Stop',
+  saveLine: 'Save track',
+  saveArea: 'Save as area',
+  discard: 'Discard',
+} as const
+
+export type TrackAction = keyof typeof TRACK_LABELS
+
+/**
+ * What the Track button does. Not recording: one tap starts. While a track
+ * is running a tap never pauses or stops it by itself (a stray thumb on the
+ * bar would lose part of the track): it opens these rows.
+ */
+export function trackRows(
+  phase: TrackPhase,
+  actions: Record<TrackAction, () => void>,
+  pointCount: number,
+): BarRow[] {
+  const row = (key: TrackAction, icon: string, extra: Partial<BarRow> = {}): BarRow => ({
+    key,
+    icon,
+    label: TRACK_LABELS[key],
+    action: actions[key],
+    ...extra,
+  })
+  switch (phase) {
+    case 'idle':
+      return [row('start', '⏺')]
+    case 'recording':
+      return [row('pause', '⏸'), row('stop', '⏹', { note: 'Then save it as a track or an area, or discard it' })]
+    case 'paused':
+      return [row('resume', '▶'), row('stop', '⏹', { note: 'Then save it as a track or an area, or discard it' })]
+    case 'review':
+      return [
+        row('saveLine', '💾'),
+        row('saveArea', '⬠', pointCount < 3 ? { disabled: true, note: 'Needs at least 3 points' } : {}),
+        row('discard', '🗑'),
+      ]
+  }
+}
+
+/** What the Track button shows: a running track is seen without opening anything. */
+export function trackButton(phase: TrackPhase, elapsed: string): { label: string; title: string; state?: string } {
+  switch (phase) {
+    case 'idle':
+      return { label: 'Track', title: 'Track: record where you walk' }
+    case 'recording':
+      return { label: elapsed, title: `Recording a track: ${elapsed}. Tap to pause or stop`, state: 'recording' }
+    case 'paused':
+      return { label: 'Paused', title: 'The track is paused. Tap to resume or stop', state: 'paused' }
+    case 'review':
+      return { label: 'Save?', title: 'The track is stopped. Tap to save or discard it', state: 'review' }
+  }
+}
+
+// ---- Go to ----
+
+/** Rows of the Go to sheet (components/NavSheet.tsx draws them). */
+export const GOTO_LABELS = {
+  crosshair: 'Go to the crosshair',
+  find: 'Find by coordinates or name',
+  feature: 'Go to a placemark or feature',
+  route: 'Plan a route',
+  project: 'Project a point',
+  end: 'End navigation',
+} as const
+
+// ---- Where the Tools menu went ----
+
+export interface ToolHome {
+  /** What it was called in the Tools menu (or which map button it was). */
+  was: string
+  button: BarButtonId
+  /** The row to tap in the sheet that button opens; none when the button does it. */
+  row?: string
+}
+
+export const TOOL_HOMES: ToolHome[] = [
+  // Mark pins where you are or at the crosshair in one tap; choosing the place is in More.
+  { was: 'Drop a pin', button: 'more', row: MORE_LABELS.pin },
+  { was: 'Draw and measure', button: 'measure' },
+  { was: 'Record GPS track', button: 'track' },
+  { was: 'Stop GPS track', button: 'track', row: TRACK_LABELS.stop },
+  // Also one tap on the coordinate bar at the top of the map, as before.
+  { was: 'Find by coordinates or name', button: 'goto', row: GOTO_LABELS.find },
+  { was: 'Plot GPS average', button: 'more', row: 'Plot GPS average' },
+  { was: 'GPS info', button: 'more', row: 'GPS info' },
+  { was: 'View crosshair in Google Maps', button: 'more', row: 'View crosshair in Google Maps' },
+  { was: 'Plot photos', button: 'more', row: 'Plot photos' },
+  { was: 'Navigate: go to, routes, project a point', button: 'goto' },
+  { was: 'Import KML/KMZ, GPX, CSV, shapefile or GeoPDF', button: 'more', row: MORE_LABELS.import },
+  { was: 'Send this area as a map', button: 'more', row: MORE_LABELS.sendArea },
+  { was: 'Profile and settings', button: 'more', row: MORE_LABELS.settings },
+  { was: 'Offline (map button)', button: 'more', row: MORE_LABELS.offline },
+]
+
+/** Taps from the map to the tool. */
+export function tapsTo(home: ToolHome): number {
+  return home.row ? 2 : 1
+}

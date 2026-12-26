@@ -54,6 +54,11 @@ import { BASE_MAP, importDestination } from './lib/library/viewer'
 import { installFileReceiver } from './lib/receive-files'
 import { EMBEDDED } from './lib/embedded'
 import { useNavTools } from './hooks/useNavTools'
+import { useMark } from './hooks/useMark'
+import { useDownloadStatus } from './hooks/useDownloadStatus'
+import ToolBar, { BarSheet } from './components/ToolBar'
+import { moreRows, trackRows, type BarRow } from './lib/toolbar'
+import type { LocateState } from './map/locate'
 import { useReferenceLayers } from './hooks/useReferenceLayers'
 import { copyToMyData, isReferenceId, type ReferenceFeature } from './lib/reference-layers'
 import NavigationSettings from './components/NavigationSettings'
@@ -137,7 +142,12 @@ export default function App() {
   // Every number on screen follows these; re-render when one changes.
   useUnitSettings()
   const [gridOn, setGridOn] = useState(() => localStorage.getItem('carmanah-grid') === '1')
-  const [toolsOpen, setToolsOpen] = useState(false)
+  // The tool bar under the map, and the two sheets it opens itself (Go to is navTools').
+  const [barSheet, setBarSheet] = useState<'more' | 'track' | null>(null)
+  const download = useDownloadStatus()
+  // The Locate button's state (MapView's), for Mark; and a way to tap it from here.
+  const [locate, setLocate] = useState<LocateState>('off')
+  const [locateNonce, setLocateNonce] = useState(0)
   const [sendAreaOpen, setSendAreaOpen] = useState(false)
   const [mainMap, setMainMap] = useState<MlMap | null>(null)
   const [layersOpen, setLayersOpen] = useState(false)
@@ -352,7 +362,7 @@ export default function App() {
   const handlePdfImport = useCallback(
     async (file: File, show = false) => {
       const added = await maps.importPdf(file)
-      // Imported from the open map (Tools → Import) or handed over by another
+      // Imported from the open map (More → Import) or handed over by another
       // app (`show`): open it. Picked on My Maps, it's listed there.
       const last = added[added.length - 1]
       const view = viewerRef.current
@@ -438,6 +448,14 @@ export default function App() {
     setLayers(layersRef.current)
     saveLayer(layer)
     return layer.id
+  }, [])
+
+  /** Take away layers with nothing in them (ones Mark made for a pin that has moved on). */
+  const removeEmptyLayers = useCallback((ids: string[]) => {
+    const gone = new Set(ids)
+    layersRef.current = layersRef.current.filter((l) => !gone.has(l.id))
+    setLayers(layersRef.current)
+    void deleteLayersAndFeatures(ids, [])
   }, [])
 
   const handleLayerChange = useCallback((layer: Layer) => {
@@ -689,6 +707,34 @@ export default function App() {
     setEditingId(null)
   }, [])
 
+  // Mark: one tap saves a pin, then asks what it is (src/hooks/useMark.tsx).
+  const markTools = useMark({
+    map: mainMap,
+    locate,
+    features: userFeatures,
+    getLayers: () => layersRef.current,
+    ensureLayer,
+    addFeature: async (feature) => {
+      await saveFeature(feature)
+      setUserFeatures((prev) => [...prev, feature])
+    },
+    changeFeature: handleFeatureChange,
+    removeFeature: handleFeatureDelete,
+    removeLayers: removeEmptyLayers,
+    onEdit: (id) => {
+      setEditingLayerId(null)
+      openInEditId.current = id
+      setEditingId(id)
+    },
+    onLocate: () => setLocateNonce((n) => n + 1),
+    notify: showToast,
+  })
+  // Its sheet makes way for whatever is opened next; the pin is saved already.
+  const closeMark = markTools.close
+  useEffect(() => {
+    if (editingId || editingLayerId || layersOpen || viewer.screen === 'list') closeMark()
+  }, [editingId, editingLayerId, layersOpen, viewer.screen, closeMark])
+
   // Load photo thumbnails when the edit sheet opens; revoke URLs on close.
   useEffect(() => {
     if (!editingId) {
@@ -788,7 +834,7 @@ export default function App() {
   useBackLayer(viewer.screen === 'map', showMyMaps)
   useBackLayer(measuring, () => setMeasuring(false))
   useBackLayer(pinMode, () => setPinMode(false))
-  useBackLayer(toolsOpen, () => setToolsOpen(false))
+  useBackLayer(barSheet != null, () => setBarSheet(null))
   useBackLayer(layersOpen, () => setLayersOpen(false))
   useBackLayer(sendAreaOpen, () => setSendAreaOpen(false))
   useBackLayer(editingId != null, () => setEditingId(null))
@@ -798,6 +844,27 @@ export default function App() {
   useBackLayer(settingsOpen, () => setSettingsOpen(false))
   useBackLayer(scanning, () => setScanning(false))
   useBackLayer(maps.pendingPick != null, () => maps.pendingPick?.resolve(null))
+  // The running track's numbers: on the tool bar, in its sheet and on the banner.
+  const trackNow = useMemo(() => trackStats(track.points), [track.points])
+  /** A tap on the tool bar puts away the pin or layer sheet it was showing beside (phone on its side). */
+  const closeSheets = () => {
+    setEditingId(null)
+    setEditingLayerId(null)
+    setSendAreaOpen(false)
+    markTools.close()
+  }
+  /** A row of a bar sheet: the sheet closes, then the row does its job. */
+  const closingFirst = (row: BarRow): BarRow => ({
+    ...row,
+    action: () => {
+      setBarSheet(null)
+      setSendAreaOpen(false)
+      row.action()
+    },
+  })
+  // The tool bar makes way for a list docked under the map, and for framing an
+  // area to send: that sheet's box is measured against the whole map (toolbar.css).
+  const barAway = navTools.docked || (sendAreaOpen && sendAreaLayers != null)
   // The phone's keyboard mustn't cover the field being typed in.
   useEffect(() => installKeyboardFit(), [])
   useEffect(() => installTextScale(), [])
@@ -840,7 +907,7 @@ export default function App() {
         />
       </header>
 
-      <div className={`map-container${navTools.docked ? ' docked' : ''}`}>
+      <div className={`map-container${navTools.docked ? ' docked' : ''}${barAway ? ' bar-away' : ''}`}>
         <MapView
           mapLayers={viewer.layers}
           focusRequest={focusRequest}
@@ -867,10 +934,45 @@ export default function App() {
           basemap={viewer.basemapShown ? shownBasemap : 'none'}
           openSearchNonce={searchNonce}
           openOfflineNonce={offlineNonce}
-          onTools={() => setToolsOpen(true)}
+          locateNonce={locateNonce}
+          onLocateState={setLocate}
           onLayers={() => setLayersOpen(true)}
           onCancelPin={() => setPinMode(false)}
           onNavigateTo={navTools.goToPoint}
+        />
+
+        <ToolBar
+          measuring={measuring}
+          track={track.phase}
+          trackElapsed={formatDuration(trackNow.durationMs)}
+          navigating={navTools.navigating}
+          download={download}
+          onMark={() => {
+            closeSheets()
+            markTools.mark()
+          }}
+          onMeasure={() => {
+            closeSheets()
+            setPinMode(false)
+            setMeasuring((on) => !on)
+          }}
+          onTrack={() => {
+            closeSheets()
+            // One tap starts a track. A running one is never paused or
+            // stopped by a single tap on the bar: that opens its controls.
+            if (track.phase === 'idle') {
+              track.start()
+              showToast('Recording a track. Tap Track to pause or stop it.')
+            } else setBarSheet('track')
+          }}
+          onGoTo={() => {
+            closeSheets()
+            navTools.openHub()
+          }}
+          onMore={() => {
+            closeSheets()
+            setBarSheet('more')
+          }}
         />
 
         {layersOpen && (
@@ -1004,92 +1106,62 @@ export default function App() {
           />
         )}
 
-        {toolsOpen && (
-          <div className="sheet-wrap">
-            <div className="sheet-backdrop" onClick={() => setToolsOpen(false)} />
-            <div className="tool-sheet">
-              {(
-                [
-                  {
-                    icon: '📍',
-                    label: 'Drop a pin',
-                    action: () => {
-                      setMeasuring(false)
-                      setPinMode(true)
-                    },
-                  },
-                  {
-                    icon: '📐',
-                    label: 'Draw and measure',
-                    action: () => {
-                      setPinMode(false)
-                      setMeasuring(true)
-                    },
-                  },
-                  {
-                    icon: track.phase === 'recording' || track.phase === 'paused' ? '⏹' : '⏺',
-                    label:
-                      track.phase === 'recording' || track.phase === 'paused'
-                        ? 'Stop GPS track'
-                        : 'Record GPS track',
-                    action: () => {
-                      if (track.phase === 'recording' || track.phase === 'paused') track.stop()
-                      else if (track.phase === 'idle') {
-                        setPinMode(false)
-                        setMeasuring(false)
-                        track.start()
-                      }
-                    },
-                  },
-                  {
-                    icon: '🧭',
-                    label: 'Find by coordinates or name',
-                    action: () => setSearchNonce((n) => n + 1),
-                  },
-                  ...gpsTools.tools,
-                  ...navTools.tools,
-                  {
-                    icon: '📂',
-                    label: 'Import KML/KMZ, GPX, CSV, shapefile or GeoPDF',
-                    action: () => fileInputRef.current?.click(),
-                  },
-                  {
-                    icon: '🗺',
-                    label: 'Send this area as a map',
-                    action: () => {
-                      setPinMode(false)
-                      setMeasuring(false)
-                      setSendAreaOpen(true)
-                    },
-                  },
-                  {
-                    icon: '⚙️',
-                    label: 'Profile and settings',
-                    action: () => setSettingsOpen(true),
-                  },
-                ] as const
-              ).map((tool) => (
-                <button
-                  key={tool.label}
-                  className="tool-row"
-                  onClick={() => {
-                    setToolsOpen(false)
-                    setSendAreaOpen(false)
-                    tool.action()
-                  }}
-                >
-                  <span className="tool-icon">{tool.icon}</span>
-                  {tool.label}
-                </button>
-              ))}
-              <button className="btn sheet-close-btn" onClick={() => setToolsOpen(false)}>
-                Close
-              </button>
-            </div>
-          </div>
+        {barSheet === 'more' && (
+          <BarSheet
+            title="More tools"
+            rows={moreRows({
+              download,
+              gpsTools: gpsTools.tools,
+              actions: {
+                pin: () => {
+                  setMeasuring(false)
+                  setPinMode(true)
+                },
+                offline: () => setOfflineNonce((n) => n + 1),
+                import: () => fileInputRef.current?.click(),
+                sendArea: () => {
+                  setPinMode(false)
+                  setMeasuring(false)
+                  setSendAreaOpen(true)
+                },
+                settings: () => setSettingsOpen(true),
+              },
+            }).map(closingFirst)}
+            onClose={() => setBarSheet(null)}
+          />
+        )}
+
+        {barSheet === 'track' && track.phase !== 'idle' && (
+          <BarSheet
+            title="Track"
+            status={
+              <>
+                {track.phase === 'recording' && <span className="rec-dot" />}
+                {track.phase === 'recording' ? 'Recording' : track.phase === 'paused' ? 'Paused' : 'Stopped'}
+                {' · '}
+                {formatDistance(trackNow.distanceM)} · {formatDuration(trackNow.durationMs)}
+              </>
+            }
+            rows={trackRows(
+              track.phase,
+              {
+                start: track.start,
+                pause: track.pause,
+                resume: track.resume,
+                stop: track.stop,
+                saveLine: () => handleSaveTrack('line'),
+                saveArea: () => handleSaveTrack('area'),
+                discard: track.discard,
+              },
+              track.points.length,
+            ).map(closingFirst)}
+            onClose={() => setBarSheet(null)}
+          />
         )}
 
         {navTools.view}
+        {/* In the map's frame, so that on its side it covers the bar's rail from top to bottom. */}
+        {markTools.view}
       </div>
 
       {scanning && (
@@ -1107,7 +1179,7 @@ export default function App() {
 
       {track.phase !== 'idle' &&
         (() => {
-          const stats = trackStats(track.points)
+          const stats = trackNow
           return (
             <div className="track-chip">
               <span className="readout">
