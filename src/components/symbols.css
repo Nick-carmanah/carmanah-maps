@@ -1,10 +1,9 @@
 /* ---- Pin symbols: the picture, the pin form's symbol field, the picker ----
    (SymbolIcon, SymbolField, SymbolPicker.)
 
-   Colours are the interface's own, written as the theme's variables with the
-   dark look's value after the comma, so this file reads the same with or
-   without a theme stylesheet. A symbol's own colours are in its drawing
-   (src/lib/symbol-set), never here. */
+   Colours are the interface's own, from src/theme.css, so both looks have
+   theirs. A symbol's own colours are in its drawing (src/lib/symbol-set),
+   never here: they are the same in both looks. */
 
 /* A symbol's picture fills the box its parent gives it. */
 .symbol-icon {
@@ -80,13 +79,13 @@
 
 .symbol-current-label {
   font-size: 12px;
-  color: var(--text-hint, #bdbdbd);
+  color: var(--text-hint);
 }
 
 .symbol-current-name {
   font-size: 16px;
   font-weight: 600;
-  color: var(--text, #eee);
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 
@@ -112,20 +111,20 @@
   padding: 3px;
   border-radius: 10px;
   border: 2px solid transparent;
-  background: var(--bg-row, #232323);
+  background: var(--bg-row);
   cursor: pointer;
 }
 
 .symbol-quick-btn.selected {
-  border-color: var(--selected-line, #facc15);
-  background: var(--selected-bg-soft, #2e2a1a);
+  border-color: var(--selected-line);
+  background: var(--selected-bg-soft);
 }
 
 .symbol-note {
   margin: 0;
   font-size: 13px;
   line-height: 1.35;
-  color: var(--text-hint, #bdbdbd);
+  color: var(--text-hint);
 }
 
 /* ---- The picker: over the whole screen ---- */
@@ -135,8 +134,8 @@
   z-index: 210;
   display: flex;
   flex-direction: column;
-  background: var(--bg, #1a1a1a);
-  color: var(--text, #eee);
+  background: var(--bg);
+  color: var(--text);
 }
 
 /* It takes focus when it opens (SymbolPicker); a ring round the whole screen says nothing. */
@@ -151,7 +150,7 @@
   gap: 8px;
   padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 10px
     max(12px, env(safe-area-inset-left));
-  border-bottom: var(--line-w, 1px) solid var(--line-card, #333);
+  border-bottom: var(--line-w) solid var(--line-card);
 }
 
 .symbol-picker-title {
@@ -181,16 +180,16 @@
   /* 16 px: an iPhone zooms the page into a smaller text field. */
   font-size: 16px;
   font-family: inherit;
-  color: var(--text, #eee);
-  background: var(--bg-control, #2a2a2a);
-  border: var(--line-w, 1px) solid var(--line, #444);
+  color: var(--text);
+  background: var(--bg-control);
+  border: var(--line-w) solid var(--line);
   border-radius: 8px;
   -webkit-appearance: none;
   appearance: none;
 }
 
 .symbol-search::placeholder {
-  color: var(--text-placeholder, #8f8f8f);
+  color: var(--text-placeholder);
 }
 
 .symbol-picker-body {
@@ -208,7 +207,7 @@
   font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.02em;
-  color: var(--text-heading, #facc15);
+  color: var(--text-heading);
 }
 
 /* With the phone's text set large the tiles get wider (three to a row on a
@@ -229,8 +228,8 @@
   padding: 6px 3px;
   border-radius: 10px;
   border: 2px solid transparent;
-  background: var(--bg-row, #232323);
-  color: var(--text-soft, #ddd);
+  background: var(--bg-row);
+  color: var(--text-soft);
   font-family: inherit;
   cursor: pointer;
   text-align: center;
@@ -251,19 +250,19 @@
 .symbol-tile-note {
   font-size: calc(min(11px * var(--text-scale, 1), 13px) / var(--text-scale, 1));
   line-height: 1.1;
-  color: var(--text-hint, #bdbdbd);
+  color: var(--text-hint);
 }
 
 .symbol-tile.selected {
-  border-color: var(--selected-line, #facc15);
-  background: var(--selected-bg-soft, #2e2a1a);
+  border-color: var(--selected-line);
+  background: var(--selected-bg-soft);
 }
 
 .symbol-none {
   margin: 18px 4px;
   font-size: 15px;
   line-height: 1.4;
-  color: var(--text-soft, #ddd);
+  color: var(--text-soft);
 }
 
 /* A phone on its side: the title gives its line to the symbols. */
@@ -287,6 +286,6 @@
 @media (hover: hover) {
   .symbol-tile:hover,
   .symbol-quick-btn:hover {
-    background: var(--bg-press-row, #303030);
+    background: var(--bg-press-row);
   }
 }

@@ -33,9 +33,16 @@ import './lib/old-safari' // first: the packages below need it on iOS 15
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import 'maplibre-gl/dist/maplibre-gl.css'
+import './theme.css' // every colour, in both looks
 import './index.css'
 import App from './App.tsx'
+import './sunlight.css' // last: what only the Sunlight look draws
 import { installFileReceiver } from './lib/receive-files'
+import { installTheme } from './lib/theme'
+
+// The look was set before the first paint (build/theme-boot.ts); this keeps it
+// right from here on, and sets it where inline scripts aren't allowed.
+installTheme()
 
 // window.carmanahMaps: files another app hands over wait here until the app has started.
 installFileReceiver()

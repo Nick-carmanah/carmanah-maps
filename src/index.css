@@ -8,8 +8,8 @@ html, body, #root {
   height: 100%;
   overflow: hidden;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  background: #1a1a1a;
-  color: #eee;
+  background: var(--bg);
+  color: var(--text);
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -36,8 +36,8 @@ html, body, #root {
   gap: 8px;
   padding: 8px 12px;
   padding-top: max(8px, env(safe-area-inset-top));
-  background: #1a1a1a;
-  border-bottom: 1px solid #333;
+  background: var(--bg);
+  border-bottom: var(--line-w) solid var(--line-card);
   z-index: 10;
 }
 
@@ -61,9 +61,9 @@ html, body, #root {
 }
 
 .btn {
-  border: 1px solid #444;
-  background: #2a2a2a;
-  color: #eee;
+  border: var(--line-w) solid var(--line);
+  background: var(--bg-control);
+  color: var(--text);
   border-radius: 8px;
   padding: 8px 12px;
   font-size: 13px;
@@ -76,17 +76,17 @@ html, body, #root {
 }
 
 .btn:active {
-  background: #383838;
+  background: var(--bg-press);
 }
 
 .btn.primary {
-  background: #c2410c;
-  border-color: #c2410c;
-  color: #fff;
+  background: var(--primary-bg);
+  border-color: var(--primary-line);
+  color: var(--on-accent);
 }
 
 .btn.primary:active {
-  background: #9a3412;
+  background: var(--primary-bg-press);
 }
 
 /* ---- Sheets ---- */
@@ -99,7 +99,7 @@ html, body, #root {
 .sheet-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.35);
+  background: var(--scrim);
 }
 
 .tool-sheet {
@@ -107,8 +107,8 @@ html, body, #root {
   bottom: 0;
   left: 0;
   right: 0;
-  background: rgba(26, 26, 26, 0.98);
-  border-top: 1px solid #3a3a3a;
+  background: var(--bg-sheet);
+  border-top: var(--line-w) solid var(--line-sheet);
   border-radius: 14px 14px 0 0;
   padding: 10px 12px calc(12px + env(safe-area-inset-bottom));
   display: flex;
@@ -121,10 +121,10 @@ html, body, #root {
   align-items: center;
   gap: 14px;
   width: 100%;
-  background: #232323;
-  border: 1px solid #333;
+  background: var(--bg-row);
+  border: var(--line-w) solid var(--line-card);
   border-radius: 10px;
-  color: #eee;
+  color: var(--text);
   font-size: 15px;
   padding: 13px 16px;
   cursor: pointer;
@@ -132,7 +132,7 @@ html, body, #root {
 }
 
 .tool-row:active {
-  background: #303030;
+  background: var(--bg-press-row);
 }
 
 .tool-icon {
@@ -154,8 +154,8 @@ html, body, #root {
   left: 0;
   right: 0;
   z-index: 31;
-  background: rgba(26, 26, 26, 0.98);
-  border-top: 1px solid #3a3a3a;
+  background: var(--bg-sheet);
+  border-top: var(--line-w) solid var(--line-sheet);
   border-radius: 14px 14px 0 0;
   max-height: 85%;
   overflow-y: auto;
@@ -173,17 +173,17 @@ html, body, #root {
   gap: 12px;
   position: sticky;
   top: 0;
-  background: rgba(26, 26, 26, 0.98);
+  background: var(--bg-sheet);
   z-index: 1;
 }
 
 .panel-close {
-  background: #2a2a2a;
-  border: 1px solid #444;
+  background: var(--bg-control);
+  border: var(--line-w) solid var(--line);
   border-radius: 50%;
   width: 44px;
   height: 44px;
-  color: #eee;
+  color: var(--text);
   cursor: pointer;
   font-size: 16px;
 }
@@ -196,10 +196,10 @@ html, body, #root {
 /* More specific than `.layer-panel .layer-row button` (below), so the picked
    basemap shows. */
 .layer-panel .layer-row .basemap-choice button {
-  background: #2a2a2a;
-  border: 1px solid #444;
+  background: var(--bg-control);
+  border: var(--line-w) solid var(--line);
   border-radius: 8px;
-  color: #ddd;
+  color: var(--text-soft);
   font-size: 14px;
   padding: 0 10px;
   cursor: pointer;
@@ -207,16 +207,16 @@ html, body, #root {
 }
 
 .layer-panel .layer-row .basemap-choice button.selected {
-  border-color: #facc15;
-  color: #fff;
-  background: #3a3320;
+  border-color: var(--selected-line);
+  color: var(--text-strong);
+  background: var(--selected-bg);
 }
 
 /* "needs signal" under Satellite: it's online only. */
 .layer-panel .layer-row .basemap-choice button small {
   display: block;
   font-size: 13px;
-  color: #fbbf24;
+  color: var(--warn-text);
 }
 
 .layer-panel .layer-row {
@@ -224,7 +224,7 @@ html, body, #root {
   align-items: center;
   gap: 8px;
   padding: 2px 12px;
-  border-top: 1px solid #2e2e2e;
+  border-top: 1px solid var(--divider);
   min-height: 48px;
 }
 
@@ -258,13 +258,13 @@ html, body, #root {
   box-sizing: border-box;
   width: 26px;
   height: 26px;
-  border: 2px solid #d4d4d4;
+  border: 2px solid var(--line-check);
   border-radius: 6px;
 }
 
 .layer-panel input[type='checkbox']:is(:checked, :indeterminate)::before {
-  background: #facc15;
-  border-color: #facc15;
+  background: var(--selected-fill);
+  border-color: var(--selected-fill-line);
 }
 
 .layer-panel input[type='checkbox']:is(:checked, :indeterminate)::after {
@@ -272,7 +272,7 @@ html, body, #root {
   grid-area: 1 / 1;
   align-self: center;
   justify-self: center;
-  background: #111;
+  background: var(--on-selected-fill);
   width: 16px;
   height: 16px;
   clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0, 43% 62%);
@@ -284,14 +284,14 @@ html, body, #root {
 }
 
 .layer-panel .layer-row .meta {
-  color: #c4c4c4;
+  color: var(--text-muted);
   font-size: 13px;
 }
 
 .layer-panel .layer-row button {
   background: none;
   border: none;
-  color: #ddd;
+  color: var(--text-soft);
   cursor: pointer;
   font-size: 18px;
   padding: 0;
@@ -300,11 +300,16 @@ html, body, #root {
 }
 
 .layer-panel .layer-row button:hover {
-  color: #eee;
+  color: var(--text);
 }
 
 .layer-panel .layer-row.layer-group {
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--bg-band);
+}
+
+/* Ticked, but its folder is hidden. */
+.layer-panel .layer-row.dimmed {
+  opacity: 0.55;
 }
 
 .layer-panel .group-name {
@@ -317,15 +322,15 @@ html, body, #root {
   align-items: center;
   gap: 10px;
   font-size: 14px;
-  color: #c4c4c4;
+  color: var(--text-muted);
 }
 
 .layer-field input {
   flex: 1;
-  background: #2a2a2a;
-  border: 1px solid #444;
+  background: var(--bg-control);
+  border: var(--line-w) solid var(--line);
   border-radius: 6px;
-  color: #eee;
+  color: var(--text);
   font-size: 12px;
   padding: 6px 8px;
 }
@@ -334,14 +339,14 @@ html, body, #root {
   padding-left: 32px;
   border-top: none;
   padding-top: 2px;
-  color: #ddd;
+  color: var(--text-soft);
   font-size: 14px;
 }
 
 .layer-panel .empty {
   padding: 10px 12px;
-  color: #c4c4c4;
-  border-top: 1px solid #2e2e2e;
+  color: var(--text-muted);
+  border-top: 1px solid var(--divider);
   line-height: 1.4;
 }
 
@@ -350,8 +355,8 @@ html, body, #root {
   align-items: center;
   justify-content: space-between;
   padding: 6px 12px 4px;
-  border-top: 1px solid #2e2e2e;
-  color: #c4c4c4;
+  border-top: 1px solid var(--divider);
+  color: var(--text-muted);
   font-size: 13px;
   font-weight: 600;
   text-transform: uppercase;
@@ -361,9 +366,9 @@ html, body, #root {
 
 .layer-panel .export-btns button {
   background: none;
-  border: 1px solid #555;
+  border: var(--line-w) solid var(--line-strong);
   border-radius: 8px;
-  color: #eee;
+  color: var(--text);
   font-size: 14px;
   padding: 0 9px;
   margin-left: 4px;
@@ -373,8 +378,8 @@ html, body, #root {
 }
 
 .layer-panel .export-btns button:hover {
-  color: #fff;
-  border-color: #888;
+  color: var(--text-strong);
+  border-color: var(--line-hover);
 }
 
 .kind-icon {
@@ -384,24 +389,6 @@ html, body, #root {
   flex-shrink: 0;
 }
 
-/* A pin's symbol in place of the kind icon (FeatureIcon). */
-.kind-icon .symbol-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  color: #fff;
-  font-size: 9px;
-  font-weight: 700;
-  line-height: 1;
-  vertical-align: middle;
-}
-
-.kind-icon img.symbol-badge {
-  object-fit: contain;
-}
-
 /* ---- Feature edit sheet ---- */
 .feature-sheet {
   position: absolute;
@@ -409,9 +396,9 @@ html, body, #root {
   left: 0;
   right: 0;
   z-index: 30;
-  background: rgba(26, 26, 26, 0.97);
+  background: var(--bg-sheet-blur);
   backdrop-filter: blur(10px);
-  border-top: 1px solid #3a3a3a;
+  border-top: var(--line-w) solid var(--line-sheet);
   border-radius: 14px 14px 0 0;
   padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
   display: flex;
@@ -442,38 +429,13 @@ html, body, #root {
   flex-shrink: 0;
 }
 
-.symbol-row {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.symbol-btn {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  border: 2px solid transparent;
-  background: #2a2a2a;
-  color: #fff;
-  font-size: 14px;
-  font-weight: 700;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.symbol-btn.selected {
-  border-color: #fff;
-}
-
 .fence-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   font-size: 15px;
-  color: #ddd;
+  color: var(--text-soft);
   flex-wrap: wrap;
 }
 
@@ -489,16 +451,16 @@ html, body, #root {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: #c4c4c4;
+  color: var(--text-muted);
   font-size: 14px;
 }
 
 .fence-row input[type='number'] {
   width: 92px;
-  background: #2a2a2a;
-  border: 1px solid #444;
+  background: var(--bg-control);
+  border: var(--line-w) solid var(--line);
   border-radius: 6px;
-  color: #eee;
+  color: var(--text);
   font-size: 12px;
   padding: 5px 7px;
 }
@@ -514,7 +476,7 @@ html, body, #root {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  border: 1px solid #666;
+  border: 1px solid var(--line-dot);
   margin-right: 5px;
 }
 
@@ -535,7 +497,7 @@ html, body, #root {
   flex-direction: column;
   gap: 4px;
   font-size: 12px;
-  color: #999;
+  color: var(--text-faint);
 }
 
 .settings-fields label {
@@ -546,10 +508,10 @@ html, body, #root {
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  background: #2a2a2a;
-  border: 1px solid #444;
+  background: var(--bg-control);
+  border: var(--line-w) solid var(--line);
   border-radius: 8px;
-  color: #eee;
+  color: var(--text);
   font-size: 14px;
   padding: 8px 10px;
 }
@@ -560,7 +522,7 @@ html, body, #root {
 }
 
 .settings-hint {
-  color: #bdbdbd;
+  color: var(--text-hint);
   font-size: 13px;
 }
 
@@ -582,9 +544,9 @@ html, body, #root {
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: #facc15;
+  color: var(--text-heading);
   padding: 6px 0 4px;
-  border-top: 1px solid #333;
+  border-top: 1px solid var(--divider-strong);
 }
 
 .units-row {
@@ -594,20 +556,20 @@ html, body, #root {
   column-gap: 10px;
   row-gap: 2px;
   padding: 6px 0;
-  border-bottom: 1px solid #2a2a2a;
+  border-bottom: 1px solid var(--divider-soft);
 }
 
 .units-label {
   font-size: 13px;
-  color: #ccc;
+  color: var(--text-label);
 }
 
 .units-row select {
   min-width: 0;
-  background: #2a2a2a;
-  border: 1px solid #444;
+  background: var(--bg-control);
+  border: var(--line-w) solid var(--line);
   border-radius: 8px;
-  color: #eee;
+  color: var(--text);
   font-size: 14px;
   padding: 7px 8px;
 }
@@ -615,57 +577,9 @@ html, body, #root {
 .units-example {
   grid-column: 2;
   font-size: 13px;
-  color: #bdbdbd;
+  color: var(--text-hint);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
-}
-
-.nwcg-picker {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.nwcg-picker input {
-  background: #2a2a2a;
-  border: 1px solid #444;
-  border-radius: 8px;
-  color: #eee;
-  font-size: 13px;
-  padding: 8px 10px;
-}
-
-.nwcg-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
-  gap: 6px;
-  max-height: 260px;
-  overflow-y: auto;
-}
-
-.nwcg-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  background: #232323;
-  border: 1px solid #333;
-  border-radius: 8px;
-  color: #ddd;
-  font-size: 12px;
-  padding: 8px 4px;
-  cursor: pointer;
-  text-align: center;
-}
-
-.nwcg-btn img {
-  width: 28px;
-  height: 28px;
-}
-
-.nwcg-btn.selected {
-  border-color: #facc15;
-  background: #2e2a1a;
 }
 
 .attr-section {
@@ -683,10 +597,10 @@ html, body, #root {
 .attr-row input {
   flex: 1;
   min-width: 0;
-  background: #2a2a2a;
-  border: 1px solid #444;
+  background: var(--bg-control);
+  border: var(--line-w) solid var(--line);
   border-radius: 6px;
-  color: #eee;
+  color: var(--text);
   font-size: 12px;
   padding: 6px 8px;
 }
@@ -698,7 +612,7 @@ html, body, #root {
 .attr-row button {
   background: none;
   border: none;
-  color: #ddd;
+  color: var(--text-soft);
   cursor: pointer;
   font-size: 16px;
   width: 44px;
@@ -728,7 +642,7 @@ html, body, #root {
   height: 96px;
   object-fit: cover;
   border-radius: 8px;
-  border: 1px solid #444;
+  border: var(--line-w) solid var(--line);
   cursor: pointer;
   display: block;
 }
@@ -740,8 +654,8 @@ html, body, #root {
   height: 44px;
   border-radius: 22px;
   border: none;
-  background: #b91c1c content-box;
-  color: #fff;
+  background: var(--delete-bg) content-box;
+  color: var(--on-accent);
   font-size: 14px;
   line-height: 1;
   cursor: pointer;
@@ -753,7 +667,7 @@ html, body, #root {
 .photo-viewer {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.94);
+  background: var(--photo-backdrop);
   z-index: 200;
   display: flex;
   align-items: center;
@@ -774,7 +688,7 @@ html, body, #root {
   min-height: 48px;
   padding: 0 18px;
   font-size: 16px;
-  border-color: #fff;
+  border-color: var(--camera-line);
 }
 
 .photo-thumb button.armed {
@@ -783,10 +697,10 @@ html, body, #root {
 
 .feature-sheet .name-input {
   flex: 1;
-  background: #2a2a2a;
-  border: 1px solid #444;
+  background: var(--bg-control);
+  border: var(--line-w) solid var(--line);
   border-radius: 8px;
-  color: #eee;
+  color: var(--text);
   font-size: 15px;
   font-weight: 600;
   padding: 8px 10px;
@@ -794,17 +708,17 @@ html, body, #root {
 }
 
 .feature-sheet .sheet-stat {
-  color: #c4c4c4;
+  color: var(--text-muted);
   font-size: 14px;
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
 }
 
 .feature-sheet .notes-input {
-  background: #2a2a2a;
-  border: 1px solid #444;
+  background: var(--bg-control);
+  border: var(--line-w) solid var(--line);
   border-radius: 8px;
-  color: #eee;
+  color: var(--text);
   font-size: 16px;
   line-height: 1.4;
   padding: 8px 10px;
@@ -856,23 +770,23 @@ html, body, #root {
 }
 
 .swatch.selected {
-  box-shadow: inset 0 0 0 3px #fff;
+  box-shadow: inset 0 0 0 3px var(--pick-ring);
 }
 
 .btn.danger {
-  border-color: #7f1d1d;
-  color: #fca5a5;
+  border-color: var(--danger-line);
+  color: var(--danger-text);
 }
 
 .btn.active {
-  background: #713f12;
-  border-color: #facc15;
+  background: var(--selected-bg-strong);
+  border-color: var(--selected-line);
 }
 
 /* ---- Track chip ---- */
 .track-chip .readout {
   font-variant-numeric: tabular-nums;
-  color: #38bdf8;
+  color: var(--info-text);
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -883,7 +797,7 @@ html, body, #root {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #ef4444;
+  background: var(--rec-dot);
   animation: rec-pulse 1.2s ease-in-out infinite;
 }
 
@@ -894,8 +808,8 @@ html, body, #root {
 }
 
 .btn.recording {
-  background: #7f1d1d;
-  border-color: #ef4444;
+  background: var(--danger-bg);
+  border-color: var(--danger-line-bright);
 }
 
 .sheet-actions {
@@ -907,7 +821,7 @@ html, body, #root {
 .scanner-overlay {
   position: fixed;
   inset: 0;
-  background: #000;
+  background: var(--camera-bg);
   z-index: 100;
   display: flex;
   flex-direction: column;
@@ -930,9 +844,9 @@ html, body, #root {
   margin: 0 auto;
   padding: 8px 14px;
   border-radius: 10px;
-  background: rgba(0, 0, 0, 0.8);
+  background: var(--camera-label-bg);
   text-align: center;
-  color: #fff;
+  color: var(--camera-text);
   font-size: 16px;
   font-weight: 600;
   line-height: 1.35;
@@ -945,9 +859,9 @@ html, body, #root {
   width: min(260px, 70vw, 60vh);
   height: min(260px, 70vw, 60vh);
   transform: translate(-50%, -50%);
-  border: 3px solid #fff;
+  border: 3px solid var(--camera-line);
   border-radius: 16px;
-  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.45);
+  box-shadow: 0 0 0 100vmax var(--camera-dim);
   pointer-events: none;
 }
 
@@ -961,7 +875,7 @@ html, body, #root {
   min-height: 48px;
   justify-content: center;
   font-size: 16px;
-  border-color: #fff;
+  border-color: var(--camera-line);
 }
 
 /* ---- Layers (My Data tree, layer sheet, export sheet) ---- */
@@ -975,15 +889,15 @@ html, body, #root {
 
 .layer-panel .layer-row .tree-toggle:disabled {
   cursor: default;
-  color: #777;
+  color: var(--text-disabled);
 }
 
 .layer-field select,
 .attr-row select {
-  background: #2a2a2a;
-  border: 1px solid #444;
+  background: var(--bg-control);
+  border: var(--line-w) solid var(--line);
   border-radius: 6px;
-  color: #eee;
+  color: var(--text);
   font-size: 12px;
   padding: 6px 8px;
   min-width: 0;
@@ -1000,7 +914,7 @@ html, body, #root {
 .attr-title {
   font-size: 13px;
   font-weight: 600;
-  color: #c4c4c4;
+  color: var(--text-muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -1008,7 +922,7 @@ html, body, #root {
 .attr-row .attr-label {
   flex: 0 0 32%;
   font-size: 14px;
-  color: #c4c4c4;
+  color: var(--text-muted);
   overflow-wrap: anywhere;
 }
 
@@ -1017,7 +931,7 @@ html, body, #root {
 }
 
 .attr-row input.invalid {
-  border-color: #b45309;
+  border-color: var(--invalid-line-warn);
 }
 
 .schema-field {
@@ -1025,31 +939,25 @@ html, body, #root {
   flex-direction: column;
   gap: 4px;
   padding-bottom: 6px;
-  border-bottom: 1px solid #2e2e2e;
+  border-bottom: 1px solid var(--divider);
 }
 
 .picklist-input {
-  background: #222;
-  border: 1px solid #3a3a3a;
+  background: var(--bg-note);
+  border: var(--line-w) solid var(--line-sheet);
   border-radius: 6px;
-  color: #ddd;
+  color: var(--text-soft);
   font-size: 12px;
   padding: 6px 8px;
   resize: vertical;
   font-family: inherit;
 }
 
-.symbol-btn .imported-icon {
-  width: 22px;
-  height: 22px;
-  object-fit: contain;
-}
-
 .export-layers {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  border: 1px solid #2e2e2e;
+  border: var(--line-w) solid var(--line-box);
   border-radius: 8px;
   padding: 8px;
 }
@@ -1070,7 +978,7 @@ html, body, #root {
 }
 
 .export-layer .meta {
-  color: #c4c4c4;
+  color: var(--text-muted);
   font-size: 14px;
 }
 

@@ -26,8 +26,8 @@
   gap: 2px;
   padding: 5px max(4px, env(safe-area-inset-right)) max(5px, env(safe-area-inset-bottom))
     max(4px, env(safe-area-inset-left));
-  background: #161616;
-  border-top: 1px solid #5a5a5a;
+  background: var(--chrome-bg);
+  border-top: var(--line-w) solid var(--line-bar);
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
@@ -47,7 +47,7 @@
   background: none;
   border: 2px solid transparent;
   border-radius: 12px;
-  color: #fff;
+  color: var(--chrome-text);
   font: inherit;
   cursor: pointer;
 }
@@ -70,35 +70,35 @@
 }
 
 .bar-btn:active {
-  background: #3a3a3a;
+  background: var(--chrome-press);
 }
 
 /* Mark is the one done most: it is the filled one. */
 .bar-btn[data-ctl='bar-mark'] {
-  background: #facc15;
-  border-color: #161616;
-  color: #161616;
+  background: var(--chrome-on-bg);
+  border-color: var(--chrome-on);
+  color: var(--chrome-on);
 }
 
 .bar-btn[data-ctl='bar-mark']:active {
-  background: #d9ad0a;
+  background: var(--chrome-on-press);
 }
 
 /* A tool that is on (measuring): outlined, so it isn't taken for Mark. */
 .bar-btn[aria-pressed='true'] {
-  border-color: #facc15;
-  color: #facc15;
+  border-color: var(--chrome-state);
+  color: var(--chrome-state);
 }
 
 .bar-btn[data-state='busy'],
 .bar-btn[data-state='paused'],
 .bar-btn[data-state='review'] {
-  color: #facc15;
+  color: var(--chrome-state);
 }
 
 /* A track recording: the button's middle is red and beats, and its label is the running time. */
 .bar-btn[data-state='recording'] .track-core {
-  fill: #ef4444;
+  fill: var(--rec-dot);
   animation: rec-pulse 1.2s ease-in-out infinite;
 }
 
@@ -114,10 +114,10 @@
   overflow: hidden;
   padding: 0 5px;
   text-align: center;
-  background: #facc15;
-  border: 1px solid #161616;
+  background: var(--chrome-on-bg);
+  border: 1px solid var(--chrome-on);
   border-radius: 9px;
-  color: #161616;
+  color: var(--chrome-on);
   font-size: calc(min(11px * var(--text-scale, 1), 13px) / var(--text-scale, 1));
   font-weight: 800;
   line-height: 16px;
@@ -169,8 +169,8 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
 .app :is(.tool-sheet, .feature-sheet, .layer-panel, .offline-sheet) {
   background-image: linear-gradient(
     to top,
-    #1a1a1a calc(72px + env(safe-area-inset-bottom)),
-    rgba(26, 26, 26, 0) calc(104px + env(safe-area-inset-bottom))
+    var(--bg) calc(72px + env(safe-area-inset-bottom)),
+    var(--bg-thin) calc(104px + env(safe-area-inset-bottom))
   );
 }
 
@@ -184,8 +184,8 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
   .app :is(.tool-sheet, .feature-sheet, .layer-panel, .offline-sheet) {
     background-image: linear-gradient(
       to right,
-      #1a1a1a calc(72px + env(safe-area-inset-left)),
-      rgba(26, 26, 26, 0) calc(104px + env(safe-area-inset-left))
+      var(--bg) calc(72px + env(safe-area-inset-left)),
+      var(--bg-thin) calc(104px + env(safe-area-inset-left))
     );
   }
 
@@ -199,7 +199,7 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
     width: calc(72px + env(safe-area-inset-left));
     padding: 4px 4px max(4px, env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
     border-top: none;
-    border-right: 1px solid #5a5a5a;
+    border-right: var(--line-w) solid var(--line-bar);
     overflow-y: auto;
   }
 
@@ -290,7 +290,7 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
 }
 
 .bar-row-text small {
-  color: #bdbdbd;
+  color: var(--text-hint);
   font-size: 13px;
   font-weight: 400;
 }
@@ -304,7 +304,7 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
   align-items: center;
   gap: 8px;
   padding: 4px 6px 6px;
-  color: #fff;
+  color: var(--text-strong);
   font-size: 16px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -363,7 +363,7 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
 }
 
 .mark-where {
-  color: #fff;
+  color: var(--text-strong);
   font-size: calc(min(16px * var(--text-scale, 1), 21px) / var(--text-scale, 1));
   font-weight: 700;
   line-height: 1.25;
@@ -375,7 +375,7 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
   align-items: center;
   justify-content: space-between;
   gap: 4px 8px;
-  color: #c9c9c9;
+  color: var(--text-sub);
   font-size: calc(min(14px * var(--text-scale, 1), 18px) / var(--text-scale, 1));
   line-height: 1.3;
 }
@@ -387,8 +387,8 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
 /* (.mark-sub as well: phone-ui.css, loaded later, sizes every button in a sheet.) */
 .app .mark-sheet .mark-sub .mark-offer {
   flex: none;
-  border-color: #facc15;
-  color: #facc15;
+  border-color: var(--selected-line);
+  color: var(--text-link);
   font-size: calc(min(14px * var(--text-scale, 1), 18px) / var(--text-scale, 1));
   font-weight: 600;
 }
@@ -408,23 +408,23 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
   justify-content: center;
   gap: 3px;
   padding: 5px 4px;
-  background: #232323;
-  border: 2px solid #4a4a4a;
+  background: var(--bg-row);
+  border: 2px solid var(--line-sheet-strong);
   border-radius: 12px;
-  color: #fff;
+  color: var(--text-strong);
   font: inherit;
   cursor: pointer;
 }
 
 .mark-type:active {
-  background: #3a3a3a;
+  background: var(--chrome-press);
 }
 
 /* On: filled yellow, as everywhere. */
 .mark-type[aria-pressed='true'] {
-  background: #facc15;
-  border-color: #161616;
-  color: #161616;
+  background: var(--chrome-on-bg);
+  border-color: var(--chrome-on);
+  color: var(--chrome-on);
 }
 
 .mark-type-label {
@@ -448,7 +448,7 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: #c9c9c9;
+  color: var(--text-sub);
   font-size: 14px;
 }
 
@@ -456,7 +456,7 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
   width: 40px;
   height: 40px;
   object-fit: cover;
-  border: 1px solid #5a5a5a;
+  border: var(--line-w) solid var(--line-bar);
   border-radius: 6px;
 }
 
@@ -562,7 +562,7 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
     /* Its right edge is the map, not the screen's: no notch to keep clear of. */
     padding-right: 12px;
     border-top: none;
-    border-right: 1px solid #3a3a3a;
+    border-right: var(--line-w) solid var(--line-sheet);
     border-radius: 0;
   }
 

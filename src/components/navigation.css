@@ -15,11 +15,11 @@
   height: 56px;
   padding: 0;
   border-radius: 50%;
-  background: #161616;
-  border: 2px solid #fff;
+  background: var(--chrome-bg);
+  border: 2px solid var(--chrome-line);
   position: relative;
   cursor: pointer;
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 1px 6px var(--shadow-55);
 }
 
 .compass-btn svg {
@@ -30,40 +30,40 @@
 
 .compass-btn .compass-ring {
   fill: none;
-  stroke: #777;
+  stroke: var(--compass-ring);
   stroke-width: 1.5;
 }
 
 .compass-btn .compass-north {
-  fill: #ef4444;
+  fill: var(--compass-north);
 }
 
 .compass-btn .compass-south {
-  fill: #e5e7eb;
+  fill: var(--compass-south);
 }
 
 .compass-btn .compass-n {
-  fill: #fca5a5;
+  fill: var(--compass-n);
   font: 700 7px system-ui, sans-serif;
   text-anchor: middle;
 }
 
 .maplibregl-ctrl-group.compass-ctrl button.compass-btn.turned {
-  border-color: #facc15;
+  border-color: var(--chrome-state);
 }
 
 /* Course-up: filled like every other button that is on. */
 .maplibregl-ctrl-group.compass-ctrl button.compass-btn.course-up {
-  background: #facc15;
-  border-color: #161616;
+  background: var(--chrome-on-bg);
+  border-color: var(--chrome-on);
 }
 
 .compass-btn.course-up .compass-south {
-  fill: #161616;
+  fill: var(--chrome-on);
 }
 
 .compass-btn.course-up .compass-ring {
-  stroke: #161616;
+  stroke: var(--chrome-on);
 }
 
 .compass-btn .compass-mode {
@@ -71,8 +71,8 @@
   bottom: -4px;
   right: -6px;
   font: 700 13px system-ui, sans-serif;
-  color: #fff;
-  background: #161616;
+  color: var(--chrome-text);
+  background: var(--chrome-bg);
   border-radius: 6px;
   padding: 0 3px;
   pointer-events: none;
@@ -112,19 +112,19 @@
   right: calc(72px + env(safe-area-inset-right)); /* clear of the map buttons */
   max-width: 520px;
   z-index: 6;
-  background: rgba(17, 24, 17, 0.94);
+  background: var(--nav-bg);
   backdrop-filter: blur(8px);
-  border: 1px solid #166534;
+  border: var(--line-w) solid var(--nav-line);
   border-radius: 12px;
   padding: 8px 10px;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 2px 10px var(--shadow-45);
 }
 
 .nav-panel.finished {
-  border-color: #4ade80;
+  border-color: var(--nav-line-done);
 }
 
 .nav-main {
@@ -147,9 +147,14 @@
 }
 
 .nav-pointer path {
-  fill: #4ade80;
-  stroke: #052e16;
+  fill: var(--nav-pointer);
+  stroke: var(--nav-pointer-line);
   stroke-width: 1;
+}
+
+/* No direction to point in yet (no position from GPS). */
+.nav-pointer.unknown {
+  opacity: 0.3;
 }
 
 .nav-figures {
@@ -161,7 +166,7 @@
   column-gap: 12px;
   row-gap: 0;
   font-variant-numeric: tabular-nums;
-  color: #4ade80;
+  color: var(--nav-text);
 }
 
 .nav-big {
@@ -198,7 +203,7 @@
   flex-wrap: wrap;
   column-gap: 10px;
   font-size: 13px;
-  color: #bbf7d0;
+  color: var(--nav-sub);
   font-variant-numeric: tabular-nums;
 }
 
@@ -211,7 +216,7 @@
 }
 
 .nav-warn {
-  color: #facc15;
+  color: var(--nav-warn);
 }
 
 .nav-buttons {
@@ -232,9 +237,9 @@
 /* ---- Docks (route planning, project a point) ---- */
 .nav-dock {
   z-index: 29;
-  background: rgba(26, 26, 26, 0.97);
+  background: var(--bg-sheet-blur);
   backdrop-filter: blur(10px);
-  border-top: 1px solid #3a3a3a;
+  border-top: var(--line-w) solid var(--line-sheet);
   border-radius: 14px 14px 0 0;
   padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
   display: flex;
@@ -288,8 +293,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  background: #232323;
-  border: 1px solid #333;
+  background: var(--bg-row);
+  border: var(--line-w) solid var(--line-card);
   border-radius: 10px;
   padding: 4px 6px;
 }
@@ -299,8 +304,8 @@
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  background: #facc15;
-  color: #111827;
+  background: var(--selected-fill);
+  color: var(--on-selected-fill-alt);
   font-weight: 700;
   font-size: 13px;
   display: flex;
@@ -319,7 +324,7 @@
 }
 
 .route-name small {
-  color: #bdbdbd;
+  color: var(--text-hint);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
@@ -353,7 +358,7 @@
   flex-direction: column;
   gap: 3px;
   font-size: 13px;
-  color: #bdbdbd;
+  color: var(--text-hint);
 }
 
 .nav-input-row {
@@ -367,37 +372,37 @@
   min-width: 0;
   width: 100%;
   min-height: 44px;
-  background: #2a2a2a;
-  border: 1px solid #444;
+  background: var(--bg-control);
+  border: var(--line-w) solid var(--line);
   border-radius: 8px;
-  color: #eee;
+  color: var(--text);
   font-size: 18px;
   padding: 6px 10px;
   font-variant-numeric: tabular-nums;
 }
 
 .nav-input[aria-invalid='true'] {
-  border-color: #b91c1c;
+  border-color: var(--invalid-line);
 }
 
 .nav-unit {
-  color: #ccc;
+  color: var(--text-label);
   font-size: 14px;
   white-space: nowrap;
 }
 
 .nav-unit-select {
   min-height: 44px;
-  background: #2a2a2a;
-  border: 1px solid #444;
+  background: var(--bg-control);
+  border: var(--line-w) solid var(--line);
   border-radius: 8px;
-  color: #eee;
+  color: var(--text);
   font-size: 16px;
   padding: 0 6px;
 }
 
 .settings-hint.error {
-  color: #fca5a5;
+  color: var(--danger-text);
 }
 
 .nav-result {
@@ -405,12 +410,12 @@
   flex-direction: column;
   gap: 2px;
   font-variant-numeric: tabular-nums;
-  color: #fdba74;
+  color: var(--result-text);
   font-size: 14px;
 }
 
 .nav-result span {
-  color: #bdbdbd;
+  color: var(--text-hint);
   font-size: 13px;
 }
 
@@ -427,7 +432,7 @@
 }
 
 .nav-row-text small {
-  color: #bdbdbd;
+  color: var(--text-hint);
   font-size: 13px;
 }
 
@@ -469,10 +474,10 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  background: #232323;
-  border: 1px solid #333;
+  background: var(--bg-row);
+  border: var(--line-w) solid var(--line-card);
   border-radius: 10px;
-  color: #eee;
+  color: var(--text);
   padding: 6px 10px;
   text-align: left;
   font-size: 14px;
@@ -480,7 +485,7 @@
 }
 
 .nav-picker-main:active {
-  background: #303030;
+  background: var(--bg-press-row);
 }
 
 .nav-picker-icon {
@@ -497,14 +502,14 @@
 }
 
 .nav-picker-leg {
-  color: #bdbdbd;
+  color: var(--text-hint);
   font-size: 13px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
 .nav-picker-go {
-  color: #4ade80;
+  color: var(--go-text);
   font-weight: 600;
   font-size: 13px;
 }

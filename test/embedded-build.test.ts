@@ -23,9 +23,11 @@ import {
   EMBEDDED_MODE,
   MANIFEST_NAME,
   WEBSITE_ONLY_FILES,
+  inlineScriptSources,
   type PrecacheManifest,
 } from '../build/embedded'
 import { sampleWanted } from '../build/reference'
+import { themeBootScript } from '../build/theme-boot'
 import { GLYPH_RANGES, MAP_FONTSTACKS, MAP_STYLE } from '../src/map/basemap'
 import { COMMITTED, expectMedicalPacks } from './helpers/reference-build'
 
@@ -112,6 +114,25 @@ describe('precache-manifest.json', () => {
   })
 })
 
+describe('what a Content-Security-Policy needs for inline scripts', () => {
+  it('is the hash a browser works out: the example in the CSP specification', () => {
+    expect(inlineScriptSources("<script>alert('Hello, world.');</script>")).toEqual(["'sha256-qznLcsROx4GACP2dm0UCKCzCG+HiZ1guq6ZZDob/Tng='"])
+  })
+
+  it('covers every script without a src, in page order, to the character', () => {
+    const page =
+      '<head><script src="/capacitor.js"></script><script>a()</script>\n' +
+      '<script type="module" crossorigin src="/maps/assets/index-abc.js"></script></head>' +
+      '<body><SCRIPT type="text/javascript">\n  b()\n</SCRIPT ></body>'
+    const of = (text: string) => `'sha256-${createHash('sha256').update(text, 'utf8').digest('base64')}'`
+    expect(inlineScriptSources(page)).toEqual([of('a()'), of('\n  b()\n')])
+    expect(of('a()')).not.toBe(of('a() '))
+    expect(inlineScriptSources('<p>no scripts</p>')).toEqual([])
+    // An attribute that only ends in "src" is not a src.
+    expect(inlineScriptSources('<script data-src="x">c()</script>')).toEqual([of('c()')])
+  })
+})
+
 describe('the embedded page', () => {
   it('has no service worker, web app manifest or registration script', () => {
     for (const f of files) expect(f).not.toMatch(/(^|\/)(sw\.js|registerSW\.js|workbox-[^/]*\.js|manifest\.webmanifest)$/)
@@ -128,6 +149,20 @@ describe('the embedded page', () => {
     for (const url of urls.filter((u) => u !== CAPACITOR_SCRIPT)) {
       expect(url, url).toMatch(/^\/maps\/assets\/[\w.-]+-[\w-]{8}\.(js|css)$/)
     }
+  })
+
+  // The look (Dark or Sunlight) is set before anything is drawn: src/lib/theme-boot.ts.
+  it('picks the look in <head> with one inline script, exactly the one in the source', () => {
+    const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1])
+    expect(inline).toEqual([themeBootScript(ROOT)])
+    // A Content-Security-Policy can let exactly this script run: the manifest says how (docs/crew-app-handoff.md §7).
+    const source = `'sha256-${createHash('sha256').update(themeBootScript(ROOT), 'utf8').digest('base64')}'`
+    expect(manifest.inlineScripts).toEqual([source])
+    expect(manifest.inlineScripts).toEqual(inlineScriptSources(html))
+    const at = html.indexOf('<script>')
+    expect(at).toBeGreaterThan(html.indexOf(`<script src="${CAPACITOR_SCRIPT}">`))
+    expect(at).toBeLessThan(html.indexOf('</head>'))
+    expect(html.slice(0, html.indexOf('<body'))).toContain('<meta name="theme-color" content="#1a1a1a"')
   })
 
   it('leaves out the website-only files', () => {

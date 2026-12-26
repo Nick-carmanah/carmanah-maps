@@ -68,9 +68,11 @@ One rule set, written at the top of `src/components/toolbar.css`:
    sheet's own words. So the part of a sheet that lies over the bar is
    solid: its foot, as deep as the bar and the pad under it, or its left
    edge with the phone on its side (one rule in `toolbar.css` for every
-   sheet that opens from the bottom). The bar itself is not touched, so
-   where a short sheet leaves some of it clear (on its side), those
-   buttons show and work as they did.
+   sheet that opens from the bottom; in the Sunlight look a sheet is solid
+   white already and the rule draws nothing, see
+   [sunlight-theme.md](sunlight-theme.md#the-tool-bar-and-the-mark-sheet)).
+   The bar itself is not touched, so where a short sheet leaves some of it
+   clear (on its side), those buttons show and work as they did.
 3. **A job that takes the bottom of the screen replaces the bar** while it
    is open: a list docked under the map (planning a route, projecting a
    point), which needs the room and has its own buttons; **the Mark sheet**,

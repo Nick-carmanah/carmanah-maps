@@ -182,6 +182,11 @@ describe('the lists behind the buttons are the real ones', () => {
 
 describe('a sheet over the bar', () => {
   const css = readFileSync('src/components/toolbar.css', 'utf8')
+  // Colours are palette variables (src/theme.css): each has a value in the Dark look and one in Sunlight.
+  const theme = readFileSync('src/theme.css', 'utf8')
+  const sunlightAt = theme.indexOf("\n:root[data-theme='sunlight'] {")
+  const looks = { dark: theme.slice(theme.indexOf('\n:root,\n.scanner-overlay,'), sunlightAt), sunlight: theme.slice(sunlightAt) }
+  const themed = (look: keyof typeof looks, name: string) => looks[look].match(new RegExp(`\\n  ${name}: ([^;]+);`))?.[1]
   const SHEETS = '.app :is(.tool-sheet, .feature-sheet, .layer-panel, .offline-sheet)'
   /** The solid part's gradient in `block`: which way it runs, how far it is solid, where it has thinned to nothing. */
   const solid = (block: string) => {
@@ -189,7 +194,7 @@ describe('a sheet over the bar', () => {
     expect(at, SHEETS).toBeGreaterThan(-1)
     const rule = block.slice(at, block.indexOf('}', at)).replace(/\s+/g, ' ')
     const m = rule.match(
-      /background-image: linear-gradient\( to (top|right), #1a1a1a calc\((\d+)px \+ env\(safe-area-inset-(bottom|left)\)\), rgba\(26, 26, 26, 0\) calc\((\d+)px \+ env\(safe-area-inset-(bottom|left)\)\) \);/,
+      /background-image: linear-gradient\( to (top|right), var\(--bg\) calc\((\d+)px \+ env\(safe-area-inset-(bottom|left)\)\), var\(--bg-thin\) calc\((\d+)px \+ env\(safe-area-inset-(bottom|left)\)\) \);/,
     )
     expect(m, rule).not.toBeNull()
     return { to: m![1], solidTo: Number(m![2]), inset: m![3], goneAt: Number(m![4]), goneInset: m![5], rule }
@@ -205,10 +210,14 @@ describe('a sheet over the bar', () => {
     expect(upright.goneInset).toBe('bottom')
     // The bar: its edge, its padding above and below, and a button.
     const bar = rule(css, '\n.tool-bar')
+    expect(bar).toContain('border-top: var(--line-w) solid')
+    expect(themed('dark', '--line-w')).toBe('1px')
     const pad = bar.match(/padding: (\d+)px [^;]*max\((\d+)px, env\(safe-area-inset-bottom\)\)/)!
     const barHeight = 1 + Number(pad[1]) + Number(pad[2]) + px(rule(css, '\n.bar-btn'), 'min-height')
     expect(barHeight).toBe(65)
     expect(upright.solidTo).toBeGreaterThanOrEqual(barHeight)
+    // In the Sunlight look the bar's edge is a pixel thicker, and the foot still covers it.
+    expect(upright.solidTo).toBeGreaterThanOrEqual(barHeight - 1 + parseFloat(themed('sunlight', '--line-w')!))
     expect(upright.goneAt).toBeGreaterThan(upright.solidTo) // thins out: no edge across the sheet
   })
 
@@ -223,13 +232,23 @@ describe('a sheet over the bar', () => {
   })
 
   it('the colour is the sheets’ own, less the see-through', () => {
+    // Dark: the sheets' colour with nothing see-through, thinning to the same colour with nothing of it.
+    expect(themed('dark', '--bg')).toBe('#1a1a1a')
+    expect(themed('dark', '--bg-thin')).toBe('rgba(26, 26, 26, 0)')
+    // Sunlight: a sheet is solid white, and so is its foot from end to end (no band across it).
+    expect(themed('sunlight', '--bg')).toBe('#fff')
+    expect(themed('sunlight', '--bg-thin')).toBe('#fff')
     for (const [file, selector] of [
       ['src/index.css', '\n.tool-sheet'],
       ['src/index.css', '\n.feature-sheet'],
       ['src/index.css', '\n.layer-panel'],
       ['src/components/OfflineMapsSheet.css', '\n.offline-sheet'],
-    ])
-      expect(rule(readFileSync(file, 'utf8'), selector), selector).toMatch(/background: rgba\(26, 26, 26, 0\.9[78]\);/)
+    ]) {
+      const fill = rule(readFileSync(file, 'utf8'), selector).match(/background: var\((--[\w-]+)\);/)?.[1]
+      expect(fill, selector).toBeDefined()
+      expect(themed('dark', fill!), selector).toMatch(/^rgba\(26, 26, 26, 0\.9[78]\)$/)
+      expect(themed('sunlight', fill!), selector).toBe('#fff')
+    }
   })
 
   it('every sheet the app opens from the bottom is one of the four kinds', () => {

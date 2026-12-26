@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { formatAge } from '../lib/livefires'
+import { ThemeRow } from './ThemeSetting'
 
 interface LayerPanelProps {
   /** The map that's open (a custom map or the base map), with a way back to My Maps. */
@@ -75,6 +76,8 @@ export default function LayerPanel({
           ))}
         </span>
       </div>
+      {/* Dark or Sunlight: two taps from the map, for walking out into the sun. */}
+      <ThemeRow />
       {!collapsed && (
         <div className="layer-row">
           <input

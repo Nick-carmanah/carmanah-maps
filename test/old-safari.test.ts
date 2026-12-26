@@ -88,4 +88,10 @@ describe('iOS 15', () => {
   it('no newer CSS without a fallback', () => {
     expect(found(/\.css$/, /:has\(|@container|\d[dsl]v[hw]\b/)).toEqual([])
   })
+
+  // color-mix() needs 16.2, light-dark() 17.5, relative colours 16.4, nesting
+  // 16.5, @layer 15.4. The two looks are plain variables (src/theme.css).
+  it('no newer CSS colour functions, nesting or layers', () => {
+    expect(found(/\.css$/, /color-mix\(|light-dark\(|\bok(lab|lch)\(|\b(rgb|hsl)a?\(from |^\s*&|@layer\b|@scope\b/)).toEqual([])
+  })
 })

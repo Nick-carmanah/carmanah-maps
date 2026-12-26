@@ -29,15 +29,15 @@
 }
 
 .read-notes {
-  background: #222;
-  border: 1px solid #333;
+  background: var(--bg-note);
+  border: var(--line-w) solid var(--line-card);
   border-radius: 10px;
   padding: 6px 10px 10px;
 }
 
 .read-notes.held {
-  border-color: #facc15;
-  background: #2e2a1a;
+  border-color: var(--selected-line);
+  background: var(--selected-bg-soft);
 }
 
 .read-notes-head {
@@ -59,7 +59,7 @@
   overflow-wrap: anywhere;
   font-size: 16px;
   line-height: 1.45;
-  color: #eee;
+  color: var(--text);
 }
 
 /* On a touch screen a long press copies the notes (ReadNotes), so it must
@@ -85,10 +85,10 @@
   max-width: 100%;
   margin: 2px 0;
   padding: 0 12px;
-  border: 1px solid #2563eb;
+  border: var(--line-w) solid var(--tel-line);
   border-radius: 10px;
-  background: #172554;
-  color: #dbeafe;
+  background: var(--tel-bg);
+  color: var(--tel-text);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   text-decoration: none;
@@ -109,7 +109,7 @@
 }
 
 .tel-link:active {
-  background: #1e3a8a;
+  background: var(--tel-bg-press);
 }
 
 /* A seven-digit number: the number, and under it why it may not connect. */
@@ -122,7 +122,7 @@
 .tel-link .tel-note {
   font-size: 13px;
   font-weight: 600;
-  color: #fcd34d;
+  color: var(--tel-note);
 }
 
 .read-attrs {
@@ -137,12 +137,12 @@
   column-gap: 10px;
   align-items: baseline;
   padding-top: 6px;
-  border-top: 1px solid #2e2e2e;
+  border-top: 1px solid var(--divider);
 }
 
 .read-attr dt {
   font-size: 14px;
-  color: #c4c4c4;
+  color: var(--text-muted);
   overflow-wrap: anywhere;
 }
 
@@ -150,7 +150,7 @@
   min-width: 0;
   font-size: 16px;
   line-height: 1.4;
-  color: #eee;
+  color: var(--text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -175,11 +175,11 @@
 
 /* Under the scrolling part of the sheet: always in view. */
 .read-footer {
-  border-top: 1px solid #333;
+  border-top: 1px solid var(--divider-strong);
   padding-top: 8px;
   font-size: 14px;
   line-height: 1.4;
-  color: #c4c4c4;
+  color: var(--text-muted);
   overflow-wrap: anywhere;
 }
 

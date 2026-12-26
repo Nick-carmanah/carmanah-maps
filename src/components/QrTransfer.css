@@ -6,8 +6,8 @@
   position: fixed;
   inset: 0;
   z-index: 100;
-  background: #161616;
-  color: #eee;
+  background: var(--bg-qr-screen);
+  color: var(--text);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -34,7 +34,7 @@
 }
 
 .qr-send-title span {
-  color: #c4c4c4;
+  color: var(--text-muted);
   font-size: 14px;
   white-space: nowrap;
   overflow: hidden;
@@ -56,13 +56,13 @@
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  background: #fff;
+  background: var(--qr-paper);
   border-radius: 6px;
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #444;
+  color: var(--qr-text);
   font-size: 16px;
 }
 
@@ -84,13 +84,13 @@
 }
 
 .qr-send-hint {
-  color: #d4d4d4;
+  color: var(--text-bright);
   font-size: 14px;
   line-height: 1.35;
 }
 
 .qr-send-hint b {
-  color: #fff;
+  color: var(--text-strong);
   font-weight: 600;
 }
 
@@ -103,7 +103,7 @@
 
 .qr-send-row > span {
   width: 58px;
-  color: #c4c4c4;
+  color: var(--text-muted);
   font-size: 14px;
 }
 
@@ -125,9 +125,9 @@
 .qr-send-refused {
   margin: auto 0;
   padding: 16px;
-  border: 1px solid #b45309;
+  border: var(--line-w) solid var(--warn-line);
   border-radius: 10px;
-  background: rgba(180, 83, 9, 0.12);
+  background: var(--warn-bg);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -159,7 +159,7 @@
 
 /* ---- Receiving (in the scanner overlay) ---- */
 .scanner-overlay .scanner-frame.qr-receiving {
-  border-color: #4ade80;
+  border-color: var(--camera-ok);
 }
 
 .qr-receive {
@@ -168,11 +168,11 @@
   bottom: calc(max(20px, env(safe-area-inset-bottom)) + 60px);
   transform: translateX(-50%);
   width: min(320px, calc(100vw - 32px));
-  background: rgba(0, 0, 0, 0.85);
-  border: 1px solid #777;
+  background: var(--camera-panel-bg);
+  border: 1px solid var(--camera-panel-line);
   border-radius: 12px;
   padding: 10px 14px 12px;
-  color: #fff;
+  color: var(--camera-text);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -189,24 +189,24 @@
 .qr-receive-bar {
   height: 10px;
   border-radius: 5px;
-  background: #3a3a3a;
+  background: var(--camera-track);
   overflow: hidden;
 }
 
 .qr-receive-bar > div {
   height: 100%;
-  background: #4ade80;
+  background: var(--camera-ok);
   transition: width 0.12s linear;
 }
 
 .qr-receive-hint {
   font-size: 15px;
-  color: #fff;
+  color: var(--camera-text);
 }
 
 .qr-receive-note {
   font-size: 15px;
-  color: #fbbf24;
+  color: var(--camera-warn);
 }
 
 /* The progress stays off the square the code has to be in: the square moves up

@@ -15,27 +15,27 @@
 .gps-status {
   font-size: 14px;
   font-weight: 600;
-  color: #38bdf8;
+  color: var(--info-text);
   font-variant-numeric: tabular-nums;
 }
 
 .gps-status.error {
-  color: #fca5a5;
+  color: var(--danger-text);
 }
 
 .gps-position {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  background: #232323;
-  border: 1px solid #333;
+  background: var(--bg-row);
+  border: var(--line-w) solid var(--line-card);
   border-radius: 10px;
   padding: 10px 12px;
 }
 
 .gps-format {
   font-size: 13px;
-  color: #bdbdbd;
+  color: var(--text-hint);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -54,8 +54,8 @@
 }
 
 .gps-grid > div {
-  background: #232323;
-  border: 1px solid #333;
+  background: var(--bg-row);
+  border: var(--line-w) solid var(--line-card);
   border-radius: 10px;
   padding: 8px 10px;
   min-width: 0;
@@ -63,7 +63,7 @@
 
 .gps-grid dt {
   font-size: 13px;
-  color: #bdbdbd;
+  color: var(--text-hint);
 }
 
 .gps-grid dd {
@@ -76,24 +76,24 @@
 .gps-grid dd small {
   font-size: 13px;
   font-weight: 400;
-  color: #bdbdbd;
+  color: var(--text-hint);
 }
 
 .gps-grid .gps-stale dd {
-  color: #fbbf24;
+  color: var(--warn-text);
 }
 
 .gps-progress {
   height: 6px;
   border-radius: 3px;
-  background: #2a2a2a;
+  background: var(--bar-track-gps);
   overflow: hidden;
 }
 
 .gps-progress span {
   display: block;
   height: 100%;
-  background: #38bdf8;
+  background: var(--bar-fill-gps);
   transition: width 0.25s linear;
 }
 
@@ -103,14 +103,14 @@
   justify-content: space-between;
   gap: 10px;
   font-size: 13px;
-  color: #bbb;
+  color: var(--text-dim);
 }
 
 .gps-setting select {
-  background: #2a2a2a;
-  border: 1px solid #444;
+  background: var(--bg-control);
+  border: var(--line-w) solid var(--line);
   border-radius: 8px;
-  color: #eee;
+  color: var(--text);
   font-size: 13px;
   padding: 6px 8px;
   max-width: 55%;
@@ -142,8 +142,8 @@
 }
 
 .btn.gps-needs-signal {
-  border-color: #b45309;
-  color: #fcd34d;
+  border-color: var(--warn-line);
+  color: var(--warn-text-soft);
 }
 
 .feature-links {

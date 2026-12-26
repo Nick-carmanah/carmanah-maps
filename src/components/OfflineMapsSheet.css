@@ -6,11 +6,11 @@
   right: 0;
   max-height: 82vh;
   overflow-y: auto;
-  background: rgba(26, 26, 26, 0.98);
-  border-top: 1px solid #3a3a3a;
+  background: var(--bg-sheet);
+  border-top: var(--line-w) solid var(--line-sheet);
   border-radius: 14px 14px 0 0;
   padding: 10px 14px calc(14px + env(safe-area-inset-bottom));
-  color: #eee;
+  color: var(--text);
   font-size: 14px;
 }
 
@@ -32,11 +32,11 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: #bbb;
+  color: var(--text-dim);
 }
 
 .offline-sheet .muted {
-  color: #bdbdbd;
+  color: var(--text-hint);
   font-weight: 400;
   text-transform: none;
   letter-spacing: 0;
@@ -55,8 +55,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  background: #232323;
-  border: 1px solid #333;
+  background: var(--bg-row);
+  border: var(--line-w) solid var(--line-card);
   border-radius: 10px;
   padding: 9px 10px;
 }
@@ -74,14 +74,14 @@
 }
 
 .pack-meta {
-  color: #bdbdbd;
+  color: var(--text-hint);
   font-size: 13px;
   margin-top: 2px;
 }
 
 .pack-bar {
   height: 4px;
-  background: #3a3a3a;
+  background: var(--bar-track-pack);
   border-radius: 2px;
   margin-top: 6px;
   overflow: hidden;
@@ -89,7 +89,7 @@
 
 .pack-bar > div {
   height: 100%;
-  background: #f97316;
+  background: var(--bar-fill-pack);
   transition: width 0.3s;
 }
 
@@ -112,14 +112,14 @@
   margin: 4px 0;
   padding: 9px 10px;
   border-radius: 8px;
-  border: 1px solid #444;
-  background: #2a2a2a;
-  color: #eee;
+  border: var(--line-w) solid var(--line);
+  background: var(--bg-control);
+  color: var(--text);
   font-size: 14px;
 }
 
 .offline-note {
-  color: #bdbdbd;
+  color: var(--text-hint);
   font-size: 13px;
   line-height: 1.4;
   margin: 8px 0;
@@ -127,15 +127,15 @@
 
 .offline-note.warn,
 .pack-meta .warn {
-  color: #fca5a5;
+  color: var(--danger-text);
 }
 
 .offline-confirm {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  background: #232323;
-  border: 1px solid #444;
+  background: var(--bg-row);
+  border: var(--line-w) solid var(--line);
   border-radius: 10px;
   padding: 10px;
   margin-top: 6px;

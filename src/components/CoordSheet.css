@@ -11,10 +11,10 @@
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  background: #1a1a1a;
-  border-bottom: 2px solid #4a4a4a;
+  background: var(--bg);
+  border-bottom: 2px solid var(--line-sheet-strong);
   border-radius: 0 0 16px 16px;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 6px 24px var(--shadow-55);
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
 }
 
@@ -58,22 +58,22 @@
 
 .coord-sheet input {
   min-width: 0;
-  background: #2a2a2a;
-  border: 1px solid #6a6a6a;
+  background: var(--bg-control);
+  border: var(--line-w) solid var(--line-field);
   border-radius: 8px;
-  color: #fff;
+  color: var(--text-strong);
   font-family: inherit;
 }
 
 .coord-sheet input::placeholder {
-  color: #8f8f8f;
+  color: var(--text-placeholder);
   font-weight: 400;
 }
 
 .coord-sheet input:focus {
   outline: none;
-  border-color: #facc15;
-  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.45);
+  border-color: var(--focus-line);
+  box-shadow: 0 0 0 2px var(--focus-glow);
 }
 
 .coord-paste input {
@@ -87,7 +87,7 @@
 .coord-formats {
   display: grid;
   grid-template-columns: repeat(6, 1fr);
-  border: 1px solid #555;
+  border: var(--line-w) solid var(--line-strong);
   border-radius: 8px;
   overflow: hidden;
 }
@@ -95,8 +95,8 @@
 .coord-formats button {
   min-height: 44px;
   border: none;
-  background: #232323;
-  color: #ddd;
+  background: var(--bg-row);
+  color: var(--text-soft);
   font-family: inherit;
   font-weight: 600;
   font-size: calc(min(14px * var(--text-scale, 1), 3.8vw) / var(--text-scale, 1));
@@ -105,24 +105,24 @@
 }
 
 .coord-formats button + button {
-  border-left: 1px solid #444;
+  border-left: var(--line-w) solid var(--line);
 }
 
 .coord-formats button[aria-pressed='true'] {
-  background: #facc15;
-  color: #111;
+  background: var(--selected-fill);
+  color: var(--on-selected-fill);
 }
 
 /* ---- The boxes ---- */
 .coord-caption {
   display: block;
   font-size: 13px;
-  color: #ccc;
+  color: var(--text-label);
   margin: 0 0 2px 2px;
 }
 
 .coord-caption.from-map {
-  color: #fcd34d;
+  color: var(--warn-text-soft);
   font-weight: 600;
 }
 
@@ -154,16 +154,16 @@
 /* What goes in the box, in words: example digits would look like an answer. */
 .coord-boxes input::placeholder {
   font-size: calc(min(14px * var(--text-scale, 1), 15px) / var(--text-scale, 1));
-  color: #a8a8a8;
+  color: var(--text-placeholder-soft);
 }
 
 .coord-boxes input[aria-invalid='true'] {
-  border-color: #f87171;
-  background: #3b1717;
+  border-color: var(--invalid-line-soft);
+  background: var(--invalid-bg);
 }
 
 .coord-sign {
-  color: #ddd;
+  color: var(--text-soft);
   font-size: calc(min(19px * var(--text-scale, 1), 21px) / var(--text-scale, 1));
   font-weight: 650;
   white-space: nowrap;
@@ -171,10 +171,10 @@
 
 .coord-hemisphere {
   flex: 0 0 48px;
-  border: 1px solid #6a6a6a;
+  border: var(--line-w) solid var(--line-field);
   border-radius: 8px;
-  background: #333;
-  color: #fff;
+  background: var(--bg-control-strong);
+  color: var(--text-strong);
   font: inherit;
   font-size: calc(min(20px * var(--text-scale, 1), 22px) / var(--text-scale, 1));
   font-weight: 700;
@@ -187,7 +187,7 @@
 
 .coord-hemisphere small {
   font-size: 13px;
-  color: #bbb;
+  color: var(--text-dim);
 }
 
 /* ---- What it says back ---- */
@@ -202,12 +202,12 @@
 }
 
 .coord-error {
-  color: #fca5a5;
+  color: var(--danger-text);
   font-weight: 600;
 }
 
 .coord-note {
-  color: #fcd34d;
+  color: var(--warn-text-soft);
 }
 
 .coord-readback {
@@ -223,7 +223,7 @@
 
 .coord-readback dt {
   flex: 0 0 50px;
-  color: #bbb;
+  color: var(--text-dim);
   font-size: 13px;
   line-height: 20px;
 }
@@ -235,7 +235,7 @@
 
 .coord-list h3 {
   font-size: 13px;
-  color: #ccc;
+  color: var(--text-label);
   font-weight: 600;
   padding: 2px;
 }
@@ -248,9 +248,9 @@
   min-height: 48px;
   padding: 4px 10px;
   border: none;
-  border-top: 1px solid #383838;
+  border-top: 1px solid var(--divider-list);
   background: none;
-  color: #fff;
+  color: var(--text-strong);
   font: inherit;
   font-size: 16px;
   font-variant-numeric: tabular-nums;
@@ -259,16 +259,16 @@
 }
 
 .coord-list button:active {
-  background: #333;
+  background: var(--bg-press-list);
 }
 
 .coord-list small {
-  color: #bbb;
+  color: var(--text-dim);
   font-size: 13px;
 }
 
 .coord-list p {
-  color: #ccc;
+  color: var(--text-label);
   font-size: 15px;
   padding: 8px 2px;
 }
@@ -281,8 +281,8 @@
   gap: 8px;
   margin: 8px 8px 0;
   padding: 6px 6px 6px 10px;
-  background: #facc15;
-  color: #111;
+  background: var(--selected-fill);
+  color: var(--on-selected-fill);
   border-radius: 10px;
 }
 
@@ -294,9 +294,9 @@
 
 .coord-warning .btn {
   flex: none;
-  background: #111;
-  border-color: #111;
-  color: #fff;
+  background: var(--warning-btn-bg);
+  border-color: var(--warning-btn-bg);
+  color: var(--on-accent);
   font-weight: 650;
 }
 

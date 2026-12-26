@@ -13,10 +13,10 @@
 
 .send-area-box {
   position: absolute;
-  border: 2px solid #fb923c;
+  border: 2px solid var(--area-box);
   border-radius: 2px;
   /* Dim everything outside the box. */
-  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.42);
+  box-shadow: 0 0 0 100vmax var(--area-dim);
 }
 
 .send-area-handle {
@@ -33,8 +33,8 @@
   position: absolute;
   inset: 8px;
   border-radius: 50%;
-  background: #fb923c;
-  border: 2px solid #1a1a1a;
+  background: var(--area-box);
+  border: 2px solid var(--area-box-edge);
 }
 
 .send-area-handle.nw {
@@ -70,14 +70,14 @@
   flex-direction: column;
   gap: 4px;
   font-size: 13px;
-  color: #bdbdbd;
+  color: var(--text-hint);
 }
 
 .send-area-title input {
-  background: #2a2a2a;
-  border: 1px solid #444;
+  background: var(--bg-control);
+  border: var(--line-w) solid var(--line);
   border-radius: 8px;
-  color: #eee;
+  color: var(--text);
   font-size: 14px;
   padding: 8px 10px;
 }
@@ -103,18 +103,18 @@
   align-items: center;
   gap: 6px;
   font-size: 13px;
-  color: #ddd;
+  color: var(--text-soft);
 }
 
 .send-area-warn {
-  color: #fbbf24;
+  color: var(--warn-text);
 }
 
 .send-area-progress {
   flex: 1;
   align-self: center;
   font-size: 13px;
-  color: #ddd;
+  color: var(--text-soft);
 }
 
 .send-area-result {
@@ -132,7 +132,7 @@
 }
 
 .send-area-file span {
-  color: #bdbdbd;
+  color: var(--text-hint);
   font-size: 13px;
 }
 

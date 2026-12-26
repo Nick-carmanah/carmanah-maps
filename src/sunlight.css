@@ -1,0 +1,298 @@
+/* What only the Sunlight look draws. The colours themselves are in theme.css;
+   this file adds the marks that white needs and dark does not: a heavier
+   frame on what is selected (yellow alone is lost on white), an outline on
+   the field or button in use, dashed edges on what can't be tapped, and edges
+   on colours that would vanish.
+
+   Every rule starts with :root[data-theme='sunlight'] and holds no colours of
+   its own (test/theme.test.ts checks both), so the dark look can't change
+   here. No sizes or positions change either: frames are drawn inside what is
+   already there. Loaded last (src/main.tsx). */
+
+/* ---- Under the phone's clock and battery ----
+   Added to the home screen, an iPhone draws the page under its status bar and
+   writes the clock in white (index.html: black-translucent). The top bar is
+   white here, so the strip the phone's own text sits on stays dark. No height
+   where the page doesn't reach under the status bar.
+
+   Above the top bar, My Maps and every sheet; under the camera scanner and a
+   full-screen photo (z-index 100 and 200), which keep their dark look.
+   Send by QR is as high as the scanner and the symbol picker is above both,
+   so each carries a strip of its own.
+
+   While the keyboard is up an iPhone can slide the page up under the clock;
+   the app follows the part that shows (--visible-top, src/lib/keyboard-fit.ts)
+   and so does the strip. */
+:root[data-theme='sunlight'] body::before,
+:root[data-theme='sunlight'] .qr-send::before,
+:root[data-theme='sunlight'] .symbol-picker::before {
+  content: '';
+  position: fixed;
+  top: var(--visible-top, 0px);
+  left: 0;
+  right: 0;
+  height: env(safe-area-inset-top);
+  background: var(--status-bar-bg);
+  pointer-events: none;
+}
+
+:root[data-theme='sunlight'] body::before {
+  z-index: 99;
+}
+
+/* ---- The full-screen photo ----
+   Kept as in Dark. Its backdrop is 94% black; over a white page the other 6%
+   would show the sheet behind as a grey ghost around the photo. Solid here. */
+:root[data-theme='sunlight'] .photo-viewer {
+  background: var(--camera-bg);
+}
+
+/* ---- Fields ---- */
+
+/* A field with no style of its own (the search box of a list) gets the same
+   outline as the rest. :where() so any rule of the field's own still wins. */
+:where(:root[data-theme='sunlight'])
+  :where(input:not([type='checkbox'], [type='radio'], [type='range'], [type='file']), select, textarea) {
+  border: var(--line-w) solid var(--line);
+  background-color: var(--bg-control);
+  color: var(--text);
+}
+
+:root[data-theme='sunlight'] ::placeholder {
+  color: var(--text-placeholder);
+  opacity: 1;
+}
+
+/* The field being typed in. */
+:root[data-theme='sunlight']
+  :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='file']), textarea):focus {
+  outline: 3px solid var(--focus-glow);
+  outline-offset: 0;
+}
+
+/* A button reached with a keyboard. Alone in its rule: iPhones before 15.4
+   don't know :focus-visible and skip the whole rule. */
+:root[data-theme='sunlight'] :is(button, a, summary, select, input, [tabindex]):focus-visible {
+  outline: 3px solid var(--focus-glow);
+  outline-offset: 2px;
+}
+
+/* The phone's own tick boxes: their edge is pale grey on some phones. */
+:root[data-theme='sunlight'] :is(.feature-sheet, .offline-sheet, .my-maps, .qr-send) input[type='checkbox'] {
+  outline: 2px solid var(--line);
+  outline-offset: -2px;
+}
+
+:root[data-theme='sunlight'] :is(.feature-sheet, .offline-sheet, .my-maps, .qr-send) input[type='checkbox']:focus-visible {
+  outline: 3px solid var(--focus-glow);
+  outline-offset: 2px;
+}
+
+/* Wrong or missing: a frame twice as thick, as well as red. */
+:root[data-theme='sunlight'] :is(input[aria-invalid='true'], .attr-row input.invalid) {
+  box-shadow: inset 0 0 0 2px var(--invalid-line);
+}
+
+/* ---- Can't be tapped now: dashed, and grey that still reads ---- */
+:root[data-theme='sunlight'] :is(.btn, .tool-row):disabled,
+:root[data-theme='sunlight'] .btn.primary:disabled {
+  opacity: 1;
+  background: var(--bg-control);
+  color: var(--text-disabled);
+  border-color: var(--text-disabled);
+  border-style: dashed;
+}
+
+:root[data-theme='sunlight'] .map-btn:disabled {
+  border-style: dashed;
+}
+
+/* Not a whole position yet: these still answer (they say what is missing),
+   so black text, but not filled in until the position is whole. */
+:root[data-theme='sunlight'] .coord-sheet .dock-actions.waiting .btn {
+  opacity: 1;
+  background: var(--bg-control);
+  color: var(--text);
+  border-color: var(--line);
+  border-style: dashed;
+}
+
+/* A layer that is ticked while its folder is hidden. */
+:root[data-theme='sunlight'] .layer-panel .layer-row.dimmed {
+  opacity: 1;
+}
+
+:root[data-theme='sunlight'] .layer-panel .layer-row.dimmed :is(.name, .meta) {
+  color: var(--text-disabled);
+  font-style: italic;
+}
+
+/* The navigation pointer with no direction to point in yet: an empty dashed
+   outline in the grey of what is switched off, where Dark fades it. */
+:root[data-theme='sunlight'] .nav-pointer.unknown {
+  opacity: 1;
+}
+
+:root[data-theme='sunlight'] .nav-pointer.unknown path {
+  fill: none;
+  stroke: var(--text-disabled);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 2;
+}
+
+/* ---- Selected: yellow, and a frame twice as thick ---- */
+:root[data-theme='sunlight'] .layer-panel .layer-row .basemap-choice button.selected,
+:root[data-theme='sunlight'] .btn.active,
+:root[data-theme='sunlight'] .page-card.chosen {
+  box-shadow: inset 0 0 0 2px var(--selected-line);
+}
+
+/* "needs signal" under Satellite, when Satellite is the one picked. */
+:root[data-theme='sunlight'] .layer-panel .layer-row .basemap-choice button.selected small {
+  color: var(--selected-text);
+}
+
+/* One of two or three buttons joined as one control. */
+:root[data-theme='sunlight'] .seg button.selected,
+:root[data-theme='sunlight'] .coord-formats button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 3px var(--selected-line);
+}
+
+/* Pages of a PDF: the ones left out stay readable; the ones taken are framed. */
+:root[data-theme='sunlight'] .page-card {
+  opacity: 1;
+}
+
+/* The map that is open, in My Maps: a bar down its left edge. */
+:root[data-theme='sunlight'] .map-row.current {
+  box-shadow: inset 6px 0 0 var(--selected-line);
+}
+
+/* ---- Pin symbols: the row in the pin form, and the picker ----
+   A symbol's picture keeps its own colours in both looks. What is ours is
+   the button it sits on: white on white here, so each gets an edge (its
+   border is there in Dark too, see-through), and the one picked is yellow
+   with the frame twice as thick. */
+:root[data-theme='sunlight'] :is(.symbol-quick-btn, .symbol-tile) {
+  border-color: var(--line);
+}
+
+:root[data-theme='sunlight'] :is(.symbol-quick-btn, .symbol-tile).selected {
+  border-color: var(--selected-line);
+  box-shadow: inset 0 0 0 2px var(--selected-line);
+}
+
+/* ---- Colours that would vanish on white ---- */
+
+/* The colour buttons: a line round each colour, so white and yellow are
+   still buttons. (The one picked has its ring outside this, as in Dark.) */
+:root[data-theme='sunlight'] .swatch {
+  position: relative;
+}
+
+:root[data-theme='sunlight'] .swatch::after {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border: 2px solid var(--line);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+/* A line or area's mark in a list, drawn in its own colour: outlined. */
+:root[data-theme='sunlight'] .kind-icon[style] {
+  text-shadow:
+    -1px 0 var(--line),
+    1px 0 var(--line),
+    0 -1px var(--line),
+    0 1px var(--line);
+}
+
+/* ---- On the map ---- */
+
+/* The marks below are drawn around a map button, not inside it: its label
+   fills the width, and a line inside the edge would run into the letters.
+   The compass has no label, so its marks are inside. */
+
+/* On (following you, 3D): yellow with a frame twice as thick. */
+:root[data-theme='sunlight'] .map-btn[aria-pressed='true'] {
+  box-shadow:
+    0 0 0 2px var(--chrome-line),
+    0 1px 6px var(--shadow-55);
+}
+
+:root[data-theme='sunlight'] .maplibregl-ctrl-group.compass-ctrl button.compass-btn.course-up {
+  box-shadow:
+    inset 0 0 0 2px var(--chrome-line),
+    0 1px 6px var(--shadow-55);
+}
+
+/* Showing where you are, finding you, saving a map: a yellow band with a
+   second line around it. In Dark these turn yellow; yellow on white is too
+   faint to carry it. */
+:root[data-theme='sunlight'] .map-btn:is([data-state='showing'], [data-state='waiting'], [data-state='busy']) {
+  box-shadow:
+    0 0 0 3px var(--chrome-on-bg),
+    0 0 0 5px var(--chrome-line),
+    0 1px 6px var(--shadow-55);
+}
+
+:root[data-theme='sunlight'] .maplibregl-ctrl-group.compass-ctrl button.compass-btn.turned:not(.course-up) {
+  box-shadow:
+    inset 0 0 0 3px var(--chrome-on-bg),
+    inset 0 0 0 5px var(--chrome-line),
+    0 1px 6px var(--shadow-55);
+}
+
+/* Location off, or no fix: white on the red, and a white line around the
+   black edge, so the button has an edge over dark satellite too. */
+:root[data-theme='sunlight'] .map-btn:is([data-state='blocked'], [data-state^='lost']) {
+  color: var(--on-accent);
+  box-shadow:
+    0 0 0 2px var(--on-accent),
+    0 1px 6px var(--shadow-55);
+}
+
+/* ---- The tool bar under the map, and the Mark sheet ----
+   Dark says what a tool is doing by turning its picture and label yellow.
+   Yellow on white is too faint to carry that, so here it is said with
+   frames, drawn inside the button (its edge is there in Dark, see-through).
+   Mark itself is yellow with a black edge, from theme.css. */
+
+/* A tool that is on (measuring): a frame twice as thick. */
+:root[data-theme='sunlight'] .bar-btn[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px var(--chrome-state);
+}
+
+/* Something of this tool is going on: a track recording, paused or waiting
+   to be saved, navigating, an offline map being saved. An edge with a yellow
+   band inside it, as on the map's buttons. (Dark leaves a recording track's
+   label white and shows it by the red dot alone, 7 px wide: too little to
+   find in the sun, so it is framed here too.) */
+:root[data-theme='sunlight'] .bar-btn[data-state] {
+  border-color: var(--chrome-line);
+  box-shadow: inset 0 0 0 3px var(--chrome-on-bg);
+}
+
+/* The type chosen on the Mark sheet: yellow, and a frame twice as thick. */
+:root[data-theme='sunlight'] .mark-type[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px var(--chrome-on);
+}
+
+/* Close at the foot of a list of tools (More, Track, Go to). A patch under
+   the button hides the list as it scrolls past; it starts at the inside of
+   the button's bottom edge and so covers that edge. One pixel of grey in
+   Dark; here it is the button's black line, so the patch starts below it. */
+:root[data-theme='sunlight'] .tool-sheet .sheet-close-btn::after {
+  top: calc(100% + var(--line-w));
+}
+
+/* Not used by a screen today; white on the red if one does. */
+:root[data-theme='sunlight'] .btn.recording {
+  color: var(--on-accent);
+}
+
+/* The N on the compass while it is yellow. */
+:root[data-theme='sunlight'] .compass-btn.course-up .compass-n {
+  fill: var(--chrome-on);
+}
