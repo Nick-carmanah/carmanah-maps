@@ -72,10 +72,10 @@ otherwise linger.
 | `nwcg/*.png` | Fire-ops symbols for pins | 0.07 MB in 51 files |
 | `reference/` | The built-in layers (medical centres) | 0.08 MB in 6 files |
 | `remove-person.js` | Removes one person's map data, loaded from your own page (§5) | 6 kB |
-| `open-source-notices.txt` | The licences of everything the page ships (§13) | 0.12 MB |
+| `open-source-notices.txt` | The licences of everything the page ships (§13) | 0.14 MB |
 | `precache-manifest.json` | The list below | |
 
-That's 91 files and 6.7 MB (6,659,316 bytes) in all, as built on
+That's 91 files and 6.7 MB (6,680,512 bytes) in all, as built on
 2026-12-26. The largest are the main script (2.0 MB) and the PDF worker
 (1.2 MB). The manifest's `files` and `bytes` are always the exact numbers.
 
@@ -266,6 +266,14 @@ When the crew app removes a person (your account-removal step), remove their
 map data too, from your own page, with no map page open and no signal
 needed:
 
+**Load `/capacitor.js` first.** In the store app the person's files are in
+the phone's own storage, which the script reaches through Capacitor's
+Filesystem plugin. Your pages already load `/capacitor.js` before anything
+else; keep it that way on the page that removes people. If Capacitor or its
+Filesystem plugin isn't there, the call removes the database and settings,
+then rejects (`files: the phone's file storage can't be reached …`), so you
+know to try again; it never reports success with the files left behind.
+
 ```js
 // Once per page, or just before you need it: a plain script, no imports.
 await new Promise((resolve, reject) => {
@@ -290,8 +298,8 @@ works too. It is the same code the map page uses
 
 It removes, for that one person:
 
-- their files, `maps/<ownerId>/` in Filesystem `LibraryNoCloud` (and in
-  OPFS on the website);
+- their files, `maps/<ownerId>/` in Filesystem `LibraryNoCloud` in the store
+  app (and in the browser's own file storage, OPFS, on the website);
 - their settings, the localStorage keys starting with
   `carmanah-maps.<ownerId>.` (dot included, so removing `u1` never touches
   `u12`);
@@ -301,8 +309,12 @@ What it promises:
 
 - **Nothing shared:** never `maps/_packs/` (the offline maps everyone on
   the phone uses), the shared `carmanah-maps` database (the live-fire cache)
-  or anyone else's data. The offline maps hold nothing of any one person
-  (a "My area" map is saved as a box around the area, named by where it is).
+  or anyone else's data. The offline maps hold nothing of any one person: a
+  "My area" map is saved as a box around the area, named by where it is. One
+  an older version saved with the person's outline and name is turned into
+  such a box when the map page next starts, its map files kept; a paused
+  download of one is dropped (it can't become a box without signal). The
+  crew app hasn't shipped the map yet, so on crew phones there are none.
 - It refuses anything that isn't an owner id (`_packs`, `../u1`, `u1.`,
   empty) and rejects with `not an owner id`, touching nothing.
 - Removing someone with nothing on the phone, or removing them twice, is not
@@ -316,8 +328,9 @@ What it promises:
   closes. In the store app there is only one page, yours.
 
 Tested with two people on one phone (`u1` and `u12`), the built script run on
-its own with no map code loaded and every request failing
-(`test/remove-person.test.ts`). The same three steps by hand, if you'd rather
+its own with no map code loaded and every request failing: in the store app's
+file storage and in OPFS, with Capacitor or its Filesystem plugin missing,
+and with another page holding the database (`test/remove-person.test.ts`). The same three steps by hand, if you'd rather
 not load our script, are in
 [owner-data.md](owner-data.md#removing-a-person).
 
@@ -1152,11 +1165,14 @@ were checked in desktop Chrome at phone sizes (see the pull request).
 
 Every build writes `open-source-notices.txt` next to `index.html`
 (`/maps/open-source-notices.txt` in yours). It lists everything the map
-page ships, with each one's licence text: every npm package its scripts are
-made from, including the ones compiled into MapLibre and pdf.js, and the
-fonts, map style, icons and symbols. It ends with the credits of the map
-data the page shows. The page opens it from **Profile and settings → About →
-Open-source notices**, with no signal.
+page ships: every npm package its scripts are made from, including the ones
+compiled into MapLibre and pdf.js; the code from other projects inside those
+packages (pdf.js's Brotli, qcms, OpenJPEG and JBIG2 decoders and webpack's
+runtime, files from other projects in pdf-lib, proj4 and MapLibre, and
+webpack's runtime in jsQR); and the fonts, map style, icons and symbols.
+After those lists come the credits of the map data the page shows, then
+each licence text, in the order of the lists. The page opens it from
+**Profile and settings → About → Open-source notices**, with no signal.
 
 - **On your side:** your own notices page (`public/notices/`) should include
   it, as the store listings link there. Either link to
@@ -1164,14 +1180,21 @@ Open-source notices**, with no signal.
   maps release (§3.1). It is plain UTF-8 text with Unix line ends; show it in
   a `<pre>` or as a download. It changes when a package does, so take it from
   each release, never by hand.
-- **What stops a build:** a shipped package with no licence text, or with a
-  licence that isn't on the short list in `build/notices.ts` (MIT, ISC,
-  BSD-2-Clause, BSD-3-Clause, Apache-2.0, 0BSD, Zlib, CC0-1.0, OFL-1.1,
-  CC-BY-3.0, CC-BY-4.0, and United States Government works). A new licence is
-  added there only after someone has read it.
-- Three packages carry no usable licence file of their own (pmtiles,
-  murmurhash-js, and core-js, which comes compiled into pdf.js); their texts
-  are in `build/licences/`, from their upstream projects.
+- **What stops a build** (`build/notices.ts`), so nothing ships without its
+  notice:
+  - a shipped package with no licence text, or a licence that isn't on the
+    short list (MIT, ISC, BSD-2-Clause, BSD-3-Clause, Apache-2.0, 0BSD, Zlib,
+    CC0-1.0, OFL-1.1, CC-BY-3.0, CC-BY-4.0, and United States Government
+    works). A licence is added there only after someone has read it;
+  - anything a package's sourcemap names that is neither that package's own
+    code, an npm package, nor a part listed and credited there;
+  - a shipped script with no sourcemap that nobody has read and listed, or a
+    sourcemap a script names that is missing or can't be read;
+  - a copyright line in the shipped code that no notice names.
+- Licence texts this repo supplies, from the upstream projects, are in
+  `build/licences/`: for packages with no usable licence file (pmtiles,
+  murmurhash-js, core-js), for the code from other projects above, and for
+  Vite's helpers.
 
 ## 14. Oldest phones the page runs on
 
@@ -1199,4 +1222,28 @@ Open-source notices**, with no signal.
   60 by default; you could raise it to 86 (or 98, for GeoPDF import) so the
   whole app refuses older web views the same way. Your call: it affects the
   crew pages too.
+
+## 15. Map credits on screen
+
+The map credits each data source the way its terms ask, in the map's
+corner: shown in full when the map opens, then folded behind the "i" after
+6 seconds, which OpenStreetMap's guidelines allow. Only the sources on
+screen are credited (live fires only while they are on).
+
+- OpenStreetMap, OpenMapTiles and OpenFreeMap: from the tiles themselves.
+- Terrain: "Mapzen and others", linked to the full list of sources, and
+  Canada's statement word for word ("Canada terrain data contains
+  information licensed under the Open Government Licence – Canada"). The
+  full list (USGS, NOAA, ArcticDEM and the rest) is also in the notices
+  (§13), in every saved offline map and on every printed map.
+- Live fires: "BC Wildfire Service. Contains information licensed under the
+  Open Government Licence – British Columbia", linked to the licence.
+- Satellite: "Powered by Esri" and its sources.
+
+Measured on the smallest phones the page runs on (320 px wide), with
+satellite and live fires on, the opening credits stay below the crosshair:
+
+| 320 px, Dark, satellite and fires | 320 px, Sunlight | 320 px, street map | 375 px, Sunlight |
+|---|---|---|---|
+| ![](crew-handoff/credits-320-dark-satellite-fires.jpg) | ![](crew-handoff/credits-320-sunlight-satellite-fires.jpg) | ![](crew-handoff/credits-320-dark-streets-fires.jpg) | ![](crew-handoff/credits-375-sunlight-satellite-fires.jpg) |
 

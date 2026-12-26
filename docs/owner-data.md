@@ -31,7 +31,7 @@ hand-off (the website, or a signed-out phone) the owner is `guest`.
 | Imported map files: originals, PMTiles pyramids | Files under `maps/<ownerId>/`: Capacitor Filesystem `Directory.LibraryNoCloud` in the app (iOS `Library/NoCloud`: not backed up, not in the Files app), OPFS on the website, or the `files` store of the owner's database on browsers without OPFS | yes |
 | Units of measurement, call-sign profile, look, navigation and QR settings, recent positions, built-in layers on/off, Mark's last type | localStorage `carmanah-maps.<ownerId>.<name>` (`units`, `profile`, `theme`, `mark-last`, …) | yes |
 | Live-fire cache (BC Wildfire Service data) | IndexedDB `carmanah-maps` → `kv` (`livefires`) | no, shared |
-| Offline map packs | `maps/_packs/<packId>/` | no, shared: nothing of any one person in them ("My area" is saved as a box around the area, named by where it is: `src/lib/packs/my-area.ts`) |
+| Offline map packs | `maps/_packs/<packId>/` | no, shared: nothing of any one person in them. "My area" is saved as a box around the area, named by where it is (`src/lib/packs/my-area.ts`); one an older version saved with the person's outline and name becomes such a box when the map page next starts, its map files kept, and a paused download of one is dropped |
 | Display toggles: grid, basemap choice, live-fire layer on/off, GPS averaging | localStorage `carmanah-grid`, `carmanah-basemap`, `carmanah-live-*`, `carmanah-gps-average` | no, per phone |
 
 `store.ts` and `mydata.ts` keep their exported functions. They now read and
@@ -98,7 +98,10 @@ How the crew app loads it: [crew-app-handoff.md §5](crew-app-handoff.md#removin
 It does three things:
 
 1. **Files:** deletes `maps/<ownerId>/` recursively, in Capacitor Filesystem
-   `LibraryNoCloud` (in the app) and in OPFS (on the website).
+   `LibraryNoCloud` (in the app) and in OPFS (on the website). In the store
+   app, if Capacitor or its Filesystem plugin can't be reached (a page that
+   hasn't loaded `/capacitor.js`), this step fails instead of being skipped,
+   so the call rejects and can be retried.
 2. **Settings:** removes every localStorage key starting with
    `carmanah-maps.<ownerId>.`.
 3. **Database:** drops IndexedDB `carmanah-maps.<ownerId>`. If another page
@@ -112,7 +115,8 @@ What it guarantees:
   anyone else's data. It refuses any id that isn't a valid owner id (for
   example `_packs` or `../x`).
 - Every step runs even if an earlier one fails. It then rejects with what
-  failed, and running it again is safe.
+  failed, and running it again is safe. It never resolves with any of the
+  three left behind.
 - Removing someone who has no data is not an error.
 - Call it with no map page open as that person, or reload the page after.
 

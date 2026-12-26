@@ -18,21 +18,26 @@ import { MAP_STYLE, TERRAIN_CREDIT } from '../src/map/basemap'
 import { ESRI_ATTRIBUTION, satelliteSource } from '../src/map/satellite-source'
 import { LIVE_FIRES_CREDIT } from '../src/lib/livefires'
 import { TERRAIN_ATTRIBUTION } from '../src/lib/packs/manifest'
+import { MAP_DATA_CREDITS } from '../build/notices'
 
 const OGL_CANADA = 'Canada terrain data contains information licensed under the Open Government Licence – Canada'
 const OGL_BC_PAGE = 'https://www2.gov.bc.ca/gov/content/data/policy-standards/open-data/open-government-licence-bc'
 
 describe('map credits', () => {
-  it('terrain: the sources its attribution page asks for, on the map and in saved packs', () => {
+  it('terrain: Canada’s statement word for word on the map, the full list a tap away, in packs and in the notices', () => {
     expect((MAP_STYLE.sources.terrain as { attribution?: string }).attribution).toBe(TERRAIN_CREDIT)
-    for (const text of [TERRAIN_CREDIT, TERRAIN_ATTRIBUTION]) {
+    expect(TERRAIN_CREDIT).toContain(OGL_CANADA)
+    expect(TERRAIN_CREDIT).toContain('Terrain: Mapzen and <a ')
+    expect(TERRAIN_CREDIT).toContain('href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md"')
+    // Short enough not to cover the crosshair on a small phone in the first seconds.
+    expect(TERRAIN_CREDIT.replace(/<[^>]+>/g, '').length).toBeLessThan(160)
+    for (const text of [TERRAIN_ATTRIBUTION, MAP_DATA_CREDITS.join(' ')]) {
       expect(text).toContain(OGL_CANADA)
       expect(text).toContain('3DEP, SRTM and GMTED2010 courtesy of the U.S. Geological Survey')
       expect(text).toContain('ETOPO1: U.S. National Oceanic and Atmospheric Administration')
       expect(text).toContain('Mapzen')
     }
-    expect(TERRAIN_CREDIT).toContain('ArcticDEM')
-    expect(TERRAIN_CREDIT).toContain('href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md"')
+    expect(MAP_DATA_CREDITS.join(' ')).toContain('ArcticDEM')
   })
 
   it('live fires: the Open Government Licence – British Columbia statement, linked, on both fire layers', () => {

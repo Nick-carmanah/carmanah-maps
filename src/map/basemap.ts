@@ -103,17 +103,18 @@ const reliefAt = rest.findIndex((layer) => layer.id === 'waterway_tunnel')
 
 /**
  * The terrain's credit in the map's corner. The tiles mix many sources, and
- * their attribution page asks for each source's credit
- * (github.com/tilezen/joerd/blob/master/docs/attribution.md): the ones for
- * BC and its neighbours are written out, the rest are behind the link.
- * "Canada terrain data contains information licensed under the Open
- * Government Licence – Canada" is the statement that licence asks for.
+ * their attribution page (github.com/tilezen/joerd/blob/master/docs/attribution.md)
+ * lists a credit for each, to be shown "in a place that is reasonable to the
+ * medium". On a phone the corner shows, word for word, the statement Canada's
+ * licence asks for (BC's terrain is Canada's) and links "others" to that
+ * page (USGS, NOAA, ArcticDEM and the rest); the full list is also in the open-source
+ * notices (build/notices.ts) and in every saved pack and printed map.
+ * Measured: with satellite and live fires on, the opening credits on a 320 px
+ * phone stay below the crosshair.
  */
 export const TERRAIN_CREDIT =
-  'Terrain: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank">Mapzen and others</a>. ' +
-  '3DEP, SRTM and GMTED2010 courtesy of the U.S. Geological Survey; ETOPO1: U.S. National Oceanic and Atmospheric Administration; ' +
-  'Canada terrain data contains information licensed under the Open Government Licence – Canada; ' +
-  'ArcticDEM: DigitalGlobe imagery, National Science Foundation awards 1043681, 1559691 and 1542736'
+  'Terrain: Mapzen and <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank">others</a>. ' +
+  'Canada terrain data contains information licensed under the Open Government Licence – Canada'
 
 export const MAP_STYLE: maplibregl.StyleSpecification = {
   version: 8,
