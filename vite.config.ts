@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
+import { browserCheck } from './build/browser-check'
 import { EMBEDDED_BASE, EMBEDDED_MODE, EMBEDDED_OUT_DIR, embeddedBuild } from './build/embedded'
 import { NOTICES_FILE, openSourceNotices } from './build/notices'
 import { referencePacks } from './build/reference'
@@ -71,6 +72,8 @@ export default defineConfig(({ mode }) => {
       react(),
       // The look (Dark or Sunlight) is set before the first paint: build/theme-boot.ts.
       themeBoot(),
+      // A plain message on a browser too old for the app: build/browser-check.ts.
+      browserCheck(),
       // Built-in layers (build/reference.ts). Before the two below: each lists
       // the build's files, after this one has taken out what this build must
       // not ship (the sample pack; in the website build, private local packs).

@@ -27,6 +27,7 @@ import {
   shippedPackages,
   type OtherPart,
 } from '../build/notices'
+import { browserCheckScript } from '../build/browser-check'
 import { NOTICES_FILE as APP_NOTICES_FILE } from '../src/components/AboutSettings'
 import { WEBSITE_WORKER_PACKAGES } from '../vite.config'
 
@@ -205,6 +206,11 @@ describe('the website build', () => {
         .filter((l) => /^ {2}\S.*: \S/.test(l))
         .map((l) => l.trim().replace(/ (\d[^ ]*|\(compiled into [^)]+\))?: .*$/, '').replace(/ \d\S*$/, '')),
     )
+
+  it('starts the page with the old-browser check, as the crew app build does', () => {
+    // src/lib/browser-check.ts; the rest of it is in test/browser-check.test.ts and test/embedded-build.test.ts.
+    expect(readFileSync(join(out, 'index.html'), 'utf8')).toContain(`<script>${browserCheckScript(ROOT)}</script>`)
+  })
 
   it('has the notices file next to index.html, and the service worker keeps it offline', () => {
     expect(existsSync(join(out, NOTICES_FILE))).toBe(true)

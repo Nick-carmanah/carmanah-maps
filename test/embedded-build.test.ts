@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { build } from 'vite'
+import { build, parseAst } from 'vite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   CAPACITOR_SCRIPT,
@@ -29,6 +29,7 @@ import {
 } from '../build/embedded'
 import { NOTICES_FILE, OTHER_PARTS } from '../build/notices'
 import { sampleWanted } from '../build/reference'
+import { browserCheckScript } from '../build/browser-check'
 import { themeBootScript } from '../build/theme-boot'
 import { GLYPH_RANGES, MAP_FONTSTACKS, MAP_STYLE } from '../src/map/basemap'
 import { COMMITTED, expectMedicalPacks } from './helpers/reference-build'
@@ -153,13 +154,14 @@ describe('the embedded page', () => {
     }
   })
 
-  // The look (Dark or Sunlight) is set before anything is drawn: src/lib/theme-boot.ts.
-  it('picks the look in <head> with one inline script, exactly the one in the source', () => {
+  // The look (Dark or Sunlight) is set before anything is drawn: src/lib/theme-boot.ts. Then a
+  // browser too old for the app gets a message instead of a blank page: src/lib/browser-check.ts.
+  it('picks the look and checks the browser in <head> with two inline scripts, exactly the ones in the source', () => {
     const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1])
-    expect(inline).toEqual([themeBootScript(ROOT)])
-    // A Content-Security-Policy can let exactly this script run: the manifest says how (docs/crew-app-handoff.md §7).
-    const source = `'sha256-${createHash('sha256').update(themeBootScript(ROOT), 'utf8').digest('base64')}'`
-    expect(manifest.inlineScripts).toEqual([source])
+    expect(inline).toEqual([themeBootScript(ROOT), browserCheckScript(ROOT)])
+    // A Content-Security-Policy can let exactly these scripts run: the manifest says how (docs/crew-app-handoff.md §7).
+    const source = (text: string) => `'sha256-${createHash('sha256').update(text, 'utf8').digest('base64')}'`
+    expect(manifest.inlineScripts).toEqual([source(themeBootScript(ROOT)), source(browserCheckScript(ROOT))])
     expect(manifest.inlineScripts).toEqual(inlineScriptSources(html))
     const at = html.indexOf('<script>')
     expect(at).toBeGreaterThan(html.indexOf(`<script src="${CAPACITOR_SCRIPT}">`))
@@ -266,5 +268,77 @@ describe('remove-person.js in the crew app build', () => {
     expect(script).not.toMatch(/\bimport\s*\(|\bimport\s*["'{]/)
     // The page itself never loads it.
     expect(html).not.toContain(REMOVE_PERSON_SCRIPT)
+  })
+})
+
+// What the built scripts need from a browser. src/lib/browser-check.ts tests
+// for Chrome 86 (Android System WebView 86) and shows a message below it; this
+// keeps the app's own scripts at that floor. pdf.js (GeoPDF import, its own
+// files) needs more, about Chrome 98, and is left out.
+describe('the oldest browser the page runs on', () => {
+  const app = () => files.filter((f) => f.endsWith('.js') && !/(^|\/)(pdf|pdfjs-worker)-[^/]*\.js$/.test(f))
+
+  it('starts with a check, in old JavaScript any browser reads, that shows a message below that floor', () => {
+    const banned = new Set([
+      'ArrowFunctionExpression', 'TemplateLiteral', 'ClassDeclaration', 'ClassExpression', 'SpreadElement', 'RestElement',
+      'ObjectPattern', 'ArrayPattern', 'AssignmentPattern', 'ChainExpression', 'ForOfStatement', 'AwaitExpression', 'MethodDefinition',
+    ])
+    const found: string[] = []
+    const walk = (node: unknown): void => {
+      if (!node || typeof node !== 'object') return
+      const n = node as { type?: string; kind?: string; operator?: string; shorthand?: boolean; regex?: { flags: string } }
+      if (n.type && banned.has(n.type)) found.push(n.type)
+      if (n.type === 'VariableDeclaration' && n.kind !== 'var') found.push(`${n.kind}`)
+      if (n.type === 'LogicalExpression' && n.operator === '??') found.push('??')
+      if (n.type === 'Property' && n.shorthand) found.push('shorthand property')
+      if (n.regex && /[uysdv]/.test(n.regex.flags)) found.push(`regex /${n.regex.flags}`)
+      for (const value of Object.values(node)) {
+        if (Array.isArray(value)) value.forEach(walk)
+        else if (value && typeof value === 'object') walk(value)
+      }
+    }
+    walk(parseAst(browserCheckScript(ROOT)))
+    expect(found).toEqual([])
+    expect(browserCheckScript(ROOT).startsWith('(function checkBrowser() {')).toBe(true)
+    expect(browserCheckScript(ROOT)).not.toContain('//')
+  })
+
+
+  it('uses no syntax newer than Chrome 86', () => {
+    const found = new Map<string, string>()
+    for (const file of app()) {
+      const walk = (node: unknown, inFunction: boolean): void => {
+        if (!node || typeof node !== 'object') return
+        const n = node as { type?: string; operator?: string; left?: { type?: string }; regex?: { flags: string } }
+        const note = (what: string) => found.set(what, file)
+        if (n.type === 'StaticBlock') note('class static block (Chrome 94)')
+        if (n.type === 'BinaryExpression' && n.operator === 'in' && n.left?.type === 'PrivateIdentifier') note('#x in (Chrome 91)')
+        if (n.type === 'AwaitExpression' && !inFunction) note('top-level await (Chrome 89)')
+        if (n.regex && /[dv]/.test(n.regex.flags)) note(`regex /${n.regex.flags} (Chrome 90+)`)
+        const fn = inFunction || /Function/.test(n.type ?? '')
+        for (const [key, value] of Object.entries(node)) {
+          if (key === 'type') continue
+          if (Array.isArray(value)) value.forEach((v) => walk(v, fn))
+          else if (value && typeof value === 'object') walk(value, fn)
+        }
+      }
+      walk(parseAst(readFileSync(join(out, file), 'utf8')), false)
+    }
+    expect(Object.fromEntries(found)).toEqual({})
+  })
+
+  it('calls no built-in newer than Chrome 86 that it doesn\u2019t fill in or test for first', () => {
+    // at(), Object.hasOwn and toReversed() are filled in by src/lib/old-safari.ts;
+    // crypto.randomUUID, OPFS and DecompressionStream are tested for where used.
+    const newer = [
+      'structuredClone(', '.findLast(', '.findLastIndex(', '.toSorted(', '.toSpliced(', 'Object.groupBy', 'Map.groupBy',
+      'Promise.withResolvers', 'AbortSignal.timeout', 'AbortSignal.any', 'Array.fromAsync', 'URL.canParse', 'URL.parse(',
+      '.isWellFormed(', 'Intl.Segmenter', '.symmetricDifference(', 'Promise.try',
+    ]
+    const used = app().flatMap((file) => {
+      const text = readFileSync(join(out, file), 'utf8')
+      return newer.filter((api) => text.includes(api)).map((api) => `${api} in ${file}`)
+    })
+    expect(used).toEqual([])
   })
 })

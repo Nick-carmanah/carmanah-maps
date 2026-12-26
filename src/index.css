@@ -991,3 +991,40 @@ html, body, #root {
   flex: 1;
   font-weight: 600;
 }
+
+/* ---- A browser too old for the map (src/lib/browser-check.ts) ----
+   Written by a script in <head> before the app's own; over everything.
+   No `inset`: it is newer than some of the browsers this is for. */
+.old-browser {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2147483647;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: max(24px, env(safe-area-inset-top)) 22px max(24px, env(safe-area-inset-bottom));
+  background: var(--bg-page);
+  color: var(--text);
+  font-size: 17px;
+  line-height: 1.45;
+}
+
+.old-browser h1 {
+  margin: 12px 0 14px;
+  font-size: 22px;
+  line-height: 1.25;
+}
+
+.old-browser p {
+  margin: 0 0 12px;
+  color: var(--text-soft);
+}
+
+.old-browser .btn {
+  margin-top: 10px;
+  min-height: 44px;
+  font-size: 16px;
+  text-decoration: none;
+}

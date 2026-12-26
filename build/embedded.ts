@@ -19,7 +19,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { build, type Plugin, type ResolvedConfig, type Rollup } from 'vite'
+import type { Plugin, ResolvedConfig, Rollup } from 'vite'
 import { NOTICES_FILE, shippedPackages } from './notices'
 
 export const EMBEDDED_MODE = 'embedded'
@@ -126,6 +126,9 @@ export function precacheManifest(outDir: string, base: string, appVersion: strin
  * floor as the page itself (Vite's default target). Returns the modules in it.
  */
 export async function bundleRemovePerson(root: string, outDir: string): Promise<string[]> {
+  // Loaded here, not at the top: this file is also read by tests that run in
+  // a browser-like environment, where Vite itself can't load.
+  const { build } = await import('vite')
   const result = (await build({
     configFile: false,
     root,
