@@ -145,6 +145,23 @@ export function trackRows(
 }
 
 /**
+ * Two things Android's Back closes that a tap on the bar leaves as they are,
+ * by the name each gives the back stack (hooks/useBackLayer.ts): the map
+ * screen itself, and a drawing being measured.
+ */
+export const MAP_SCREEN_LAYER = 'map'
+export const MEASURE_LAYER = 'measure'
+
+/**
+ * The sheet of the bar's that is on screen. The Track sheet has nothing to
+ * show without a track: if the track is gone (location refused before its
+ * first point), so is the sheet, and so must its place in Android's Back be.
+ */
+export function barSheetShown(sheet: 'more' | 'track' | null, track: TrackPhase): 'more' | 'track' | null {
+  return sheet === 'track' && track === 'idle' ? null : sheet
+}
+
+/**
  * What a tap on Measure does. It starts measuring, and stops it again while
  * nothing is drawn. A drawing with points is kept: a stray thumb or a double
  * tap on the bar must not throw away a perimeter. Its own bar ends it (Save

@@ -33,7 +33,8 @@ export default function MarkSheet({
   offer: MarkOffer | null
   photos: { id: string; url: string }[]
   onType: (type: MarkType) => void
-  onOffer: () => void
+  /** With what the button said: it may no longer be possible. */
+  onOffer: (shown: MarkOffer) => void
   onUndo: () => void
   onPhotos: (files: FileList) => void
   /** The full pin form: name, notes, any symbol. */
@@ -61,7 +62,7 @@ export default function MarkSheet({
           <div className="mark-sub">
             <span>{subline}</span>
             {offer && (
-              <button className="btn mark-offer" data-offer={offer} onClick={act(onOffer)}>
+              <button className="btn mark-offer" data-offer={offer} onClick={act(() => onOffer(offer))}>
                 {MARK_OFFER_LABEL[offer]}
               </button>
             )}

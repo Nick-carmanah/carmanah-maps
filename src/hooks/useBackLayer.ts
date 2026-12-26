@@ -19,6 +19,15 @@ export function useBackLayer(open: boolean, close: () => void, kind?: string): v
 }
 
 /**
+ * Put away everything that is open (all that Back would close: a sheet, a
+ * tool, the scanner), newest first, but what `keep` says to leave. Each is
+ * asked by the kind it gave, if it gave one.
+ */
+export function closeLayers(keep: (kind?: string) => boolean): void {
+  theStack().closeAll(keep)
+}
+
+/**
  * While `active`, hear of every layer that opens (anything Back would
  * close: a sheet, a tool, the scanner), with the kind it gave, if any.
  * For a sheet that should make way for whatever is opened next.

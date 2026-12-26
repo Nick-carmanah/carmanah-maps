@@ -57,7 +57,15 @@ import { useNavTools } from './hooks/useNavTools'
 import { useMark } from './hooks/useMark'
 import { useDownloadStatus } from './hooks/useDownloadStatus'
 import ToolBar, { BarSheet } from './components/ToolBar'
-import { measureTap, moreRows, trackRows, type BarRow } from './lib/toolbar'
+import {
+  barSheetShown,
+  MAP_SCREEN_LAYER,
+  measureTap,
+  MEASURE_LAYER,
+  moreRows,
+  trackRows,
+  type BarRow,
+} from './lib/toolbar'
 import type { LocateState } from './map/locate'
 import { useReferenceLayers } from './hooks/useReferenceLayers'
 import { copyToMyData, isReferenceId, type ReferenceFeature } from './lib/reference-layers'
@@ -733,6 +741,10 @@ export default function App() {
     changeFeature: handleFeatureChange,
     removeFeature: handleFeatureDelete,
     removeLayers: removeEmptyLayers,
+    showLayer: (id) => {
+      const layer = layersRef.current.find((l) => l.id === id)
+      if (layer && !layer.visible) handleLayerChange({ ...layer, visible: true, updatedAt: Date.now() })
+    },
     onEdit: (id) => {
       setEditingLayerId(null)
       openInEditId.current = id
@@ -741,8 +753,10 @@ export default function App() {
     onLocate: () => setLocateNonce((n) => n + 1),
     beforeMark: () => {
       closeOtherSheets()
-      // "Tap the map to place a pin" has its pin now. (Measuring stays: a
-      // drawing is never put away by a tap on the bar.)
+      // The hook has asked every other sheet to close too (all that Back
+      // would close, but the map itself and a drawing being measured: a
+      // drawing is never put away by a tap on the bar).
+      // "Tap the map to place a pin" has its pin now.
       setPinMode(false)
     },
     notify: showToast,
@@ -850,10 +864,19 @@ export default function App() {
 
   // Android's back button closes what is open, newest first, then goes from
   // the map to My Maps, then leaves. The tools and MapView add their own.
-  useBackLayer(viewer.screen === 'map', showMyMaps)
-  useBackLayer(measuring, () => setMeasuring(false))
+  // The map and a drawing give their names: Mark puts away everything else
+  // that is open, and leaves these two.
+  useBackLayer(viewer.screen === 'map', showMyMaps, MAP_SCREEN_LAYER)
+  useBackLayer(measuring, () => setMeasuring(false), MEASURE_LAYER)
   useBackLayer(pinMode, () => setPinMode(false))
-  useBackLayer(barSheet != null, () => setBarSheet(null))
+  // The bar's sheet that is on screen: the Track sheet is gone when its track
+  // is (location refused before the first point), and gives up Back with it.
+  // It doesn't come back by itself with the next track either.
+  const shownBarSheet = barSheetShown(barSheet, track.phase)
+  useBackLayer(shownBarSheet != null, () => setBarSheet(null))
+  useEffect(() => {
+    if (barSheet && !shownBarSheet) setBarSheet(null)
+  }, [barSheet, shownBarSheet])
   useBackLayer(layersOpen, () => setLayersOpen(false))
   useBackLayer(sendAreaOpen, () => setSendAreaOpen(false))
   useBackLayer(editingId != null, () => setEditingId(null))
@@ -873,6 +896,14 @@ export default function App() {
   const closeSheets = () => {
     closeOtherSheets()
     markTools.close()
+  }
+  /**
+   * A tap on the bar, unless it is the second touch of a double tap on the
+   * Mark sheet's Undo or Done: they were where the bar is now (Mark has the
+   * same guard in its own action).
+   */
+  const onBar = (run: () => void) => () => {
+    if (markTools.barTapMeant()) run()
   }
   /** A row of a bar sheet: the sheet closes, then the row does its job. */
   const closingFirst = (row: BarRow): BarRow => ({
@@ -980,7 +1011,7 @@ export default function App() {
           // Mark puts the other sheets away itself, and only once it knows
           // the tap is a mark (not a double tap's second touch).
           onMark={markTools.mark}
-          onMeasure={() => {
+          onMeasure={onBar(() => {
             const tap = measureTap(measuring, measurePointsRef.current)
             // A drawing with points is never thrown away by a tap on the bar:
             // its own bar has Save line, Save area and Done.
@@ -991,8 +1022,8 @@ export default function App() {
             closeSheets()
             setPinMode(false)
             setMeasuring(tap === 'start')
-          }}
-          onTrack={() => {
+          })}
+          onTrack={onBar(() => {
             closeSheets()
             // One tap starts a track. A running one is never paused or
             // stopped by a single tap on the bar: that opens its controls.
@@ -1000,15 +1031,15 @@ export default function App() {
               track.start()
               showToast('Recording a track. Tap Track to pause or stop it.')
             } else setBarSheet('track')
-          }}
-          onGoTo={() => {
+          })}
+          onGoTo={onBar(() => {
             closeSheets()
             navTools.openHub()
-          }}
-          onMore={() => {
+          })}
+          onMore={onBar(() => {
             closeSheets()
             setBarSheet('more')
-          }}
+          })}
         />
 
         {layersOpen && (
@@ -1142,7 +1173,7 @@ export default function App() {
           />
         )}
 
-        {barSheet === 'more' && (
+        {shownBarSheet === 'more' && (
           <BarSheet
             title="More tools"
             rows={moreRows({
@@ -1167,7 +1198,7 @@ export default function App() {
           />
         )}
 
-        {barSheet === 'track' && track.phase !== 'idle' && (
+        {shownBarSheet === 'track' && (
           <BarSheet
             title="Track"
             status={

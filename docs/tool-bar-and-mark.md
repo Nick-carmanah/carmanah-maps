@@ -47,6 +47,7 @@ point, a pin at a place).
 | A track recording | Track turns into a red pulsing dot with the time it has been recording ("12:34"), counted from the tap, pauses left out. The banner at the top of the map shows the same time |
 | A track paused | Track reads "Paused", in yellow |
 | A track stopped, not saved yet | Track reads "Save?" |
+| A track that never started (location refused before its first point) | Track is as it was. If its sheet was open it goes with the track, and with it its step in Android's Back (`barSheetShown` in `src/lib/toolbar.ts`) |
 | Navigating | Go to is yellow |
 | Measuring | Measure is outlined yellow |
 | An offline map downloading | A yellow tag on More: a percentage, or "Wait" while it waits for signal. The Offline maps row inside says it in words ("Saving a map now: 45%", "Saving a map: waiting for signal") |
@@ -62,7 +63,14 @@ One rule set, written at the top of `src/components/toolbar.css`:
    the coordinate bar, Locate and Layers, and a tool's own controls
    (measuring, pin mode) can never be under it.
 2. **Sheets open over the bar.** A sheet is one job at a time: Layers, a
-   pin, More, Offline maps, settings.
+   pin, More, Offline maps, settings. Sheets are a few percent see-through,
+   for the map; over the bar that let its white labels be read through a
+   sheet's own words. So the part of a sheet that lies over the bar is
+   solid: its foot, as deep as the bar and the pad under it, or its left
+   edge with the phone on its side (one rule in `toolbar.css` for every
+   sheet that opens from the bottom). The bar itself is not touched, so
+   where a short sheet leaves some of it clear (on its side), those
+   buttons show and work as they did.
 3. **A job that takes the bottom of the screen replaces the bar** while it
    is open: a list docked under the map (planning a route, projecting a
    point), which needs the room and has its own buttons; **the Mark sheet**,
@@ -81,7 +89,12 @@ One rule set, written at the top of `src/components/toolbar.css`:
 5. **Phone on its side: the bar stands down the left edge**, so the map
    keeps its height. The banners at the top (navigation, a track) start
    beside it. The Mark sheet stands down the left too, in the bar's place,
-   and the map is the rest.
+   and the map is the rest. A button there is never smaller than what it
+   holds, so no label is cut: with little height (340 px or less: a phone's
+   browser with its own bars showing) the buttons are the least a thumb
+   needs, 44 px, with the picture and label a size smaller, and five fit a
+   rail of 226 px. On a shorter rail than that the buttons stay whole and
+   the rail scrolls.
 
 The bar pads itself for the iPhone home indicator and the Android gesture
 bar (`env(safe-area-inset-bottom)`), and on its side for the notch. Its
@@ -172,6 +185,11 @@ the map is moved:
 | Move it to where you are | The pin went to the crosshair and a good position has come in since |
 | Move it to the crosshair | The pin went to where you are and the crosshair is somewhere else. It goes to where the crosshair is when the button is tapped |
 
+A button is drawn once a second, so what it says can be a second old. If it
+can no longer be done when it is tapped (the position has gone old), the pin
+stays where it is and a message says so: "The phone has no good position
+right now. The pin stays where it is."
+
 ### Mark never moves the map
 
 The Mark sheet is not laid over the map. It takes the bottom of the screen,
@@ -214,6 +232,17 @@ The sheet makes way for whatever is opened next over the map: Layers, the
 search sheet, the QR scanner, a pin's own sheet, My Maps. The pin is saved
 already. The steps for turning location on open over it and leave it there.
 
+It works the other way round too: **whatever is open over the map when
+Mark is tapped makes way first.** The bar can be reached with a sheet
+open (the search sheet drops from the top and leaves it clear; a short
+sheet leaves the top of the rail clear with the phone on its side), and
+two sheets leave no map to see the pin on. Mark asks everything Android's
+Back would close to close (`closeLayers` in `src/hooks/useBackLayer.ts`),
+all but the map screen itself, a drawing being measured (a tap on the bar
+never puts one away), its own sheet and the steps for turning location on.
+The crosshair is read after that: the search sheet puts the map back where
+it was as it closes, and the pin goes under the crosshair as it is left.
+
 For a better position than one fix, **More → Plot GPS average** is
 unchanged. Mark doesn't lead into it: averaging stands still for 30 to 60
 seconds and makes its own pin with its own numbers.
@@ -233,7 +262,12 @@ Choosing a type:
   pumps, Values at risk; a plain pin goes in Placemarks), the same rule the
   pin form uses. A layer Mark made is removed again if it ends up empty:
   another type chosen here, the symbol changed later in the pin's own form,
-  the pin undone or deleted, or a save that failed;
+  the pin undone or deleted, or a save that failed. **If that layer is
+  hidden it is shown again**, and a message says so ("“Hotspots” was hidden.
+  It is shown again so you can see the pin."): a pin in a hidden layer is
+  saved and not drawn, and with one tap and no form nothing else would say
+  so. The same when Mark itself files the pin in a hidden layer. The layer
+  stays shown afterwards, also if the pin is undone or moved on;
 - names it by type: "Hotspot 3", one more than the highest Hotspot there is.
   With a call sign or fire number set, the naming convention builds the name
   instead.
@@ -262,6 +296,14 @@ after a mark the sheet's buttons do nothing, all but Done, and a second tap
 on Mark does nothing at all: it saves no second pin and puts nothing away
 (`MARK_SETTLE_MS` in `src/lib/mark.ts`; Mark tests this before anything
 else).
+
+**A double tap on Undo is one Undo, and on Done one Done.** The same the
+other way round: when Undo or Done puts the sheet away, the bar comes back
+under the finger, with Mark where Undo was and Go to or More where Done
+was. For the same 0.4 s after either, a tap on any of the bar's five
+buttons does nothing, so the second touch saves no new pin and opens
+nothing. Android's Back, and the sheet making way for another, start no
+such wait: no finger was on the sheet.
 
 ### Putting a pin somewhere on purpose
 

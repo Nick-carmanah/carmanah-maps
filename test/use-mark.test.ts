@@ -7,7 +7,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useBackLayer } from '../src/hooks/useBackLayer'
 import { useMark } from '../src/hooks/useMark'
-import { MARK_MAX_AGE_MS, MARK_SETTLE_MS } from '../src/lib/mark'
+import { MARK_MAX_AGE_MS, MARK_SETTLE_MS, markTypes } from '../src/lib/mark'
+import { MAP_SCREEN_LAYER, MEASURE_LAYER } from '../src/lib/toolbar'
 import type { UserFeature } from '../src/lib/features'
 import { newLayer, type Layer } from '../src/lib/layers'
 import { lastFix, noteFix, positionDenied, subscribeFix } from '../src/lib/position'
@@ -105,6 +106,7 @@ function Harness({ locate, startLayers, others }: { locate: LocateState; startLa
       setFeatures((prev) => prev.filter((f) => f.id !== id))
     },
     removeLayers: (ids) => put(layersRef.current.filter((l) => !ids.includes(l.id))),
+    showLayer: (id) => put(layersRef.current.map((l) => (l.id === id ? { ...l, visible: true } : l))),
     onEdit,
     onLocate,
     beforeMark,
@@ -135,6 +137,9 @@ const mark = async () => {
 const click = async (sel: string) => {
   await act(async () => void document.querySelector(sel)!.dispatchEvent(new MouseEvent('click', { bubbles: true })))
   await settle()
+  // Undo and Done put the sheet away under the finger: for a moment after,
+  // a tap on the bar is held back too. Let it pass, as a person would.
+  if (/data-act=(undo|done)/.test(sel)) skew += MARK_SETTLE_MS
 }
 const text = (sel: string) => document.querySelector(sel)?.textContent ?? null
 const sheet = () => document.querySelector('.mark-sheet')
@@ -266,6 +271,90 @@ describe('a double tap on Mark', () => {
     await click('.mark-sheet [data-act=undo]')
     expect(state.features).toHaveLength(1)
     expect(sheet()).toBeNull()
+  })
+})
+
+describe('a double tap on Undo or Done', () => {
+  // Undo is where Mark is once the sheet has gone, and Done where Go to or
+  // More is: the second touch of a double tap lands on the bar.
+  let clock = 0
+  const pass = (ms: number) => void (clock += ms)
+  beforeEach(() => {
+    clock = realNow()
+    vi.mocked(Date.now).mockImplementation(() => clock)
+  })
+
+  it('on Undo is one Undo: its second touch, on Mark, saves no new pin', async () => {
+    show('off')
+    await markOnly()
+    pass(MARK_SETTLE_MS)
+    await click('.mark-sheet [data-act=undo]')
+    expect(state.features).toHaveLength(0)
+    expect(sheet()).toBeNull()
+    // The second touch.
+    await markOnly()
+    expect(state.features).toHaveLength(0)
+    expect(sheet()).toBeNull()
+    expect(beforeMark).toHaveBeenCalledTimes(1)
+    expect(await listFeatures()).toHaveLength(0)
+    expect(notify.mock.calls).toEqual([['Undone: that pin is gone.']])
+    // Still the same double tap just before the moment is over; a Mark that is meant just after.
+    pass(MARK_SETTLE_MS - 1)
+    await markOnly()
+    expect(state.features).toHaveLength(0)
+    pass(1)
+    await markOnly()
+    expect(state.features).toHaveLength(1)
+    expect(sheet()).not.toBeNull()
+  })
+
+  it('on Done: the bar holds its other buttons back for the same moment', async () => {
+    show('off')
+    await markOnly()
+    expect(api.barTapMeant()).toBe(true) // nothing has closed under a finger yet
+    await click('.mark-sheet [data-act=done]')
+    expect(sheet()).toBeNull()
+    expect(api.barTapMeant()).toBe(false)
+    pass(MARK_SETTLE_MS - 1)
+    expect(api.barTapMeant()).toBe(false)
+    pass(1)
+    expect(api.barTapMeant()).toBe(true)
+    // And after Undo.
+    await markOnly()
+    pass(MARK_SETTLE_MS)
+    await click('.mark-sheet [data-act=undo]')
+    expect(api.barTapMeant()).toBe(false)
+    pass(MARK_SETTLE_MS)
+    expect(api.barTapMeant()).toBe(true)
+  })
+
+  it('Android Back, or the sheet making way for another, holds nothing back: no finger was on it', async () => {
+    show('off')
+    await markOnly()
+    pass(MARK_SETTLE_MS)
+    await back()
+    expect(sheet()).toBeNull()
+    expect(api.barTapMeant()).toBe(true)
+    await markOnly()
+    expect(state.features).toHaveLength(2)
+    pass(MARK_SETTLE_MS)
+    await act(async () => api.close())
+    expect(api.barTapMeant()).toBe(true)
+  })
+
+  it('a clock set back does not lock the bar', async () => {
+    show('off')
+    await markOnly()
+    await click('.mark-sheet [data-act=done]')
+    pass(-60_000)
+    expect(api.barTapMeant()).toBe(true)
+  })
+
+  it('App asks before Measure, Track, Go to and More act, and Mark asks itself', () => {
+    const appSource = readFileSync('src/App.tsx', 'utf8')
+    expect(appSource).toMatch(/const onBar = \(run: \(\) => void\) => \(\) => \{\s*if \(markTools\.barTapMeant\(\)\) run\(\)\s*\}/)
+    for (const button of ['onMeasure', 'onTrack', 'onGoTo', 'onMore']) expect(appSource, button).toContain(`${button}={onBar(() => {`)
+    expect(appSource).toMatch(/onMark=\{markTools\.mark\}/)
   })
 })
 
@@ -578,6 +667,22 @@ describe('"Move it to the crosshair" means the crosshair as it is now', () => {
     expect(text('.mark-offer')).toBe('Move it to where you are')
   })
 
+  it('an offer that can no longer be kept says why: the button is only drawn once a second', async () => {
+    fixArrives(-123.4, 48.4)
+    show('showing')
+    await mark()
+    centre = { lng: -123.52, lat: 48.53 }
+    await click('.mark-offer')
+    expect(text('.mark-offer')).toBe('Move it to where you are')
+    // The position goes old before the sheet has looked again.
+    skew += MARK_MAX_AGE_MS + 1000
+    notify.mockClear()
+    await click('.mark-offer')
+    expect(state.features[0].coordinates).toEqual([-123.52, 48.53])
+    expect(notify.mock.calls).toEqual([['The phone has no good position right now. The pin stays where it is.']])
+    expect(sheet()).not.toBeNull()
+  })
+
   it('offered only while the crosshair is somewhere else, looked at again each second', async () => {
     fixArrives(-123.4, 48.4)
     centre = { lng: -123.4, lat: 48.4 }
@@ -735,13 +840,107 @@ describe('the sheet makes way for whatever opens over the map', () => {
     expect(sheet()).not.toBeNull()
   })
 
-  it('what was open before Mark stays as it was, and Back still closes the sheet first', async () => {
-    show('off', [], ['map'])
+  it('the map screen under it stays as it was, and Back still closes the sheet first', async () => {
+    show('off', [], [MAP_SCREEN_LAYER])
     await mark()
     expect(sheet()).not.toBeNull()
     await back()
     expect(sheet()).toBeNull()
     expect(otherClosed).not.toHaveBeenCalled()
+  })
+})
+
+describe('what is already open over the map makes way for a mark', () => {
+  it('a sheet open before the tap is put away, and the crosshair is read after it has gone', async () => {
+    // As the search sheet does: closing it puts the map back where it was before the search.
+    otherClosed.mockImplementationOnce(() => void (centre = { lng: -123.9, lat: 48.9 }))
+    show('off', [], ['search'])
+    await settle()
+    await mark()
+    expect(otherClosed).toHaveBeenCalledTimes(1)
+    expect(state.features[0].coordinates.slice(0, 2)).toEqual([-123.9, 48.9])
+    expect(sheet()).not.toBeNull()
+    // Mark moved nothing itself: the crosshair is where the search left it, on the pin.
+    expect(mapMoved()).toBe(0)
+  })
+
+  it('every sheet, named or not (GPS info, Offline maps, a pin), newest first', async () => {
+    const order: string[] = []
+    otherClosed.mockImplementation(() => void order.push(`closed with ${state.features.length} pins`))
+    try {
+      show('off', [], [undefined, 'search', undefined])
+      await settle()
+      await mark()
+      expect(otherClosed).toHaveBeenCalledTimes(3)
+      expect(order).toEqual(Array(3).fill('closed with 0 pins')) // before the pin is saved
+    } finally {
+      otherClosed.mockReset()
+    }
+  })
+
+  it('the map itself, a drawing being measured and the steps for turning location on stay', async () => {
+    show('off', [], [MAP_SCREEN_LAYER, MEASURE_LAYER, 'location-help'])
+    await settle()
+    await mark()
+    expect(state.features).toHaveLength(1)
+    expect(otherClosed).not.toHaveBeenCalled()
+  })
+
+  it('a tap that marks nothing (a double tap’s second touch) puts nothing away', async () => {
+    show('off')
+    await markOnly()
+    show('off', [], [undefined])
+    await settle()
+    await markOnly()
+    expect(state.features).toHaveLength(1)
+    expect(otherClosed).not.toHaveBeenCalled()
+  })
+
+  it('App gives the map screen and measuring their names, and no other layer either name', () => {
+    const appSource = readFileSync('src/App.tsx', 'utf8')
+    expect(appSource).toContain("useBackLayer(viewer.screen === 'map', showMyMaps, MAP_SCREEN_LAYER)")
+    expect(appSource).toContain('useBackLayer(measuring, () => setMeasuring(false), MEASURE_LAYER)')
+    const named = readFileSync('src/hooks/useMark.tsx', 'utf8').match(/const STAYS_OPEN[^=]*= \[([^\]]*)\]/)![1]
+    expect(named).toBe('MAP_SCREEN_LAYER, MEASURE_LAYER, MARK_LAYER, LOCATION_HELP_LAYER')
+  })
+})
+
+describe('a pin filed in a hidden layer', () => {
+  const hidden = (name: string): Layer => ({ ...newLayer(name), visible: false })
+  const hotspots = markTypes().find((t) => t.key === 'hotspot')!.layer
+
+  it('Mark into a hidden layer: the layer is shown again, and that is said', async () => {
+    show('off', [hidden('Placemarks')])
+    await mark()
+    expect(state.features).toHaveLength(1)
+    expect(state.layers.map((l) => [l.name, l.visible])).toEqual([['Placemarks', true]])
+    expect(notify.mock.calls).toEqual([['“Placemarks” was hidden. It is shown again so you can see the pin.']])
+  })
+
+  it('a type that moves the pin into a hidden layer does the same', async () => {
+    show('off', [hidden(hotspots)])
+    await mark()
+    expect(notify).not.toHaveBeenCalled()
+    await click('.mark-sheet [data-type=hotspot]')
+    const layer = state.layers.find((l) => l.name === hotspots)!
+    expect(state.features[0].layerId).toBe(layer.id)
+    expect(layer.visible).toBe(true)
+    expect(notify.mock.calls).toEqual([[`“${hotspots}” was hidden. It is shown again so you can see the pin.`]])
+  })
+
+  it('a layer that is showing: nothing is said, and no other hidden layer is touched', async () => {
+    show('off', [newLayer('Placemarks'), hidden(hotspots)])
+    await mark()
+    expect(notify).not.toHaveBeenCalled()
+    expect(state.layers.find((l) => l.name === hotspots)!.visible).toBe(false)
+  })
+
+  it('a save that fails shows nothing again', async () => {
+    show('off', [hidden('Placemarks')])
+    app.failSave = new Error('no room')
+    await markOnly()
+    expect(state.layers.map((l) => l.visible)).toEqual([false])
+    expect(notify.mock.calls).toEqual([['Could not save the pin: no room', true]])
   })
 })
 

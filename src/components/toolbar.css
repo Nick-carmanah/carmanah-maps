@@ -158,10 +158,35 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
   }
 }
 
+/* ---- Sheets over the bar ----
+   Sheets open over the bar (rule 2), and they are a few percent see-through,
+   for the map. Over the bar that let its white labels be read through a
+   sheet's own words. So the part of a sheet that lies over the bar is solid:
+   its foot, as deep as the bar and the pad under it (the colour is the
+   sheets' own, less the see-through), thinning out above so no edge shows.
+   Every sheet that opens from the bottom, whether the bar opened it or not.
+   (.app as well: a sheet's own `background` must not undo it.) */
+.app :is(.tool-sheet, .feature-sheet, .layer-panel, .offline-sheet) {
+  background-image: linear-gradient(
+    to top,
+    #1a1a1a calc(72px + env(safe-area-inset-bottom)),
+    rgba(26, 26, 26, 0) calc(104px + env(safe-area-inset-bottom))
+  );
+}
+
 /* ---- Phone on its side: the bar stands down the left edge ---- */
 @media (max-height: 480px) and (min-width: 560px) {
   .map-container:not(.bar-away) {
     flex-direction: row;
+  }
+
+  /* The bar is under a sheet's left edge then, not its foot. */
+  .app :is(.tool-sheet, .feature-sheet, .layer-panel, .offline-sheet) {
+    background-image: linear-gradient(
+      to right,
+      #1a1a1a calc(72px + env(safe-area-inset-left)),
+      rgba(26, 26, 26, 0) calc(104px + env(safe-area-inset-left))
+    );
   }
 
   .map-container:not(.bar-away) .map-stage {
@@ -178,8 +203,13 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
     overflow-y: auto;
   }
 
+  /* A button is as tall as what it holds (22 picture, 2, 16 label, 6, and
+     its edge), and never gives way: on a short rail (a browser's own bars
+     take a third of a phone on its side) the rail scrolls, with every button
+     and label whole. */
   .bar-btn {
-    min-height: 44px;
+    flex: 1 0 auto;
+    min-height: 50px;
   }
 
   .bar-btn .icon {
@@ -188,6 +218,7 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
   }
 
   .bar-label {
+    flex: none;
     font-size: calc(min(13px * var(--text-scale, 1), 14px) / var(--text-scale, 1));
   }
 
@@ -209,6 +240,33 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
       100% - var(--nav-panel-bottom, calc(max(8px, env(safe-area-inset-top)) + 117px)) - 8px -
         env(safe-area-inset-bottom)
     );
+  }
+}
+
+/* On its side with little height (a phone's browser with its bars showing,
+   the smallest phones): the buttons are the least a thumb needs, 44 px, with
+   the picture and label a little smaller so both are still whole. Five then
+   fit a rail of 226 px; a shorter one scrolls. */
+@media (max-height: 340px) and (min-width: 560px) {
+  .tool-bar {
+    gap: 0;
+    padding-top: 2px;
+  }
+
+  .bar-btn {
+    min-height: 44px;
+    gap: 1px;
+    padding: 1px 0;
+  }
+
+  .bar-btn .icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .bar-label {
+    font-size: calc(min(12px * var(--text-scale, 1), 13px) / var(--text-scale, 1));
+    line-height: 15px;
   }
 }
 

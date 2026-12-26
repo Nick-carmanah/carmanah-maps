@@ -1,6 +1,8 @@
 /** The tool bar: nothing from the old Tools menu was lost, and each tool is within two taps. */
+import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  barSheetShown,
   BAR_BUTTONS,
   downloadBadge,
   downloadNote,
@@ -200,3 +202,27 @@ describe('Track', () => {
     for (const phase of ['recording', 'paused', 'review'] as TrackPhase[]) expect(trackButton(phase, '1:00').title).toMatch(/Tap to/)
   })
 })
+
+describe('the bar’s sheet that is on screen', () => {
+  it('More whatever the track is doing; Track only while there is a track', () => {
+    for (const phase of ['idle', 'recording', 'paused', 'review'] as const) {
+      expect(barSheetShown('more', phase)).toBe('more')
+      expect(barSheetShown(null, phase)).toBeNull()
+      expect(barSheetShown('track', phase)).toBe(phase === 'idle' ? null : 'track')
+    }
+  })
+
+  it('App draws the sheets, and gives Android’s Back its step, by that one answer', () => {
+    const app = readFileSync('src/App.tsx', 'utf8')
+    expect(app).toContain('const shownBarSheet = barSheetShown(barSheet, track.phase)')
+    expect(app).toContain('useBackLayer(shownBarSheet != null, () => setBarSheet(null))')
+    expect(app).toContain("{shownBarSheet === 'more' && (")
+    expect(app).toContain("{shownBarSheet === 'track' && (")
+    // Nothing still asks the stored choice directly.
+    expect(app).not.toMatch(/\{barSheet === '(more|track)'/)
+    expect(app).not.toContain('useBackLayer(barSheet != null')
+    // A sheet that went with its track does not come back with the next one.
+    expect(app).toMatch(/if \(barSheet && !shownBarSheet\) setBarSheet\(null\)/)
+  })
+})
+

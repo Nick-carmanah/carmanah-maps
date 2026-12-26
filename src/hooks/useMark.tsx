@@ -21,16 +21,18 @@ import {
   retypedPin,
   tapIsMeant,
   writeLastType,
+  type MarkOffer,
   type MarkPlacement,
   type MarkType,
 } from '../lib/mark'
+import { MAP_SCREEN_LAYER, MEASURE_LAYER } from '../lib/toolbar'
 import { buildConventionName, conventionActive } from '../lib/naming'
 import { pathLengthMeters } from '../lib/measure'
 import { fixAgeMs, lastFix, positionDenied, positionWatching } from '../lib/position'
 import { deletePhoto, savePhoto } from '../lib/store'
 import { newId } from '../lib/compat'
 import { formatDistance } from '../lib/units'
-import { useBackLayer, useLayerOpens } from './useBackLayer'
+import { closeLayers, useBackLayer, useLayerOpens } from './useBackLayer'
 import { useNow } from './useGpsFix'
 import { useUnitSettings } from './useUnitSettings'
 
@@ -49,11 +51,17 @@ export interface MarkDeps {
   /** Take a feature away, with its photos. */
   removeFeature: (id: string) => Promise<void>
   removeLayers: (ids: string[]) => void
+  /** Draw a hidden layer again. */
+  showLayer: (id: string) => void
   /** Open the full pin form. */
   onEdit: (id: string) => void
   /** Turn location on, or show how when it is refused. Never turns it off. */
   onLocate: () => void
-  /** A pin is about to be marked: put away whatever else is open. Not called for a tap that marks nothing. */
+  /**
+   * A pin is about to be marked, and every sheet that was open has been asked
+   * to close: end what else the mark replaces (pin mode). Not called for a
+   * tap that marks nothing.
+   */
   beforeMark?: () => void
   notify: (message: string, isError?: boolean) => void
 }
@@ -71,6 +79,27 @@ interface Marking {
 
 /** The Mark sheet's back layer (hooks/useBackLayer.ts). */
 const MARK_LAYER = 'mark'
+
+/**
+ * What a mark leaves open, of all that Android's Back would close: the map
+ * screen itself, a drawing being measured (a tap on the bar never puts one
+ * away), this sheet and the steps for turning location on. Everything else
+ * is a sheet over the map, and makes way.
+ */
+const STAYS_OPEN: (string | undefined)[] = [MAP_SCREEN_LAYER, MEASURE_LAYER, MARK_LAYER, LOCATION_HELP_LAYER]
+const staysOpen = (kind?: string) => STAYS_OPEN.includes(kind)
+
+/**
+ * A pin filed in a hidden layer is saved and not drawn. With one tap and no
+ * form, nothing would say so: the layer is shown again, and that is said.
+ */
+function showItsLayer(d: MarkDeps, layerId: string) {
+  // (Mark's layers are top-level ones: none is hidden by a parent.)
+  const layer = d.getLayers().find((l) => l.id === layerId)
+  if (!layer || layer.visible) return
+  d.showLayer(layerId)
+  d.notify(`“${layer.name}” was hidden. It is shown again so you can see the pin.`)
+}
 
 const convention = () => (conventionActive() ? buildConventionName : undefined)
 
@@ -126,7 +155,7 @@ function LiveMarkSheet({
   photos: { id: string; url: string }[]
   handlers: {
     onType: (type: MarkType) => void
-    onOffer: () => void
+    onOffer: (shown: MarkOffer) => void
     onUndo: () => void
     onPhotos: (files: FileList) => void
     onEdit: () => void
@@ -168,6 +197,11 @@ export function useMark(deps: MarkDeps): {
   open: boolean
   /** Put the sheet away; the pin stays. */
   close: () => void
+  /**
+   * Is a tap on the bar a choice? Not for a moment after Undo or Done: they
+   * were where the bar is now, and a double tap's second touch lands on it.
+   */
+  barTapMeant: () => boolean
 } {
   const depsRef = useRef(deps)
   depsRef.current = deps
@@ -182,6 +216,13 @@ export function useMark(deps: MarkDeps): {
   /** When the last pin was saved and its sheet opened (lib/mark.ts, MARK_SETTLE_MS). */
   const markedAtRef = useRef(0)
   const meant = useCallback(() => tapIsMeant(markedAtRef.current, Date.now()), [])
+  /**
+   * When Undo or Done last put the sheet away under the finger. The bar comes
+   * back in the sheet's place, with Mark where Undo was: for MARK_SETTLE_MS a
+   * tap on it is the second touch of a double tap, not a new mark.
+   */
+  const closedAtRef = useRef(0)
+  const barTapMeant = useCallback(() => tapIsMeant(closedAtRef.current, Date.now()), [])
   /** Pins undone while a photo for them was still being saved. */
   const undoneRef = useRef(new Set<string>())
   /** Layers Mark made, and the pin each was made for. */
@@ -258,20 +299,28 @@ export function useMark(deps: MarkDeps): {
     const d = depsRef.current
     const now = Date.now()
     // A double tap is one mark: its second touch saves no second pin on the
-    // same spot, and touches nothing that is open either.
-    if (busyRef.current || !tapIsMeant(markedAtRef.current, now)) return
-    const placement = placeNow(d)
-    if (!placement) {
+    // same spot, and touches nothing that is open either. Nor does the
+    // second touch of a double tap on Undo or Done, which lands here.
+    if (busyRef.current || !tapIsMeant(markedAtRef.current, now) || !tapIsMeant(closedAtRef.current, now)) return
+    if (!crosshairNow(d.map)) {
       d.notify('The map is still loading. Try again in a moment.', true)
       return
     }
     busyRef.current = true
+    // Whatever is open over the map makes way first: with two sheets up
+    // there is no map left to see the pin on. (The sheet hears of what opens
+    // after it; this is for what was open before.)
+    closeLayers(staysOpen)
     d.beforeMark?.()
     const lastTypeBefore = lastTypeStored()
     const before = new Set(d.getLayers().map((l) => l.id))
     let layerId: string | null = null
     const pinId = newId()
     try {
+      // Read only now: the search sheet puts the map back where it was as it
+      // closes, and the pin goes under the crosshair as it is left.
+      const placement = placeNow(d)
+      if (!placement) return
       // A row of the same thing: the next one starts as the last type chosen.
       const type = markTypes().find((t) => t.key === readLastType(now)) ?? PLAIN_PIN
       layerId = d.ensureLayer(type.layer)
@@ -287,6 +336,7 @@ export function useMark(deps: MarkDeps): {
       })
       arrivingRef.current = { layerId, pinId }
       await d.addFeature(feature)
+      showItsLayer(d, layerId)
       if (!before.has(layerId)) madeForRef.current.set(layerId, feature.id)
       if (type.key) writeLastType(type.key, now)
       markedAtRef.current = Date.now()
@@ -334,6 +384,7 @@ export function useMark(deps: MarkDeps): {
       })
       if (!before.has(next.layerId)) madeForRef.current.set(next.layerId, next.id)
       d.changeFeature(next)
+      showItsLayer(d, next.layerId)
       setMarking({ ...m, type: type.key, how: 'chosen' })
     },
     [setMarking],
@@ -344,6 +395,7 @@ export function useMark(deps: MarkDeps): {
     const m = markingRef.current
     if (!m) return
     undoneRef.current.add(m.id)
+    closedAtRef.current = Date.now()
     setMarking(null)
     // The mark that is taken back doesn't choose the next one's type.
     restoreLastType(m.lastTypeBefore)
@@ -380,13 +432,28 @@ export function useMark(deps: MarkDeps): {
     depsRef.current.onEdit(m.id)
   }, [setMarking])
 
-  const takeOffer = useCallback(() => {
+  const done = useCallback(() => {
+    closedAtRef.current = Date.now()
+    setMarking(null)
+  }, [setMarking])
+
+  const takeOffer = useCallback((shown: MarkOffer) => {
     const d = depsRef.current
     const m = markingRef.current
     const current = m && d.features.find((f) => f.id === m.id)
     if (!m || !current) return
     const now = offerNow(d, m, current)
-    if (!now) return
+    // The button is drawn once a second. What it said may no longer be
+    // possible (the position has gone old): a tap that does nothing looks
+    // like a broken button, so say why.
+    if (!now || now.offer !== shown) {
+      d.notify(
+        shown === 'move-to-gps'
+          ? 'The phone has no good position right now. The pin stays where it is.'
+          : 'That changed as you tapped. The pin stays where it is.',
+      )
+      return
+    }
     const moveTo = (position: Position, placement: MarkPlacement) => {
       d.changeFeature({ ...current, coordinates: position, updatedAt: Date.now() })
       setMarking({ ...m, placement: { ...placement, position, moved: true } })
@@ -412,10 +479,10 @@ export function useMark(deps: MarkDeps): {
           onUndo: undo,
           onPhotos: addPhotos,
           onEdit: edit,
-          onDone: close,
+          onDone: done,
           meant,
         }}
       />
     ) : null
-  return { mark, view, open: view != null, close }
+  return { mark, view, open: view != null, close, barTapMeant }
 }

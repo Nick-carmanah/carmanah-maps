@@ -392,6 +392,67 @@ describe('hearing what opens (a sheet that makes way for the next thing)', () =>
   })
 })
 
+describe('putting away what is open, but what is named (Mark, with a sheet already up)', () => {
+  const setup = () => {
+    const browser = new FakeBrowser()
+    const stack = new BackStack(browser)
+    const closed: string[] = []
+    /** Opened as a sheet is: asked to close, it closes and takes its entry with it. */
+    const open = (name: string, kind?: string) => {
+      const done = stack.open(() => {
+        closed.push(name)
+        done()
+      }, kind)
+      browser.settle()
+    }
+    return { browser, stack, closed, open }
+  }
+
+  it('newest first, each asked by the kind it gave; the rest keep their place in Back', () => {
+    const { browser, stack, closed, open } = setup()
+    open('map', 'map')
+    open('drawing', 'measure')
+    open('search', 'search')
+    open('gps info')
+    expect(browser.at).toBe(4)
+    stack.closeAll((kind) => kind === 'map' || kind === 'measure')
+    browser.settle()
+    expect(closed).toEqual(['gps info', 'search'])
+    expect(browser.at).toBe(2)
+    // What opens next is closed first by Back, then the two that stayed.
+    open('mark', 'mark')
+    browser.back()
+    browser.back()
+    browser.back()
+    expect(closed).toEqual(['gps info', 'search', 'mark', 'drawing', 'map'])
+    expect(browser.left).toBe(false)
+  })
+
+  it('nothing open, or nothing to close: nothing happens', () => {
+    const { browser, stack, closed, open } = setup()
+    stack.closeAll(() => false)
+    open('map', 'map')
+    stack.closeAll((kind) => kind === 'map')
+    browser.settle()
+    expect(closed).toEqual([])
+    expect(browser.at).toBe(1)
+  })
+
+  it('a sheet that is asked and stays (it has something to ask first) keeps its step', () => {
+    const browser = new FakeBrowser()
+    const stack = new BackStack(browser)
+    let asked = 0
+    stack.open(() => void asked++)
+    browser.settle()
+    stack.closeAll(() => false)
+    browser.settle()
+    expect(asked).toBe(1)
+    expect(browser.at).toBe(1)
+    browser.back()
+    expect(asked).toBe(2)
+  })
+})
+
 describe('"Turn on location" can only turn it on', () => {
   it('asks Locate only while it is off, or refused (which shows how)', () => {
     const states: LocateState[] = ['off', 'waiting', 'following', 'showing', 'lost', 'lost-away', 'blocked']

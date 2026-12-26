@@ -27,6 +27,7 @@ export interface HistoryHost {
 
 interface OpenLayer {
   close: () => void
+  kind?: string
 }
 
 const KEY = 'carmanahOpen'
@@ -63,7 +64,7 @@ export class BackStack {
    * `kind` names it for anyone watching what opens.
    */
   open(close: () => void, kind?: string): () => void {
-    const layer: OpenLayer = { close }
+    const layer: OpenLayer = { close, kind }
     this.layers.push(layer)
     for (const tell of [...this.watchers]) tell(kind)
     this.plan()
@@ -82,6 +83,15 @@ export class BackStack {
   watch(tell: (kind?: string) => void): () => void {
     this.watchers.add(tell)
     return () => void this.watchers.delete(tell)
+  }
+
+  /**
+   * Ask everything that is open to close, newest first, but what `keep` says
+   * to leave (each is asked by the kind it gave, if it gave one). Each goes
+   * as it would for its own Close button, and takes its entry with it.
+   */
+  closeAll(keep: (kind?: string) => boolean): void {
+    for (const layer of [...this.layers].reverse()) if (!keep(layer.kind)) layer.close()
   }
 
   /** Match the history once this tap's changes are in: one sheet replacing another changes nothing. */

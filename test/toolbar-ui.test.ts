@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import NavSheet from '../src/components/NavSheet'
 import ToolBar, { BarSheet } from '../src/components/ToolBar'
 import { useGpsTools, type ToolEntry } from '../src/hooks/useGpsTools'
+import { readFileSync } from 'node:fs'
 import { GOTO_LABELS, moreRows, TOOL_HOMES, type TrackPhase } from '../src/lib/toolbar'
 
 ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
@@ -178,3 +179,121 @@ describe('the lists behind the buttons are the real ones', () => {
     expect(onGoCoordinates).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('a sheet over the bar', () => {
+  const css = readFileSync('src/components/toolbar.css', 'utf8')
+  const SHEETS = '.app :is(.tool-sheet, .feature-sheet, .layer-panel, .offline-sheet)'
+  /** The solid part's gradient in `block`: which way it runs, how far it is solid, where it has thinned to nothing. */
+  const solid = (block: string) => {
+    const at = block.indexOf(`${SHEETS} {`)
+    expect(at, SHEETS).toBeGreaterThan(-1)
+    const rule = block.slice(at, block.indexOf('}', at)).replace(/\s+/g, ' ')
+    const m = rule.match(
+      /background-image: linear-gradient\( to (top|right), #1a1a1a calc\((\d+)px \+ env\(safe-area-inset-(bottom|left)\)\), rgba\(26, 26, 26, 0\) calc\((\d+)px \+ env\(safe-area-inset-(bottom|left)\)\) \);/,
+    )
+    expect(m, rule).not.toBeNull()
+    return { to: m![1], solidTo: Number(m![2]), inset: m![3], goneAt: Number(m![4]), goneInset: m![5], rule }
+  }
+  const side = css.indexOf('@media (max-height: 480px) and (min-width: 560px) {\n  .map-container:not(.bar-away) {')
+  const px = (decls: string, prop: string) => Number(decls.match(new RegExp(`(?:^|\\s)${prop}: (\\d+)px`))?.[1])
+  const rule = (block: string, selector: string) => block.slice(block.indexOf(`${selector} {`), block.indexOf('}', block.indexOf(`${selector} {`)))
+
+  it('upright, a sheet’s foot is solid as deep as the bar and its pad for the home indicator', () => {
+    const upright = solid(css.slice(0, side))
+    expect(upright.to).toBe('top')
+    expect(upright.inset).toBe('bottom')
+    expect(upright.goneInset).toBe('bottom')
+    // The bar: its edge, its padding above and below, and a button.
+    const bar = rule(css, '\n.tool-bar')
+    const pad = bar.match(/padding: (\d+)px [^;]*max\((\d+)px, env\(safe-area-inset-bottom\)\)/)!
+    const barHeight = 1 + Number(pad[1]) + Number(pad[2]) + px(rule(css, '\n.bar-btn'), 'min-height')
+    expect(barHeight).toBe(65)
+    expect(upright.solidTo).toBeGreaterThanOrEqual(barHeight)
+    expect(upright.goneAt).toBeGreaterThan(upright.solidTo) // thins out: no edge across the sheet
+  })
+
+  it('on its side, the sheet’s left edge is, as wide as the rail', () => {
+    const sideways = solid(css.slice(side))
+    expect(sideways.to).toBe('right')
+    expect(sideways.inset).toBe('left')
+    expect(sideways.goneInset).toBe('left')
+    const rail = rule(css.slice(side), '\n  .tool-bar').match(/width: calc\((\d+)px \+ env\(safe-area-inset-left\)\)/)!
+    expect(sideways.solidTo).toBeGreaterThanOrEqual(Number(rail[1]))
+    expect(sideways.goneAt).toBeGreaterThan(sideways.solidTo)
+  })
+
+  it('the colour is the sheets’ own, less the see-through', () => {
+    for (const [file, selector] of [
+      ['src/index.css', '\n.tool-sheet'],
+      ['src/index.css', '\n.feature-sheet'],
+      ['src/index.css', '\n.layer-panel'],
+      ['src/components/OfflineMapsSheet.css', '\n.offline-sheet'],
+    ])
+      expect(rule(readFileSync(file, 'utf8'), selector), selector).toMatch(/background: rgba\(26, 26, 26, 0\.9[78]\);/)
+  })
+
+  it('every sheet the app opens from the bottom is one of the four kinds', () => {
+    // The bar's own sheets, Go to, Layers, a pin, GPS tools, settings, export, a layer, Offline maps, location help.
+    const kinds: [string, RegExp][] = [
+      ['src/components/ToolBar.tsx', /className="tool-sheet bar-sheet"/],
+      ['src/components/NavSheet.tsx', /className="tool-sheet nav-sheet"/],
+      ['src/components/LocationHelp.tsx', /className="tool-sheet location-help"/],
+      ['src/components/LayerPanel.tsx', /className="layer-panel"/],
+      ['src/components/PagePicker.tsx', /className="layer-panel page-picker"/],
+      ['src/App.tsx', /className="feature-sheet settings-sheet"/],
+      ['src/components/FeatureReadView.tsx', /className="feature-sheet feature-read"/],
+      ['src/components/FeatureSheet.tsx', /className="feature-sheet feature-edit"/],
+      ['src/components/LayerSheet.tsx', /className="feature-sheet layer-sheet"/],
+      ['src/components/ExportSheet.tsx', /className="feature-sheet export-sheet"/],
+      ['src/components/GpsInfoPanel.tsx', /className="feature-sheet gps-sheet"/],
+      ['src/components/GpsAverageSheet.tsx', /className="feature-sheet gps-sheet"/],
+      ['src/components/OfflineMapsSheet.tsx', /className="offline-sheet"/],
+    ]
+    for (const [file, has] of kinds) expect(readFileSync(file, 'utf8'), file).toMatch(has)
+  })
+})
+
+describe('the bar standing down the left edge', () => {
+  const css = readFileSync('src/components/toolbar.css', 'utf8')
+  /** The declarations of `selector` in the first block that opens with `media`. */
+  const inMedia = (media: string, selector: string) => {
+    const start = css.indexOf(media)
+    expect(start, media).toBeGreaterThan(-1)
+    const block = css.slice(start, css.indexOf('\n}\n', start))
+    const rule = block.match(new RegExp(`\\n  ${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`))
+    expect(rule, `${selector} in ${media}`).not.toBeNull()
+    return rule![1]
+  }
+  const px = (decls: string, prop: string) => Number(decls.match(new RegExp(`(?:^|\\s)${prop}: (\\d+)px`))?.[1])
+  /** What a button holds: its picture, the gap, the label's line, its padding and its edge (2 px a side). */
+  const holds = (media: string) => {
+    const btn = inMedia(media, '.bar-btn')
+    const pad = btn.match(/padding: (\d+)px 0/)
+    return {
+      least: px(btn, 'min-height'),
+      needs:
+        px(inMedia(media, '.bar-btn .icon'), 'height') +
+        (Number.isNaN(px(btn, 'gap')) ? 2 : px(btn, 'gap')) +
+        (Number.isNaN(px(inMedia(media, '.bar-label'), 'line-height')) ? 16 : px(inMedia(media, '.bar-label'), 'line-height')) +
+        2 * (pad ? Number(pad[1]) : 3) +
+        4,
+    }
+  }
+  const SIDE = '@media (max-height: 480px) and (min-width: 560px) {\n  .map-container:not(.bar-away) {'
+  const SHORT = '@media (max-height: 340px) and (min-width: 560px) {\n  .tool-bar {'
+
+  it('a button never gives way and is as tall as what it holds, so no label is cut', () => {
+    expect(inMedia(SIDE, '.bar-btn')).toMatch(/flex: 1 0 auto;/)
+    expect(inMedia(SIDE, '.bar-label')).toMatch(/flex: none;/)
+    const side = holds(SIDE)
+    expect(side.least).toBeGreaterThanOrEqual(side.needs)
+    expect(inMedia(SIDE, '.tool-bar')).toMatch(/overflow-y: auto;/) // a short rail scrolls
+  })
+
+  it('with little height the buttons are the least a thumb needs, and still hold a whole label', () => {
+    const short = holds(SHORT)
+    expect(short.least).toBe(44)
+    expect(short.least).toBeGreaterThanOrEqual(short.needs)
+  })
+})
+
