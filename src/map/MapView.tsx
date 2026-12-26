@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import maplibregl, { Map as MlMap, Popup, type LngLatBoundsLike } from 'maplibre-gl'
 import type { FeatureCollection, Position } from 'geojson'
 import type { MapLayer } from '../hooks/useMapsLibrary'
@@ -49,8 +49,8 @@ import MapButtons from '../components/MapButtons'
 import { Crosshair, SearchIcon } from '../components/icons'
 import { useBackLayer } from '../hooks/useBackLayer'
 import { searchPlaces } from '../lib/place-search'
-import { retryPosition } from '../lib/position'
-import { watchLocate, type LocateState } from './locate'
+import { fixFromPosition, noteFix, retryPosition } from '../lib/position'
+import { LOCATION_HELP_LAYER, locateCanTurnOn, watchLocate, type LocateState } from './locate'
 import { formatMB } from '../lib/packs/format'
 
 /** Where a small area comes from when there's no hosted pack for it. */
@@ -106,11 +106,16 @@ interface MapViewProps {
   /** The basemap to draw: streets whenever satellite has no signal, and
    * 'none' while a custom map is open on its own (a plain background around it). */
   basemap: Basemap
-  /** Bump to open "Go to a position" (from the tools sheet). */
+  /** Bump to open "Go to a position" (from the Go to sheet). */
   openSearchNonce: number
-  /** Bump to open the Offline maps sheet (from My Maps → Base map). */
+  /** Bump to open the Offline maps sheet (from More, or My Maps → Base map). */
   openOfflineNonce?: number
-  onTools: () => void
+  /** Bump to turn location on, or show how if it is refused; never turns it off (from the Mark sheet). */
+  locateNonce?: number
+  /** The Locate button's state, as it changes. */
+  onLocateState?: (state: LocateState) => void
+  /** How many points the drawing being measured has, as it changes. */
+  onMeasurePoints?: (count: number) => void
   onLayers: () => void
   onCancelPin: () => void
   /** Start navigating to a position typed in "Go to a position". */
@@ -139,7 +144,9 @@ export default function MapView({
   basemap,
   openSearchNonce,
   openOfflineNonce = 0,
-  onTools,
+  locateNonce = 0,
+  onLocateState,
+  onMeasurePoints,
   onLayers,
   onCancelPin,
   onNavigateTo,
@@ -157,7 +164,7 @@ export default function MapView({
   const showLivePerimetersRef = useRef(showLivePerimeters)
   showLivePerimetersRef.current = showLivePerimeters
   const scaleRef = useRef<UnitScaleControl | null>(null)
-  // Unit settings (Tools → Profile and settings); readouts re-render on change.
+  // Unit settings (More → Profile and settings); readouts re-render on change.
   const units = useUnitSettings()
   const coordFmt = units.coords
 
@@ -191,19 +198,8 @@ export default function MapView({
   const geolocateRef = useRef<maplibregl.GeolocateControl | null>(null)
   const [locate, setLocate] = useState<LocateState>('off')
   const [locationHelp, setLocationHelp] = useState(false)
-  // Offline maps (fire packs): the sheet, and the button's progress label.
+  // Offline maps (fire packs): the sheet. (Its progress shows on the tool bar: hooks/useDownloadStatus.ts.)
   const [offlineOpen, setOfflineOpen] = useState(false)
-  const downloading = useSyncExternalStore(
-    (fn) => packDownloads.subscribe(fn),
-    () => {
-      const all = [...packDownloads.active.values()]
-      if (!all.length) return ''
-      const done = all.reduce((s, d) => s + d.progress.done, 0)
-      const total = all.reduce((s, d) => s + d.progress.total, 0)
-      if (all.some((d) => d.progress.waiting)) return 'Waiting'
-      return total ? `${Math.floor((100 * done) / total)}%` : 'Saving'
-    },
-  )
 
   // Which satellite imagery the map uses: our Sentinel-2 file when it's
   // configured and there, else Esri online (src/map/satellite-source.ts).
@@ -223,7 +219,7 @@ export default function MapView({
     showBasemap(map, basemap)
   }, [basemap])
 
-  // Tools → "Find by coordinates or name" opens the coordinate sheet.
+  // Go to → "Find by coordinates or name" opens the coordinate sheet.
   useEffect(() => {
     if (openSearchNonce > 0) setSearchOpen(true)
   }, [openSearchNonce])
@@ -293,10 +289,24 @@ export default function MapView({
 
   const onLocate = () => geolocateRef.current?.trigger()
 
+  // The tool bar's Mark needs to know whether location is on, and can turn it on.
+  const onLocateStateRef = useRef(onLocateState)
+  onLocateStateRef.current = onLocateState
+  useEffect(() => {
+    onLocateStateRef.current?.(locate)
+  }, [locate])
+  // Turn location on, or show how. Never off: the Locate button's own tap
+  // is a switch, and this must not be (Mark's "Turn on location").
+  const locateRef = useRef(locate)
+  locateRef.current = locate
+  useEffect(() => {
+    if (locateNonce > 0 && locateCanTurnOn(locateRef.current)) geolocateRef.current?.trigger()
+  }, [locateNonce])
+
   // Android's back button closes these, not the page.
   useBackLayer(searchOpen, closeSearch)
   useBackLayer(offlineOpen, () => setOfflineOpen(false))
-  useBackLayer(locationHelp, () => setLocationHelp(false))
+  useBackLayer(locationHelp, () => setLocationHelp(false), LOCATION_HELP_LAYER)
 
   // Location already refused: the button says so before it's tapped.
   useEffect(() => {
@@ -383,6 +393,8 @@ export default function MapView({
       trackUserLocation: true,
     })
     geolocateRef.current = geolocate
+    // The blue dot's positions are the freshest there are while only Locate is on (lib/position.ts).
+    geolocate.on('geolocate', (e) => noteFix(fixFromPosition(e as unknown as GeolocationPosition)))
     let saidNoFix = false
     watchLocate(
       geolocate,
@@ -540,6 +552,13 @@ export default function MapView({
     }
   }, [measureMode])
 
+  // The tool bar's Measure asks before it would throw a drawing away.
+  const onMeasurePointsRef = useRef(onMeasurePoints)
+  onMeasurePointsRef.current = onMeasurePoints
+  useEffect(() => {
+    onMeasurePointsRef.current?.(measurePoints.length)
+  }, [measurePoints.length])
+
   // Push measurement geometry to the map.
   useEffect(() => {
     const map = mapRef.current
@@ -655,10 +674,7 @@ export default function MapView({
             map={readyMap}
             locate={locate}
             onLocate={onLocate}
-            onTools={onTools}
             onLayers={onLayers}
-            onOffline={() => setOfflineOpen(true)}
-            offlineStatus={downloading}
             compassSlot={compassSlotRef}
             footSlot={footSlotRef}
           />

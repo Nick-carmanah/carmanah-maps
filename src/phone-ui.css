@@ -3,9 +3,10 @@
    least; Android: 48 dp; the map's own buttons are 56.
 
    Everything on the map is one layout (.map-chrome): coordinate bar on top,
-   two columns of buttons that grow up from the bottom corners, the scale bar
-   between them, and a tool's bar underneath. Nothing is placed by hand, so
-   nothing can cover anything else at any size. */
+   a column of buttons that grows up from the bottom right corner, the scale
+   bar beside it, and a tool's bar underneath. Nothing is placed by hand, so
+   nothing can cover anything else at any size. The tool bar is under the map
+   (components/toolbar.css). */
 
 /* ---- The map screen ---- */
 
@@ -692,7 +693,7 @@
   padding-bottom: 8px;
 }
 
-.map-container.docked .map-chrome :is([data-ctl='tools'], [data-ctl='layers'], [data-ctl='offline']) {
+.map-container.docked .map-chrome [data-ctl='layers'] {
   display: none;
 }
 
@@ -709,12 +710,6 @@
   }
   .app .feature-sheet .sheet-scroll {
     max-height: none;
-  }
-
-  .map-rail.left {
-    width: auto;
-    flex-direction: row;
-    align-items: flex-end;
   }
 
   .topbar,

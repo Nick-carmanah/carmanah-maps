@@ -137,7 +137,7 @@ needs the Capacitor wrap.
 
 | Avenza | Us | PWA? | Notes |
 |---|---|---|---|
-| GPS info panel: speed, altitude, accuracy | ✅ | yes | Tools → GPS info |
+| GPS info panel: speed, altitude, accuracy | ✅ | yes | More → GPS info |
 | Compass heading, course-up, lock orientation, true/magnetic | ✅ | yes | Done 2026-11-19 ([navigation.md](navigation.md)): compass button north-up ↔ course-up, heading cone, GPS course fallback. iOS asks for motion access from the tap; check on real phones |
 | Navigate to feature / along track / to coordinates / project destination / routes | ✅ | yes | Done 2026-11-19: feature, crosshair (coordinates via Find), projected point, follow a line, planned routes leg by leg |
 | Navigation settings: visit each point in turn, arrival radius | ✅ | yes | Arrival radius, approach alert, next point on arrival, sound, vibrate, screen on. Background alerts = Native (Phase D) |

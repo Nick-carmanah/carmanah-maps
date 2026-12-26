@@ -1,0 +1,585 @@
+/* The tool bar under the map, the sheets it opens, and the Mark sheet.
+
+   How the bar and everything else stack, the same at every size:
+   1. The bar is part of the map's frame, not on the map. The map ends where
+      the bar begins, so nothing drawn on the map (scale bar, credits,
+      crosshair, coordinate bar, a tool's own bar, the map buttons) can ever
+      be under it.
+   2. Sheets (a pin, Layers, More, Go to, Offline maps, GPS info, settings)
+      open over the bar and give it back when they close.
+   3. A job that takes the bottom of the screen replaces the bar while it is
+      open (class `bar-away` on the map's frame): a list docked under the map
+      (planning a route, projecting a point), as it already replaces the
+      Layers button; the Mark sheet, which sits in the bar's place with the
+      map drawn above it; and framing an area to send, whose box is measured
+      against the whole map.
+   4. While the keyboard is up the bar is away: the room is for typing.
+   5. Phone on its side: the bar stands down the left edge, where a bar along
+      the bottom would take a fifth of the map. The Mark sheet stands there
+      too, in the bar's place. */
+
+/* ---- The bar ---- */
+.tool-bar {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 5px max(4px, env(safe-area-inset-right)) max(5px, env(safe-area-inset-bottom))
+    max(4px, env(safe-area-inset-left));
+  background: #161616;
+  border-top: 1px solid #5a5a5a;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.bar-btn {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 54px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 3px 0;
+  background: none;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.bar-btn .icon {
+  flex: none;
+  width: 26px;
+  height: 26px;
+}
+
+.bar-label {
+  max-width: 100%;
+  overflow: hidden;
+  /* Five labels share the width of the phone: "Measure" has to fit on the narrowest. */
+  font-size: calc(min(13px * var(--text-scale, 1), 14px, 4.1vw) / var(--text-scale, 1));
+  font-weight: 700;
+  line-height: 16px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar-btn:active {
+  background: #3a3a3a;
+}
+
+/* Mark is the one done most: it is the filled one. */
+.bar-btn[data-ctl='bar-mark'] {
+  background: #facc15;
+  border-color: #161616;
+  color: #161616;
+}
+
+.bar-btn[data-ctl='bar-mark']:active {
+  background: #d9ad0a;
+}
+
+/* A tool that is on (measuring): outlined, so it isn't taken for Mark. */
+.bar-btn[aria-pressed='true'] {
+  border-color: #facc15;
+  color: #facc15;
+}
+
+.bar-btn[data-state='busy'],
+.bar-btn[data-state='paused'],
+.bar-btn[data-state='review'] {
+  color: #facc15;
+}
+
+/* A track recording: the button's middle is red and beats, and its label is the running time. */
+.bar-btn[data-state='recording'] .track-core {
+  fill: #ef4444;
+  animation: rec-pulse 1.2s ease-in-out infinite;
+}
+
+/* From the button's own edge inwards, and never wider than the button: More
+   is the last one, and a tag that grew to the right ran off the screen. */
+.bar-badge {
+  position: absolute;
+  top: 0;
+  right: 1px;
+  box-sizing: border-box;
+  min-width: 20px;
+  max-width: calc(100% - 2px);
+  overflow: hidden;
+  padding: 0 5px;
+  text-align: center;
+  background: #facc15;
+  border: 1px solid #161616;
+  border-radius: 9px;
+  color: #161616;
+  font-size: calc(min(11px * var(--text-scale, 1), 13px) / var(--text-scale, 1));
+  font-weight: 800;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+/* The bar takes the bottom edge (and its inset) from what is on the map.
+   So does the Mark sheet, in the bar's place. */
+.map-container:not(.bar-away) .map-chrome,
+.map-container.marking .map-chrome {
+  padding-bottom: 8px;
+}
+
+/* The track banner hangs from the top of the map: with very large text it
+   scrolls before it would reach down over the bar (59 px and the inset). */
+.app .map-container:not(.bar-away) ~ .track-chip {
+  max-height: calc(
+    100% - var(--nav-panel-bottom, calc(max(8px, env(safe-area-inset-top)) + 117px)) - 67px -
+      max(5px, env(safe-area-inset-bottom))
+  );
+  overflow-y: auto;
+}
+
+/* The keyboard is up: the app fitted itself to what is left (keyboard-open),
+   or there is little left (keyboard-short). */
+.map-container.bar-away .tool-bar,
+html:is(.keyboard-open, .keyboard-short) .tool-bar {
+  display: none;
+}
+
+/* A web view that makes the page shorter for the keyboard sets neither: it is
+   known by the page having got shorter while a field has the typing
+   (keyboard-resized, lib/keyboard-fit.ts). Touch screens only: a window on a
+   desk is made shorter by hand. */
+@media (pointer: coarse) {
+  html.keyboard-resized .tool-bar {
+    display: none;
+  }
+}
+
+/* ---- Sheets over the bar ----
+   Sheets open over the bar (rule 2), and they are a few percent see-through,
+   for the map. Over the bar that let its white labels be read through a
+   sheet's own words. So the part of a sheet that lies over the bar is solid:
+   its foot, as deep as the bar and the pad under it (the colour is the
+   sheets' own, less the see-through), thinning out above so no edge shows.
+   Every sheet that opens from the bottom, whether the bar opened it or not.
+   (.app as well: a sheet's own `background` must not undo it.) */
+.app :is(.tool-sheet, .feature-sheet, .layer-panel, .offline-sheet) {
+  background-image: linear-gradient(
+    to top,
+    #1a1a1a calc(72px + env(safe-area-inset-bottom)),
+    rgba(26, 26, 26, 0) calc(104px + env(safe-area-inset-bottom))
+  );
+}
+
+/* ---- Phone on its side: the bar stands down the left edge ---- */
+@media (max-height: 480px) and (min-width: 560px) {
+  .map-container:not(.bar-away) {
+    flex-direction: row;
+  }
+
+  /* The bar is under a sheet's left edge then, not its foot. */
+  .app :is(.tool-sheet, .feature-sheet, .layer-panel, .offline-sheet) {
+    background-image: linear-gradient(
+      to right,
+      #1a1a1a calc(72px + env(safe-area-inset-left)),
+      rgba(26, 26, 26, 0) calc(104px + env(safe-area-inset-left))
+    );
+  }
+
+  .map-container:not(.bar-away) .map-stage {
+    min-width: 0;
+  }
+
+  .tool-bar {
+    order: -1;
+    flex-direction: column;
+    width: calc(72px + env(safe-area-inset-left));
+    padding: 4px 4px max(4px, env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
+    border-top: none;
+    border-right: 1px solid #5a5a5a;
+    overflow-y: auto;
+  }
+
+  /* A button is as tall as what it holds (22 picture, 2, 16 label, 6, and
+     its edge), and never gives way: on a short rail (a browser's own bars
+     take a third of a phone on its side) the rail scrolls, with every button
+     and label whole. */
+  .bar-btn {
+    flex: 1 0 auto;
+    min-height: 50px;
+  }
+
+  .bar-btn .icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  .bar-label {
+    flex: none;
+    font-size: calc(min(13px * var(--text-scale, 1), 14px) / var(--text-scale, 1));
+  }
+
+  /* The bar is at the side now: the map reaches the bottom edge again, and
+     its left edge is the bar, not the notch. */
+  .map-container:not(.bar-away) .map-chrome {
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+    padding-left: 8px;
+  }
+
+  /* The banners at the top of the map start beside the bar. */
+  .map-container:not(.bar-away) .nav-panel,
+  .app .map-container:not(.bar-away) ~ .track-chip {
+    left: calc(80px + env(safe-area-inset-left));
+  }
+
+  .app .map-container:not(.bar-away) ~ .track-chip {
+    max-height: calc(
+      100% - var(--nav-panel-bottom, calc(max(8px, env(safe-area-inset-top)) + 117px)) - 8px -
+        env(safe-area-inset-bottom)
+    );
+  }
+}
+
+/* On its side with little height (a phone's browser with its bars showing,
+   the smallest phones): the buttons are the least a thumb needs, 44 px, with
+   the picture and label a little smaller so both are still whole. Five then
+   fit a rail of 226 px; a shorter one scrolls. */
+@media (max-height: 340px) and (min-width: 560px) {
+  .tool-bar {
+    gap: 0;
+    padding-top: 2px;
+  }
+
+  .bar-btn {
+    min-height: 44px;
+    gap: 1px;
+    padding: 1px 0;
+  }
+
+  .bar-btn .icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .bar-label {
+    font-size: calc(min(12px * var(--text-scale, 1), 13px) / var(--text-scale, 1));
+    line-height: 15px;
+  }
+}
+
+/* ---- Sheets the bar opens (More, Track) ---- */
+/* Rows a little closer than the other lists, so all of More fits a small phone. */
+.app .bar-sheet {
+  gap: 5px;
+}
+
+.app .bar-sheet .tool-row {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.bar-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bar-row-text small {
+  color: #bdbdbd;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.bar-sheet .tool-row:disabled {
+  opacity: 0.5;
+}
+
+.bar-sheet-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px 6px;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar-sheet-status .rec-dot {
+  width: 10px;
+  height: 10px;
+}
+
+/* How to turn location on: over whatever sheet asked for it. */
+.sheet-wrap.over-sheets {
+  z-index: 40;
+}
+
+/* ---- Mark: saved already, what is it? ----
+   The sheet is not over the map. It takes the bottom of the map's frame, in
+   the bar's place, and the map is drawn in the part above it (as with a
+   docked list). So Mark never has to move the map to keep the pin in view: a
+   pin marked at the crosshair stays under the crosshair, and the coordinate
+   bar goes on reading the pin's position.
+   (.feature-sheet too: phone-ui.css, loaded later, sizes every sheet.) */
+.app .feature-sheet.mark-sheet {
+  position: relative;
+  flex: none;
+  /* The map keeps room for the coordinate bar and two rows of its buttons. */
+  max-height: calc(100% - 190px);
+  gap: 10px;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Where it went and what it is. On a small screen with large text this part
+   scrolls; Undo, Photo, Edit and Done under it are always whole. */
+.mark-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.mark-body > *,
+.mark-actions {
+  flex-shrink: 0;
+}
+
+.mark-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mark-where {
+  color: #fff;
+  font-size: calc(min(16px * var(--text-scale, 1), 21px) / var(--text-scale, 1));
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.mark-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  color: #c9c9c9;
+  font-size: calc(min(14px * var(--text-scale, 1), 18px) / var(--text-scale, 1));
+  line-height: 1.3;
+}
+
+.mark-sub span {
+  flex: 1 1 150px;
+}
+
+/* (.mark-sub as well: phone-ui.css, loaded later, sizes every button in a sheet.) */
+.app .mark-sheet .mark-sub .mark-offer {
+  flex: none;
+  border-color: #facc15;
+  color: #facc15;
+  font-size: calc(min(14px * var(--text-scale, 1), 18px) / var(--text-scale, 1));
+  font-weight: 600;
+}
+
+.mark-types {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.mark-type {
+  min-width: 0;
+  min-height: 68px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 5px 4px;
+  background: #232323;
+  border: 2px solid #4a4a4a;
+  border-radius: 12px;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.mark-type:active {
+  background: #3a3a3a;
+}
+
+/* On: filled yellow, as everywhere. */
+.mark-type[aria-pressed='true'] {
+  background: #facc15;
+  border-color: #161616;
+  color: #161616;
+}
+
+.mark-type-label {
+  font-size: calc(min(14px * var(--text-scale, 1), 17px) / var(--text-scale, 1));
+  font-weight: 700;
+  line-height: 1.15;
+  text-align: center;
+}
+
+/* A symbol at button size: the drawing the map uses (SymbolIcon), which
+   fills the box it is given. The drawing keeps clear of its box's edge, so
+   the box may reach a little past the room it takes in the button. */
+.symbol-picture {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  margin: -2px 0;
+}
+
+.mark-photos {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #c9c9c9;
+  font-size: 14px;
+}
+
+.mark-photos img {
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+  border: 1px solid #5a5a5a;
+  border-radius: 6px;
+}
+
+.mark-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.app .mark-sheet .mark-actions .btn {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0 4px;
+  font-size: calc(min(15px * var(--text-scale, 1), 18px) / var(--text-scale, 1));
+  font-weight: 600;
+}
+
+.app .mark-sheet .mark-actions .btn.primary {
+  flex-grow: 1.4;
+}
+
+/* The map above the sheet is small, and it is there to show where the pin
+   went: the banners that hang from its top (navigating, a track recording)
+   would lie on the crosshair, so they wait until the sheet is closed. The
+   track goes on recording and the navigation goes on; only the banners rest.
+   (Hidden, not removed: the navigation banner's height places the track's.) */
+.map-container.marking .nav-panel,
+.app .map-container.marking ~ .track-chip {
+  visibility: hidden;
+}
+
+/* So does the bar of a drawing being measured: the drawing stays on the map,
+   with every point, and its bar is back when the sheet closes. */
+.map-container.marking .map-dock {
+  display: none;
+}
+
+/* Of the map's own buttons, Locate and Layers stay. Zoom (two fingers still
+   do it), the compass and 3D would stand in three columns over a map this
+   small, on the pin. */
+.map-container.marking .map-rail .map-zoom,
+.map-container.marking .map-rail .compass-slot,
+.map-container.marking .map-rail [data-ctl='terrain'] {
+  display: none;
+}
+
+/* The map credits too. Their box is open until the map is first dragged, and
+   with large text it is four lines across the middle of a map this small. The
+   scale stays. */
+.map-container.marking .map-foot .maplibregl-ctrl-attrib {
+  display: none;
+}
+
+/* Little height (a small phone, or any phone on its side): smaller buttons,
+   so the whole sheet shows and the map keeps its room. */
+@media (max-height: 600px) {
+  .app .feature-sheet.mark-sheet,
+  .mark-body {
+    gap: 8px;
+  }
+
+  .mark-types {
+    gap: 6px;
+  }
+
+  .mark-type {
+    min-height: 56px;
+    gap: 1px;
+    padding: 3px 2px;
+  }
+
+  .mark-type-label {
+    font-size: calc(min(13px * var(--text-scale, 1), 15px) / var(--text-scale, 1));
+  }
+
+  .symbol-picture {
+    width: 36px;
+    height: 36px;
+  }
+
+  .app .mark-sheet .mark-actions .btn {
+    min-height: 44px;
+  }
+}
+
+/* Phone on its side: the sheet stands down the left, where the bar was, and
+   the map is the rest. */
+@media (max-height: 480px) and (min-width: 560px) {
+  .map-container.marking {
+    flex-direction: row;
+  }
+
+  .map-container.marking .map-stage {
+    min-width: 0;
+  }
+
+  .app .feature-sheet.mark-sheet {
+    order: -1;
+    width: calc(320px + env(safe-area-inset-left));
+    max-width: 55%;
+    max-height: none;
+    padding-left: max(12px, env(safe-area-inset-left));
+    /* Its right edge is the map, not the screen's: no notch to keep clear of. */
+    padding-right: 12px;
+    border-top: none;
+    border-right: 1px solid #3a3a3a;
+    border-radius: 0;
+  }
+
+  .map-container.marking .map-chrome {
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+    padding-left: 8px;
+  }
+
+  /* The coordinate bar is as wide as the map beside the sheet now, not as the
+     screen: its figures are sized to that, as phone-ui.css sizes them to the
+     screen (4.9% of the width), so the pin's position is never cut short. */
+  .map-container.marking .coord-text {
+    font-size: calc(
+      min(
+          16px * var(--text-scale, 1),
+          (100vw - 320px - env(safe-area-inset-left) - env(safe-area-inset-right)) * 0.049
+        ) / var(--text-scale, 1)
+    );
+  }
+}

@@ -80,7 +80,7 @@ function readJson(name: string): unknown {
  * Navigation, Avenza-style: go to a point, a placemark or the crosshair;
  * plan a route and follow it leg by leg (advancing on arrival); project a
  * point by bearing and distance; arrival and approach alerts. Returns the
- * Tools entry, what it renders, the "you → target" line for MapView, and
+ * entry the tool bar's Go to button opens, what it renders, the "you → target" line for MapView, and
  * the hooks App wires into the feature sheet and map taps, so App only
  * lists them.
  */
@@ -343,10 +343,9 @@ export function useNavTools(deps: NavToolsDeps) {
     {
       icon: '🚩',
       label: navigating ? 'Navigate (navigating now)' : 'Navigate: go to, routes, project a point',
-      action: () => {
-        deps.onBeforeTool()
-        setOpen('hub')
-      },
+      // Opening the list of choices starts nothing: a drawing being measured
+      // is only put away by the tool that is then chosen (start, route, project).
+      action: () => setOpen('hub'),
     },
   ]
 
@@ -507,6 +506,10 @@ export function useNavTools(deps: NavToolsDeps) {
 
   return {
     tools,
+    /** The tool bar's Go to: the list of ways to get somewhere. */
+    openHub: tools[0].action,
+    /** On the way somewhere now. */
+    navigating,
     view,
     navLine,
     goToFeature,

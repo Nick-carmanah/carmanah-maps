@@ -9,7 +9,7 @@ export default function LocationHelp({ onRetry, onClose }: { onRetry: () => void
     embedded: EMBEDDED,
   })
   return (
-    <div className="sheet-wrap">
+    <div className="sheet-wrap over-sheets">
       <div className="sheet-backdrop" onClick={onClose} />
       <div className="tool-sheet location-help" role="dialog" aria-label="Location is turned off">
         <h2>Location is turned off</h2>

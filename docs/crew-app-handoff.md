@@ -169,6 +169,13 @@ release with a new `CACHE_NAME`.
   `canGoBack` is true. Not yet tried on an Android phone.
 - **Android's font size setting** makes text in a web view bigger. The page
   allows for it (up to 2×), so please leave the web view's text zoom alone.
+- **The page needs its whole bottom edge.** The map's tool bar (Mark,
+  Measure, Track, Go to, More: [tool-bar-and-mark.md](tool-bar-and-mark.md))
+  runs along the bottom of the page and pads itself for the home indicator
+  and the Android gesture bar (`env(safe-area-inset-bottom)`; the page sets
+  `viewport-fit=cover`). Please don't draw a tab bar or a floating button of
+  the crew app over the maps page. If the web view is ever made shorter than
+  the screen, the inset it reports must be the one that is really left.
 
 ## 5. The hand-off: `carmanah.mapsContext.v1`
 
