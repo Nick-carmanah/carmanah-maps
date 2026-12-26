@@ -228,7 +228,10 @@ sheet lists the packs on this phone and has **Download an area**:
 - **A fire**: a live BCWS fire perimeter (Layers → Live fires on), nearest
   to the map first.
 - **My area**: any area in My Data, drawn or imported (KML/KMZ/shapefile
-  perimeters land there).
+  perimeters land there). Packs are shared by everyone on the phone and stay
+  when a person is removed, so this one is saved as the box around the area,
+  named by where it is ("Area 50.239, -121.583"): never the shape the person
+  drew or the name they gave it (`src/lib/packs/my-area.ts`).
 - **This view**: what's on screen.
 
 Each takes a buffer of 0, 2, 5 (the default) or 10 km. **Check size** plans

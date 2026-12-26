@@ -38,6 +38,8 @@ The output is `dist-embedded/`. It differs from the website build
 | Web app manifest, `registerSW.js`, home-screen icons, demo KML | Yes | No |
 | First script in `index.html` | — | `<script src="/capacitor.js"></script>` |
 | `precache-manifest.json` | — | Yes, listing every other file |
+| `remove-person.js` (§5) | — | Yes |
+| `open-source-notices.txt` (§13) | Yes | Yes |
 | Offline maps (fire packs, [fire-packs.md](fire-packs.md)) | Yes, in OPFS | Yes, in Filesystem `maps/_packs/` |
 
 Everything else is the same app, from the same source.
@@ -50,7 +52,10 @@ Everything else is the same app, from the same source.
 - `/capacitor.js` comes first;
 - every other address is under `/maps/`;
 - the label fonts and icons are in the bundle, and nothing asks a font or
-  icon server for them.
+  icon server for them;
+- `remove-person.js` and `open-source-notices.txt` are there and listed, and
+  the notices name every package the scripts are made from;
+- the app's own scripts need nothing newer than Chrome 86 (§14).
 
 ## 2. What goes into `public/maps/`
 
@@ -60,15 +65,19 @@ otherwise linger.
 
 | Path | What | Size |
 |---|---|---|
-| `index.html` | The page | < 1 kB |
-| `assets/` | App code, styles, the PDF reader and its worker. File names are content-hashed. | ~4.1 MB in 8 files |
-| `basemap/fonts/<font>/<range>.pbf`, `basemap/fonts/OFL.txt` | Label fonts: Noto Sans Regular, Bold and Italic, 6 character ranges each, plus their licence | ~1.6 MB |
-| `basemap/sprites/ofm*.{json,png}` | Map icons (1× and 2×) | ~0.23 MB |
-| `nwcg/*.png` | Fire-ops symbols for pins | ~0.07 MB in 51 files |
+| `index.html` | The page | 4 kB |
+| `assets/` | App code, styles, the PDF reader and its worker. File names are content-hashed. | 4.5 MB in 8 files |
+| `basemap/fonts/<font>/<range>.pbf`, `basemap/fonts/OFL.txt` | Label fonts: Noto Sans Regular, Bold and Italic, 6 character ranges each, plus their licence | 1.7 MB in 19 files |
+| `basemap/sprites/ofm*.{json,png}` | Map icons (1× and 2×) | 0.22 MB in 4 files |
+| `nwcg/*.png` | Fire-ops symbols for pins | 0.07 MB in 51 files |
+| `reference/` | The built-in layers (medical centres) | 0.08 MB in 6 files |
+| `remove-person.js` | Removes one person's map data, loaded from your own page (§5) | 6 kB |
+| `open-source-notices.txt` | The licences of everything the page ships (§13) | 0.12 MB |
 | `precache-manifest.json` | The list below | |
 
-That's about 83 files and 6.1 MB in all. The largest are the main script
-(1.7 MB) and the PDF worker (1.2 MB).
+That's 91 files and 6.7 MB (6,659,316 bytes) in all, as built on
+2026-12-26. The largest are the main script (2.0 MB) and the PDF worker
+(1.2 MB). The manifest's `files` and `bytes` are always the exact numbers.
 
 The built-in layers (`reference/`) ship in this build too and are listed in
 `precache-manifest.json`: see [built-in-layers.md](built-in-layers.md#what-a-build-ships).
@@ -81,7 +90,8 @@ Never cache satellite tiles (`server.arcgisonline.com`) in the crew app's
 service worker: Esri's terms don't allow keeping them offline outside Esri
 software. Without signal the page shows streets instead.
 
-Names without a hash: `index.html`, `basemap/**` and `nwcg/**`. Their content
+Names without a hash: `index.html`, `remove-person.js`,
+`open-source-notices.txt`, `basemap/**`, `nwcg/**` and `reference/**`. Their content
 rarely changes, but when it does the name stays the same. So fetch every file
 past the browser's HTTP cache when you build a new cache
 (`cache: 'reload'`). The manifest's `revision` changes whenever any file does.
@@ -100,7 +110,7 @@ its `path`.
   "appVersion": "0.1.0",
   "revision": "56c1e9b669e4c802",
   "bytes": 6065486,
-  "inlineScripts": ["'sha256-…'"],
+  "inlineScripts": ["'sha256-…'", "'sha256-…'"],
   "files": [
     { "url": "/maps/assets/index-CEqlLrPD.js", "path": "assets/index-CEqlLrPD.js", "bytes": 1667660, "sha256": "7177a9ba…" },
     { "url": "/maps/basemap/fonts/Noto%20Sans%20Bold/0-255.pbf", "path": "basemap/fonts/Noto Sans Bold/0-255.pbf", "bytes": 81170, "sha256": "…" },
@@ -114,8 +124,9 @@ its `path`.
 - `revision` is the first 16 hex digits of a sha256 over every path and hash.
   It's handy in `CACHE_NAME`.
 - `inlineScripts` is only for a Content-Security-Policy (§7 item 9): one
-  `script-src` source for each script written into `index.html` itself.
-  Ignore it if the page has no policy.
+  `script-src` source for each script written into `index.html` itself
+  (today two: the look, §12, and the old-browser check, §14). Ignore it if
+  the page has no policy.
 - The manifest has no timestamps. The same source gives the same manifest.
 
 The generator script can be this small (CommonJS, like the crew app's
@@ -137,6 +148,32 @@ Cache the files one at a time, like `FIELD_FILES`, so a slow or failed maps
 file never blocks the crew app's install. Every maps release is a crew
 release with a new `CACHE_NAME`.
 
+**An address under `/maps/` that has no file must get a real 404**, not the
+crew app's home page. The crew website answers addresses it has no file for
+with its home page and status 200; a service worker that saves what it gets
+could then keep that page in place of a missing map file.
+
+### 3.1 How a maps release becomes a crew-app release
+
+1. Here: the change is merged to `main` with its check green. Build it from
+   that commit with `npm ci` and `npm run build:embedded` (§1), with the same
+   `VITE_SATELLITE_PMTILES_URL` and `VITE_PACKS_URL` as the last release.
+2. In the crew app: delete `public/maps/`, copy `dist-embedded/` there, and
+   run your test against `precache-manifest.json` (§3). A new `CACHE_NAME`,
+   and `MAPS_FILES` from the new manifest.
+3. If you have a Content-Security-Policy, rebuild its `script-src` from the
+   new manifest's `inlineScripts` (§7 item 9).
+4. Bring the open-source notices across (§13): your notices page includes
+   the new `open-source-notices.txt`.
+5. The website: deploy as usual; the new `CACHE_NAME` fetches the new files.
+6. The store app: your bundle script takes all of `public/`, so
+   `public/maps/` goes in with the rest. Sync, build and submit as for any
+   crew release: the map's files are inside the app, so a maps change reaches
+   phones only with a store update.
+
+Nothing in a maps release needs a change to native code unless the release
+notes say so (a new plugin call or a new file type, §6 and §11).
+
 ## 4. `/capacitor.js` and opening the page
 
 - **The page loads `/capacitor.js` first**: a plain script, from the root,
@@ -146,14 +183,18 @@ release with a new `CACHE_NAME`.
   `registerPlugin`, the same lookup as your `_nativePlugin`. The tag is already
   in our `index.html`, so your bundle script doesn't need to add it. Please
   don't rewrite the file: its sha256 is in the manifest.
-- **On the website** there is no `/capacitor.js`, so that request gets a 404.
-  It's harmless: the page then takes the website paths (Web Share, downloads).
-  But it is a render-blocking script, and on a weak connection the browser
-  waits for it. Please have the website `sw.js` answer `/capacitor.js` with
-  an empty script, e.g.
+- **On the website** there is no `/capacitor.js` file. Today the crew
+  website answers that address the way it answers any address it has no file
+  for: with its home page and status 200, not a 404. The browser can't run an
+  HTML page as a script, so it does nothing, and the map page then takes the
+  website paths (Web Share, downloads). But it is a render-blocking script:
+  the browser waits for the whole home page first, and with no signal it
+  waits for the request to fail. Please answer `/capacitor.js` on the website
+  with an empty script, in the server (`Content-Type: text/javascript`, empty
+  body) and in the website's service worker, e.g.
   `new Response('', { headers: { 'Content-Type': 'text/javascript' } })`, so
-  the page opens at once offline. The store app registers no service worker,
-  so this never touches it.
+  the page opens at once offline. The store app registers no service worker
+  and has its own `/capacitor.js`, so this never touches it.
 - **Open the page as `/maps/index.html`, never `/maps/`.** Capacitor's iOS
   scheme handler answers any address without a file extension with the app's
   root `index.html`, so `/maps/` would load the crew app again.
@@ -161,12 +202,17 @@ release with a new `CACHE_NAME`.
   embedded build shows a **‹ Home** link in its top bar that goes to `/`. Tell
   us if Home should go somewhere else.
 - **Android's back button** closes what is open (a sheet, a tool), then goes
-  from the map to My Maps, then leaves the maps page. It uses the page's own
-  history: one entry per open thing (`history.state.carmanahOpen`). Capacitor
-  goes back in the web view's history by itself while it can. If your app
-  listens to `backButton` from `@capacitor/app`, that turns the default off,
-  so on this page the listener has to call `window.history.back()` while
-  `canGoBack` is true. Not yet tried on an Android phone.
+  from the map to My Maps, then leaves the maps page for the crew page it was
+  opened from. It uses the page's own history: one entry per open thing
+  (`history.state.carmanahOpen`), and Capacitor's default, which goes back in
+  the web view's history while it can. **Nothing to do on your side**, even
+  though your pages listen to `backButton`: opening `/maps/index.html` is a
+  full page load, and Capacitor drops every plugin listener when a page
+  starts loading (`BridgeWebViewClient.onPageStarted` → `Bridge.reset()` →
+  `removeAllListeners()`, Capacitor 8.x), so on the maps page the App
+  plugin has no `backButton` listener and takes its default. Don't add a
+  listener from native code that outlives the page. Read in Capacitor's
+  source, not yet tried on an Android phone.
 - **Android's font size setting** makes text in a web view bigger. The page
   allows for it (up to 2×), so please leave the web view's text zoom alone.
 - **The page needs its whole bottom edge.** The map's tool bar (Mark,
@@ -216,18 +262,64 @@ the page reloads as the new owner.
 
 ### Removing a person from the phone
 
-For the crew app's account-removal step, call `deleteOwnerData(ownerId)`
-from `src/lib/storage/delete-owner.ts`. It removes:
+When the crew app removes a person (your account-removal step), remove their
+map data too, from your own page, with no map page open and no signal
+needed:
 
-- the person's files, `maps/<ownerId>/` in Filesystem `LibraryNoCloud`;
+```js
+// Once per page, or just before you need it: a plain script, no imports.
+await new Promise((resolve, reject) => {
+  const script = document.createElement('script')
+  script.src = '/maps/remove-person.js'
+  script.onload = resolve
+  script.onerror = () => reject(new Error('remove-person.js did not load'))
+  document.head.appendChild(script)
+})
+
+await window.carmanahMapsRemovePerson('u123') // the ownerId your hand-off gave them
+```
+
+`/maps/remove-person.js` is a file of the build (§2), listed in
+`precache-manifest.json` like the rest, so it is on the phone in the store
+app and in your website's service worker once you save the map's files
+(§3). It defines one function, `carmanahMapsRemovePerson(ownerId)`, and
+nothing else (`carmanahMapsRemovePerson.version` is `1`; it goes up only
+for a change that breaks callers). `await import('/maps/remove-person.js')`
+works too. It is the same code the map page uses
+(`src/lib/storage/delete-owner.ts`), built as one small script.
+
+It removes, for that one person:
+
+- their files, `maps/<ownerId>/` in Filesystem `LibraryNoCloud` (and in
+  OPFS on the website);
 - their settings, the localStorage keys starting with
-  `carmanah-maps.<ownerId>.`;
+  `carmanah-maps.<ownerId>.` (dot included, so removing `u1` never touches
+  `u12`);
 - their database, IndexedDB `carmanah-maps.<ownerId>`.
 
-It never touches the shared basemap packs in `maps/_packs/` or anyone else's
-data. If you'd rather not load our code, the same three steps by hand are in
-[owner-data.md](owner-data.md#removing-a-person-deleteownerdataownerid),
-along with what the call guarantees.
+What it promises:
+
+- **Nothing shared:** never `maps/_packs/` (the offline maps everyone on
+  the phone uses), the shared `carmanah-maps` database (the live-fire cache)
+  or anyone else's data. The offline maps hold nothing of any one person
+  (a "My area" map is saved as a box around the area, named by where it is).
+- It refuses anything that isn't an owner id (`_packs`, `../u1`, `u1.`,
+  empty) and rejects with `not an owner id`, touching nothing.
+- Removing someone with nothing on the phone, or removing them twice, is not
+  an error.
+- Every step runs even if an earlier one fails; it then rejects with what
+  failed (e.g. `couldn't remove all of u1's map data (files: …)`), and
+  running it again is safe. Retry it at the next start if you keep a list.
+- If a map page is open as that person elsewhere (another tab on the
+  website), that page lets go and reloads; if something still holds the
+  database after 10 s, it rejects and the database goes once that page
+  closes. In the store app there is only one page, yours.
+
+Tested with two people on one phone (`u1` and `u12`), the built script run on
+its own with no map code loaded and every request failing
+(`test/remove-person.test.ts`). The same three steps by hand, if you'd rather
+not load our script, are in
+[owner-data.md](owner-data.md#removing-a-person).
 
 ## 6. Native plugins
 
@@ -271,7 +363,11 @@ On the website it uses the Web Share API, and a download where that's
 missing.
 
 **Please keep clearing Cache `shared/`** at sign-out and when the app starts,
-so a copy left by a closed page doesn't wait for the next person.
+so a copy left by a closed page doesn't wait for the next person. Not on
+every page load, though, or skip copies less than two minutes old: after a
+completed share the copy is kept 2 minutes because the receiving app may
+still be reading it, and someone who taps ‹ Home right after sharing loads
+one of your pages within that time.
 
 ### Compass (motion and orientation)
 
@@ -302,29 +398,35 @@ the compass button or on Go/Start. To check in the store app:
    and clearing it at sign-out.
 6. @capacitor/filesystem stays ≥ 8.1.0, and @capacitor/share stays in the
    app.
-7. Cache `shared/` is cleared at sign-out and at app start.
-8. Account removal calls `deleteOwnerData(ownerId)`, or does its three steps
-   by hand (§5).
+7. Cache `shared/` is cleared at sign-out and at app start, never a copy
+   less than two minutes old (§6).
+8. Account removal calls `carmanahMapsRemovePerson(ownerId)` from
+   `/maps/remove-person.js`, or does its three steps by hand (§5).
 9. If the maps page ever gets a Content-Security-Policy, it must allow
    `script-src 'self'`, `worker-src blob:`,
    `img-src 'self' data: blob:`, and `connect-src` to the app's own scheme
    plus the map, terrain and fire-data hosts and the offline-map bucket
    (`VITE_PACKS_URL`'s host). iPhones on iOS 15.0 to 15.3 also need
-   `script-src blob:` (`src/lib/old-safari.ts`). The page has one inline
-   script, in `<head>`: it picks Dark or Sunlight before anything is drawn
-   (§12). To let it run, add every entry of `inlineScripts` from
-   `precache-manifest.json` to `script-src`, as it is written there, quotes
-   included (`'sha256-…'`). The build also prints it. It changes whenever
+   `script-src blob:` (`src/lib/old-safari.ts`); the store app starts at
+   iOS 16.4, so that is for the website on an old iPhone only. The page has
+   two inline scripts, in `<head>`: one picks Dark or Sunlight before
+   anything is drawn (§12), the other shows a message on a browser too old
+   for the map (§14). To let them run, add every entry of `inlineScripts`
+   from `precache-manifest.json` to `script-src`, as it is written there,
+   quotes included (`'sha256-…'`). The build also prints it. It changes whenever
    that script does, so build the policy from the manifest at each maps
    release, the same way as `MAPS_FILES` (§3); never paste it in by hand,
    and never use `'unsafe-inline'`. A policy sent as a response header
    always works. One written as `<meta http-equiv>` would have to sit in
    our `index.html` above that script, which it does not today: ask us.
-   If the script is blocked nothing breaks: the page picks the look when
-   its own script starts, and someone who chose Sunlight sees a dark empty
-   page for a moment first.
+   If the scripts are blocked nothing breaks on a phone new enough: the page
+   picks the look when its own script starts, and someone who chose
+   Sunlight sees a dark empty page for a moment first. An old web view then
+   shows a blank page instead of the message.
 10. Every maps release is a crew release with a new `CACHE_NAME`.
-11. Once files can be received (§11): the hand-off's `receivesFiles`, the
+11. The open-source notices travel with the app (§13): your notices page
+    includes `/maps/open-source-notices.txt` as it is at each maps release.
+12. Once files can be received (§11): the hand-off's `receivesFiles`, the
     list's key `carmanah.mapsIncoming.v1` and its fields, the key
     `carmanah.mapsOpenedLinks.v1` for links the page kept for you,
     `window.carmanahMaps.importFiles`, the Android copy folder
@@ -346,7 +448,13 @@ the compass button or on Go/Start. To check in the store app:
   suspends the app and carry on when it's back, or at the next start.
   Downloading in the background would need `@capacitor/file-transfer`
   (a crew-app change; not needed for Phase 0).
-- Android hasn't been run. There's no Android SDK on the build Mac.
+- **Nothing of the maps page has been run on Android yet**, on an emulator or
+  a phone. The tools are on the build Mac: the Android SDK (platform 36,
+  Android 16), three emulators (`carmanah-play-pixel9`,
+  `carmanah-test-pixel9`, `carmanah-shots-1080x1920`) and Android Studio's
+  Java. An emulator run is the next step, then a phone.
+- **Old Android web views**: below Android System WebView 86 the page shows
+  a message instead of the map (§14).
 - **Carmanah isn't offered for files from other apps yet** (AirDrop,
   WhatsApp, "Open in"). The page is ready for them; the store app has to
   declare the file types first (§11). Until then a received file is saved to
@@ -406,7 +514,7 @@ On a desktop browser, `dist-embedded/` served under `/maps/` showed:
 - fonts and icons fetched only from `/maps/basemap/`, never from a font or
   icon server;
 - the map drawn;
-- `/capacitor.js` returning 404, as §4 expects.
+- `/capacitor.js` returning 404 from that test server (the crew website answers differently, §4).
 
 ## 11. Receiving files from other apps
 
@@ -715,8 +823,8 @@ To verify on a device, all of it, and these in particular:
 
 ### 11.3 Android checklist
 
-Nothing here has been run: there's no Android SDK on the build Mac. The
-references are Android's and Capacitor's own.
+Nothing here has been run on Android yet (the Mac has the SDK and
+emulators, §8). The references are Android's and Capacitor's own.
 
 - [ ] **Intent filters on the main activity** for opening (`VIEW`) and
   sharing (`SEND`, `SEND_MULTIPLE`). Documented:
@@ -858,7 +966,7 @@ A received file is a copy sitting on the phone until it has been imported.
   already in there. On Android, clear old entries in the native code just
   before it copies a new one.
 - Account removal needs nothing new: once imported, the file is in the
-  person's own storage, which `deleteOwnerData` removes (§5).
+  person's own storage, which `remove-person.js` removes (§5).
 
 ### 11.6 What the person sees
 
@@ -982,7 +1090,7 @@ Nothing here needs a change in the crew app. What you may want to know:
 - **Where the choice is kept.** `localStorage`, one word per person:
   `carmanah-maps.<ownerId>.theme` is `dark`, `sunlight` or `system`. No key,
   or any other word, means Dark. With no hand-off the person is `guest`
-  (§5). It is one of the person's settings, so `deleteOwnerData(ownerId)`
+  (§5). It is one of the person's settings, so removing the person (§5)
   removes it with the rest. It stays on the phone; nothing is sent anywhere.
 - **How it is applied.** `<html data-theme="dark|sunlight">`. A few lines of
   inline script in `<head>` (`src/lib/theme-boot.ts`, written into
@@ -1039,3 +1147,56 @@ Not built. Two ways, both small:
 On a phone, or inside the store app: the black strip under a real status
 bar, the keyboard, Android's bars and its `prefers-color-scheme`. The looks
 were checked in desktop Chrome at phone sizes (see the pull request).
+
+## 13. Open-source notices
+
+Every build writes `open-source-notices.txt` next to `index.html`
+(`/maps/open-source-notices.txt` in yours). It lists everything the map
+page ships, with each one's licence text: every npm package its scripts are
+made from, including the ones compiled into MapLibre and pdf.js, and the
+fonts, map style, icons and symbols. It ends with the credits of the map
+data the page shows. The page opens it from **Profile and settings → About →
+Open-source notices**, with no signal.
+
+- **On your side:** your own notices page (`public/notices/`) should include
+  it, as the store listings link there. Either link to
+  `/maps/open-source-notices.txt` from that page, or copy its text in at each
+  maps release (§3.1). It is plain UTF-8 text with Unix line ends; show it in
+  a `<pre>` or as a download. It changes when a package does, so take it from
+  each release, never by hand.
+- **What stops a build:** a shipped package with no licence text, or with a
+  licence that isn't on the short list in `build/notices.ts` (MIT, ISC,
+  BSD-2-Clause, BSD-3-Clause, Apache-2.0, 0BSD, Zlib, CC0-1.0, OFL-1.1,
+  CC-BY-3.0, CC-BY-4.0, and United States Government works). A new licence is
+  added there only after someone has read it.
+- Three packages carry no usable licence file of their own (pmtiles,
+  murmurhash-js, and core-js, which comes compiled into pdf.js); their texts
+  are in `build/licences/`, from their upstream projects.
+
+## 14. Oldest phones the page runs on
+
+- **iPhone:** the page runs from iOS 15.0 (`src/lib/old-safari.ts`). The
+  store app's own floor is iOS 16.4 (its Xcode project,
+  `IPHONEOS_DEPLOYMENT_TARGET`), so every iPhone that can install it runs
+  the map.
+- **Android:** the page needs **Android System WebView 86** (Chrome 86) or
+  newer. Worked out from the built scripts: they use `??=` and `||=`, which a
+  web view reads from 85 (older ones can't read the main script at all, which
+  is a blank page), and MapLibre's credit box calls `Element.replaceChildren`,
+  from 86, as the map loads. `test/embedded-build.test.ts` keeps the app's own
+  scripts at that floor.
+- **Importing a GeoPDF** uses pdf.js, its own files, which needs more: about
+  Chrome 98 (`structuredClone`). On a web view between 86 and 97 the rest of
+  the page works and the import says it failed.
+- **Below 86, a message, not a blank page.** An inline script in `<head>`
+  (`src/lib/browser-check.ts`) tests for what 86 brought and, if it's
+  missing, covers the page with: "This phone's web browser is too old for the
+  map. The map needs Android System WebView version 86 or newer. This phone
+  has version N. Open the Google Play Store, update Android System WebView and
+  Google Chrome, then open the map again", with **‹ Back to the Carmanah app**
+  (to `/`). It needs no change on your side.
+- Capacitor's own floor for the whole app is `android.minWebViewVersion`,
+  60 by default; you could raise it to 86 (or 98, for GeoPDF import) so the
+  whole app refuses older web views the same way. Your call: it affects the
+  crew pages too.
+
