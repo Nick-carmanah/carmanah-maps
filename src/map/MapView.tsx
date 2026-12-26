@@ -1110,8 +1110,8 @@ function addFenceLayers(map: MlMap) {
 interface LiveTrackDraw {
   points: readonly { position: Position }[]
   breaks: readonly number[]
-  /** What the settled source holds: which track, up to which point. */
-  settled: { points: readonly unknown[]; end: number } | null
+  /** What the settled source holds: which track, up to which point, with which breaks. */
+  settled: { points: readonly unknown[]; end: number; breaks: string } | null
 }
 
 function setLines(map: MlMap, sourceId: string, parts: Position[][]) {
@@ -1124,8 +1124,11 @@ function setLines(map: MlMap, sourceId: string, parts: Position[][]) {
 function drawLiveTrack(map: MlMap, draw: LiveTrackDraw) {
   const { points, breaks } = draw
   const end = liveSettledEnd(points.length)
-  if (draw.settled?.points !== points || draw.settled.end !== end) {
-    draw.settled = { points, end }
+  // A lone fix joining the line before it takes back the last break (lib/track.ts):
+  // that can be inside the settled part, so it is drawn again then too.
+  const breakKey = `${breaks.length}:${breaks[breaks.length - 1] ?? -1}`
+  if (draw.settled?.points !== points || draw.settled.end !== end || draw.settled.breaks !== breakKey) {
+    draw.settled = { points, end, breaks: breakKey }
     setLines(map, 'track', liveLineParts(points, breaks, 0, end))
   }
   setLines(map, 'track-tail', liveLineParts(points, breaks, end, points.length - 1))

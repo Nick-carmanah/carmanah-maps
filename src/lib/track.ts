@@ -102,10 +102,30 @@ export function trackSegmentStarts(points: TrackPoint[]): number[] {
   return out
 }
 
-/** On stop: drop segments with a single fix (nothing to draw), so a saved
- * track is always valid lines. Pause marks are rebuilt to match. */
+/**
+ * On stop: no fix is lost, and a saved track is always valid lines. A
+ * segment of a single fix (nothing to draw on its own: one look at the
+ * phone between locks, a moment between two pauses) joins the line before
+ * it, or the one after it if it comes first. The recorder does the same as
+ * it goes (addFix), so this only ever joins the last one. Pause marks are
+ * rebuilt to match.
+ */
 export function finishTrack(points: TrackPoint[]): TrackPoint[] {
-  const segs = splitSegments(points, trackSegmentStarts(points)).filter((s) => s.length >= 2)
+  const segs: TrackPoint[][] = []
+  for (const seg of splitSegments(points, trackSegmentStarts(points))) {
+    if (!seg.length) continue
+    const prev = segs[segs.length - 1]
+    if (prev?.length === 1) {
+      if (segs.length === 1) {
+        // The first fix on its own: this segment carries on from it.
+        prev.push(...seg)
+        continue
+      }
+      segs[segs.length - 2].push(...segs.pop()!)
+    }
+    segs.push([...seg])
+  }
+  if (segs.length > 1 && segs[segs.length - 1].length === 1) segs[segs.length - 2].push(...segs.pop()!)
   return segs.flatMap((seg, i) =>
     seg.map((p, j) => {
       const { pausedAfter: _paused, ...rest } = p
@@ -201,8 +221,11 @@ export interface LiveTrack {
   wild: { run: number; last: TrackPoint | null }
 }
 
-/** What became of a fix: kept on the line, kept as the start of a new segment, or dropped and why. */
-export type FixOutcome = 'kept' | 'new-segment' | 'jitter' | 'rough' | 'wild'
+/**
+ * What became of a fix: kept on the line, kept as the start of a new
+ * segment, or dropped and why ('stale': taken before the last fix kept).
+ */
+export type FixOutcome = 'kept' | 'new-segment' | 'jitter' | 'rough' | 'wild' | 'stale'
 
 export interface RecordedFix {
   position: Position
@@ -233,40 +256,77 @@ export function liveFromPoints(points: TrackPoint[]): LiveTrack {
 /** Could someone have gone `d` metres in `dt` ms? (A second at least: fix times are coarse.) */
 const possible = (d: number, dt: number) => (d / Math.max(dt, 1000)) * 1000 <= MAX_SPEED_MPS
 
-function startSegment(t: LiveTrack, point: TrackPoint): void {
+/** First point of the segment being recorded. */
+const segmentFrom = (t: LiveTrack) => (t.starts.length ? t.starts[t.starts.length - 1] : 0)
+
+/** Measure the leg a → b into the running totals. */
+function addLeg(t: LiveTrack, a: TrackPoint, b: TrackPoint): void {
+  t.distanceM += haversineMeters(a.position, b.position)
+  t.durationMs += b.time - a.time
+  if (a.altitude != null && b.altitude != null) t.elevGainM = (t.elevGainM ?? 0) + Math.max(0, b.altitude - a.altitude)
+}
+
+/**
+ * Start a new segment at `point`. A segment of a single fix can't be drawn,
+ * so none is ever left behind: before the break, a lone fix joins the line
+ * before it, and a lone first fix is joined by this one instead of a break.
+ * (finishTrack does the same at Stop.) So every segment but the one being
+ * recorded has two fixes or more.
+ */
+function startSegment(t: LiveTrack, point: TrackPoint): FixOutcome {
   const last = t.points[t.points.length - 1]
-  if (last) {
-    last.pausedAfter = true
-    t.starts.push(t.points.length)
-  }
-  t.points.push(point)
   t.breakNext = false
   t.wild = { run: 0, last: null }
+  if (!last) {
+    t.points.push(point)
+    return 'kept'
+  }
+  const from = segmentFrom(t)
+  if (t.points.length - from === 1) {
+    if (from === 0) {
+      delete last.pausedAfter
+      t.points.push(point)
+      addLeg(t, last, point)
+      return 'kept'
+    }
+    t.starts.pop()
+    const before = t.points[from - 1]
+    delete before.pausedAfter
+    addLeg(t, before, last)
+  }
+  last.pausedAfter = true
+  t.starts.push(t.points.length)
+  t.points.push(point)
+  return 'new-segment'
+}
+
+/** The last fix was the wrong one (a lone fix proved impossible): take it back. */
+function dropLast(t: LiveTrack): void {
+  const i = t.points.length - 1
+  t.points.pop()
+  if (t.starts.length && t.starts[t.starts.length - 1] === i) t.starts.pop()
 }
 
 /**
  * Add one fix to a recording, in place. Costs the same at any length: it
  * looks only at the last point, and the totals are kept as it goes.
  *
- * Dropped: a fix coarser than MAX_FIX_ACCURACY_M, one within MIN_MOVE_M of
- * the last (jitter), and one that would need more than MAX_SPEED_MPS to
- * reach. After a break in the fixes (GAP_MS, GAP_M) or a pause, the fix
- * starts a new segment and the jump between them is not measured.
+ * Dropped: a fix coarser than MAX_FIX_ACCURACY_M, one taken before the
+ * last fix kept, one within MIN_MOVE_M of the last (jitter), and one that
+ * would need more than MAX_SPEED_MPS to reach. After a break in the fixes
+ * (GAP_MS, GAP_M) or a pause, the fix starts a new segment and the jump
+ * between them is not measured. `time` is when the fix was taken, not when
+ * it arrived: a position the phone kept while locked must not look new.
+ * A lone fix is never left as a segment of its own (startSegment).
  */
 export function addFix(t: LiveTrack, fix: RecordedFix): FixOutcome {
   const { accuracy } = fix
   if (accuracy != null && Number.isFinite(accuracy) && accuracy > MAX_FIX_ACCURACY_M) return 'rough'
   const point: TrackPoint = { position: fix.position, time: fix.time, altitude: fix.altitude ?? null }
   const last = t.points[t.points.length - 1]
-  if (!last) {
-    t.points.push(point)
-    t.breakNext = false
-    return 'kept'
-  }
-  if (t.breakNext) {
-    startSegment(t, point)
-    return 'new-segment'
-  }
+  if (!last) return startSegment(t, point)
+  if (point.time < last.time) return 'stale'
+  if (t.breakNext) return startSegment(t, point)
   const d = haversineMeters(last.position, point.position)
   if (d < MIN_MOVE_M) {
     // Next to the last fix: that one was real.
@@ -279,20 +339,15 @@ export function addFix(t: LiveTrack, fix: RecordedFix): FixOutcome {
     const agrees = prev != null && possible(haversineMeters(prev.position, point.position), point.time - prev.time)
     t.wild = { run: agrees ? t.wild.run + 1 : 1, last: point }
     if (t.wild.run < AGREEING_WILD_FIXES) return 'wild'
-    startSegment(t, point)
-    return 'new-segment'
+    // The track's last fix was the wrong one. A lone fix (a stale position
+    // at the start) is taken back rather than joined to the real ones.
+    if (t.points.length - segmentFrom(t) === 1) dropLast(t)
+    return startSegment(t, point)
   }
   t.wild = { run: 0, last: null }
-  if (dt > GAP_MS && d > GAP_M) {
-    startSegment(t, point)
-    return 'new-segment'
-  }
+  if (dt > GAP_MS && d > GAP_M) return startSegment(t, point)
   t.points.push(point)
-  t.distanceM += d
-  t.durationMs += dt
-  if (last.altitude != null && point.altitude != null) {
-    t.elevGainM = (t.elevGainM ?? 0) + Math.max(0, point.altitude - last.altitude)
-  }
+  addLeg(t, last, point)
   return 'kept'
 }
 

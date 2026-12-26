@@ -556,6 +556,8 @@ export default function App() {
         attributes?: { k: string; v: string }[]
         /** The caller says itself what a failed save means (it keeps what was to be saved). */
         quiet?: boolean
+        /** Store it this way instead (a track: with its recording removed, in one go). */
+        write?: (feature: UserFeature) => Promise<void>
       } = {},
     ): Promise<UserFeature | null> => {
       const layerId =
@@ -597,7 +599,7 @@ export default function App() {
       // Shown only once it is stored: a failed save says so (a full phone),
       // and never leaves something on screen that is gone after a restart.
       try {
-        await saveFeature(feature)
+        await (opts.write ?? saveFeature)(feature)
       } catch {
         if (!opts.quiet) showToastRef.current(couldNotSave(KIND_NOUN[kind]), true)
         return null
@@ -678,11 +680,12 @@ export default function App() {
         // Pauses and breaks in the fixes stay gaps in the saved track.
         segmentStarts: as === 'line' ? trackSegmentStarts(points) : undefined,
         quiet: true,
+        // Stored with the recording removed, in one transaction: never offered again once saved.
+        write: track.save,
       })
       trackSavingRef.current = false
       setTrackSaving(false)
-      if (saved) track.clear()
-      else
+      if (!saved)
         showToast(
           `Couldn't save the track. It's still here. The phone may be out of space: free some, then tap ${as === 'area' ? 'Save as area' : 'Save track'} again.`,
           true,

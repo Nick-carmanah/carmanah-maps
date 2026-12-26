@@ -15,7 +15,8 @@ import {
   type RecordedFix,
   type TrackPoint,
 } from '../lib/track'
-import { createJournal, loadJournal, type Journal } from '../lib/track-journal'
+import { createJournal, loadJournal, type FlushResult, type Journal } from '../lib/track-journal'
+import type { UserFeature } from '../lib/features'
 import { formatDistance } from '../lib/units'
 import { useScreenAwake } from './useScreenAwake'
 
@@ -88,9 +89,17 @@ export function useTrackRecorder(onNotify: (message: string, isError?: boolean) 
     discardArmedRef.current = armed
     setDiscardArmedState(armed)
   }, [])
-  /** The journal has been looked at; until then a new track would write over one to offer back. */
-  const checkedRef = useRef(false)
+  /**
+   * Has a track to offer back been looked for: until then, or after the look
+   * failed, a tap on Track first looks (again), so one is never written over.
+   */
+  const lookRef = useRef<'looking' | 'done' | 'failed'>('looking')
   const startWaitingRef = useRef(false)
+  /**
+   * When recording last started or carried on (ms, the phone's clock). A fix
+   * taken before it (a position the phone kept) belongs to no recording.
+   */
+  const sinceRef = useRef(0)
   // Re-render every second while recording so the duration display ticks.
   const [, setTick] = useState(0)
 
@@ -104,8 +113,38 @@ export function useTrackRecorder(onNotify: (message: string, isError?: boolean) 
     })),
   )
 
+  /** Stop and forget the track in this page only: what is stored is someone else's now, or gone. */
+  const forgetHere = useCallback(() => {
+    journal.drop()
+    liveRef.current = newLiveTrack()
+    clockRef.current = CLOCK_STOPPED
+    awayRef.current = null
+    roughRef.current = null
+    setRecovered(false)
+    setDiscardArmed(false)
+    setPhase('idle')
+    changed()
+    journalOkRef.current = true
+    setJournalOk(true)
+  }, [journal, changed, setPhase, setDiscardArmed])
+
+  /** Throw the track away, here and where it is stored. */
+  const discardTrack = useCallback(() => {
+    void journal.discard()
+    forgetHere()
+  }, [journal, forgetHere])
+
   const flush = useCallback(() => {
-    void journal.flush().then((ok) => {
+    void journal.flush().then((result: FlushResult) => {
+      if (result === 'lost') {
+        // Saved, discarded or carried on in another window (or this page came
+        // back from the back/forward cache after that): it is not ours to write.
+        if (phaseRef.current === 'idle') return
+        forgetHere()
+        notifyRef.current('This track was saved, discarded or carried on in another Maps window, so it has stopped here.', true)
+        return
+      }
+      const ok = result === 'ok'
       if (ok === journalOkRef.current) return
       journalOkRef.current = ok
       setJournalOk(ok)
@@ -118,91 +157,82 @@ export function useTrackRecorder(onNotify: (message: string, isError?: boolean) 
         )
       }
     })
-  }, [journal])
-
-  const reset = useCallback(() => {
-    liveRef.current = newLiveTrack()
-    clockRef.current = CLOCK_STOPPED
-    awayRef.current = null
-    roughRef.current = null
-    setRecovered(false)
-    setDiscardArmed(false)
-    setPhase('idle')
-    changed()
-    void journal.clear().catch(() => {})
-    journalOkRef.current = true
-    setJournalOk(true)
-  }, [journal, changed, setPhase, setDiscardArmed])
+  }, [journal, forgetHere])
 
   const startNow = useCallback(() => {
     const now = Date.now()
     liveRef.current = newLiveTrack()
     clockRef.current = clockStarted(CLOCK_STOPPED, now)
     startedAtRef.current = now
+    sinceRef.current = now
     awayRef.current = null
     roughRef.current = null
     setRecovered(false)
     setDiscardArmed(false)
     setPhase('recording')
     changed()
-    void journal.clear().catch(() => {})
-    journal.changed(0)
+    // A new recording of its own: nothing stored is cleared to make room.
+    journal.begin()
     flush()
   }, [journal, flush, changed, setPhase, setDiscardArmed])
 
-  // At start: a track that wasn't saved or discarded comes back, paused.
+  /**
+   * Look for a track that wasn't saved or discarded: it comes back, paused.
+   * Resolves whether there was one, none, or the look failed.
+   */
+  const lookForTrack = useCallback(async (): Promise<'found' | 'none' | 'failed'> => {
+    let restored
+    try {
+      restored = await loadJournal()
+    } catch {
+      return 'failed'
+    }
+    if (!restored?.points.length || phaseRef.current !== 'idle') return 'none'
+    const { header, points } = restored
+    liveRef.current = liveFromPoints(points)
+    const stopped = header.phase === 'review'
+    // Carrying on starts a new segment: nothing was recorded while Maps was closed.
+    if (!stopped) breakLive(liveRef.current)
+    clockRef.current = { before: header.recordedMs, since: 0 }
+    startedAtRef.current = header.startedAt || header.savedAt
+    // Written only once the person carries on here: it may still be
+    // recording in another window (lib/track-journal.ts).
+    journal.adopt(restored)
+    setPhase(stopped ? 'review' : 'paused')
+    setRecovered(true)
+    changed()
+    notifyRef.current("A track you were recording wasn't finished. Carry on, save it or discard it.")
+    return 'found'
+  }, [journal, changed, setPhase])
+
+  // At start: look for one.
   useEffect(() => {
     let current = true
-    const done = () => {
-      checkedRef.current = true
-      if (startWaitingRef.current) {
-        startWaitingRef.current = false
-        startNow()
-      }
-    }
-    loadJournal().then(
-      (restored) => {
-        if (!current) return
-        if (!restored || !restored.points.length || phaseRef.current !== 'idle') {
-          if (restored && !restored.points.length) void journal.clear().catch(() => {})
-          return done()
-        }
-        checkedRef.current = true
-        startWaitingRef.current = false
-        const { header, points } = restored
-        liveRef.current = liveFromPoints(points)
-        const stopped = header.phase === 'review'
-        // Carrying on starts a new segment: nothing was recorded while Maps was closed.
-        if (!stopped) breakLive(liveRef.current)
-        clockRef.current = { before: header.recordedMs, since: 0 }
-        startedAtRef.current = header.startedAt || header.savedAt
-        journal.stored(restored.stored, points.length)
-        setPhase(stopped ? 'review' : 'paused')
-        setRecovered(true)
-        changed()
-        notifyRef.current("A track you were recording wasn't finished. Carry on, save it or discard it.")
-        // It was recording when written: it is paused now.
-        journal.touch()
-        flush()
-      },
-      () => {
-        // Couldn't read it (My Data says why); recording still works.
-        if (current) done()
-      },
-    )
+    void lookForTrack().then((found) => {
+      if (!current) return
+      lookRef.current = found === 'failed' ? 'failed' : 'done'
+      if (found !== 'none' || !startWaitingRef.current) return
+      startWaitingRef.current = false
+      startNow()
+    })
     return () => {
       current = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  /** One fix from the GPS. */
+  /** One fix from the GPS. `fix.time` is when it was taken, on the phone's clock. */
   const take = useCallback(
     (fix: RecordedFix) => {
       if (phaseRef.current !== 'recording') return
+      // Taken before recording started or carried on: a position the phone had kept.
+      if (fix.time < sinceRef.current) return
+      const before = liveRef.current.points.length
       const outcome = addFix(liveRef.current, fix)
       if (outcome === 'kept' || outcome === 'new-segment') {
         roughRef.current = null
+        // A wrong first fix was taken back: the stored points change, not just grow.
+        if (liveRef.current.points.length <= before) journal.changed(before - 1)
         journal.touch()
         changed()
       } else if (outcome === 'rough') {
@@ -224,14 +254,17 @@ export function useTrackRecorder(onNotify: (message: string, isError?: boolean) 
   useEffect(() => {
     if (phase !== 'recording') return
     return subscribeFix(
-      (fix) => take({ position: [fix.lng, fix.lat], time: Date.now(), altitude: fix.altitude, accuracy: fix.accuracy }),
+      // When it was taken: how late it arrived is judged from the fixes
+      // themselves (lib/position.ts lateOnArrival), never the GPS's clock.
+      (fix, lateMs = 0) =>
+        take({ position: [fix.lng, fix.lat], time: Date.now() - lateMs, altitude: fix.altitude, accuracy: fix.accuracy }),
       (message) => {
         notifyRef.current(`GPS: ${message}`, true)
         // Refused before the first point: don't pretend to be recording.
-        if (positionDenied() && !liveRef.current.points.length) reset()
+        if (positionDenied() && !liveRef.current.points.length) discardTrack()
       },
     )
-  }, [phase, take, reset])
+  }, [phase, take, discardTrack])
 
   // Keep the screen on while recording, asked again after every lock and unlock.
   useScreenAwake(phase === 'recording')
@@ -269,6 +302,15 @@ export function useTrackRecorder(onNotify: (message: string, isError?: boolean) 
       journal.keepTail()
       flush()
     }
+    /** Back on screen, or back from the back/forward cache: still this page's to write? */
+    const check = () => {
+      if (phaseRef.current === 'idle') return
+      journal.touch()
+      flush()
+    }
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) check()
+    }
     const onVisibility = () => {
       const now = Date.now()
       if (document.visibilityState === 'hidden') {
@@ -279,6 +321,7 @@ export function useTrackRecorder(onNotify: (message: string, isError?: boolean) 
         save()
         return
       }
+      check()
       const away = awayRef.current
       awayRef.current = null
       if (!away || phaseRef.current !== 'recording') return
@@ -290,10 +333,12 @@ export function useTrackRecorder(onNotify: (message: string, isError?: boolean) 
     }
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('pagehide', save)
+    window.addEventListener('pageshow', onShow)
     document.addEventListener('freeze', save)
     return () => {
       document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('pagehide', save)
+      window.removeEventListener('pageshow', onShow)
       document.removeEventListener('freeze', save)
       save()
     }
@@ -316,12 +361,22 @@ export function useTrackRecorder(onNotify: (message: string, isError?: boolean) 
   const start = useCallback(() => {
     if (phaseRef.current !== 'idle') return
     // A track to offer back is still being looked for: start once it is known there is none.
-    if (!checkedRef.current) {
+    if (lookRef.current === 'looking') {
       startWaitingRef.current = true
       return
     }
+    // The look at start failed: look again first, so an unfinished track is offered, not written over.
+    if (lookRef.current === 'failed') {
+      lookRef.current = 'looking'
+      void lookForTrack().then((found) => {
+        lookRef.current = found === 'failed' ? 'failed' : 'done'
+        // Still can't read it: record anyway. Nothing stored is written over (lib/track-journal.ts).
+        if (found !== 'found') startNow()
+      })
+      return
+    }
     startNow()
-  }, [startNow])
+  }, [startNow, lookForTrack])
 
   const pause = useCallback(() => {
     if (phaseRef.current !== 'recording') return
@@ -334,10 +389,13 @@ export function useTrackRecorder(onNotify: (message: string, isError?: boolean) 
     flush()
   }, [journal, flush, changed, setPhase])
 
-  /** Carry on: after a pause, or with a track brought back at start. */
+  /** Carry on: after a pause, or with a track brought back at start (this page takes it over). */
   const resume = useCallback(() => {
     if (phaseRef.current !== 'paused') return
-    clockRef.current = clockStarted(clockRef.current, Date.now())
+    const now = Date.now()
+    clockRef.current = clockStarted(clockRef.current, now)
+    sinceRef.current = now
+    journal.claim()
     setRecovered(false)
     setDiscardArmed(false)
     setPhase('recording')
@@ -351,21 +409,23 @@ export function useTrackRecorder(onNotify: (message: string, isError?: boolean) 
     if (phaseRef.current !== 'recording' && phaseRef.current !== 'paused') return phaseRef.current === 'review'
     clockRef.current = clockPaused(clockRef.current, Date.now())
     awayRef.current = null
+    // No fix is lost here: a lone one joins a line (lib/track.ts finishTrack).
     const kept = finishTrack(liveRef.current.points)
     if (kept.length < 2) {
+      // One fix or none: there is no line to save.
       notifyRef.current('Track too short to save', true)
-      reset()
+      discardTrack()
       return false
     }
     liveRef.current = liveFromPoints(kept)
     setDiscardArmed(false)
     setPhase('review')
     changed()
-    // Segments of a single fix went: the stored points change, not just grow.
-    journal.changed(0)
+    // A lone last fix was joined: the stored segments change, not just grow.
+    journal.touch()
     flush()
     return true
-  }, [journal, flush, changed, reset, setPhase, setDiscardArmed])
+  }, [journal, flush, changed, discardTrack, setPhase, setDiscardArmed])
 
   /** The track to save: stopped first if it is running. Null if there is none to save. */
   const finish = useCallback((): TrackPoint[] | null => {
@@ -373,12 +433,25 @@ export function useTrackRecorder(onNotify: (message: string, isError?: boolean) 
     return liveRef.current.points
   }, [stop])
 
+  /**
+   * Save the stopped track as `feature`: the feature is stored and the
+   * recording removed in one transaction, so it is never offered again once
+   * saved, and stays (here and stored) if the save fails. Rejects then.
+   */
+  const save = useCallback(
+    async (feature: UserFeature) => {
+      await journal.saveWith(feature)
+      forgetHere()
+    },
+    [journal, forgetHere],
+  )
+
   /** Discard takes two taps: the first asks, the second (within DISCARD_ARM_MS) throws the track away. */
   const askDiscard = useCallback(() => {
     if (phaseRef.current === 'idle') return
-    if (discardArmedRef.current) reset()
+    if (discardArmedRef.current) discardTrack()
     else setDiscardArmed(true)
-  }, [reset, setDiscardArmed])
+  }, [discardTrack, setDiscardArmed])
   useEffect(() => {
     if (!discardArmed) return
     const t = setTimeout(() => setDiscardArmed(false), DISCARD_ARM_MS)
@@ -408,7 +481,6 @@ export function useTrackRecorder(onNotify: (message: string, isError?: boolean) 
     stop,
     finish,
     askDiscard,
-    /** Saved: forget the track and its stored copy. */
-    clear: reset,
+    save,
   }
 }

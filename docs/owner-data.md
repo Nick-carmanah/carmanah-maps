@@ -32,6 +32,7 @@ hand-off (the website, or a signed-out phone) the owner is `guest`.
 | Imported map files: originals, PMTiles pyramids | Files under `maps/<ownerId>/`: Capacitor Filesystem `Directory.LibraryNoCloud` in the app (iOS `Library/NoCloud`: not backed up, not in the Files app), OPFS on the website, or the `files` store of the owner's database on browsers without OPFS | yes |
 | Units of measurement, call-sign profile | localStorage `carmanah-maps.<ownerId>.units`, `carmanah-maps.<ownerId>.profile` | yes |
 | The last points of a track being recorded, kept as Maps leaves the screen in case the database write doesn't finish | localStorage `carmanah-maps.<ownerId>.track-tail` (gone once the database has them) | yes |
+| Which recording was discarded, in case removing it failed | localStorage `carmanah-maps.<ownerId>.track-gone` (gone once it is removed) | yes |
 | Live-fire cache (BC Wildfire Service data) | IndexedDB `carmanah-maps` → `kv` (`livefires`) | no, shared |
 | Basemap packs | `maps/_packs/<packId>/` | no, shared |
 | Display toggles: grid, basemap choice, live-fire layer on/off | localStorage `carmanah-grid`, `carmanah-basemap`, `carmanah-live-*` | no, per phone |
@@ -92,7 +93,7 @@ import { deleteOwnerData } from './lib/storage/delete-owner'
 await deleteOwnerData('u123')
 ```
 
-It does three things:
+It does four things:
 
 1. **Files:** deletes `maps/<ownerId>/` recursively, in Capacitor Filesystem
    `LibraryNoCloud` (in the app) and in OPFS (on the website).
@@ -102,6 +103,14 @@ It does three things:
    has it open, that page lets go and reloads. If something still holds it
    after 10 s, the call rejects, and the delete finishes once that page
    closes.
+4. **Settings again**, in case a map page open as that person wrote one
+   while it was closing.
+
+A map page that is told to let go (the delete above, or a newer version of
+the app upgrading the database) writes nothing of that person's again until
+it reloads (`releaseOwner` in `src/lib/storage/owner.ts`): no database
+write, which would create the database again, and no setting. So a track
+being recorded at that moment can't put any of its points back.
 
 What it guarantees:
 

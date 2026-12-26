@@ -1,6 +1,8 @@
 import { cleanSegmentStarts, type TrackPoint } from './track'
-import { deleteKvGroup, getKvGroup, putKv } from './store'
+import type { UserFeature } from './features'
+import { getKvGroup, kvTransact, type KvChange } from './store'
 import { readOwnerPref, removeOwnerPref, writeOwnerPref } from './storage/prefs'
+import { newId } from './compat'
 
 /**
  * The track being recorded, written to the person's own database as it
@@ -17,6 +19,23 @@ import { readOwnerPref, removeOwnerPref, writeOwnerPref } from './storage/prefs'
  * are written, so a write costs the same at any length. Header and pages go
  * in one transaction: what is stored always agrees with itself.
  *
+ * Whose it is. Each recording has an id, and the header names the page
+ * writing it now. Every write, take-over and removal reads the header in the
+ * same transaction and goes ahead only if it is still this page's to do:
+ * - a page writes only its own recording, and only while it is the writer;
+ * - a page that found a track at start (perhaps still being recorded in
+ *   another window, perhaps left by a crash) writes nothing until the
+ *   person carries on with it there, which makes that page the writer;
+ * - a page that finds its recording gone (saved or discarded elsewhere, or
+ *   it was revived from the back/forward cache after that) or written by
+ *   another page stops: it never writes it back.
+ *
+ * Saving a track stores the feature and removes the recording in one
+ * transaction, so a saved track is never offered again. Discarding first
+ * marks the recording as gone in the person's settings
+ * (`carmanah-maps.<ownerId>.track-gone`), so if the removal fails it is
+ * still not offered again; the next start removes it.
+ *
  * A database write started as the page closes may not finish (seen in
  * Chrome: fixes from the last half second before leaving were gone). So when
  * Maps may be about to stop (it leaves the screen, the page is closing), the
@@ -24,13 +43,15 @@ import { readOwnerPref, removeOwnerPref, writeOwnerPref } from './storage/prefs'
  * the person's own settings (`carmanah-maps.<ownerId>.track-tail`,
  * localStorage, which is written before the call returns). The next start
  * adds them to what the database has. Once a database write has them, that
- * copy goes. deleteOwnerData removes it with the person's other settings.
+ * copy goes. deleteOwnerData removes both settings with the others.
  */
 
 export const JOURNAL_KEY = 'track-recording'
 export const JOURNAL_PAGE = 512
 /** The person's setting holding the points not yet in the database (see above). */
 export const TAIL_PREF = 'track-tail'
+/** The person's setting naming a recording that was discarded (see above). */
+export const GONE_PREF = 'track-gone'
 /**
  * More points than this not in the database (it has refused writes for an
  * hour) aren't copied to the settings, which are small and shared with the
@@ -42,6 +63,10 @@ export type JournalPhase = 'recording' | 'paused' | 'review'
 
 export interface JournalHeader {
   v: 1
+  /** Which recording this is. */
+  id: string
+  /** Which page is writing it now (one per page load). */
+  writer: string
   /** What it was doing when last written. A track that was recording comes back paused. */
   phase: JournalPhase
   /** Points stored (in the pages). */
@@ -91,8 +116,10 @@ export interface JournalTail {
 
 export const pageKey = (page: number) => `${JOURNAL_KEY}/${String(page).padStart(6, '0')}`
 
-const headerOf = (state: JournalState, now: number): JournalHeader => ({
+const headerOf = (state: JournalState, id: string, writer: string, now: number): JournalHeader => ({
   v: 1,
+  id,
+  writer,
   phase: state.phase,
   count: state.points.length,
   starts: [...state.starts],
@@ -105,9 +132,14 @@ const storedPoints = (points: readonly TrackPoint[]) =>
   points.map((p): StoredPoint => [p.position[0], p.position[1], p.time, p.altitude])
 
 /** The records to write: the header, and every page from the one holding point `from` to the last. */
-export function journalRecords(state: JournalState, from: number, now: number): Record<string, unknown> {
+export function journalRecords(
+  state: JournalState,
+  from: number,
+  now: number,
+  who: { id: string; writer: string } = { id: 'test', writer: 'test' },
+): Record<string, unknown> {
   const count = state.points.length
-  const records: Record<string, unknown> = { [JOURNAL_KEY]: headerOf(state, now) }
+  const records: Record<string, unknown> = { [JOURNAL_KEY]: headerOf(state, who.id, who.writer, now) }
   for (let page = Math.floor(Math.max(0, from) / JOURNAL_PAGE); page * JOURNAL_PAGE < count; page++) {
     const points = storedPoints(state.points.slice(page * JOURNAL_PAGE, (page + 1) * JOURNAL_PAGE))
     records[pageKey(page)] = { page, points } satisfies StoredPage
@@ -116,8 +148,13 @@ export function journalRecords(state: JournalState, from: number, now: number): 
 }
 
 /** The tail to keep: the points from `base` on (those not known to be in the database). */
-export function journalTail(state: JournalState, base: number, now: number): JournalTail {
-  return { v: 1, base, header: headerOf(state, now), points: storedPoints(state.points.slice(base)) }
+export function journalTail(
+  state: JournalState,
+  base: number,
+  now: number,
+  who: { id: string; writer: string } = { id: 'test', writer: 'test' },
+): JournalTail {
+  return { v: 1, base, header: headerOf(state, who.id, who.writer, now), points: storedPoints(state.points.slice(base)) }
 }
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
@@ -139,18 +176,22 @@ function withStarts(header: JournalHeader, points: TrackPoint[], stored: number)
   return { header: { ...header, count: points.length, starts }, points, stored }
 }
 
-function readHeader(raw: unknown): JournalHeader | null {
+/** A header as stored, or null if it isn't one. */
+export function readHeader(raw: unknown): JournalHeader | null {
   if (!raw || typeof raw !== 'object') return null
   const h = raw as Partial<JournalHeader>
   if (h.v !== 1 || !isNum(h.count) || h.count < 0) return null
   if (h.phase !== 'recording' && h.phase !== 'paused' && h.phase !== 'review') return null
+  const startedAt = isNum(h.startedAt) ? h.startedAt : 0
   return {
     v: 1,
+    id: typeof h.id === 'string' && h.id ? h.id : `started-${startedAt}`,
+    writer: typeof h.writer === 'string' ? h.writer : '',
     phase: h.phase,
     count: Math.floor(h.count),
     starts: Array.isArray(h.starts) ? h.starts.filter(isNum) : [],
     recordedMs: isNum(h.recordedMs) && h.recordedMs > 0 ? h.recordedMs : 0,
-    startedAt: isNum(h.startedAt) ? h.startedAt : 0,
+    startedAt,
     savedAt: isNum(h.savedAt) ? h.savedAt : 0,
   }
 }
@@ -179,15 +220,16 @@ export function readJournal(head: unknown, items: unknown[]): RestoredTrack | nu
 /**
  * What the database had, with what the tail adds: the points written to the
  * settings as Maps was about to stop, after the last database write that
- * worked. A database write newer than the tail already has them.
+ * worked. A database write newer than the tail already has them, and a tail
+ * of another recording is left out.
  */
 export function withTail(restored: RestoredTrack | null, raw: unknown): RestoredTrack | null {
   if (!raw || typeof raw !== 'object') return restored
   const tail = raw as Partial<JournalTail>
   const header = readHeader(tail.header)
   if (tail.v !== 1 || !header || !isNum(tail.base) || !Array.isArray(tail.points)) return restored
+  if (restored && (restored.header.id !== header.id || restored.header.savedAt >= header.savedAt)) return restored
   const have = restored?.points ?? []
-  if (restored && restored.header.savedAt >= header.savedAt) return restored
   // The tail carries on from point `base`; the database must have those.
   if (tail.base > have.length || tail.base < 0) return restored
   const points: TrackPoint[] = have.slice(0, tail.base).map((p) => ({ position: p.position, time: p.time, altitude: p.altitude }))
@@ -203,61 +245,102 @@ function readTail(): unknown {
   }
 }
 
-/** The page owner's unfinished track, if there is one. */
+/** Remove the stored recording `id`, if it is still that one. */
+const removeIfStill = (id: string) =>
+  kvTransact(JOURNAL_KEY, (raw) => (readHeader(raw)?.id === id ? { deleteGroup: JOURNAL_KEY } : null))
+
+/**
+ * The page owner's unfinished track, if there is one. One that was
+ * discarded but whose removal didn't land is not offered: it is removed now.
+ */
 export async function loadJournal(): Promise<RestoredTrack | null> {
   const { head, items } = await getKvGroup(JOURNAL_KEY)
-  return withTail(readJournal(head, items), readTail())
+  const restored = withTail(readJournal(head, items), readTail())
+  const gone = readOwnerPref(GONE_PREF)
+  if (gone && restored?.header.id === gone) {
+    removeOwnerPref(TAIL_PREF)
+    void removeIfStill(gone).then(
+      () => removeOwnerPref(GONE_PREF),
+      () => {},
+    )
+    return null
+  }
+  if (gone) removeOwnerPref(GONE_PREF)
+  return restored
 }
 
+/** What became of a write: stored; refused by the phone (try again); or this page's track isn't its to write any more. */
+export type FlushResult = 'ok' | 'failed' | 'lost'
+
 export interface Journal {
+  /** A new recording: this page writes it. */
+  begin(): void
+  /**
+   * A track read back at start. This page writes nothing of it until the
+   * person carries on with it here (claim): it may still be recording in
+   * another window.
+   */
+  adopt(restored: RestoredTrack): void
+  /** Carry on with the adopted track: the next write takes it over from any other page. */
+  claim(): void
   /** Points from `from` on have changed (not just been added): write them again at the next flush. */
   changed(from: number): void
   /** The header changed (the phase, the clock): write it at the next flush. */
   touch(): void
   /**
    * Write what changed since the last write that worked. Writes run one at
-   * a time, in order. Resolves true once it is stored (or nothing had
-   * changed), false if the write failed; it is tried again at the next flush.
+   * a time, in order. 'lost': the recording was saved, discarded or taken
+   * over elsewhere; nothing was written, and nothing will be.
    */
-  flush(): Promise<boolean>
+  flush(): Promise<FlushResult>
   /**
    * Maps may be about to stop: copy the points not yet known to be in the
    * database to the settings, at once (see the top of this file).
    */
   keepTail(): void
-  /** Forget it: nothing stored any more, and nothing written until it changes again. */
-  clear(): Promise<void>
-  /**
-   * Restored at start: the database has `count` points, and `held` are on
-   * screen (with any from the tail). Once a write has them all, the tail goes.
-   */
-  stored(count: number, held: number): void
+  /** Store `feature` and remove this recording, in one transaction. Rejects if it wasn't stored. */
+  saveWith(feature: UserFeature): Promise<void>
+  /** The person discarded it: remove it, and make sure it isn't offered again even if that fails. */
+  discard(): Promise<void>
+  /** Forget it in this page only (it is gone or taken over elsewhere). */
+  drop(): void
 }
 
 export interface JournalIo {
-  put: (records: Record<string, unknown>) => Promise<void>
-  remove: () => Promise<void>
+  transact: typeof kvTransact
   keep: (tail: JournalTail) => void
-  drop: () => void
+  /** Remove the kept tail; with `writer`, only if that page wrote it. */
+  dropTail: (writer?: string) => void
+  markGone: (id: string) => void
+  clearGone: () => void
 }
 
 const STORAGE: JournalIo = {
-  put: putKv,
-  remove: () => deleteKvGroup(JOURNAL_KEY),
+  transact: kvTransact,
   keep: (tail) => writeOwnerPref(TAIL_PREF, JSON.stringify(tail)),
-  drop: () => removeOwnerPref(TAIL_PREF),
+  dropTail: (writer) => {
+    if (writer === undefined || (readTail() as Partial<JournalTail> | null)?.header?.writer === writer) removeOwnerPref(TAIL_PREF)
+  },
+  markGone: (id) => writeOwnerPref(GONE_PREF, id),
+  clearGone: () => removeOwnerPref(GONE_PREF),
 }
 
 /**
  * Keeps the journal up to date for a recorder. `state` is read when a write
- * starts, so the latest points always go. `put` and `remove` are the storage
- * (store.ts); tests pass their own.
+ * starts, so the latest points always go. `io` is the storage (store.ts and
+ * the person's settings); tests pass their own.
  */
-export function createJournal(
-  state: () => JournalState,
-  io: JournalIo = STORAGE,
-  now: () => number = Date.now,
-): Journal {
+export function createJournal(state: () => JournalState, io: JournalIo = STORAGE, now: () => number = Date.now): Journal {
+  /** This page, as the header's writer. */
+  const token = newId()
+  /** The recording this page has (null: none). */
+  let id: string | null = null
+  /** This page may write it. */
+  let owned = false
+  /** Taking it over: the next write may replace another page as writer. */
+  let claiming = false
+  /** A write of it has landed (so a missing header means it was removed). */
+  let created = false
   /** Lowest point index that may not be stored as it is now. */
   let pending = 0
   /** Points the database is known to have, as they are now (the last write that worked). */
@@ -267,75 +350,147 @@ export function createJournal(
   /** Changes since the last write that worked (any write, header or points). */
   let edits = 0
   let written = 0
-  /** Something to write since the last clear. */
-  let live = false
   let queue: Promise<unknown> = Promise.resolve()
   const run = <T,>(op: () => Promise<T>): Promise<T> => {
     const next = queue.then(op, op)
     queue = next.catch(() => {})
     return next
   }
+  const forget = () => {
+    id = null
+    owned = false
+    claiming = false
+    created = false
+    pending = 0
+    confirmed = 0
+    written = edits
+  }
+
   return {
+    begin() {
+      forget()
+      id = newId()
+      owned = true
+      edits++
+    },
+    adopt(restored) {
+      forget()
+      id = restored.header.id
+      pending = restored.stored
+      confirmed = restored.stored
+      created = true
+      written = edits
+      // Once a write here has all of it, any copy left in the settings goes.
+      tailEnd = Math.max(restored.points.length, 1)
+    },
+    claim() {
+      if (!id) return
+      owned = true
+      claiming = true
+      edits++
+    },
     changed(from) {
       pending = Math.min(pending, Math.max(0, from))
       confirmed = Math.min(confirmed, Math.max(0, from))
       edits++
-      live = true
     },
     touch() {
       edits++
-      live = true
-    },
-    stored(count, held) {
-      pending = count
-      confirmed = count
-      written = edits
-      tailEnd = Math.max(held, 1)
-      live = true
     },
     keepTail() {
-      if (!live) return
+      if (!owned || !id) return
       const s = state()
       if (s.points.length - confirmed > TAIL_MAX) return
       try {
-        io.keep(journalTail(s, confirmed, now()))
+        io.keep(journalTail(s, confirmed, now(), { id, writer: token }))
         tailEnd = s.points.length
       } catch {
         // Best effort: the database write is still on its way.
       }
     },
     flush() {
-      return run(async () => {
+      return run(async (): Promise<FlushResult> => {
+        if (!owned || !id) return 'ok'
         const s = state()
         const count = s.points.length
-        if (!live || (pending >= count && written === edits)) return true
+        if (pending >= count && written === edits) return 'ok'
+        const mine = id
         const from = Math.min(pending, count)
         const at = edits
         pending = count
+        let verdict = 'ok' as FlushResult
         try {
-          await io.put(journalRecords(s, from, now()))
-          written = Math.max(written, at)
-          // Unless a change came in during the write that rewrites earlier points.
-          confirmed = Math.min(count, pending)
-          if (tailEnd && tailEnd <= confirmed) {
-            tailEnd = 0
-            io.drop()
-          }
-          return true
+          await io.transact(JOURNAL_KEY, (raw): KvChange | null => {
+            const head = readHeader(raw)
+            const ours = head?.id === mine
+            if (!head) verdict = created || claiming ? 'lost' : 'ok'
+            else if (!ours) verdict = created || claiming ? 'lost' : 'failed'
+            else if (head.writer !== token && !claiming) verdict = 'lost'
+            // A new recording finding someone else's unfinished track stored: not over it ('failed').
+            if (verdict !== 'ok') return null
+            // Taken over or new: the whole track, so nothing of the other page's is left mixed in.
+            const all = claiming || !created ? 0 : from
+            return { put: journalRecords(s, all, now(), { id: mine, writer: token }) }
+          })
         } catch {
           pending = Math.min(pending, from)
-          return false
+          return 'failed'
+        }
+        if (verdict === 'lost') {
+          // A tail this page kept is of a track that is gone, or another page's now.
+          if (tailEnd) io.dropTail(token)
+          tailEnd = 0
+          forget()
+          return 'lost'
+        }
+        if (verdict === 'failed') {
+          pending = Math.min(pending, from)
+          return 'failed'
+        }
+        created = true
+        claiming = false
+        written = Math.max(written, at)
+        // Unless a change came in during the write that rewrites earlier points.
+        confirmed = Math.min(count, pending)
+        if (tailEnd && tailEnd <= confirmed) {
+          tailEnd = 0
+          io.dropTail()
+        }
+        return 'ok'
+      })
+    },
+    saveWith(feature) {
+      const mine = id
+      return run(async () => {
+        await io.transact(JOURNAL_KEY, (raw) => ({
+          features: [feature],
+          ...(mine && readHeader(raw)?.id === mine ? { deleteGroup: JOURNAL_KEY } : {}),
+        }))
+        forget()
+        tailEnd = 0
+        io.dropTail()
+      })
+    },
+    discard() {
+      const mine = id
+      forget()
+      tailEnd = 0
+      io.dropTail()
+      if (!mine) return Promise.resolve()
+      // Marked first, written at once: if the removal fails, it still isn't offered again.
+      io.markGone(mine)
+      return run(async () => {
+        try {
+          await io.transact(JOURNAL_KEY, (raw) => (readHeader(raw)?.id === mine ? { deleteGroup: JOURNAL_KEY } : null))
+          io.clearGone()
+        } catch {
+          // The mark stays; the next start removes it.
         }
       })
     },
-    clear() {
-      live = false
-      pending = 0
-      confirmed = 0
-      written = edits
+    drop() {
+      forget()
       tailEnd = 0
-      io.drop()
-      return run(() => io.remove())
     },
   }
 }

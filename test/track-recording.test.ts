@@ -92,6 +92,48 @@ describe('a break in the fixes', () => {
   })
 })
 
+describe('no fix is lost', () => {
+  /** Ten looks at the phone between locks, five minutes and 400 m apart: one fix each, the rest jitter. */
+  function tenLooks(): LiveTrack {
+    const t = newLiveTrack()
+    for (let i = 0; i < 10; i++) {
+      addFix(t, { position: at(i * 400, 0), time: T0 + i * 300_000 })
+      addFix(t, { position: at(i * 400, 1), time: T0 + i * 300_000 + 1000 })
+    }
+    return t
+  }
+
+  it('ten one-fix looks are ten points, joined, while recording and at Stop', () => {
+    const t = tenLooks()
+    expect(t.points).toHaveLength(10)
+    // While recording, every look but the latest is already on the line.
+    expect(liveLineParts(t.points, t.starts, 0, t.points.length - 1).flat()).toHaveLength(9)
+    const saved = finishTrack(t.points)
+    expect(saved).toHaveLength(10)
+    expect(trackSegmentStarts(saved)).toEqual([])
+    expect(Math.abs(trackStats(saved).distanceM - 3600)).toBeLessThan(40)
+  })
+
+  it('a lone fix between two real stretches joins the one before it', () => {
+    const t = newLiveTrack()
+    walk(t, { north: 0, time: T0 }, 10)
+    addFix(t, { position: at(500, 45), time: T0 + 5 * 60_000 }) // one look, 500 m on
+    walk(t, { east: 1200, north: 45, time: T0 + 10 * 60_000 }, 10)
+    expect(t.points).toHaveLength(21)
+    expect(t.starts).toEqual([11])
+    expect(t.starts).toEqual(trackSegmentStarts(t.points))
+    expect(liveStats(t).distanceM).toBeCloseTo(trackStats(t.points).distanceM, 6)
+    expect(finishTrack(t.points)).toHaveLength(21)
+  })
+
+  it('a fix taken before the last one kept is dropped (a position the phone had kept)', () => {
+    const t = newLiveTrack()
+    walk(t, { north: 0, time: T0 }, 3)
+    expect(addFix(t, { position: at(0, 500), time: T0 + 1000 })).toBe('stale')
+    expect(t.points).toHaveLength(3)
+  })
+})
+
 describe('fixes that cannot be real', () => {
   it('one wild fix 50 km away is dropped and adds nothing', () => {
     const t = newLiveTrack()
@@ -120,13 +162,13 @@ describe('fixes that cannot be real', () => {
     addFix(t, { position: at(0, 200_000), time: T0 })
     const outcomes = walk(t, { north: 0, time: T0 + 1000 }, 6)
     expect(outcomes.slice(0, AGREEING_WILD_FIXES - 1)).toEqual(['wild', 'wild'])
-    expect(outcomes[AGREEING_WILD_FIXES - 1]).toBe('new-segment')
-    expect(outcomes.slice(AGREEING_WILD_FIXES)).toEqual(['kept', 'kept', 'kept'])
-    // Stopped: the lone stale fix is a segment of one, and goes.
-    const saved = finishTrack(t.points)
-    expect(saved).toHaveLength(4)
-    expect(trackSegmentStarts(saved)).toEqual([])
-    expect(haversineMeters(saved[0].position, at(0, 10))).toBeLessThan(0.01)
+    // The third agrees with the other two: the stale fix is taken back, the track starts here.
+    expect(outcomes.slice(AGREEING_WILD_FIXES - 1)).toEqual(['kept', 'kept', 'kept', 'kept'])
+    expect(t.points).toHaveLength(4)
+    expect(t.starts).toEqual([])
+    expect(haversineMeters(t.points[0].position, at(0, 10))).toBeLessThan(0.01)
+    expect(liveStats(t).distanceM).toBeCloseTo(15, 0)
+    expect(finishTrack(t.points)).toHaveLength(4)
   })
 
   it('wild fixes that disagree with each other never take over', () => {
@@ -152,8 +194,8 @@ describe('fixes that cannot be real', () => {
 })
 
 describe('running totals', () => {
-  /** A day's worth of everything: walking, jitter, pauses, gaps, wild and rough fixes, climbs. */
-  function messyDay(): LiveTrack {
+  /** A day's worth of everything: walking, jitter, pauses, gaps, lone fixes, wild and rough fixes, climbs. */
+  function messyDay(each?: (t: LiveTrack, i: number) => void): LiveTrack {
     const t = newLiveTrack()
     let seed = 7
     const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
@@ -176,12 +218,26 @@ describe('running totals', () => {
       east += (rand() - 0.5) * 12
       north += rand() * 8
       addFix(t, { position: at(east, north), time, altitude: 300 + Math.sin(i / 50) * 40 })
+      each?.(t, i)
     }
     return t
   }
 
   it('match a full measure and the segment starts, every step of the way', () => {
-    const t = messyDay()
+    let checked = 0
+    const t = messyDay((t, i) => {
+      if (i % 25) return
+      checked++
+      expect(t.starts, `step ${i}`).toEqual(trackSegmentStarts(t.points))
+      const full = trackStats(t.points)
+      const live = liveStats(t)
+      expect(live.distanceM, `step ${i}`).toBeCloseTo(full.distanceM, 6)
+      expect(live.durationMs, `step ${i}`).toBe(full.durationMs)
+      // Every segment but the one being recorded has two fixes or more.
+      const lens = splitSegments(t.points, t.starts).map((p) => p.length)
+      expect(lens.slice(0, -1).every((n) => n >= 2), `step ${i}`).toBe(true)
+    })
+    expect(checked).toBeGreaterThan(100)
     expect(t.points.length).toBeGreaterThan(2000)
     expect(t.starts.length).toBeGreaterThan(10)
     expect(t.starts).toEqual(trackSegmentStarts(t.points))

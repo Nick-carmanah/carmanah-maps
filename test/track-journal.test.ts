@@ -9,7 +9,9 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Position } from 'geojson'
-import { addFix, breakLive, newLiveTrack, type LiveTrack } from '../src/lib/track'
+import { addFix, breakLive, liveFromPoints, newLiveTrack, type LiveTrack } from '../src/lib/track'
+import type { UserFeature } from '../src/lib/features'
+import type { KvChange } from '../src/lib/store'
 import {
   createJournal,
   JOURNAL_KEY,
@@ -18,6 +20,7 @@ import {
   pageKey,
   readJournal,
   withTail,
+  type JournalIo,
   type JournalState,
   type JournalTail,
 } from '../src/lib/track-journal'
@@ -73,117 +76,248 @@ describe('what is written', () => {
   })
 })
 
-describe('keeping it up to date', () => {
-  function harness() {
-    const t = recorded(3)
-    const writes: Record<string, unknown>[] = []
-    let failing = false
-    let removed = 0
-    let tail: JournalTail | null = null
-    let clock = T0
-    const journal = createJournal(
-      () => stateOf(t),
-      {
-        put: async (records) => {
-          if (failing) throw new DOMException('full', 'QuotaExceededError')
-          writes.push(records)
-        },
-        remove: async () => void removed++,
-        keep: (kept) => void (tail = JSON.parse(JSON.stringify(kept))),
-        drop: () => void (tail = null),
-      },
-      () => ++clock,
-    )
-    /** What a start would read back: the last database write, with the tail. */
-    const readBack = () => {
-      const last = writes[writes.length - 1] ?? {}
-      const { [JOURNAL_KEY]: head, ...pages } = last
-      return withTail(readJournal(head, Object.values(pages)), tail)
-    }
-    return { t, writes, journal, fail: (on: boolean) => (failing = on), removed: () => removed, tail: () => tail, readBack }
+/**
+ * The person's `kv` store in memory, with kvTransact's promise: the header is
+ * read and the change made in one go, or (when `failing`) nothing at all.
+ */
+function memoryStore() {
+  const kv = new Map<string, unknown>()
+  const features: UserFeature[] = []
+  const store = {
+    kv,
+    features,
+    failing: false,
+    writes: 0,
+    transact: async (key: string, decide: (current: unknown) => KvChange | null) => {
+      if (store.failing) throw new DOMException('full', 'QuotaExceededError')
+      const change = decide(kv.get(key))
+      for (const [k, v] of Object.entries(change?.put ?? {})) kv.set(k, JSON.parse(JSON.stringify(v)))
+      if (change?.put) store.writes++
+      const group = change?.deleteGroup
+      if (group) for (const k of [...kv.keys()]) if (k === group || k.startsWith(`${group}/`)) kv.delete(k)
+      features.push(...(change?.features ?? []))
+      return change
+    },
+    /** What a start would read back (without a tail). */
+    read: () => readJournal(kv.get(JOURNAL_KEY), [...kv.entries()].filter(([k]) => k.startsWith(`${JOURNAL_KEY}/`)).map(([, v]) => v)),
   }
+  return store
+}
 
+/** One page's recorder over `store`: its track, its journal, and the settings it keeps. */
+function pageOver(store: ReturnType<typeof memoryStore>, t: LiveTrack = recorded(3)) {
+  const prefs: { tail: JournalTail | null; gone: string | null } = { tail: null, gone: null }
+  let clock = T0
+  const journal = createJournal(
+    () => stateOf(t),
+    {
+      transact: store.transact as JournalIo['transact'],
+      keep: (kept) => void (prefs.tail = JSON.parse(JSON.stringify(kept))),
+      dropTail: (writer) => {
+        if (writer === undefined || prefs.tail?.header.writer === writer) prefs.tail = null
+      },
+      markGone: (id) => void (prefs.gone = id),
+      clearGone: () => void (prefs.gone = null),
+    },
+    () => ++clock,
+  )
+  return { t, journal, prefs, readBack: () => withTail(store.read(), prefs.tail) }
+}
+
+const walkOn = (t: LiveTrack, n: number) => {
+  const from = t.points.length
+  for (let i = 0; i < n; i++) addFix(t, { position: at(0, (from + i) * 5), time: T0 + (from + i) * 1000 })
+}
+
+describe('keeping it up to date', () => {
   it('writes new points, then only what came after', async () => {
-    const h = harness()
-    h.journal.changed(0)
-    expect(await h.journal.flush()).toBe(true)
-    expect((h.writes[0][JOURNAL_KEY] as { count: number }).count).toBe(3)
+    const store = memoryStore()
+    const a = pageOver(store)
+    a.journal.begin()
+    expect(await a.journal.flush()).toBe('ok')
+    expect(store.read()!.points).toHaveLength(3)
     // Nothing new: nothing written.
-    expect(await h.journal.flush()).toBe(true)
-    expect(h.writes).toHaveLength(1)
-    addFix(h.t, { position: at(0, 100), time: T0 + 10_000 })
-    expect(await h.journal.flush()).toBe(true)
-    expect(h.writes).toHaveLength(2)
-    expect((h.writes[1][JOURNAL_KEY] as { count: number }).count).toBe(4)
+    expect(await a.journal.flush()).toBe('ok')
+    expect(store.writes).toBe(1)
+    walkOn(a.t, 1)
+    expect(await a.journal.flush()).toBe('ok')
+    expect(store.writes).toBe(2)
+    expect(store.read()!.points).toHaveLength(4)
   })
 
   it('a failed write is tried again with everything it missed', async () => {
-    const h = harness()
-    h.journal.changed(0)
-    await h.journal.flush()
-    h.fail(true)
-    addFix(h.t, { position: at(0, 100), time: T0 + 10_000 })
-    expect(await h.journal.flush()).toBe(false)
-    addFix(h.t, { position: at(0, 200), time: T0 + 20_000 })
-    h.fail(false)
-    expect(await h.journal.flush()).toBe(true)
-    const last = h.writes[h.writes.length - 1]
-    const { [JOURNAL_KEY]: head, ...pages } = last
-    expect(readJournal(head, Object.values(pages))!.points).toEqual(h.t.points)
+    const store = memoryStore()
+    const a = pageOver(store)
+    a.journal.begin()
+    await a.journal.flush()
+    store.failing = true
+    walkOn(a.t, 1)
+    expect(await a.journal.flush()).toBe('failed')
+    walkOn(a.t, 1)
+    store.failing = false
+    expect(await a.journal.flush()).toBe('ok')
+    expect(store.read()!.points).toEqual(a.t.points)
   })
 
   it('leaving: what the database has not got yet is kept at once, and comes back with the rest', async () => {
-    const h = harness()
-    h.journal.changed(0)
-    await h.journal.flush()
-    for (let i = 0; i < 4; i++) addFix(h.t, { position: at(0, 100 + i * 10), time: T0 + 10_000 + i * 1000 })
-    breakLive(h.t)
+    const store = memoryStore()
+    const a = pageOver(store)
+    a.journal.begin()
+    await a.journal.flush()
+    walkOn(a.t, 4)
+    breakLive(a.t)
     // The page is going: the database write it starts doesn't get through.
-    h.journal.keepTail()
-    h.fail(true)
-    expect(await h.journal.flush()).toBe(false)
-    expect(h.tail()?.base).toBe(3)
-    expect(h.tail()?.points).toHaveLength(4)
-    const back = h.readBack()!
-    expect(back.points).toEqual(h.t.points.map(({ pausedAfter: _, ...p }) => (void _, p)))
+    a.journal.keepTail()
+    store.failing = true
+    expect(await a.journal.flush()).toBe('failed')
+    expect(a.prefs.tail?.base).toBe(3)
+    expect(a.prefs.tail?.points).toHaveLength(4)
+    const back = a.readBack()!
+    expect(back.points).toEqual(a.t.points.map(({ pausedAfter: _, ...p }) => (void _, p)))
     expect(back.stored).toBe(3)
     expect(back.header.phase).toBe('recording')
   })
 
-  it('the kept tail goes once the database has it, and an older tail is never used over newer data', async () => {
-    const h = harness()
-    h.journal.changed(0)
-    await h.journal.flush()
-    addFix(h.t, { position: at(0, 100), time: T0 + 10_000 })
-    h.journal.keepTail()
-    expect(h.tail()).not.toBeNull()
+  it('the kept tail goes once the database has it, and an older or other tail is never used', async () => {
+    const store = memoryStore()
+    const a = pageOver(store)
+    a.journal.begin()
+    await a.journal.flush()
+    walkOn(a.t, 1)
+    a.journal.keepTail()
+    expect(a.prefs.tail).not.toBeNull()
     // Back on screen before the page went: the next write has it all.
-    expect(await h.journal.flush()).toBe(true)
-    expect(h.tail()).toBeNull()
+    expect(await a.journal.flush()).toBe('ok')
+    expect(a.prefs.tail).toBeNull()
+    const stored = store.read()!
+    const header = stored.header
     // A tail older than the database's last write is left out.
-    const older: JournalTail = { v: 1, base: 0, header: { ...(h.writes[0][JOURNAL_KEY] as JournalTail['header']), savedAt: 0 }, points: [] }
-    const { [JOURNAL_KEY]: head, ...pages } = h.writes[1]
-    expect(withTail(readJournal(head, Object.values(pages)), older)!.points).toHaveLength(4)
+    const older: JournalTail = { v: 1, base: 0, header: { ...header, savedAt: 0 }, points: [] }
+    expect(withTail(stored, older)!.points).toHaveLength(4)
+    // One of another recording is left out.
+    expect(withTail(stored, { ...older, header: { ...header, id: 'other', savedAt: header.savedAt + 9 } })!.points).toHaveLength(4)
     // One that needs points the database hasn't got is left out too.
-    const ahead: JournalTail = { ...older, base: 99, header: { ...older.header, savedAt: Date.now() + 1e9 } }
-    expect(withTail(readJournal(head, Object.values(pages)), ahead)!.points).toHaveLength(4)
+    expect(withTail(stored, { ...older, base: 99, header: { ...header, savedAt: header.savedAt + 9 } })!.points).toHaveLength(4)
     // With nothing in the database, a tail from the start is enough.
-    expect(withTail(null, { ...older, header: { ...older.header, savedAt: 5 }, points: [[1, 2, 3, null], [1, 2.001, 4, null]] })!.points).toHaveLength(2)
+    expect(withTail(null, { ...older, header: { ...header, savedAt: 5 }, points: [[1, 2, 3, null], [1, 2.001, 4, null]] })!.points).toHaveLength(2)
   })
 
-  it('after clear, nothing is written until it changes again', async () => {
-    const h = harness()
-    h.journal.changed(0)
-    // A write still waiting when the track is cleared isn't done: nothing comes back.
-    void h.journal.flush()
-    await h.journal.clear()
-    expect(await h.journal.flush()).toBe(true)
-    expect(h.writes).toHaveLength(0)
-    expect(h.removed()).toBe(1)
-    // A new track: written again.
-    h.journal.changed(0)
-    expect(await h.journal.flush()).toBe(true)
-    expect(h.writes).toHaveLength(1)
+  it('discarded: a write still waiting is not done, and a new track is written again', async () => {
+    const store = memoryStore()
+    const a = pageOver(store)
+    a.journal.begin()
+    void a.journal.flush()
+    await a.journal.discard()
+    expect(await a.journal.flush()).toBe('ok')
+    expect(store.read()).toBeNull()
+    expect(a.prefs.gone).toBeNull()
+    a.journal.begin()
+    expect(await a.journal.flush()).toBe('ok')
+    expect(store.read()).not.toBeNull()
+  })
+
+  it('a discard whose removal fails leaves a mark, so it is not offered again', async () => {
+    const store = memoryStore()
+    const a = pageOver(store)
+    a.journal.begin()
+    await a.journal.flush()
+    const id = store.read()!.header.id
+    store.failing = true
+    await a.journal.discard()
+    expect(store.read()?.header.id).toBe(id)
+    expect(a.prefs.gone).toBe(id)
+  })
+
+  it('saved: the feature is stored and the recording removed together, or neither', async () => {
+    const store = memoryStore()
+    const a = pageOver(store)
+    a.journal.begin()
+    await a.journal.flush()
+    const track = { id: 'f1', kind: 'line', name: 'Track 1' } as UserFeature
+    store.failing = true
+    await expect(a.journal.saveWith(track)).rejects.toThrow()
+    expect(store.features).toEqual([])
+    expect(store.read()).not.toBeNull()
+    store.failing = false
+    await a.journal.saveWith(track)
+    expect(store.features).toEqual([track])
+    expect(store.read()).toBeNull()
+  })
+})
+
+describe('two pages at once (two windows of the website, a page back from the back/forward cache)', () => {
+  /** Page A recording a track longer than one page; page B started meanwhile and was offered it. */
+  async function twoPages() {
+    const store = memoryStore()
+    const a = pageOver(store, recorded(JOURNAL_PAGE + 100))
+    a.journal.begin()
+    expect(await a.journal.flush()).toBe('ok')
+    const found = store.read()!
+    const b = pageOver(store, liveFromPoints(found.points))
+    b.journal.adopt(found)
+    return { store, a, b }
+  }
+
+  it('the page offered a track writes nothing of it until the person carries on there', async () => {
+    const { store, a, b } = await twoPages()
+    b.journal.touch()
+    b.journal.keepTail()
+    expect(await b.journal.flush()).toBe('ok')
+    expect(b.prefs.tail).toBeNull()
+    expect(store.writes).toBe(1)
+    // A goes on as before.
+    walkOn(a.t, 5)
+    expect(await a.journal.flush()).toBe('ok')
+    expect(store.read()!.points).toHaveLength(JOURNAL_PAGE + 105)
+  })
+
+  it('discarded in the other page: the recording page stops, and writes nothing back', async () => {
+    const { store, a, b } = await twoPages()
+    await b.journal.discard()
+    walkOn(a.t, 5)
+    a.journal.keepTail()
+    expect(await a.journal.flush()).toBe('lost')
+    expect(store.kv.size).toBe(0)
+    expect(a.prefs.tail).toBeNull()
+    // And keeps writing nothing.
+    walkOn(a.t, 5)
+    expect(await a.journal.flush()).toBe('ok')
+    expect(store.kv.size).toBe(0)
+  })
+
+  it('saved in the other page (or this page back from the cache after that): never written back, never offered again', async () => {
+    const { store, a, b } = await twoPages()
+    await b.journal.saveWith({ id: 'f1', kind: 'line', name: 'Track 1' } as UserFeature)
+    expect(store.features).toHaveLength(1)
+    walkOn(a.t, 5)
+    expect(await a.journal.flush()).toBe('lost')
+    expect(store.read()).toBeNull()
+  })
+
+  it('carried on in the other page: that page writes all of it, the first stops', async () => {
+    const { store, a, b } = await twoPages()
+    breakLive(b.t)
+    b.journal.claim()
+    walkOn(b.t, 10)
+    expect(await b.journal.flush()).toBe('ok')
+    expect(store.read()!.points).toHaveLength(JOURNAL_PAGE + 110)
+    walkOn(a.t, 5)
+    expect(await a.journal.flush()).toBe('lost')
+    // What B wrote is whole, long past the first page.
+    const back = store.read()!
+    expect(back.points).toHaveLength(JOURNAL_PAGE + 110)
+    const where = (p: { position: Position; time: number }) => [p.position, p.time]
+    expect(back.points.slice(0, JOURNAL_PAGE + 100).map(where)).toEqual(a.t.points.slice(0, JOURNAL_PAGE + 100).map(where))
+  })
+
+  it('a new recording never writes over someone else’s unfinished track', async () => {
+    const { store } = await twoPages()
+    const before = store.read()!
+    const c = pageOver(store)
+    c.journal.begin()
+    expect(await c.journal.flush()).toBe('failed')
+    expect(store.read()!.header.id).toBe(before.header.id)
+    expect(store.read()!.points).toHaveLength(before.points.length)
   })
 })
 
@@ -211,8 +345,8 @@ describe('on a shared phone', () => {
     let page = await pageLoad()
     const t = recorded(40, 20)
     const journal = page.journal.createJournal(() => stateOf(t))
-    journal.changed(0)
-    expect(await journal.flush()).toBe(true)
+    journal.begin()
+    expect(await journal.flush()).toBe('ok')
 
     // Bob signs in on the same phone: nothing of Alice's is offered to him.
     signIn('bob')
@@ -244,12 +378,57 @@ describe('on a shared phone', () => {
     let page = await pageLoad()
     const t = recorded(5)
     const journal = page.journal.createJournal(() => stateOf(t))
-    journal.changed(0)
+    journal.begin()
     await journal.flush()
     page = await pageLoad()
     expect((await page.journal.loadJournal())?.points).toHaveLength(5)
     signIn('alice')
     page = await pageLoad()
     expect(await page.journal.loadJournal()).toBeNull()
+  })
+
+  it('a discard whose removal failed is not offered at the next start, and is removed then', async () => {
+    signIn('alice')
+    let page = await pageLoad()
+    const journal = page.journal.createJournal(() => stateOf(recorded(5)))
+    journal.begin()
+    await journal.flush()
+    const del = IDBObjectStore.prototype.delete
+    IDBObjectStore.prototype.delete = () => {
+      throw new DOMException('refused', 'UnknownError')
+    }
+    try {
+      await journal.discard()
+    } finally {
+      IDBObjectStore.prototype.delete = del
+    }
+    expect(storage.getItem('carmanah-maps.alice.track-gone')).not.toBeNull()
+    page = await pageLoad()
+    expect(await page.journal.loadJournal()).toBeNull()
+    await new Promise((r) => setTimeout(r, 30))
+    // Removed this time, and the mark with it.
+    expect(storage.getItem('carmanah-maps.alice.track-gone')).toBeNull()
+    page = await pageLoad()
+    expect(await page.journal.loadJournal()).toBeNull()
+  })
+
+  it('removing a person while their map page is recording: nothing of theirs comes back', async () => {
+    signIn('alice')
+    const recording = await pageLoad()
+    const t = recorded(30)
+    const journal = recording.journal.createJournal(() => stateOf(t))
+    journal.begin()
+    expect(await journal.flush()).toBe('ok')
+
+    // The crew app removes Alice (another page): the recording page is told to let go.
+    const crewApp = await pageLoad()
+    await crewApp.deleteOwnerData('alice')
+
+    // The recording page, on its way out: its last fixes, the tail, a write.
+    for (let i = 0; i < 5; i++) addFix(t, { position: at(0, 500 + i * 10), time: T0 + 600_000 + i * 1000 })
+    journal.keepTail()
+    expect(await journal.flush()).toBe('failed')
+    expect([...Array(storage.length).keys()].map((i) => storage.key(i)).filter((k) => k?.startsWith('carmanah-maps.alice.'))).toEqual([])
+    expect((await indexedDB.databases()).map((d) => d.name)).not.toContain('carmanah-maps.alice')
   })
 })

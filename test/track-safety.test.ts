@@ -84,16 +84,37 @@ afterEach(async () => {
   phoneFull(false)
   for (const p of pages.splice(0)) await p.unmount().catch(() => {})
   vi.useRealTimers()
+  clock.restore()
 })
 
-/** A fix from the GPS, `north` metres up the hill. */
-function fix(east: number, north: number, accuracy = 5) {
+/** The phone's clock, moved on by hand (the GPS stamps fixes by it too). */
+const clock = {
+  ahead: 0,
+  spy: null as null | { mockRestore: () => void },
+  /** Move the phone's clock on by `ms`. */
+  pass(ms: number) {
+    if (!this.spy) {
+      const real = Date.now.bind(Date)
+      this.spy = vi.spyOn(Date, 'now').mockImplementation(() => real() + this.ahead)
+    }
+    this.ahead += ms
+  },
+  restore() {
+    this.spy?.mockRestore()
+    this.spy = null
+    this.ahead = 0
+  },
+}
+
+/** A fix from the GPS, `north` metres up the hill, stamped `timestamp` (now). Resolves the position sent. */
+function fix(east: number, north: number, accuracy = 5, timestamp = Date.now()) {
   const [lng, lat] = at(east, north)
   const pos = {
     coords: { longitude: lng, latitude: lat, accuracy, altitude: 300, altitudeAccuracy: 5, speed: null, heading: null },
-    timestamp: Date.now(),
+    timestamp,
   } as unknown as GeolocationPosition
   for (const ok of shared.fixes) ok(pos)
+  return pos
 }
 
 /** One start of the app (a page load), as whoever the crew app's hand-off names. */
@@ -176,6 +197,16 @@ describe('stored as it records, offered back at the next start', () => {
     await page.run(() => vi.advanceTimersByTime(5000))
     await page.settle()
     expect((await stored(page))?.count).toBe(17)
+  })
+
+  it('the page closing stores the latest fixes at once (no unmount, no waiting)', async () => {
+    const page = await startApp()
+    await startTrack(page)
+    await record(page, 6)
+    expect(await stored(page)).toMatchObject({ count: 0 })
+    await page.run(() => window.dispatchEvent(new Event('pagehide')))
+    await page.settle()
+    expect(await stored(page)).toMatchObject({ count: 6 })
   })
 
   it('after a reload: offered back paused, carry on starts a new segment', async () => {
@@ -295,6 +326,90 @@ describe('stored as it records, offered back at the next start', () => {
   })
 })
 
+describe('nothing is lost at Stop, or to a stale fix', () => {
+  it('ten looks at the phone between locks, one fix each: Stop offers a track of ten points, and it saves', async () => {
+    const page = await startApp()
+    await startTrack(page)
+    for (let i = 0; i < 10; i++) {
+      if (i) clock.pass(5 * 60_000)
+      await page.run(() => fix(i * 400, 0))
+      await page.run(() => fix(i * 400, 1)) // jitter
+    }
+    await page.settle()
+    expect((shared.map!.trackPoints as unknown[]).length).toBe(10)
+    await page.click(page.button('Stop'))
+    expect(page.banner()?.textContent).toContain('Save track')
+    expect((shared.map!.trackPoints as unknown[]).length).toBe(10)
+    expect(shared.map!.trackBreaks).toEqual([])
+    await page.click(page.button('Save track'))
+    const lines = (await page.store.listFeatures()).filter((f) => f.kind === 'line')
+    expect(lines.map((f) => f.coordinates.length)).toEqual([10])
+  })
+
+  it('after Resume, a position the phone had kept is not taken as new', async () => {
+    const page = await startApp()
+    await startTrack(page)
+    let last: GeolocationPosition | undefined
+    for (let i = 0; i < 5; i++) await page.run(() => void (last = fix(0, i * 10)))
+    await page.settle()
+    expect(page.banner()?.textContent).toContain('40 m')
+    await page.click(page.button('Pause'))
+    clock.pass(5 * 60_000)
+    await page.click(page.button('Resume'))
+    // The phone hands over where it was when paused, as it was then...
+    await page.run(() => {
+      for (const ok of shared.fixes) ok(last!)
+    })
+    // ...and two seconds later where it is now, 500 m on.
+    clock.pass(2000)
+    await page.run(() => fix(500, 40))
+    await page.settle()
+    // A new part starts at the real fix: no 500 m leg in two seconds.
+    expect(page.banner()?.textContent).toContain('40 m')
+    expect((shared.map!.trackPoints as unknown[]).length).toBe(6)
+    expect(shared.map!.trackBreaks).toEqual([5])
+  })
+})
+
+describe('two pages, one track', () => {
+  it('discarded in a second window: the first stops, says so, and writes nothing back', async () => {
+    const first = await startApp()
+    await startTrack(first)
+    await record(first, 5)
+    await screenGoes(first, 'hidden')
+    await screenGoes(first, 'visible')
+    // A second window, opened while the first records: it is offered the track.
+    const second = await startApp()
+    expect(second.banner()?.textContent).toContain("This track wasn't finished when Maps closed")
+    await second.click(second.button('Discard'))
+    await second.click(second.button('Tap again to discard'))
+    expect(await stored(second)).toBeUndefined()
+    // The first finds out at its next write.
+    await screenGoes(first, 'hidden')
+    await screenGoes(first, 'visible')
+    expect(first.banner()).toBeNull()
+    expect(first.toast()).toContain('This track was saved, discarded or carried on in another Maps window')
+    expect(await stored(first)).toBeUndefined()
+    expect(localStorage.getItem('carmanah-maps.u-crew-1.track-tail')).toBeNull()
+  })
+
+  it('carried on in a second window: that one records it, the first stops', async () => {
+    const first = await startApp()
+    await startTrack(first)
+    await record(first, 5)
+    await screenGoes(first, 'hidden')
+    await screenGoes(first, 'visible')
+    const second = await startApp()
+    await second.click(second.button('Carry on'))
+    await record(second, 3, 300)
+    await screenGoes(second, 'hidden')
+    await screenGoes(second, 'visible')
+    expect(first.banner()).toBeNull()
+    expect(second.banner()?.textContent).toContain('Recording pauses')
+    expect(await stored(second)).toMatchObject({ count: 8, phase: 'recording' })
+  })
+})
+
 describe('a full phone', () => {
   it('a track that fails to save stays on screen with a message, and saves once there is room', async () => {
     const page = await startApp()
@@ -318,8 +433,7 @@ describe('a full phone', () => {
     expect(lines[0].coordinates).toHaveLength(8)
   })
 
-  it('a track offered back, saved on a full phone: the message is about the save, and the banner says it is not kept', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  it('a track offered back, saved on a full phone: the message is about the save, and it is still stored as it was', async () => {
     const before = await startApp()
     await startTrack(before)
     await record(before, 5)
@@ -327,11 +441,29 @@ describe('a full phone', () => {
     await before.unmount()
     const page = await startApp()
     phoneFull(true)
-    // One tap stops it and saves it: both writes are refused.
+    // One tap stops it and saves it: the save is refused.
+    await page.click(page.button('Save track'))
+    expect(page.toast()).toContain("Couldn't save the track. It's still here")
+    expect(page.banner()?.textContent).not.toContain('Not stored on the phone just now')
+    expect(page.button('Save track')).toBeTruthy()
+    phoneFull(false)
+    expect(await stored(page)).toMatchObject({ count: 5 })
+    await page.click(page.button('Save track'))
+    expect(page.banner()).toBeNull()
+    expect((await page.store.listFeatures()).filter((f) => f.kind === 'line')).toHaveLength(1)
+    expect(await stored(page)).toBeUndefined()
+  })
+
+  it('its own recording, stopped on a full phone: the banner says it is not stored, until there is room', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const page = await startApp()
+    await startTrack(page)
+    await record(page, 5)
+    phoneFull(true)
+    await page.click(page.button('Stop'))
     await page.click(page.button('Save track'))
     expect(page.toast()).toContain("Couldn't save the track. It's still here")
     expect(page.banner()?.textContent).toContain('Not stored on the phone just now: closing Maps may lose some of this track.')
-    expect(page.button('Save track')).toBeTruthy()
     // Room again: within a few seconds it is stored, and the warning goes.
     phoneFull(false)
     await page.run(() => vi.advanceTimersByTime(5000))
@@ -412,6 +544,77 @@ describe('a full phone', () => {
     await page.run(() => (shared.map!.onSaveMeasure as (k: string, p: Position[]) => void)('line', [at(0, 0), at(0, 100)]))
     await page.settle()
     expect(shared.map!.measureMode).toBe(false)
+  })
+})
+
+describe('removal and reading that fail', () => {
+  it('a discard whose removal fails is not offered again at the next start', async () => {
+    let page = await startApp()
+    await startTrack(page)
+    await record(page, 5)
+    await page.click(page.button('Stop'))
+    const del = IDBObjectStore.prototype.delete
+    IDBObjectStore.prototype.delete = () => {
+      throw new DOMException('refused', 'UnknownError')
+    }
+    try {
+      await page.click(page.button('Discard'))
+      await page.click(page.button('Tap again to discard'))
+    } finally {
+      IDBObjectStore.prototype.delete = del
+    }
+    expect(page.banner()).toBeNull()
+    expect(await stored(page)).toMatchObject({ count: 5 })
+    page = await startApp()
+    expect(page.banner()).toBeNull()
+    await page.settle()
+    expect(await stored(page)).toBeUndefined()
+  })
+
+  it('if the look at start fails, a tap on Track looks again and offers the track instead of starting over it', async () => {
+    const before = await startApp()
+    await startTrack(before)
+    await record(before, 5)
+    await before.run(() => window.dispatchEvent(new Event('pagehide')))
+    await before.unmount()
+    await before.settle()
+    const kept = (await stored(before)) as unknown as { id: string; writer: string; count: number }
+    // Reading lists refused (the journal's pages, and My Data, which says so itself).
+    const reads = { getAll: IDBObjectStore.prototype.getAll }
+    IDBObjectStore.prototype.getAll = () => {
+      throw new DOMException('refused', 'UnknownError')
+    }
+    let page: Page
+    try {
+      page = await startApp()
+      expect(page.banner()).toBeNull()
+    } finally {
+      Object.assign(IDBObjectStore.prototype, reads)
+    }
+    await page.click(page.bar('track'))
+    expect(page.banner()?.textContent).toContain("This track wasn't finished when Maps closed")
+    // The same recording, by the same page, with the same points: not started over.
+    expect(await stored(page)).toMatchObject({ id: kept.id, writer: kept.writer, count: 5 })
+  })
+
+  it('removing the person while their map page records: nothing of theirs comes back', async () => {
+    const page = await startApp()
+    await startTrack(page)
+    await record(page, 5)
+    await screenGoes(page, 'hidden')
+    await screenGoes(page, 'visible')
+    // The crew app removes them (another page, its own copy of the code).
+    vi.resetModules()
+    const { deleteOwnerData } = await import('../src/lib/storage/delete-owner')
+    await deleteOwnerData('u-crew-1')
+    // The map page, closing: its last fixes, the page going, the next write.
+    await record(page, 3, 300)
+    await page.run(() => window.dispatchEvent(new Event('pagehide')))
+    await screenGoes(page, 'hidden')
+    await page.settle()
+    const keys = Object.keys(localStorage).filter((k) => k.startsWith('carmanah-maps.u-crew-1.'))
+    expect(keys).toEqual([])
+    expect((await indexedDB.databases()).map((d) => d.name)).not.toContain('carmanah-maps.u-crew-1')
   })
 })
 

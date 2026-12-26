@@ -100,21 +100,31 @@ describe('recording', () => {
     expect(markPause([])).toEqual([])
   })
 
-  it('on stop, a segment of a single fix is dropped so the saved track is valid lines', () => {
+  it('on stop, a segment of a single fix joins a line, so no fix is lost and the saved track is valid lines', () => {
     let pts = recordWithPause()
     pts = markPause(pts)
     pts = appendFix(pts, at(2000, 0), T0 + 3_600_000) // resumed, one fix, stopped
     expect(trackSegmentStarts(pts)).toEqual([11, 22])
     const done = finishTrack(pts)
-    expect(done).toHaveLength(22)
+    // The lone fix joins the line before it.
+    expect(done).toHaveLength(23)
     expect(trackSegmentStarts(done)).toEqual([11])
+    expect(done[22].position).toEqual(at(2000, 0))
     expect(done[done.length - 1].pausedAfter).toBeUndefined()
-    // A lone first fix goes too.
-    const lone = finishTrack(markPause([{ position: at(0, 0), time: T0, altitude: null }]).concat(
-      appendFix([], at(0, 50), T0 + 1000), appendFix([], at(0, 60), T0 + 2000),
-    ))
-    expect(lone).toHaveLength(2)
+    // A lone first fix: the next segment carries on from it.
+    const lone = finishTrack(
+      markPause([{ position: at(0, 0), time: T0, altitude: null }]).concat(
+        appendFix([], at(0, 50), T0 + 1000),
+        appendFix([], at(0, 60), T0 + 2000),
+      ),
+    )
+    expect(lone).toHaveLength(3)
     expect(trackSegmentStarts(lone)).toEqual([])
+    // Only lone fixes (a look at the phone between locks, ten times): one line of all ten.
+    const looks = Array.from({ length: 10 }, (_, i): TrackPoint => ({ position: at(i * 400, 0), time: T0 + i * 300_000, altitude: null, pausedAfter: i < 9 }))
+    const all = finishTrack(looks)
+    expect(all).toHaveLength(10)
+    expect(trackSegmentStarts(all)).toEqual([])
   })
 })
 

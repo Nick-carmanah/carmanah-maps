@@ -39,13 +39,16 @@ export interface NavToolsDeps {
   map: MlMap | null
   features: UserFeature[]
   hiddenLayerIds: Set<string>
-  /** Save a placemark or line the normal way (naming, layer style, opens its sheet). */
+  /**
+   * Save a placemark or line the normal way (naming, layer style, opens its
+   * sheet). Resolves null if it wasn't stored (it says itself why).
+   */
   createFeature: (
     kind: 'pin' | 'line',
     coordinates: Position | Position[],
     notes: string,
     opts: { label: string; layer?: string },
-  ) => void
+  ) => Promise<unknown> | void
   notify: (message: string, isError?: boolean) => void
   /** Leave pin/measure modes before a tool takes over. */
   onBeforeTool: () => void
@@ -402,8 +405,12 @@ export function useNavTools(deps: NavToolsDeps) {
   )
 
   const savePoint = (p: ProjectedPoint) => {
-    setOpen(null)
-    deps.createFeature('pin', p.position, `Projected ${p.description}`, { label: 'Projected' })
+    // The sheet, and the bearing and distance typed in it, stay until the pin is stored (a full phone).
+    void Promise.resolve(deps.createFeature('pin', p.position, `Projected ${p.description}`, { label: 'Projected' })).then(
+      (saved) => {
+        if (saved !== null) setOpen(null)
+      },
+    )
   }
 
   const fromForLists = here() ?? crosshair()

@@ -1,4 +1,4 @@
-import { GUEST_OWNER, pageOwnerId } from './owner'
+import { GUEST_OWNER, ownerReleased, pageOwnerId } from './owner'
 
 /**
  * Small personal settings (units, call sign profile) that must be readable
@@ -39,8 +39,13 @@ export function readOwnerPref(name: string): string | null {
   return readStoredKey(ownerPrefKey(name))
 }
 
-/** Best effort: if storage is full or blocked, the setting holds for this session only. */
+/**
+ * Best effort: if storage is full or blocked, the setting holds for this
+ * session only. Nothing is written for a person whose data this page has
+ * let go of (owner.ts releaseOwner): it is being removed.
+ */
 export function writeOwnerPref(name: string, value: string): void {
+  if (ownerReleased(pageOwnerId())) return
   try {
     storage()?.setItem(ownerPrefKey(name), value)
   } catch {
