@@ -16,11 +16,11 @@ import {
   DEFAULT_LAYERS,
   DEFAULT_LINE_WIDTH,
   FEATURE_COLORS,
-  FIRE_SYMBOLS,
   featureGeometry,
   type UserFeature,
 } from './features'
 import { NWCG_SYMBOLS } from './nwcg'
+import { FIELD_SYMBOLS, SYMBOL_GROUPS } from './symbol-set'
 import { TRACK_TYPES } from './naming'
 import type { FeaturePhoto, IconAsset } from './store'
 import { startsOfParts } from './track'
@@ -52,6 +52,9 @@ export interface LayerStyle {
   fillOpacity?: number
   /** Default pin symbol (see UserFeature.symbol). */
   symbol?: string
+  /** The picture that came with a default `symbol` this version of the app
+   * doesn't know (see UserFeature.symbolIcon). */
+  symbolIcon?: string
 }
 
 export interface LayerSource {
@@ -185,7 +188,8 @@ export function layerPath(layers: Layer[], id: string): string {
 export const AUTO_LAYER_NAMES = new Set<string>([
   ...Object.values(DEFAULT_LAYERS),
   'Tracks',
-  ...Object.values(FIRE_SYMBOLS).map((s) => s.layer),
+  ...SYMBOL_GROUPS.map((g) => g.layer),
+  ...FIELD_SYMBOLS.map((s) => s.layer),
   ...NWCG_SYMBOLS.map((s) => s.layer),
   ...TRACK_TYPES.map((t) => t.layer),
 ])

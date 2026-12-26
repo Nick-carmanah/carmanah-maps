@@ -75,9 +75,11 @@ describe('iOS 15', () => {
   })
 
   // From 15.4 or later. src/lib/compat.ts has newId() and last() instead.
+  // A canvas's roundRect (16.0) threw while the map's symbols were being
+  // drawn; they are drawn from path data now (src/lib/symbol-set/draw.ts).
   it('no JavaScript it doesn’t have', () => {
     const newer =
-      /randomUUID|\.at\(|Object\.(hasOwn|groupBy)|\.findLast|\.to(Sorted|Reversed|Spliced)\(|AbortSignal\.(timeout|any)|canParse|withResolvers|fromAsync/
+      /randomUUID|\.at\(|Object\.(hasOwn|groupBy)|\.findLast|\.to(Sorted|Reversed|Spliced)\(|AbortSignal\.(timeout|any)|canParse|withResolvers|fromAsync|\.roundRect\(/
     expect(found(/\.[cm]?[jt]sx?$/, newer).filter((f) => !/^src\/lib\/(compat|old-safari)\.ts/.test(f))).toEqual([])
   })
 

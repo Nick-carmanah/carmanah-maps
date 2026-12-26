@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { displaySymbol } from '../lib/avenza-icons'
-import { FEATURE_COLORS, FIRE_SYMBOLS, type UserFeature } from '../lib/features'
+import { FEATURE_COLORS, type UserFeature } from '../lib/features'
 import { DEFAULT_FENCE_RADIUS_M } from '../lib/fences'
 import {
   attrValueValid,
@@ -14,15 +14,15 @@ import {
 import { inputDistanceUnit } from '../lib/units'
 import { useUnitSettings } from '../hooks/useUnitSettings'
 import { buildConventionName, TRACK_TYPES } from '../lib/naming'
-import { NWCG_SYMBOLS, nwcgIconUrl } from '../lib/nwcg'
-import { getIcon } from '../lib/store'
-import { ICON_PREFIX, isImportedIcon } from '../lib/symbols'
+import { symbolLayer } from '../lib/symbol-set'
+import { symbolChoicePatch } from '../lib/symbols'
 import { navTargetPosition } from '../hooks/useNavigation'
 import FeatureIcon from './FeatureIcon'
 import FeatureReadView, { type PhotoThumb } from './FeatureReadView'
 import FeatureStatLine from './FeatureStatLine'
 import GoogleMapsButton from './GoogleMapsButton'
 import PhotoViewer from './PhotoViewer'
+import SymbolField from './SymbolField'
 import { useBackLayer } from '../hooks/useBackLayer'
 import type { ReactNode } from 'react'
 
@@ -162,11 +162,6 @@ function FeatureEditForm({
     return () => clearTimeout(t)
   }, [armedPhoto])
   const photoInputRef = useRef<HTMLInputElement>(null)
-  const [nwcgOpen, setNwcgOpen] = useState(false)
-  const [symbolSearch, setSymbolSearch] = useState('')
-  const nwcgMatches = NWCG_SYMBOLS.filter((s) =>
-    s.label.toLowerCase().includes(symbolSearch.toLowerCase()),
-  )
 
   const layer = layers.find((l) => l.id === feature.layerId)
   // Avenza's photo fields stay in the layer's schema but aren't shown empty.
@@ -176,8 +171,6 @@ function FeatureEditForm({
   // The symbol the map draws: the pin's own, or the one standing in for an
   // Avenza built-in icon (the pin then still has no `symbol` of its own).
   const shownSymbol = displaySymbol(feature)
-  /** Restyling a pin drops its remote icon; it keeps the symbol it was showing. */
-  const keepShownSymbol = shownSymbol && !feature.symbol ? { symbol: shownSymbol } : {}
 
   // The notes box is as tall as its text; CSS caps it at about 8 lines, then
   // it scrolls inside.
@@ -216,7 +209,11 @@ function FeatureEditForm({
   // but only while it sits in one of the automatic layers.
   const autoLayer = (name: string) => (isAutoLayer(layer) ? { layerId: onEnsureLayer(name) } : {})
 
-  const iconUrl = useImportedIconUrl(feature.symbol)
+  /** A symbol chosen in the form: its key, or '' for a plain pin. */
+  const pickSymbol = (key: string) => {
+    const files = key ? symbolLayer(key) : undefined
+    update({ ...symbolChoicePatch(feature, key), ...(files ? autoLayer(files) : {}) })
+  }
 
   return (
     <div className="feature-sheet feature-edit">
@@ -261,70 +258,7 @@ function FeatureEditForm({
           </div>
         )}
 
-        {feature.kind === 'pin' && (
-          <div className="symbol-row">
-            <button
-              className={`symbol-btn${!shownSymbol ? ' selected' : ''}`}
-              onClick={() =>
-                // A pin drawn as a symbol only because of its Avenza icon
-                // lets go of that icon, or it would stay a symbol.
-                update({ symbol: '', ...(shownSymbol && !feature.symbol ? { iconHref: undefined } : {}) })
-              }
-              title="Plain pin"
-            >
-              ●
-            </button>
-            {isImportedIcon(feature.symbol) && (
-              <button className="symbol-btn selected" title="Icon from the imported file">
-                {iconUrl ? <img src={iconUrl} alt="" className="imported-icon" /> : '?'}
-              </button>
-            )}
-            {Object.entries(FIRE_SYMBOLS).map(([key, s]) => (
-              <button
-                key={key}
-                className={`symbol-btn${shownSymbol === key ? ' selected' : ''}`}
-                style={{
-                  background: s.color,
-                  borderRadius:
-                    s.shape === 'triangle' ? '4px' : s.shape === 'square' ? '8px' : '50%',
-                }}
-                onClick={() => update({ symbol: key, iconHref: undefined, ...autoLayer(s.layer) })}
-                title={`${s.label}${isAutoLayer(layer) ? ` → ${s.layer} layer` : ''}`}
-              >
-                {s.text}
-              </button>
-            ))}
-            <button
-              className={`btn small${nwcgOpen ? ' active' : ''}`}
-              onClick={() => setNwcgOpen((o) => !o)}
-            >
-              {nwcgOpen ? '▴ NWCG' : `▾ NWCG (${NWCG_SYMBOLS.length})`}
-            </button>
-          </div>
-        )}
-
-        {feature.kind === 'pin' && nwcgOpen && (
-          <div className="nwcg-picker">
-            <input
-              value={symbolSearch}
-              onChange={(e) => setSymbolSearch(e.target.value)}
-              placeholder="Search NWCG GeoOps symbols…"
-            />
-            <div className="nwcg-grid">
-              {nwcgMatches.map((s) => (
-                <button
-                  key={s.key}
-                  className={`nwcg-btn${shownSymbol === s.key ? ' selected' : ''}`}
-                  onClick={() => update({ symbol: s.key, iconHref: undefined, ...autoLayer(s.layer) })}
-                  title={`${s.label}${isAutoLayer(layer) ? ` → ${s.layer} layer` : ''}`}
-                >
-                  <img src={nwcgIconUrl(s.file)} alt="" />
-                  <span>{s.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+        {feature.kind === 'pin' && <SymbolField feature={feature} onPick={pickSymbol} />}
 
         <div className="layer-field">
           <span>Layer</span>
@@ -515,17 +449,24 @@ function FeatureEditForm({
         {navigation}
 
         <div className="sheet-row">
-          <div className="color-swatches">
-            {FEATURE_COLORS.map((c) => (
-              <button
-                key={c}
-                className={`swatch${feature.color === c ? ' selected' : ''}`}
-                style={{ background: c }}
-                onClick={() => update({ color: c, iconHref: undefined, ...keepShownSymbol })}
-                aria-label={`Color ${c}`}
-              />
-            ))}
-          </div>
+          {/* A symbol has its own colours, so a pin that shows one has no
+              colour to pick here. It keeps the colour it had, and shows it
+              again as a plain pin (SymbolField says so). */}
+          {shownSymbol ? (
+            <span />
+          ) : (
+            <div className="color-swatches">
+              {FEATURE_COLORS.map((c) => (
+                <button
+                  key={c}
+                  className={`swatch${feature.color === c ? ' selected' : ''}`}
+                  style={{ background: c }}
+                  onClick={() => update({ color: c, iconHref: undefined })}
+                  aria-label={`Color ${c}`}
+                />
+              ))}
+            </div>
+          )}
           <span className="sheet-actions">
             {onNavigate && (
               <button className="btn" onClick={() => onNavigate(feature.id)}>
@@ -545,25 +486,4 @@ function FeatureEditForm({
       {viewPhoto && <PhotoViewer url={viewPhoto} onClose={() => setViewPhoto(null)} />}
     </div>
   )
-}
-
-/** Object URL for an icon restored from an imported KMZ. */
-function useImportedIconUrl(symbol: string | undefined): string | null {
-  const [url, setUrl] = useState<string | null>(null)
-  useEffect(() => {
-    setUrl(null)
-    if (!isImportedIcon(symbol)) return
-    let objectUrl: string | null = null
-    let cancelled = false
-    getIcon(symbol!.slice(ICON_PREFIX.length)).then((asset) => {
-      if (!asset || cancelled) return
-      objectUrl = URL.createObjectURL(asset.blob)
-      setUrl(objectUrl)
-    })
-    return () => {
-      cancelled = true
-      if (objectUrl) URL.revokeObjectURL(objectUrl)
-    }
-  }, [symbol])
-  return url
 }
