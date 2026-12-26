@@ -17,12 +17,16 @@
 
    Above the top bar, My Maps and every sheet; under the camera scanner and a
    full-screen photo (z-index 100 and 200), which keep their dark look.
-   Send by QR is as high as the scanner, so it carries a strip of its own. */
+   Send by QR is as high as the scanner, so it carries a strip of its own.
+
+   While the keyboard is up an iPhone can slide the page up under the clock;
+   the app follows the part that shows (--visible-top, src/lib/keyboard-fit.ts)
+   and so does the strip. */
 :root[data-theme='sunlight'] body::before,
 :root[data-theme='sunlight'] .qr-send::before {
   content: '';
   position: fixed;
-  top: 0;
+  top: var(--visible-top, 0px);
   left: 0;
   right: 0;
   height: env(safe-area-inset-top);
@@ -119,6 +123,19 @@
 :root[data-theme='sunlight'] .layer-panel .layer-row.dimmed :is(.name, .meta) {
   color: var(--text-disabled);
   font-style: italic;
+}
+
+/* The navigation pointer with no direction to point in yet: an empty dashed
+   outline in the grey of what is switched off, where Dark fades it. */
+:root[data-theme='sunlight'] .nav-pointer.unknown {
+  opacity: 1;
+}
+
+:root[data-theme='sunlight'] .nav-pointer.unknown path {
+  fill: none;
+  stroke: var(--text-disabled);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 2;
 }
 
 /* ---- Selected: yellow, and a frame twice as thick ---- */

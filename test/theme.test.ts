@@ -20,6 +20,7 @@ import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { themeBootScript } from '../build/theme-boot'
+import { DARK_LOOK } from './fixtures/dark-look'
 import { memoryStorage } from './helpers/mock-capacitor'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -41,13 +42,20 @@ interface Rule {
   selector: string
   line: number
   decls: [property: string, value: string][]
+  /** The at-rules it is inside, outermost first: "@media (min-width: 600px)", "@keyframes rec-pulse". */
+  within: string[]
 }
 
-/** Every rule of a stylesheet, those inside @media and @supports too. */
+/**
+ * Every block of declarations in a stylesheet: rules, those inside @media,
+ * @supports and any other at-rule that holds rules, the steps of @keyframes
+ * (selector "50%"), and at-rules that hold declarations themselves
+ * (@font-face, @page), under their own name.
+ */
 function rules(css: string): Rule[] {
   const out: Rule[] = []
   const text = code(css)
-  const walk = (from: number, to: number) => {
+  const walk = (from: number, to: number, within: string[]) => {
     let i = from
     while (i < to) {
       const open = text.indexOf('{', i)
@@ -59,14 +67,19 @@ function rules(css: string): Rule[] {
         else if (text[j] === '}') depth--
         j++
       }
-      const head = text.slice(i, open).trim()
-      if (/^@(media|supports)\b/.test(head)) walk(open + 1, j - 1)
-      else if (!head.startsWith('@')) {
+      const head = text
+        .slice(i, open)
+        .replace(/@[^{};]*;/g, '') // @import, @charset: a line, not a block
+        .trim()
+        .replace(/\s+/g, ' ')
+      const body = text.slice(open + 1, j - 1)
+      if (head.startsWith('@') && body.includes('{')) walk(open + 1, j - 1, [...within, head])
+      else {
         out.push({
-          selector: head.replace(/\s+/g, ' '),
+          selector: head,
           line: text.slice(0, open).split('\n').length,
-          decls: text
-            .slice(open + 1, j - 1)
+          within,
+          decls: body
             .split(';')
             .map((d) => d.trim())
             .filter(Boolean)
@@ -79,7 +92,7 @@ function rules(css: string): Rule[] {
       i = j
     }
   }
-  walk(0, text.length)
+  walk(0, text.length, [])
   return out
 }
 
@@ -161,8 +174,30 @@ const SURFACES = [
 ]
 /** The same while a finger is on them. */
 const PRESSED = ['--bg-press', '--bg-press-row', '--bg-press-menu', '--bg-press-list']
-/** Where a field's hint and a switched-off button's label are drawn. */
-const FIELDS = ['--bg', '--bg-page', '--bg-sheet', '--bg-menu', '--bg-row', '--bg-note', '--bg-control', '--bg-control-strong']
+/** A field or a box marked wrong, or warned about. */
+const BOXES = ['--warn-bg', '--invalid-bg']
+/** What is selected, or on. */
+const SELECTED = ['--selected-bg', '--selected-bg-soft', '--selected-bg-strong', '--selected-tint']
+
+/** Black and grey text: names, values, labels, headings. */
+const READING = [
+  '--text',
+  '--text-strong',
+  '--text-soft',
+  '--text-bright',
+  '--text-muted',
+  '--text-hint',
+  '--text-dim',
+  '--text-label',
+  '--text-faint',
+  '--text-seg',
+  '--text-heading',
+  '--text-link',
+]
+/** Words in a colour that says something: error, warning, good news, information. */
+const WORDS = ['--danger-text', '--warn-text', '--warn-text-soft', '--result-text', '--ok-text', '--go-text', '--info-text', '--tel-note']
+/** What a field asks for before anything is typed, and the label of what is switched off. */
+const HINTS = ['--text-placeholder', '--text-placeholder-soft', '--text-disabled']
 /** These float over the map or the camera: what shows through them is anything. */
 const OVER_MAP = new Set([
   '--bg-sheet',
@@ -196,48 +231,24 @@ interface Check {
   min?: number
 }
 
+/*
+ * Each text check pairs every colour of a kind with every fill that kind of
+ * text can be on, in any state: at rest, under a finger, in a band of a list,
+ * in a box marked wrong. Wider than any one screen on purpose. A table that
+ * lists only the pairs someone remembered lets the others through: a hint in
+ * a box marked wrong, a red label under a finger.
+ */
 const CHECKS: Check[] = [
-  {
-    name: 'text on sheets, lists, fields and buttons',
-    kind: 'text',
-    of: [
-      '--text',
-      '--text-strong',
-      '--text-soft',
-      '--text-bright',
-      '--text-muted',
-      '--text-hint',
-      '--text-dim',
-      '--text-label',
-      '--text-faint',
-      '--text-seg',
-      '--text-heading',
-      '--text-link',
-    ],
-    on: SURFACES,
-  },
-  {
-    name: 'coloured words (error, warning, good news, information)',
-    kind: 'text',
-    of: ['--danger-text', '--warn-text', '--warn-text-soft', '--result-text', '--ok-text', '--go-text', '--info-text', '--tel-note'],
-    on: SURFACES,
-  },
-  // A press lasts a moment and the finger is on it: readable is enough.
-  {
-    name: 'text while pressed',
-    kind: 'text',
-    of: ['--text', '--text-strong', '--text-soft', '--text-muted', '--text-dim', '--text-seg', '--danger-text'],
-    on: PRESSED,
-    min: 4.5,
-  },
-  { name: 'field hints and switched-off labels', kind: 'text', of: ['--text-placeholder', '--text-placeholder-soft', '--text-disabled'], on: FIELDS },
-  {
-    name: 'text on a selected row or button',
-    kind: 'text',
-    of: ['--selected-text', '--text', '--text-strong', '--text-soft'],
-    on: ['--selected-bg', '--selected-bg-soft', '--selected-tint'],
-  },
-  { name: 'the label of a button that is on', kind: 'text', of: ['--selected-text'], on: ['--selected-bg-strong'] },
+  { name: 'text on sheets, lists, fields and buttons', kind: 'text', of: READING, on: SURFACES },
+  { name: 'coloured words (error, warning, good news, information)', kind: 'text', of: WORDS, on: SURFACES },
+  // Any button or row can be under a finger, whatever is written on it.
+  { name: 'text while pressed', kind: 'text', of: [...READING, ...WORDS], on: PRESSED },
+  // A switched-off button does not answer a finger, but some browsers still
+  // draw it as pressed while the finger is down: that fill counts too.
+  { name: 'field hints and switched-off labels', kind: 'text', of: HINTS, on: [...SURFACES, ...PRESSED, ...BOXES] },
+  { name: 'text on a selected row or button', kind: 'text', of: ['--selected-text', ...READING], on: SELECTED },
+  // The row of the map that is open: "You are here", "GPS on".
+  { name: 'coloured words on the row of the map that is open', kind: 'text', of: WORDS, on: ['--selected-tint'] },
   { name: 'text on a filled yellow mark', kind: 'text', of: ['--on-selected-fill', '--on-selected-fill-alt'], on: ['--selected-fill'] },
   {
     name: 'white on a filled button (main, delete, error)',
@@ -245,7 +256,7 @@ const CHECKS: Check[] = [
     of: ['--on-accent'],
     on: ['--primary-bg', '--primary-bg-press', '--delete-bg', '--danger-bg', '--toast-error-bg', '--warning-btn-bg', '--chrome-alert-bg'],
   },
-  { name: 'text on a warning or an error box', kind: 'text', of: ['--text', '--text-soft', '--warn-text', '--warn-text-soft'], on: ['--warn-bg', '--invalid-bg'] },
+  { name: 'text on a warning or an error box', kind: 'text', of: [...READING, ...WORDS], on: BOXES },
   { name: 'a phone number to tap', kind: 'text', of: ['--tel-text', '--tel-note'], on: ['--tel-bg', '--tel-bg-press'] },
   { name: 'the navigation readout', kind: 'text', of: ['--nav-text', '--nav-sub', '--nav-warn'], on: ['--nav-bg'] },
   { name: 'coordinate bar, map buttons and tool bar', kind: 'text', of: ['--chrome-text', '--chrome-state', '--chrome-readout', '--compass-n'], on: ['--chrome-bg'] },
@@ -254,9 +265,8 @@ const CHECKS: Check[] = [
     kind: 'text',
     of: ['--chrome-text', '--chrome-state', '--chrome-readout', '--compass-n'],
     on: ['--chrome-press', '--chrome-press-btn'],
-    min: 4.5,
   },
-  { name: 'a map button that is switched off', kind: 'text', of: ['--chrome-disabled'], on: ['--chrome-bg'] },
+  { name: 'a map button that is switched off', kind: 'text', of: ['--chrome-disabled'], on: ['--chrome-bg', '--chrome-press', '--chrome-press-btn'] },
   { name: 'a map button that is on', kind: 'text', of: ['--chrome-on'], on: ['--chrome-on-bg'] },
   { name: 'messages', kind: 'text', of: ['--toast-text'], on: ['--toast-bg'] },
   { name: 'the scale bar and map credits', kind: 'text', of: ['--scale-text', '--credits-text'], on: ['--scale-bg', '--credits-bg'] },
@@ -281,21 +291,21 @@ const CHECKS: Check[] = [
     ],
     on: SURFACES,
   },
-  { name: 'lines between rows', kind: 'line', of: ['--divider', '--divider-soft', '--divider-strong', '--divider-list'], on: [...SURFACES, ...PRESSED] },
+  { name: 'lines between rows', kind: 'line', of: ['--divider', '--divider-soft', '--divider-strong', '--divider-list'], on: [...SURFACES, ...PRESSED, ...SELECTED] },
   {
     name: 'selected and focus marks',
     kind: 'line',
     of: ['--selected-line', '--selected-fill-line', '--focus-line', '--focus-glow', '--pick-ring', '--accent-native'],
     on: SURFACES,
   },
-  { name: 'the edge of a selected row or button', kind: 'line', of: ['--selected-line'], on: ['--selected-bg', '--selected-bg-soft', '--selected-bg-strong', '--selected-tint'] },
+  { name: 'the edge of a selected row or button', kind: 'line', of: ['--selected-line'], on: SELECTED },
   {
     name: 'error, warning and phone-number outlines',
     kind: 'line',
     of: ['--danger-line', '--danger-line-bright', '--invalid-line', '--invalid-line-soft', '--invalid-line-warn', '--warn-line', '--tel-line', '--rec-dot'],
     on: SURFACES,
   },
-  { name: 'the edge of a warning or an error box', kind: 'line', of: ['--warn-line', '--invalid-line', '--invalid-line-soft', '--invalid-line-warn'], on: ['--warn-bg', '--invalid-bg'] },
+  { name: 'the edge of a warning or an error box', kind: 'line', of: ['--warn-line', '--invalid-line', '--invalid-line-soft', '--invalid-line-warn'], on: BOXES },
   // No outline of their own colour: the filled shape is the control.
   {
     name: 'filled buttons against the sheet',
@@ -314,6 +324,8 @@ const CHECKS: Check[] = [
     of: ['--chrome-line', '--chrome-text', '--chrome-divider', '--compass-ring', '--compass-north', '--compass-south'],
     on: ['--chrome-bg'],
   },
+  // The N is written over the tip of the needle's north half (compass-control.ts).
+  { name: 'the compass: N where it lies over the needle', kind: 'line', of: ['--compass-n'], on: ['--compass-north'] },
   // Its edge takes the icon's colour (phone-ui.css). Sunlight's extra black frame is checked with "selected" below.
   { name: 'a map button that is on: icon and edge', kind: 'line', of: ['--chrome-on'], on: ['--chrome-on-bg'] },
   { name: 'messages: the edge', kind: 'line', of: ['--toast-line'], on: ['--toast-bg'] },
@@ -367,6 +379,23 @@ const NOT_CHECKED: Record<string, string[]> = {
   'the back of the pointer, under its own edge': ['--nav-pointer-line'],
 }
 
+/** Fills that hold a shape, a bar or a picture, never words. Each is checked as a line against what it sits on. */
+const NOTHING_WRITTEN_ON = [
+  // Progress bars: a track and how far along it.
+  '--bar-track-gps',
+  '--bar-fill-gps',
+  '--bar-track-import',
+  '--bar-fill-import',
+  '--bar-track-pack',
+  '--bar-fill-pack',
+  // The corner handles of the box around an area to send.
+  '--area-box',
+  // The tick in a ticked box, cut out of a filled square.
+  '--on-selected-fill',
+  // The dot beside a track that is recording.
+  '--rec-dot',
+]
+
 /** A fill as it can come out: over the page, or over any map for what floats. */
 function fills(look: LookName, token: string): Rgba[] {
   const colour = parseColour(PALETTE[look][token])
@@ -417,18 +446,18 @@ const lowest = (look: LookName): Record<string, string> =>
 const DARK_TODAY: Record<string, string> = {
   'text on sheets, lists, fields and buttons': '4.43 --text-faint on --bg-control-strong',
   'coloured words (error, warning, good news, information)': '5.89 --info-text on --bg-control-strong',
-  'text while pressed': '6.10 --text-dim on --bg-press',
-  'field hints and switched-off labels': '2.82 --text-disabled on --bg-control-strong',
-  'text on a selected row or button': '8.19 --selected-text on --selected-bg',
-  'the label of a button that is on': '5.66 --selected-text on --selected-bg-strong',
+  'text while pressed': '4.11 --text-faint on --bg-press',
+  'field hints and switched-off labels': '2.61 --text-disabled on --bg-press',
+  'text on a selected row or button': '3.04 --text-faint on --selected-bg-strong',
+  'coloured words on the row of the map that is open': '7.19 --info-text on --selected-tint',
   'text on a filled yellow mark': '11.58 --on-selected-fill-alt on --selected-fill',
   'white on a filled button (main, delete, error)': '5.17 --on-accent on --primary-bg',
-  'text on a warning or an error box': '9.40 --warn-text on --warn-bg',
+  'text on a warning or an error box': '5.50 --text-faint on --warn-bg',
   'a phone number to tap': '7.18 --tel-note on --tel-bg-press',
   'the navigation readout': '8.89 --nav-text on --nav-bg',
   'coordinate bar, map buttons and tool bar': '9.53 --compass-n on --chrome-bg',
   'the same while pressed': '4.66 --compass-n on --chrome-press-btn',
-  'a map button that is switched off': '5.24 --chrome-disabled on --chrome-bg',
+  'a map button that is switched off': '2.56 --chrome-disabled on --chrome-press-btn',
   'a map button that is on': '11.81 --chrome-on on --chrome-on-bg',
   messages: '18.88 --toast-text on --toast-bg',
   'the scale bar and map credits': '14.35 --scale-text on --scale-bg',
@@ -447,6 +476,7 @@ const DARK_TODAY: Record<string, string> = {
   'progress bars: how far (offline map)': '4.05 --bar-fill-pack on --bar-track-pack',
   'the navigation readout: edge and pointer': '2.17 --nav-line on --nav-bg',
   'map buttons: icons, dividers and the compass': '3.34 --chrome-divider on --chrome-bg',
+  'the compass: N where it lies over the needle': '1.98 --compass-n on --compass-north',
   'a map button that is on: icon and edge': '11.81 --chrome-on on --chrome-on-bg',
   'messages: the edge': '18.88 --toast-line on --toast-bg',
   'the scale bar: its line': '13.76 --scale-line on --scale-bg',
@@ -516,6 +546,33 @@ describe('src/theme.css', () => {
     expect(scheme(':root')).toEqual([])
   })
 
+  /** Variables a stylesheet uses for these properties, with where. */
+  const usedFor = (properties: RegExp): Map<string, string> => {
+    const used = new Map<string, string>()
+    for (const sheet of sheets.filter((s) => s !== 'theme.css')) {
+      for (const rule of rules(read(sheet))) {
+        for (const [property, value] of rule.decls) {
+          if (!properties.test(property)) continue
+          for (const m of value.matchAll(/var\(\s*(--[\w-]+)/g)) if (!used.has(m[1])) used.set(m[1], `src/${sheet}:${rule.line} ${rule.selector}`)
+        }
+      }
+    }
+    return used
+  }
+  const notChecked = new Set(Object.values(NOT_CHECKED).flat())
+
+  it('holds every colour that text is written in to the text target, not the lower one for lines', () => {
+    const asText = new Set(CHECKS.filter((c) => c.kind === 'text').flatMap((c) => c.of))
+    const missed = [...usedFor(/^(color|-webkit-text-fill-color)$/)].filter(([name]) => !asText.has(name) && !notChecked.has(name))
+    expect(missed.map(([name, where]) => `${name} (${where})`)).toEqual([])
+  })
+
+  it('counts every fill as something text can be on, or says what is drawn there instead', () => {
+    const under = new Set([...CHECKS.filter((c) => c.kind === 'text').flatMap((c) => c.on), ...NOTHING_WRITTEN_ON])
+    const missed = [...usedFor(/^background(-color)?$/)].filter(([name]) => !under.has(name) && !notChecked.has(name))
+    expect(missed.map(([name, where]) => `${name} (${where})`)).toEqual([])
+  })
+
   it('is told about every variable it has: each one is checked for contrast, or listed with why not', () => {
     const known = new Set([
       ...CHECKS.flatMap((c) => [...c.of, ...c.on]),
@@ -583,7 +640,13 @@ describe('Sunlight: contrast', () => {
   })
 })
 
-describe('Dark: contrast, as it is today', () => {
+describe('Dark: as it is today', () => {
+  // Any change to Dark has to be made twice, here and in the list: never by accident.
+  it('has not changed: every value of the Dark look, one by one (test/fixtures/dark-look.ts)', () => {
+    expect({ ...FIXED, ...DARK }).toEqual(DARK_LOOK)
+    expect(Object.keys(DARK_LOOK)).toHaveLength(Object.keys(FIXED).length + Object.keys(DARK).length)
+  })
+
   it('is what it was: the lowest contrast of every check', () => {
     expect(lowest('dark')).toEqual(DARK_TODAY)
   })
@@ -611,21 +674,65 @@ const FIXED_COLOURS: { sheet: string; selector: string; why: string }[] = [
   { sheet: 'components/MapsLibrary.css', selector: '.base-thumb.satellite', why: 'a small picture of the satellite base map itself' },
 ]
 
-const NAMED =
-  /\b(black|white|red|green|blue|yellow|orange|purple|pink|brown|gr[ae]y|silver|gold|navy|teal|cyan|magenta|maroon|olive|lime|aqua|fuchsia|crimson|tomato|coral|salmon|khaki|indigo|violet|beige|ivory|tan|(?:dark|light|dim|medium|pale)[a-z]+)\b/i
-const LITERAL = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\(/i
+/** Every colour CSS knows by name: the named colours, and the system colours a browser fills in. */
+const COLOUR_NAMES = new Set(
+  (
+    'aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue ' +
+    'chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey ' +
+    'darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray ' +
+    'darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen ' +
+    'fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki ' +
+    'lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen ' +
+    'lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime ' +
+    'limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue ' +
+    'mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive ' +
+    'olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum ' +
+    'powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver ' +
+    'skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white ' +
+    'whitesmoke yellow yellowgreen ' +
+    // System colours, today's and the older set browsers still accept.
+    'accentcolor accentcolortext activetext buttonborder buttonface buttontext canvas canvastext field fieldtext graytext ' +
+    'highlight highlighttext linktext mark marktext selecteditem selecteditemtext visitedtext ' +
+    'activeborder activecaption appworkspace background buttonhighlight buttonshadow captiontext inactiveborder ' +
+    'inactivecaption inactivecaptiontext infobackground infotext menu menutext scrollbar threeddarkshadow threedface ' +
+    'threedhighlight threedlightshadow threedshadow window windowframe windowtext'
+  ).split(' '),
+)
+/** A colour written out: #hex, or any colour function. */
+const LITERAL = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark|device-cmyk)\(/i
+/** Properties whose words are names of other things (a font, an animation, a grid area, what a transition watches). */
+const NAMES_OTHER_THINGS = /^(font|animation|transition|will-change|grid|counter)/
+/** Set from script and holding sizes, never a colour: keyboard-fit.ts, text-scale.ts, NavPanel.tsx. */
+const LAYOUT_VARIABLES = ['--visible-top', '--visible-height', '--text-scale', '--nav-panel-bottom']
 
-/** Colour literals in a stylesheet, as "sheet:line selector { property: value }". */
-function hardCoded(sheet: string): string[] {
-  return rules(read(sheet)).flatMap((rule) =>
+/** The colour a declaration writes out, if it does: a literal or a colour's name. */
+function writtenColour(property: string, value: string): string | null {
+  // What a var() falls back to counts; a var() alone, an address and quoted text do not.
+  const plain = value
+    .replace(/url\([^)]*\)/gi, ' ')
+    .replace(/"[^"]*"|'[^']*'/g, ' ')
+    .replace(/var\(\s*--[\w-]+\s*\)/g, ' ')
+    .replace(/var\(\s*--[\w-]+\s*,/g, ' (')
+  const literal = LITERAL.exec(plain)
+  if (literal) return literal[0]
+  if (NAMES_OTHER_THINGS.test(property)) return null
+  // Whole words only: "gold-flash" and "nowrap" are not colours.
+  return (plain.toLowerCase().match(/[a-z][a-z0-9-]*/g) ?? []).find((word) => COLOUR_NAMES.has(word)) ?? null
+}
+
+/**
+ * What a stylesheet other than theme.css may not hold, as
+ * "sheet:line selector { property: value }": a colour written out, anywhere
+ * (a rule, a step of an animation, what a var() falls back to), and a
+ * variable of its own, which would either hide a colour from the checks above
+ * or change one of the palette's for part of the page.
+ */
+function hardCoded(sheet: string, css: string = read(sheet)): string[] {
+  return rules(css).flatMap((rule) =>
     rule.decls
-      .filter(([property, value]) => {
-        if (property.startsWith('--')) return false
-        const plain = value.replace(/var\(--[\w-]+\)/g, '').replace(/url\([^)]*\)/g, '')
-        return LITERAL.test(plain) || (!/^(font|animation|transition|will-change|content|grid|white-space)/.test(property) && NAMED.test(plain))
-      })
+      .filter(([property, value]) => (property.startsWith('--') ? !LAYOUT_VARIABLES.includes(property) || !!writtenColour(property, value) : !!writtenColour(property, value)))
       .filter(() => !FIXED_COLOURS.some((f) => f.sheet === sheet && f.selector === rule.selector))
-      .map(([property, value]) => `src/${sheet}:${rule.line} ${rule.selector} { ${property}: ${value} }`),
+      .map(([property, value]) => `src/${sheet}:${rule.line} ${[...rule.within, rule.selector].join(' ')} { ${property}: ${value} }`),
   )
 }
 
@@ -637,18 +744,65 @@ describe('colours come from src/theme.css', () => {
   })
 
   it('no hard-coded colour in any other stylesheet', () => {
-    expect(sheets.filter((s) => s !== 'theme.css').flatMap(hardCoded)).toEqual([])
+    expect(sheets.filter((s) => s !== 'theme.css').flatMap((sheet) => hardCoded(sheet))).toEqual([])
   })
 
-  it('finds one when there is one', () => {
-    const found = (css: string) =>
-      rules(css).flatMap((r) => r.decls.filter(([p, v]) => LITERAL.test(v) || (p !== 'white-space' && NAMED.test(v.replace(/var\(--[\w-]+\)/g, '')))))
-    expect(found('.a { color: #fff }')).toHaveLength(1)
-    expect(found('.a { border: 1px solid rgba(0, 0, 0, 0.2) }')).toHaveLength(1)
-    expect(found('.a { background: white }')).toHaveLength(1)
-    expect(found('.a { outline: 2px solid darkorange }')).toHaveLength(1)
-    expect(found('@media (min-width: 600px) { .a { color: hsl(0 0% 0%) } }')).toHaveLength(1)
-    expect(found('.a { color: var(--text-strong); background: transparent; border-color: currentColor; white-space: nowrap }')).toHaveLength(0)
+  // The same function as the test above, on made-up stylesheets.
+  describe('finds one when there is one', () => {
+    const found = (css: string) => hardCoded('made-up.css', css)
+    const caught: [what: string, css: string][] = [
+      ['a hex colour', '.a { color: #fff }'],
+      ['a colour function', '.a { border: 1px solid rgba(0, 0, 0, 0.2) }'],
+      ['a modern colour function', '.a { color: oklch(60% 0.2 30) }'],
+      ['a named colour', '.a { background: white }'],
+      ['a named colour inside a longer value', '.a { outline: 2px solid darkorange }'],
+      ['whitesmoke', '.a { background: whitesmoke }'],
+      ['gainsboro', '.a { border-color: gainsboro }'],
+      ['firebrick', '.a { color: firebrick }'],
+      ['rebeccapurple', '.a { color: RebeccaPurple }'],
+      ['a system colour', '.a { background: Canvas; }'],
+      ['a system colour for text', '.a { color: CanvasText }'],
+      ['an older system colour', '.a { border-color: ButtonFace }'],
+      ['inside @media', '@media (min-width: 600px) { .a { color: hsl(0 0% 0%) } }'],
+      ['inside @supports inside @media', '@media print { @supports (display: grid) { .a { color: #000 } } }'],
+      ['a step of an animation', '@keyframes flash { 50% { background: #ff0 } }'],
+      ['a named colour in an animation', '@keyframes flash { from { color: red } to { color: var(--text) } }'],
+      ['in @font-face or @page', '@page { background: #fff }'],
+      ['what a var() falls back to', '.a { color: var(--text, #eee) }'],
+      ['a name a var() falls back to', '.a { color: var(--text, white) }'],
+      ['a gradient', '.a { background: linear-gradient(red, var(--bg)) }'],
+      ['a shadow', '.a { box-shadow: 0 1px 2px black }'],
+      ['a palette variable given a new value', '.card { --bg: #123456 }'],
+      ['a palette variable given another variable', '.card { --bg: var(--bg-band) }'],
+      ['a variable of its own', '.card { --card-edge: var(--line) }'],
+      ['a variable of its own with a colour', ':root { --mine: tomato }'],
+      ['a layout variable given a colour', '.a { --visible-top: #fff }'],
+      ['after an @import line', "@import 'x.css'; .a { color: #fff }"],
+    ]
+    for (const [what, css] of caught) it(what, () => expect(found(css), css).toHaveLength(1))
+
+    const allowed: [what: string, css: string][] = [
+      ['variables', '.a { color: var(--text-strong); border: var(--line-w) solid var(--line); background: var( --bg ) }'],
+      ['transparent, currentColor, inherit, none', '.a { background: transparent; border-color: currentColor; color: inherit; outline: none }'],
+      ['words that only look like colours', '.a { white-space: nowrap; text-decoration: underline; appearance: none; display: grid }'],
+      ['an animation or a font with a colour in its name', '.a { animation: gold-flash 1s; font-family: "Arial Black", Tan, sans-serif; animation-name: red }'],
+      ['what a transition watches', '.a { transition: background 0.2s, color 0.2s; will-change: background }'],
+      ['a grid area', '.a { grid-area: tan; grid-template-areas: "gold silver" }'],
+      ['an address and quoted text', ".a { background-image: url('data:image/svg+xml;utf8,<svg fill=\"#fff\"/>'); content: 'white' }"],
+      ['a layout variable given a size', 'html { --visible-top: 0px; --text-scale: 1 }'],
+      ['sizes and numbers with a # nowhere near them', '.a { margin: 0 auto; inset: 0; z-index: 99 }'],
+    ]
+    for (const [what, css] of allowed) it(`and leaves alone: ${what}`, () => expect(found(css), css).toEqual([]))
+
+    it('says where', () => {
+      expect(found('\n\n@media (min-width: 600px) {\n  .a { color: #fff }\n}')).toEqual(['src/made-up.css:4 @media (min-width: 600px) .a { color: #fff }'])
+    })
+
+    it('but not in a rule on the allow-list, and only in that stylesheet', () => {
+      const [fixed] = FIXED_COLOURS
+      expect(hardCoded(fixed.sheet, `${fixed.selector} { background: #abc }`)).toEqual([])
+      expect(hardCoded('made-up.css', `${fixed.selector} { background: #abc }`)).toHaveLength(1)
+    })
   })
 
   it('keeps the allow-list short and true', () => {
@@ -662,9 +816,7 @@ describe('colours come from src/theme.css', () => {
   })
 
   it('uses only variables that exist', () => {
-    // Set from script, not colours: keyboard-fit.ts, text-scale.ts, NavPanel.tsx.
-    const layout = ['--visible-top', '--visible-height', '--text-scale', '--nav-panel-bottom']
-    const defined = new Set([...Object.keys(PALETTE.dark), ...layout])
+    const defined = new Set([...Object.keys(PALETTE.dark), ...LAYOUT_VARIABLES])
     const unknown = sheets.flatMap((sheet) =>
       [...code(read(sheet)).matchAll(/var\(\s*(--[\w-]+)/g)].filter((m) => !defined.has(m[1])).map((m) => `src/${sheet}: ${m[1]}`),
     )
@@ -689,6 +841,8 @@ describe('src/sunlight.css', () => {
   it('touches nothing in Dark: every rule is under the Sunlight look', () => {
     expect(sunlight.length).toBeGreaterThan(15)
     for (const rule of sunlight) {
+      // No at-rules: an animation or a font declared here would be there in Dark too.
+      expect(rule.within, `sunlight.css:${rule.line}`).toEqual([])
       for (const selector of selectors(rule.selector)) {
         expect(
           selector.startsWith(SUNLIGHT) || selector.startsWith(`:where(${SUNLIGHT})`),
@@ -707,6 +861,119 @@ describe('src/sunlight.css', () => {
     expect(at('./index.css')).toBeLessThan(at('./App'))
     // App pulls in every component's stylesheet.
     expect(at('./sunlight.css')).toBeGreaterThan(at('./App'))
+  })
+
+  // While the keyboard is up an iPhone can slide the page up under the clock. The app follows the part that
+  // shows (src/lib/keyboard-fit.ts, phone-ui.css, CoordSheet.css); a strip left at the top of the page would
+  // slide away and leave the clock on the white top bar.
+  it('keeps its strip under the phone’s clock while the keyboard is up', () => {
+    const strips = sunlight.filter((r) => r.decls.some(([p, v]) => p === 'height' && v === 'env(safe-area-inset-top)'))
+    expect(strips.length).toBeGreaterThan(0)
+    for (const strip of strips) {
+      const value = (property: string) => strip.decls.find(([p]) => p === property)?.[1]
+      expect([value('position'), value('top')], strip.selector).toEqual(['fixed', 'var(--visible-top, 0px)'])
+      expect(value('background')).toBe('var(--status-bar-bg)')
+    }
+    // The same variable the app itself moves by.
+    const app = rules(read('phone-ui.css')).find((r) => r.selector === 'html.keyboard-open .app')
+    expect(app?.decls.find(([p]) => p === 'top')?.[1]).toBe('var(--visible-top)')
+    expect(readFileSync(join(SRC, 'lib/keyboard-fit.ts'), 'utf8')).toContain("setProperty('--visible-top'")
+  })
+
+  // Fading is fine on a dark page; on white it leaves a pale grey shape nobody can see in the sun.
+  it('redraws at full strength what Dark fades', () => {
+    const faded = sheets
+      .filter((s) => s !== 'sunlight.css')
+      .flatMap((sheet) => rules(read(sheet)).map((rule) => ({ sheet, rule })))
+      .filter(({ rule }) => rule.within.every((w) => !w.startsWith('@keyframes')))
+      .filter(({ rule }) => rule.decls.some(([p, v]) => p === 'opacity' && Number(v) > 0 && Number(v) < 1))
+      .map(({ sheet, rule }) => `src/${sheet} ${rule.selector}`)
+    // Each is either set back to 1 in sunlight.css or stays faded for the reason given.
+    const STAYS_FADED: Record<string, string> = {
+      // On the map, inside the position dot, which neither look changes: the cone is fainter while the
+      // direction comes from movement (GPS) and not from the compass.
+      "src/components/navigation.css .heading-cone[data-source='gps']": 'part of the position marker on the map',
+    }
+    const full = sunlight.filter((r) => r.decls.some(([p, v]) => p === 'opacity' && v === '1')).flatMap((r) => selectors(r.selector))
+    const missed = faded.filter((where) => {
+      const selector = where.slice(where.indexOf(' ') + 1)
+      const tail = selectors(selector).map((s) => s.split(/\s+/).pop()!)
+      return !(where in STAYS_FADED) && !tail.every((last) => full.some((f) => f.endsWith(last) || f.includes(last.replace(/:{1,2}[\w-]+(\([^)]*\))?$/, ''))))
+    })
+    expect(missed).toEqual([])
+    for (const where of Object.keys(STAYS_FADED)) expect(faded, 'STAYS_FADED names a rule that is gone').toContain(where)
+  })
+
+  it('draws the navigation pointer with no direction yet as an empty dashed outline, not a faded one', () => {
+    const dark = rules(read('components/navigation.css')).find((r) => r.selector === '.nav-pointer.unknown')
+    expect(dark?.decls).toEqual([['opacity', '0.3']])
+    const outline = sunlight.find((r) => r.selector === `${SUNLIGHT} .nav-pointer.unknown path`)
+    expect(outline?.decls).toEqual(
+      expect.arrayContaining([
+        ['fill', 'none'],
+        ['stroke', 'var(--text-disabled)'],
+      ]),
+    )
+    expect(contrast(parseColour(SUN['--text-disabled'])!, parseColour(SUN['--nav-bg'])!)).toBeGreaterThanOrEqual(3)
+    // The class, not a style on the element: a style there would win over both looks.
+    const panel = readFileSync(join(SRC, 'components/NavPanel.tsx'), 'utf8')
+    expect(panel).toContain("className={`nav-pointer${pointer != null ? '' : ' unknown'}`}")
+  })
+
+  it('no component fades or colours the interface with a style of its own', () => {
+    const scripts = (dir: string): string[] =>
+      readdirSync(join(SRC, dir), { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory() ? scripts(`${dir}/${e.name}`) : /\.tsx?$/.test(e.name) ? [`${dir}/${e.name}`] : [],
+      )
+    const tsx = (dir: string) => scripts(dir).filter((f) => f.endsWith('.tsx'))
+    /** Each style={…} of a file, braces matched. */
+    const styles = (text: string): string[] => {
+      const out: string[] = []
+      for (let at = text.indexOf('style={'); at >= 0; at = text.indexOf('style={', at + 1)) {
+        let depth = 0
+        let end = at + 'style='.length
+        do {
+          if (text[end] === '{') depth++
+          else if (text[end] === '}') depth--
+          end++
+        } while (depth && end < text.length)
+        out.push(text.slice(at, end).replace(/\s+/g, ' '))
+      }
+      return out
+    }
+    // A colour that is data (the person's pin, line or layer colour: `spec.color`) is theirs in both looks.
+    // One written out here ('#fff', 'red') or a fade belongs in a stylesheet, where each look can have its own.
+    const OWN = /\bopacity\s*:|\b(color|background|backgroundColor|borderColor|outlineColor|fill|stroke)\s*:\s*['"`]|['"]--[\w-]+['"]\s*:/
+    const found = tsx('.').flatMap((file) =>
+      styles(readFileSync(join(SRC, file), 'utf8'))
+        .filter((style) => OWN.test(style))
+        .map((style) => `src/${file.slice(2)}: ${style}`),
+    )
+    expect(found).toEqual([])
+
+    // The same for styles written from script: style="…" in a string of HTML, element.style, and variables set on the page.
+    const FROM_SCRIPT: Record<string, string> = {
+      // MapLibre's own pop-up for a live fire: its stylesheet makes it white in both looks, and this is the text on it (18:1).
+      'src/map/MapView.tsx: style="max-width:240px;color:#111"': 'on MapLibre’s white pop-up, the same in both looks',
+      // Never seen: a probe that measures the phone's text size, and the box a copy is made from.
+      "src/lib/text-scale.ts: .style.cssText = 'position:absolute;visibility:hidden;font-size:100px;line-height:1;padding:0;border:0'": 'hidden',
+      "src/lib/clipboard.ts: .style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px'": 'hidden',
+    }
+    const written = scripts('.').flatMap((file) => {
+      const text = readFileSync(join(SRC, file), 'utf8')
+      return [
+        ...[...text.matchAll(/style="[^"]*\b(?:color|background|opacity|border|fill|stroke)[^"]*"/g)].map((m) => m[0]),
+        // A value written out, not data (a layer's own `style.color` is the person's colour).
+        ...[...text.matchAll(/\.style\.(?:cssText|color|background\w*|opacity|border\w*|outline\w*|fill|stroke)\s*=\s*(['"`])(?:(?!\1).)*\1/g)].map((m) => m[0]),
+        ...[...text.matchAll(/setProperty\(\s*['"`](--[\w-]+)/g)].filter((m) => !LAYOUT_VARIABLES.includes(m[1])).map((m) => m[0]),
+      ].map((what) => `src/${file.slice(2)}: ${what}`)
+    })
+    expect(written.filter((w) => !(w in FROM_SCRIPT))).toEqual([])
+    for (const known of Object.keys(FROM_SCRIPT)) expect(written, 'FROM_SCRIPT names something that is gone').toContain(known)
+    expect(styles('<i style={{ a: { b: 1 } }} /><b style={x ? { opacity: 0.3 } : undefined}>')).toEqual(['style={{ a: { b: 1 } }}', 'style={x ? { opacity: 0.3 } : undefined}'])
+    expect(OWN.test('style={x ? { opacity: 0.3 } : undefined}')).toBe(true)
+    expect(OWN.test("style={{ background: '#fff' }}")).toBe(true)
+    expect(OWN.test('style={{ background: spec.color, borderRadius: 4 }}')).toBe(false)
   })
 
   // iOS before 15.4 does not know :focus-visible and drops the whole rule it is in.
@@ -906,6 +1173,84 @@ describe('the setting (src/lib/theme.ts)', () => {
 
     stop()
     expect(page.listening()).toBe(0)
+  })
+
+  // The crew app's own pages can write the choice while this page is kept alive behind them
+  // (docs/crew-app-handoff.md §12). No `storage` event reaches a page in the same web view, or one that was asleep.
+  it('reads the choice again when the page comes back in front', async () => {
+    const storage = memoryStorage()
+    const theme = await pageLoad(storage)
+    const page = fakePage(false)
+    const stop = theme.installTheme(page.win)
+    const heard: string[] = []
+    theme.subscribeThemeChoice(() => heard.push(theme.getThemeChoice()))
+    expect([theme.getThemeChoice(), page.look()]).toEqual(['dark', 'dark'])
+
+    storage.setItem('carmanah-maps.guest.theme', 'sunlight') // written elsewhere, no event
+    expect(page.look()).toBe('dark')
+    ;(page.win.document as { visibilityState: string }).visibilityState = 'hidden'
+    page.fire('visibilitychange')
+    expect(page.look()).toBe('dark') // not while it is hidden
+    ;(page.win.document as { visibilityState: string }).visibilityState = 'visible'
+    page.fire('visibilitychange')
+    expect([theme.getThemeChoice(), page.look(), page.bar()]).toEqual(['sunlight', 'sunlight', '#ffffff'])
+    expect(heard).toEqual(['sunlight']) // the three buttons redraw
+
+    page.fire('visibilitychange') // nothing new: nobody is told again
+    expect(heard).toEqual(['sunlight'])
+
+    storage.setItem('carmanah-maps.guest.theme', 'system') // and when the page is brought back from the browser's cache
+    page.fire('pageshow')
+    expect([theme.getThemeChoice(), page.look()]).toEqual(['system', 'dark'])
+    storage.setItem('carmanah-maps.guest.theme', 'nonsense')
+    page.fire('pageshow')
+    expect([theme.getThemeChoice(), page.look()]).toEqual(['dark', 'dark'])
+    expect(heard).toEqual(['sunlight', 'system', 'dark'])
+
+    stop()
+    expect(page.listening()).toBe(0)
+    storage.setItem('carmanah-maps.guest.theme', 'sunlight')
+    page.fire('visibilitychange')
+    expect(theme.getThemeChoice()).toBe('dark')
+  })
+
+  it('keeps a choice that storage would not take, for as long as the page is open', async () => {
+    const blocked = {
+      getItem: () => {
+        throw new Error('blocked')
+      },
+      setItem: () => {
+        throw new Error('full')
+      },
+    } as unknown as Storage
+    const theme = await pageLoad(blocked)
+    const page = fakePage(false)
+    vi.stubGlobal('window', page.win)
+    vi.stubGlobal('document', page.win.document)
+    theme.installTheme(page.win)
+    theme.setThemeChoice('sunlight')
+    page.fire('visibilitychange')
+    page.fire('pageshow')
+    expect([theme.getThemeChoice(), page.look()]).toEqual(['sunlight', 'sunlight'])
+
+    // Full, but readable: the old word is still in storage, and is not taken for a newer choice.
+    const full = memoryStorage()
+    full.setItem('carmanah-maps.guest.theme', 'dark')
+    const fullButReadable = { ...full, getItem: (k: string) => full.getItem(k), setItem: () => { throw new Error('full') } } as unknown as Storage
+    const second = await pageLoad(fullButReadable)
+    const page2 = fakePage(false)
+    vi.stubGlobal('window', page2.win)
+    vi.stubGlobal('document', page2.win.document)
+    second.installTheme(page2.win)
+    second.setThemeChoice('sunlight')
+    page2.fire('visibilitychange')
+    expect([second.getThemeChoice(), page2.look()]).toEqual(['sunlight', 'sunlight'])
+    // Until another page does write one: that is newer than anything this page holds.
+    full.setItem('carmanah-maps.guest.theme', 'system')
+    page2.fire('storage', { key: 'carmanah-maps.guest.theme' })
+    expect([second.getThemeChoice(), page2.look()]).toEqual(['system', 'dark'])
+    page2.fire('visibilitychange')
+    expect(second.getThemeChoice()).toBe('system')
   })
 
   it('works where the phone cannot say which mode it is in', async () => {

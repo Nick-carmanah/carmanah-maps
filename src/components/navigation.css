@@ -152,6 +152,11 @@
   stroke-width: 1;
 }
 
+/* No direction to point in yet (no position from GPS). */
+.nav-pointer.unknown {
+  opacity: 0.3;
+}
+
 .nav-figures {
   flex: 1;
   min-width: 0;

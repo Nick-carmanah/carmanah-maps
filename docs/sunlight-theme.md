@@ -29,7 +29,7 @@ satellite imagery is published here.
 |---|---|
 | `src/theme.css` | Every colour the interface uses, as a variable, in three blocks: the same in both looks, Dark, Sunlight. |
 | `src/sunlight.css` | What only Sunlight draws: the heavier frame of what is selected, the blue focus ring, dashed switched-off buttons, the strip under the phone's clock. Every rule starts with `:root[data-theme='sunlight']`. |
-| `src/lib/theme.ts` | The setting, and keeping `<html data-theme>` and `<meta name="theme-color">` right while the page is open. |
+| `src/lib/theme.ts` | The setting, and keeping `<html data-theme>` and `<meta name="theme-color">` right while the page is open. It reads the stored choice again whenever the page comes back in front, so a choice written elsewhere (another tab, the crew app) is picked up without a reload. |
 | `src/lib/theme-boot.ts` | The few lines that set the look before the first paint. `build/theme-boot.ts` writes them into `index.html`. |
 | `src/components/ThemeSetting.tsx` | The three buttons, used in the three places. |
 
@@ -41,8 +41,10 @@ satellite imagery is published here.
    fails until you do).
 2. **Outlines are `var(--line-w)` wide** (1 px in Dark, 2 px in Sunlight);
    on the map, `var(--chrome-line-w)`.
-3. **Sunlight's targets:** text 7:1 on what it sits on; outlines, icons and
-   control edges 3:1. No thin grey text. Nothing shown by colour alone:
+3. **Sunlight's targets:** text 7:1 on what it sits on, in every state:
+   at rest, under a finger, in a band of a list, selected, in a box marked
+   wrong. Outlines, icons and control edges 3:1. No state is held to a
+   lower figure. No thin grey text. Nothing shown by colour alone:
    "selected" is yellow *and* a black frame; "switched off" is grey *and* a
    dashed edge.
 4. **Dark stays as it is.** A rule that should apply only in Sunlight goes in
@@ -52,7 +54,8 @@ satellite imagery is published here.
 ## Left alone on purpose
 
 - The base map's own style, pin and symbol colours, track and drawing
-  colours, and anything printed or exported.
+  colours, the position dot with its heading cone, and anything printed or
+  exported.
 - **The QR code** and the white card it sits on: a scanner needs black on
   white with its quiet margin, whatever the look.
 - **The camera scanner** and **the full-screen photo**: dark around a
@@ -62,20 +65,50 @@ satellite imagery is published here.
   page), so the white page behind does not show through as a grey ghost.
 - Messages (toasts), the crosshair, the scale bar and the map credits: a
   light shape with a dark edge, which already shows on any map.
+- The pop-up for a live fire on the map: it is MapLibre's own white box with
+  near-black text in both looks. Its edge is a soft shadow, not a line.
 - `color-scheme` in Dark. Dark never declared one, so the phone's own
   pickers and scroll bars are drawn as they were. Sunlight declares `light`.
+
+## What a setting cannot reach
+
+- **The opening screen of the installed website.** A website added to the
+  Home Screen opens on a splash drawn by the phone from the web app
+  manifest (`theme_color` and `background_color` in `vite.config.ts`), before
+  any of the page runs. A manifest holds one fixed colour and cannot follow a
+  setting, so that splash is dark in both looks, and Android's title bar for
+  the installed website starts dark until the page loads and sets
+  `theme-color`. Someone who chose Sunlight sees a dark splash for a moment,
+  then the white page. The store app has no manifest; its launch screen is
+  the crew app's own.
+- **The phone's clock and battery.** A page cannot colour them. In Sunlight
+  the page keeps a black strip under them, as tall as the notch area, so
+  they read as they do in Dark. The strip follows the visible part of the
+  page while the keyboard is up (`--visible-top`, `src/lib/keyboard-fit.ts`).
+- **The keyboard and the phone's own pickers** follow the browser or the
+  app, not the page
+  ([crew-app-handoff.md §12](crew-app-handoff.md#12-dark-and-sunlight)).
 
 ## What keeps it true
 
 `test/theme.test.ts`:
 
-- computes the contrast of every text-on-surface and outline-on-surface pair
-  from `src/theme.css`: Sunlight against the targets above, Dark against what
-  it gave before the theme (recorded there, under target in many places:
-  that is what Sunlight is for);
+- computes the contrast of every kind of text against every fill that kind
+  of text can be on (sheets, bands, pressed, selected, warning and error
+  boxes), and of every outline against what it sits on, from
+  `src/theme.css`: Sunlight against the targets above, Dark against what it
+  gave before the theme (recorded there, under target in many places: that
+  is what Sunlight is for);
+- fails if a stylesheet writes text in a colour, or fills with one, that no
+  text check covers;
 - checks the shapes on the map against dark satellite, streets, forest and a
   white GeoPDF;
-- fails on any hard-coded colour in a stylesheet, bar a short list with
-  reasons;
+- **pins Dark:** every value of the Dark look is listed in
+  `test/fixtures/dark-look.ts`, and the test fails when `src/theme.css` and
+  that list differ. Changing Dark means changing both, on purpose;
+- fails on any colour written out in a stylesheet (hex, a colour function,
+  any colour name or system colour, in a rule, an animation or a `var()`
+  fallback) and on any variable declared outside `src/theme.css`, bar a
+  short list with reasons;
 - runs the script that is written into the page against the app's own rules
   for whose setting it is and which look it gives.

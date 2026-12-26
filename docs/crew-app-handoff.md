@@ -100,6 +100,7 @@ its `path`.
   "appVersion": "0.1.0",
   "revision": "56c1e9b669e4c802",
   "bytes": 6065486,
+  "inlineScripts": ["'sha256-…'"],
   "files": [
     { "url": "/maps/assets/index-CEqlLrPD.js", "path": "assets/index-CEqlLrPD.js", "bytes": 1667660, "sha256": "7177a9ba…" },
     { "url": "/maps/basemap/fonts/Noto%20Sans%20Bold/0-255.pbf", "path": "basemap/fonts/Noto Sans Bold/0-255.pbf", "bytes": 81170, "sha256": "…" },
@@ -112,6 +113,9 @@ its `path`.
   itself, sorted by `path`.
 - `revision` is the first 16 hex digits of a sha256 over every path and hash.
   It's handy in `CACHE_NAME`.
+- `inlineScripts` is only for a Content-Security-Policy (§7 item 9): one
+  `script-src` source for each script written into `index.html` itself.
+  Ignore it if the page has no policy.
 - The manifest has no timestamps. The same source gives the same manifest.
 
 The generator script can be this small (CommonJS, like the crew app's
@@ -301,9 +305,17 @@ the compass button or on Go/Start. To check in the store app:
    (`VITE_PACKS_URL`'s host). iPhones on iOS 15.0 to 15.3 also need
    `script-src blob:` (`src/lib/old-safari.ts`). The page has one inline
    script, in `<head>`: it picks Dark or Sunlight before anything is drawn
-   (§12). Allow it by its hash, or leave it blocked: the page then picks the
-   look when its own script starts, and someone who chose Sunlight sees a
-   dark empty page for a moment first.
+   (§12). To let it run, add every entry of `inlineScripts` from
+   `precache-manifest.json` to `script-src`, as it is written there, quotes
+   included (`'sha256-…'`). The build also prints it. It changes whenever
+   that script does, so build the policy from the manifest at each maps
+   release, the same way as `MAPS_FILES` (§3); never paste it in by hand,
+   and never use `'unsafe-inline'`. A policy sent as a response header
+   always works. One written as `<meta http-equiv>` would have to sit in
+   our `index.html` above that script, which it does not today: ask us.
+   If the script is blocked nothing breaks: the page picks the look when
+   its own script starts, and someone who chose Sunlight sees a dark empty
+   page for a moment first.
 10. Every maps release is a crew release with a new `CACHE_NAME`.
 11. Once files can be received (§11): the hand-off's `receivesFiles`, the
     list's key `carmanah.mapsIncoming.v1` and its fields, the key
@@ -971,14 +983,18 @@ Nothing here needs a change in the crew app. What you may want to know:
   set the attribute and `<meta name="theme-color">` before the first paint,
   so the page never flashes the other look. It has no `src`, so
   `/capacitor.js` is still the first script the page loads (§4). The app
-  sets it again when it starts, and keeps it right when the phone changes
-  mode or the app comes back from the background. See §7 item 9 for a
+  sets it again when it starts, and keeps it right while the page stays
+  open: when the phone changes mode, and each time the page comes back in
+  front it reads the key again, so a choice written while it was behind
+  another page or app shows without a reload. See §7 item 9 for a
   Content-Security-Policy.
 - **The status bar is yours.** A web page can't change the colour of the
   phone's clock and battery. Today the dark top bar sits under them. In
   Sunlight the top bar is white, so the page keeps a black strip as tall as
   `env(safe-area-inset-top)` under the status bar: whatever status-bar style
-  works on the dark top bar today still works. If you would rather have a
+  works on the dark top bar today still works. While the keyboard is up the
+  strip stays with the visible part of the page, like the rest of the app
+  (`src/lib/keyboard-fit.ts`). If you would rather have a
   white strip with dark status-bar text while Sunlight is on, that is a
   native call on your side (`@capacitor/status-bar`, style Light) plus one
   rule to drop on ours (`body::before` in `src/sunlight.css`): tell us.
@@ -999,9 +1015,11 @@ Not built. Two ways, both small:
 
 1. **Write the page's key.** Before opening the page, set
    `carmanah-maps.<ownerId>.theme` to `dark`, `sunlight` or `system`. Same
-   origin, so the page reads it at start with no change on our side. It is
-   then one setting with two places to change it: the last one to write
-   wins. Your pages can also read the key to match the maps page.
+   origin, so the page reads it at start with no change on our side, and
+   again each time it comes back in front if you keep it alive behind your
+   own pages. It is then one setting with two places to change it: the last
+   one to write wins. Your pages can also read the key to match the maps
+   page.
 2. **A field in the hand-off.** `"theme": "dark" | "sunlight" | "system"` in
    `carmanah.mapsContext.v1`, winning over the page's own setting the way
    `callSign` wins over the page's profile. On our side that is a few lines

@@ -10,7 +10,9 @@
  *
  * Where a page's rules (a Content-Security-Policy) refuse inline scripts,
  * installTheme() in src/lib/theme.ts still sets the look as the app starts;
- * a phone set to Sunlight may then show a dark frame first.
+ * a phone set to Sunlight may then show a dark frame first. The embedded
+ * build writes what such a policy needs to let this script run into
+ * precache-manifest.json (`inlineScripts`, build/embedded.ts).
  *
  * It repeats, in a few lines, what src/lib/theme.ts and src/lib/storage/ do
  * with their own helpers: whose setting to read (the crew app's hand-off,

@@ -278,9 +278,9 @@
   --text-seg: #000;
   --text-heading: #000;
   --text-link: #000;
-  --text-placeholder: #555;
-  --text-placeholder-soft: #555;
-  --text-disabled: #555;
+  --text-placeholder: #424242;
+  --text-placeholder-soft: #424242;
+  --text-disabled: #424242;
 
   --line: #000;
   --line-card: #000;
@@ -323,7 +323,7 @@
   --primary-bg-press: #7c2d12;
 
   --danger-line: #991b1b;
-  --danger-text: #991b1b;
+  --danger-text: #7f1d1d;
   --danger-bg: #991b1b;
   --danger-line-bright: #000;
   --delete-bg: #991b1b;
@@ -333,14 +333,14 @@
   --invalid-line-warn: #991b1b;
   --invalid-bg: #fee2e2;
 
-  --warn-text: #78350f;
-  --warn-text-soft: #78350f;
+  --warn-text: #6b2f0d;
+  --warn-text-soft: #6b2f0d;
   --warn-line: #78350f;
   --warn-bg: #ffedd5;
-  --result-text: #78350f;
+  --result-text: #6b2f0d;
 
-  --ok-text: #14532d;
-  --go-text: #14532d;
+  --ok-text: #114727;
+  --go-text: #114727;
   --info-text: #1e3a8a;
 
   /* Black on mid grey: the bar and its track both show on white. */
@@ -355,7 +355,7 @@
   --tel-bg-press: #dbeafe;
   --tel-line: #1e3a8a;
   --tel-text: #1e3a8a;
-  --tel-note: #78350f;
+  --tel-note: #6b2f0d;
 
   --nav-bg: #fff;
   --nav-line: #14532d;
@@ -374,7 +374,7 @@
   --chrome-divider: #000;
   --chrome-press: #d9d9d9;
   --chrome-press-btn: #d9d9d9;
-  --chrome-disabled: #555;
+  --chrome-disabled: #424242;
   --chrome-on-bg: #facc15;
   --chrome-on: #000;
   --chrome-state: #000;
@@ -383,5 +383,5 @@
   --compass-ring: #595959;
   --compass-north: #b91c1c;
   --compass-south: #000;
-  --compass-n: #991b1b;
+  --compass-n: #000;
 }

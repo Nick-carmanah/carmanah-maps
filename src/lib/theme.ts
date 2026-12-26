@@ -57,6 +57,8 @@ export function applyLook(look: Look, doc: Document = document): void {
 }
 
 let current: ThemeChoice = loadThemeChoice()
+/** Storage did not take the last choice (full, or blocked): this page's memory is then the only place it is. */
+let unsaved = false
 const listeners = new Set<() => void>()
 
 export function getThemeChoice(): ThemeChoice {
@@ -72,6 +74,7 @@ export function setThemeChoice(choice: ThemeChoice): void {
   current = sanitizeThemeChoice(choice)
   // Storage full or unavailable: the choice still holds for this session.
   writeOwnerPref(PREF, current)
+  unsaved = readOwnerPref(PREF) !== current
   if (typeof window !== 'undefined') applyLook(currentLook())
   for (const listener of listeners) listener()
 }
@@ -83,18 +86,26 @@ export function subscribeThemeChoice(listener: () => void): () => void {
 
 /**
  * Keep the look right while the page is open: when the phone changes between
- * its light and dark modes (for "Match the phone"), and when another tab
- * changes the choice (website only; the app has one page). Returns how to stop.
+ * its light and dark modes (for "Match the phone"), and when something else
+ * writes the choice: another tab of the website, or the crew app's own
+ * pages while this one is kept alive behind them. Returns how to stop.
  */
 export function installTheme(win: Window = window): () => void {
   const apply = () => applyLook(currentLook(win), win.document)
+  /** Storage is the truth, not what this page remembers: unless storage never took what was chosen here. */
+  const reread = () => {
+    const stored = unsaved ? current : loadThemeChoice()
+    const changed = stored !== current
+    current = stored
+    apply()
+    if (changed) for (const listener of listeners) listener()
+  }
   apply()
   const onStorage = (e: StorageEvent) => {
-    // null: storage was cleared.
+    // null: storage was cleared. Either way another page has written since, so storage has the newer word.
     if (e.key !== null && e.key !== ownerPrefKey(PREF)) return
-    current = loadThemeChoice()
-    apply()
-    for (const listener of listeners) listener()
+    unsaved = false
+    reread()
   }
   win.addEventListener('storage', onStorage)
   let phone: MediaQueryList | null = null
@@ -104,14 +115,19 @@ export function installTheme(win: Window = window): () => void {
     phone = null
   }
   phone?.addEventListener?.('change', apply)
-  // Back from another app: the phone's mode may have changed while away.
+  // Back in front: the phone's mode may have changed while away, and so may
+  // the choice (a `storage` event does not reach a page that was asleep, and
+  // never one in the same web view as the page that wrote it).
   const onVisible = () => {
-    if (win.document.visibilityState === 'visible') apply()
+    if (win.document.visibilityState === 'visible') reread()
   }
   win.document.addEventListener('visibilitychange', onVisible)
+  // Brought back from the back-forward cache, without a fresh load.
+  win.addEventListener('pageshow', reread)
   return () => {
     win.removeEventListener('storage', onStorage)
     phone?.removeEventListener?.('change', apply)
     win.document.removeEventListener('visibilitychange', onVisible)
+    win.removeEventListener('pageshow', reread)
   }
 }

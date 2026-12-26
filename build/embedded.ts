@@ -10,6 +10,8 @@
  *  - <script src="/capacitor.js"> (the crew app's copy of Capacitor's core
  *    script) is the first script in index.html, so window.Capacitor exists
  *    before the app starts;
+ *  - precache-manifest.json also carries what a Content-Security-Policy needs
+ *    for the page's inline script (`inlineScripts`);
  *  - website-only files from public/ are left out.
  */
 import { createHash } from 'node:crypto'
@@ -47,8 +49,27 @@ export interface PrecacheManifest {
   revision: string
   /** Total of every file's bytes. */
   bytes: number
+  /**
+   * One entry for each script written into index.html itself (no `src`), in
+   * page order: what a Content-Security-Policy lists in `script-src` to let
+   * that script run, quotes and all (`'sha256-…'`). Today there is one, the
+   * script that picks Dark or Sunlight before the first paint. It changes
+   * whenever that script does, so read it from here at every build.
+   */
+  inlineScripts: string[]
   /** Every file in the build except this manifest, sorted by path. */
   files: PrecacheEntry[]
+}
+
+/**
+ * The `script-src` source for each inline script of a page, in page order:
+ * `'sha256-<base64>'` of exactly the characters between its tags, which is
+ * what a browser hashes. Scripts with a `src` are not inline.
+ */
+export function inlineScriptSources(html: string): string[] {
+  return [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)]
+    .filter(([, attrs]) => !/(^|\s)src\s*=/i.test(attrs))
+    .map(([, , text]) => `'sha256-${createHash('sha256').update(text, 'utf8').digest('base64')}'`)
 }
 
 /** Every file under dir, as sorted `/`-separated relative paths. */
@@ -87,6 +108,7 @@ export function precacheManifest(outDir: string, base: string, appVersion: strin
     appVersion,
     revision,
     bytes: files.reduce((n, f) => n + f.bytes, 0),
+    inlineScripts: inlineScriptSources(readFileSync(join(outDir, 'index.html'), 'utf8')),
     files,
   }
 }
@@ -117,7 +139,9 @@ export function embeddedBuild(): Plugin {
         writeFileSync(join(outDir, MANIFEST_NAME), JSON.stringify(manifest, null, 2) + '\n')
         config.logger.info(
           `\n${MANIFEST_NAME}: ${manifest.files.length} files, ` +
-            `${(manifest.bytes / 1024 / 1024).toFixed(2)} MB, revision ${manifest.revision}`,
+            `${(manifest.bytes / 1024 / 1024).toFixed(2)} MB, revision ${manifest.revision}` +
+            `\nindex.html has ${manifest.inlineScripts.length} inline script(s); for a Content-Security-Policy, script-src: ` +
+            (manifest.inlineScripts.join(' ') || '(none)'),
         )
       },
     },

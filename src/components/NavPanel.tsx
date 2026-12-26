@@ -68,8 +68,8 @@ export default function NavPanel({
     <div ref={ref} className={`nav-panel${session.finished ? ' finished' : ''}`} role="region" aria-label="Navigation">
       <div className="nav-main">
         <span
-          className="nav-pointer"
-          style={pointer != null ? { transform: `rotate(${pointer}deg)` } : { opacity: 0.3 }}
+          className={`nav-pointer${pointer != null ? '' : ' unknown'}`}
+          style={pointer != null ? { transform: `rotate(${pointer}deg)` } : undefined}
           aria-hidden
         >
           <svg viewBox="-12 -12 24 24">
