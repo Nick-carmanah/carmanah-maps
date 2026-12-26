@@ -880,6 +880,53 @@ describe('src/sunlight.css', () => {
     expect(readFileSync(join(SRC, 'lib/keyboard-fit.ts'), 'utf8')).toContain("setProperty('--visible-top'")
   })
 
+  // The page's strip sits just under the camera scanner (z-index 99). Anything that covers the whole screen
+  // above that covers the strip too, and would put its white top under the phone's white clock.
+  it('gives every screen that covers the strip a strip of its own, unless it keeps its dark look', () => {
+    const value = (rule: { decls: [string, string][] }, property: string) => rule.decls.find(([p]) => p === property)?.[1]
+    const page = sunlight.find((r) => r.selector === `${SUNLIGHT} body::before`)
+    const height = Number(value(page!, 'z-index'))
+    expect(height).toBe(99)
+    const covers = sheets
+      .filter((s) => s !== 'sunlight.css' && s !== 'theme.css')
+      .flatMap((sheet) => rules(read(sheet)))
+      .filter((r) => value(r, 'position') === 'fixed' && value(r, 'inset') === '0' && Number(value(r, 'z-index')) > height)
+      .flatMap((r) => selectors(r.selector))
+    // The scanner and a full-screen photo take the Dark block of theme.css whatever the look.
+    const keptDark = selectors(DARK_AND_FIXED_SCREENS).filter((s) => s !== ':root')
+    expect(keptDark.sort()).toEqual(['.photo-viewer', '.scanner-overlay'])
+    const ownStrip = sunlight
+      .filter((r) => value(r, 'height') === 'env(safe-area-inset-top)')
+      .flatMap((r) => selectors(r.selector))
+      .map((s) => s.replace(`${SUNLIGHT} `, '').replace('::before', ''))
+    expect(covers.sort()).toEqual(['.photo-viewer', '.qr-send', '.scanner-overlay', '.symbol-picker'])
+    expect(covers.filter((s) => !keptDark.includes(s) && !ownStrip.includes(s))).toEqual([])
+  })
+
+  // A pin symbol's picture has its own colours; the button under it is ours. Dark shows that button by its
+  // fill alone (its border is see-through); on white the fill is the sheet's own white.
+  it('gives a pin symbol’s button an edge on white, and the one picked a frame twice as thick', () => {
+    const symbols = rules(read('components/symbols.css'))
+    for (const button of ['.symbol-quick-btn', '.symbol-tile']) {
+      const dark = symbols.find((r) => r.selector === button)
+      expect(dark?.decls, button).toEqual(expect.arrayContaining([['border', '2px solid transparent'], ['background', 'var(--bg-row)']]))
+      const picked = symbols.find((r) => r.selector === `${button}.selected`)
+      expect(picked?.decls, button).toEqual([['border-color', 'var(--selected-line)'], ['background', 'var(--selected-bg-soft)']])
+    }
+    for (const under of ['--bg', '--bg-sheet']) {
+      expect(contrast(parseColour(SUN['--bg-row'])!, parseColour(SUN[under])!), `--bg-row on ${under}`).toBeLessThan(3)
+      expect(contrast(parseColour(SUN['--line'])!, parseColour(SUN[under])!), `--line on ${under}`).toBeGreaterThanOrEqual(7)
+    }
+    expect(contrast(parseColour(SUN['--selected-line'])!, parseColour(SUN['--selected-bg-soft'])!)).toBeGreaterThanOrEqual(7)
+    const edge = sunlight.find((r) => r.selector === `${SUNLIGHT} :is(.symbol-quick-btn, .symbol-tile)`)
+    expect(edge?.decls).toEqual([['border-color', 'var(--line)']])
+    const picked = sunlight.find((r) => r.selector === `${SUNLIGHT} :is(.symbol-quick-btn, .symbol-tile).selected`)
+    expect(picked?.decls).toEqual([
+      ['border-color', 'var(--selected-line)'],
+      ['box-shadow', 'inset 0 0 0 2px var(--selected-line)'],
+    ])
+  })
+
   // Fading is fine on a dark page; on white it leaves a pale grey shape nobody can see in the sun.
   it('redraws at full strength what Dark fades', () => {
     const faded = sheets
@@ -970,6 +1017,30 @@ describe('src/sunlight.css', () => {
     })
     expect(written.filter((w) => !(w in FROM_SCRIPT))).toEqual([])
     for (const known of Object.keys(FROM_SCRIPT)) expect(written, 'FROM_SCRIPT names something that is gone').toContain(known)
+
+    // And for a picture drawn as SVG from script (a string of markup, or JSX): a colour written out in it is the
+    // same in both looks. Fine for a picture that is meant to be (a pin, a symbol); an icon of the interface
+    // takes currentColor or a class, so its look can be set in a stylesheet.
+    const NAMED = [...COLOUR_NAMES].join('|')
+    const SVG_COLOUR = new RegExp(`\\b(?:fill|stroke|stop-color|flood-color|lighting-color|color)=\\\\?(?:["']|\\{\\s*['"\`])\\s*(?:#[0-9a-f]{3,8}\\b|(?:rgba?|hsla?)\\(|(?:${NAMED})\\b)`, 'i')
+    // (The 64 field symbols are not written this way: src/lib/symbol-set builds their markup from its own
+    // table of colours, which is data like a pin's colour, the same in files, on paper and on every phone.)
+    const DRAWN: Record<string, string> = {
+      // The plain pin beside them: a dark edge and a white ring round the pin's own colour, as on the map.
+      'src/components/SymbolIcon.tsx': 'the plain pin, drawn as it is on the map',
+      // On the map, in the position dot: the cone that shows which way the phone points.
+      'src/map/compass-control.ts': 'the heading cone of the position marker on the map',
+    }
+    const drawn = scripts('.')
+      .map((file) => `src/${file.slice(2)}`)
+      .filter((file) => SVG_COLOUR.test(readFileSync(join(SRC, '..', file), 'utf8')))
+    expect(drawn.filter((file) => !Object.keys(DRAWN).some((known) => file.startsWith(known)))).toEqual([])
+    for (const known of Object.keys(DRAWN)) expect(drawn.some((file) => file.startsWith(known)), `DRAWN names ${known}, which draws no colour now`).toBe(true)
+    expect(SVG_COLOUR.test('<circle r="9" fill="#111111"/>')).toBe(true)
+    expect(SVG_COLOUR.test("<path stroke='white' d='M0 0'/>")).toBe(true)
+    expect(SVG_COLOUR.test('<stop offset="0" stop-color=\\"#1da1f2\\"/>')).toBe(true)
+    expect(SVG_COLOUR.test("<rect fill={'rgb(0, 0, 0)'} />")).toBe(true)
+    expect(SVG_COLOUR.test('<path fill="currentColor" stroke="none"/><rect fill={solid ? "currentColor" : "none"} /><circle fill="${color}"/><g fill="url(#a)"/>')).toBe(false)
     expect(styles('<i style={{ a: { b: 1 } }} /><b style={x ? { opacity: 0.3 } : undefined}>')).toEqual(['style={{ a: { b: 1 } }}', 'style={x ? { opacity: 0.3 } : undefined}'])
     expect(OWN.test('style={x ? { opacity: 0.3 } : undefined}')).toBe(true)
     expect(OWN.test("style={{ background: '#fff' }}")).toBe(true)

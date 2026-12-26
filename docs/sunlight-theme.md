@@ -19,7 +19,8 @@ More pictures, each with Dark above Sunlight:
 [My Maps, its import menu, coordinates and settings](phone-ui/sunlight-maps-coords-settings.jpg),
 [export, Send by QR, offline maps, navigation and location help](phone-ui/sunlight-send-offline-nav.jpg),
 [over a light map, a dark map and a white GeoPDF](phone-ui/sunlight-over-the-map.jpg),
-[an error, navigating, location off, recording, and the screens that stay as they are](phone-ui/sunlight-states-and-fixed-screens.jpg).
+[an error, navigating, location off, recording, and the screens that stay as they are](phone-ui/sunlight-states-and-fixed-screens.jpg),
+[pin symbols: the pin form's symbol field, the picker, its search, and what is said when a symbol can't be shown](phone-ui/sunlight-symbols.jpg).
 The dark map in those pictures is the streets map darkened, so that nobody's
 satellite imagery is published here.
 
@@ -28,7 +29,7 @@ satellite imagery is published here.
 | File | What is in it |
 |---|---|
 | `src/theme.css` | Every colour the interface uses, as a variable, in three blocks: the same in both looks, Dark, Sunlight. |
-| `src/sunlight.css` | What only Sunlight draws: the heavier frame of what is selected, the blue focus ring, dashed switched-off buttons, the strip under the phone's clock. Every rule starts with `:root[data-theme='sunlight']`. |
+| `src/sunlight.css` | What only Sunlight draws: the heavier frame of what is selected, the blue focus ring, dashed switched-off buttons, an edge on buttons that Dark shows by their fill alone (the pin symbol buttons), the strip under the phone's clock. Every rule starts with `:root[data-theme='sunlight']`. |
 | `src/lib/theme.ts` | The setting, and keeping `<html data-theme>` and `<meta name="theme-color">` right while the page is open. It reads the stored choice again whenever the page comes back in front, so a choice written elsewhere (another tab, the crew app) is picked up without a reload. |
 | `src/lib/theme-boot.ts` | The few lines that set the look before the first paint. `build/theme-boot.ts` writes them into `index.html`. |
 | `src/components/ThemeSetting.tsx` | The three buttons, used in the three places. |
@@ -49,13 +50,25 @@ satellite imagery is published here.
    dashed edge.
 4. **Dark stays as it is.** A rule that should apply only in Sunlight goes in
    `src/sunlight.css`.
-5. Look at the screen in both looks before it goes in.
+5. **A screen that covers everything** (`position: fixed; inset: 0` above
+   the camera scanner, as the symbol picker is) covers the black strip under
+   the phone's clock too: add it to the strip rule at the top of
+   `src/sunlight.css`. The test names any that is missing.
+6. Look at the screen in both looks before it goes in.
 
 ## Left alone on purpose
 
-- The base map's own style, pin and symbol colours, track and drawing
-  colours, the position dot with its heading cone, and anything printed or
-  exported.
+- The base map's own style, pin colours, track and drawing colours, the
+  position dot with its heading cone, and anything printed or exported.
+- **Pin symbols.** The 64 field symbols and the NWCG set keep their own
+  colours in both looks, in the picker, in lists and on the map: they are the
+  same in files, on paper and on every phone
+  ([symbols.md](symbols.md)). Their colours are in `src/lib/symbol-set` and
+  the icon files, not in a stylesheet. So are the plain pin (a dark edge and
+  a white ring round the pin's own colour) and the grey pin the map draws
+  when a symbol's picture can't be made (`src/map/symbol-images.ts`). What
+  follows the look is everything around a picture: the button it sits on,
+  its name, the picker.
 - **The QR code** and the white card it sits on: a scanner needs black on
   white with its quiet margin, whatever the look.
 - **The camera scanner** and **the full-screen photo**: dark around a
@@ -85,6 +98,8 @@ satellite imagery is published here.
   the page keeps a black strip under them, as tall as the notch area, so
   they read as they do in Dark. The strip follows the visible part of the
   page while the keyboard is up (`--visible-top`, `src/lib/keyboard-fit.ts`).
+  Send by QR and the symbol picker cover the whole screen, the page's strip
+  included, so each carries the same strip of its own.
 - **The keyboard and the phone's own pickers** follow the browser or the
   app, not the page
   ([crew-app-handoff.md §12](crew-app-handoff.md#12-dark-and-sunlight)).
@@ -110,5 +125,10 @@ satellite imagery is published here.
   any colour name or system colour, in a rule, an animation or a `var()`
   fallback) and on any variable declared outside `src/theme.css`, bar a
   short list with reasons;
+- fails on a fade or a colour written in a component's own `style`, set from
+  script, or written into SVG markup, bar the pictures listed there with
+  why (the plain pin, the position dot's heading cone);
+- fails if a screen that covers the strip under the phone's clock has no
+  strip of its own, and if a pin symbol's button loses its edge in Sunlight;
 - runs the script that is written into the page against the app's own rules
   for whose setting it is and which look it gives.
