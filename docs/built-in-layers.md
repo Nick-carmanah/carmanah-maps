@@ -111,7 +111,7 @@ A build with no packs at all (an empty index and no local folder) shows no
 | `title` | required | The pack's row in the Layers panel. |
 | `file` | required | The KML file's name. Same folder, no sub-folders. Letters, digits, spaces, `.`, `_`, `-`; must end in `.kml`. It's also the name the file has when shared. |
 | `group` | optional | Packs with the same group share one master checkbox ("Medical centres"). Default "Other". |
-| `symbol` | optional | Pin symbol for every pin in the pack: one of the app's symbol keys (`medical`, `helispot`, … in `src/lib/features.ts`, or an `nwcg-…` key from `src/lib/nwcg.ts`). Without it each pin is drawn as an imported pin would be: Avenza's first-aid icon as `medical` (`src/lib/avenza-icons.ts`), anything else as a plain dot. |
+| `symbol` | optional | Pin symbol for every pin in the pack: one of the app's symbol keys (`medical`, `hospital`, `helispot`, … listed in `docs/symbols.md`, or an `nwcg-…` key from `src/lib/nwcg.ts`). Without it each pin is drawn as an imported pin would be: Avenza's first-aid icon as `medical` (`src/lib/avenza-icons.ts`), anything else as a plain dot. |
 | `asOf` | optional | When the information was last checked: `YYYY`, `YYYY-MM` or `YYYY-MM-DD`. Shown on every pin: "information as of October 2024 · confirm before relying on it". |
 | `credit` | optional | One line on where the information came from, shown under the pack's name. The medical centre packs have none. |
 | `pins` | optional | How many placemarks the file has, so the panel can show the count before the pack is loaded. `npm test` checks it. |

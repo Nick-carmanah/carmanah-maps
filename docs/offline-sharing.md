@@ -49,8 +49,10 @@ then **Big squares**.
 The chosen layers as a KML file: every pin, line, area and track with its
 name, notes, colour, symbol and attribute fields, in the same folders.
 **Photos are left out**, always: one photo is bigger than everything else
-put together. Layers that use custom icons imported from another app go as
-KMZ instead, so the icons travel with them. The receiving phone runs the
+put together. A symbol goes as its short name, not as a picture, so it
+costs a few bytes and arrives as the same symbol (`docs/symbols.md`). Layers
+that use custom icons imported from another app go as KMZ instead, so the
+icons travel with them. The receiving phone runs the
 file through the normal import, so what arrives is what Export → KML → Import
 would give.
 

@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react'
 import type { Position } from 'geojson'
+import { displaySymbol } from '../lib/avenza-icons'
 import { KIND_ICONS, type UserFeature } from '../lib/features'
 import { legTo, navTargetPosition } from '../lib/navigation'
 import { formatBearing, formatDistance } from '../lib/units'
 import { useUnitSettings } from '../hooks/useUnitSettings'
+import SymbolIcon from './SymbolIcon'
 
 /** Rows shown at once; the filter finds the rest. */
 const MAX_ROWS = 60
@@ -62,7 +64,7 @@ export default function FeaturePicker({
           <div className="nav-picker-row" key={f.id}>
             <button className="nav-picker-main" onClick={() => onPick(f)}>
               <span className="nav-picker-icon" aria-hidden>
-                {KIND_ICONS[f.kind]}
+                {f.kind === 'pin' ? <SymbolIcon symbol={displaySymbol(f)} color={f.color} /> : KIND_ICONS[f.kind]}
               </span>
               <span className="nav-picker-name">{f.name || '(no name)'}</span>
               {leg && (

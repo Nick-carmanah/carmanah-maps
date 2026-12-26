@@ -12,14 +12,10 @@ import { packRegistry } from '../lib/packs/registry'
 import {
   DEFAULT_FILL_OPACITY,
   DEFAULT_LINE_WIDTH,
-  FIRE_SYMBOLS,
-  renderSymbolImage,
   type UserFeature,
 } from '../lib/features'
 import { visibleStyledFeatures, type Layer } from '../lib/layers'
-import { NWCG_SYMBOLS, nwcgIconUrl } from '../lib/nwcg'
-import { ICON_PREFIX, isImportedIcon } from '../lib/symbols'
-import { getIcon } from '../lib/store'
+import { addSymbolImagesForPrint, PIN_LABEL_OFFSET } from './symbol-images'
 import { STATUS_COLORS, STATUS_FALLBACK_COLOR, type LiveFires } from '../lib/livefires'
 import {
   encodeRgbFlate,
@@ -333,32 +329,13 @@ const STATUS_COLOR = [
 
 const LABEL_PAINT = { 'text-color': '#ffffff', 'text-halo-color': '#000000', 'text-halo-width': 1.5 }
 
-/** The user's layers, styled as MapView draws them on screen (uf-* layers there). */
-async function addPrintLayers(map: MlMap, layers: PrintLayers): Promise<void> {
-  for (const key of Object.keys(FIRE_SYMBOLS)) {
-    map.addImage(`sym-${key}`, renderSymbolImage(key), { pixelRatio: 2 })
-  }
-  // NWCG icons (app files) and icons restored from imported KMZs (IndexedDB),
-  // sized as MapView sizes them.
-  const keys = new Set(layers.features.features.map((f) => String(f.properties?.symbol ?? '')))
-  await Promise.all(
-    [...keys].map(async (key) => {
-      try {
-        if (isImportedIcon(key)) {
-          const asset = await getIcon(key.slice(ICON_PREFIX.length))
-          if (!asset) return
-          const bitmap = await createImageBitmap(asset.blob)
-          map.addImage(`sym-${key}`, bitmap, { pixelRatio: Math.max(1, Math.max(bitmap.width, bitmap.height) / 28) })
-          return
-        }
-        const spec = NWCG_SYMBOLS.find((s) => s.key === key)
-        if (!spec) return
-        const img = await map.loadImage(nwcgIconUrl(spec.file))
-        map.addImage(`sym-${key}`, img.data, { pixelRatio: 2 })
-      } catch {
-        // Icon not available: the pin prints without its symbol.
-      }
-    }),
+/** The user's layers, styled as MapView draws them on screen (uf-* layers
+ * there). Returns the symbol keys whose picture could not be drawn. */
+async function addPrintLayers(map: MlMap, layers: PrintLayers): Promise<string[]> {
+  // The symbols these pins use, drawn and sized as MapView draws them.
+  const symbolsNotDrawn = await addSymbolImagesForPrint(
+    map,
+    layers.features.features.map((f) => String(f.properties?.symbol ?? '')),
   )
 
   if (layers.liveFires) {
@@ -454,12 +431,13 @@ async function addPrintLayers(map: MlMap, layers: PrintLayers): Promise<void> {
       'text-field': ['get', 'name'],
       'text-font': ['Noto Sans Regular'],
       'text-size': 12,
-      'text-offset': [0, 1.2],
+      'text-offset': PIN_LABEL_OFFSET,
       'text-anchor': 'top',
       'text-optional': true,
     },
     paint: LABEL_PAINT,
   })
+  return symbolsNotDrawn
 }
 
 // ---- Drawing -----------------------------------------------------------------
@@ -484,6 +462,8 @@ export interface RenderResult {
   failedTiles: number
   /** A piece timed out and was taken before every tile arrived. */
   incomplete: boolean
+  /** Symbol keys whose picture could not be drawn: their pins are plain grey pins on this map. */
+  symbolsNotDrawn: string[]
 }
 
 /** Draw the area, halving the canvas size if the device can't give us a big enough one. */
@@ -553,7 +533,7 @@ async function renderAreaOnce(options: RenderOptions & { maxCanvas: number }): P
       else console.warn('[send area] map error', e.error?.message ?? e)
     })
     await withTimeout(map.once('load') as Promise<unknown>, PIECE_TIMEOUT_MS, 'the map style never finished loading')
-    await addPrintLayers(map, options.layers)
+    const symbolsNotDrawn = await addPrintLayers(map, options.layers)
 
     const pieces: MapImagePiece[] = []
     for (let i = 0; i < plan.length; i++) {
@@ -570,7 +550,7 @@ async function renderAreaOnce(options: RenderOptions & { maxCanvas: number }): P
       // Let the page repaint the progress before the next piece.
       await new Promise((r) => setTimeout(r, 0))
     }
-    return { pieces, failedTiles: failed.size, incomplete }
+    return { pieces, failedTiles: failed.size, incomplete, symbolsNotDrawn }
   } finally {
     map?.remove()
     container.remove()

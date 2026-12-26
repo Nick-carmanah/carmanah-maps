@@ -2,6 +2,7 @@ import type { GeoJSONSource, LayerSpecification, Map as MlMap } from 'maplibre-g
 import type { FeatureCollection } from 'geojson'
 import { displaySymbol } from '../lib/avenza-icons'
 import type { ReferenceFeature } from '../lib/reference-layers'
+import { PIN_LABEL_OFFSET } from './symbol-images'
 
 /**
  * Built-in (reference) layers on the map (src/lib/reference-layers.ts): their
@@ -16,7 +17,7 @@ import type { ReferenceFeature } from '../lib/reference-layers'
  *
  * Pins show at every zoom, smaller when zoomed out; names only from
  * REFERENCE_LABEL_MIN_ZOOM, so the province view isn't a wall of labels.
- * Symbols are the images MapView registers for My Data (`sym-<key>`).
+ * Symbols are the images MapView serves for My Data (`sym-<key>`, symbol-images.ts).
  */
 
 export const REFERENCE_SOURCE = 'reference'
@@ -50,7 +51,8 @@ const LAYER_SPECS: LayerSpecification[] = [
     filter: ['!=', ['get', 'symbol'], ''],
     layout: {
       'icon-image': ['concat', 'sym-', ['get', 'symbol']],
-      'icon-size': ['interpolate', ['linear'], ['zoom'], 4, 0.5, 8, 0.8, 11, 1],
+      // Small when the whole province is in view, full size (symbol-images.ts) close in.
+      'icon-size': ['interpolate', ['linear'], ['zoom'], 4, 0.42, 8, 0.7, 11, 1],
       'icon-allow-overlap': true,
     },
   },
@@ -63,7 +65,7 @@ const LAYER_SPECS: LayerSpecification[] = [
       'text-field': ['get', 'name'],
       'text-font': ['Noto Sans Regular'],
       'text-size': 12,
-      'text-offset': [0, 1.2],
+      'text-offset': PIN_LABEL_OFFSET,
       'text-anchor': 'top',
       'text-max-width': 9,
       'text-optional': true,

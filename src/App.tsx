@@ -541,7 +541,12 @@ export default function App() {
         coordinates,
         layerId,
         ...(kind !== 'pin' && layer?.style.width !== undefined ? { width: layer.style.width } : {}),
-        ...(kind === 'pin' && layer?.style.symbol ? { symbol: layer.style.symbol } : {}),
+        ...(kind === 'pin' && layer?.style.symbol
+          ? {
+              symbol: layer.style.symbol,
+              ...(layer.style.symbolIcon ? { symbolIcon: layer.style.symbolIcon } : {}),
+            }
+          : {}),
         times: opts.times,
         ...(opts.segmentStarts?.length ? { segmentStarts: opts.segmentStarts } : {}),
         ...(opts.attributes?.length ? { attributes: opts.attributes } : {}),

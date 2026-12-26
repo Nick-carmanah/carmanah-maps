@@ -3,6 +3,7 @@
  * and what it tells the sender: how long, and why a file is too big.
  * Measured numbers behind the defaults: docs/offline-sharing.md.
  */
+import { isDrawableSymbol } from '../symbol-set'
 import { QR_SEND_MAX_BYTES } from './transfer'
 
 /** How much goes in each code: the largest QR version a frame may use. */
@@ -72,6 +73,21 @@ export function qrSendSeconds(count: number, fps: number): number {
 export function qrSendFormat(symbols: Iterable<string | null | undefined>): 'kml' | 'kmz' {
   for (const symbol of symbols) if (symbol?.startsWith('icon-')) return 'kmz'
   return 'kml'
+}
+
+/**
+ * The same choice for pins and layers as they are stored. A symbol this
+ * version of the app can't draw (a key from a newer version) that came with a
+ * picture counts as a picture too: the key alone would leave the next phone
+ * with a plain pin if it doesn't know the key either.
+ */
+export function qrSendFormatFor(items: Iterable<{ symbol?: string; symbolIcon?: string }>): 'kml' | 'kmz' {
+  const symbols: (string | undefined)[] = []
+  for (const { symbol, symbolIcon } of items) {
+    symbols.push(symbol)
+    if (symbol && symbolIcon && !isDrawableSymbol(symbol)) symbols.push(symbolIcon)
+  }
+  return qrSendFormat(symbols)
 }
 
 /** 950 → "950 bytes", 4200 → "4.2 KB", 31000 → "31 KB", 2400000 → "2.4 MB". */
