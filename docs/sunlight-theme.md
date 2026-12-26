@@ -81,6 +81,11 @@ On the Mark sheet the type that was chosen is yellow in both looks; in
 Sunlight it also has a black frame twice as thick, as everything selected
 has. The offer beside the status line ("Turn on location", "Move it to
 where you are") is a yellow outline in Dark and a black one in Sunlight.
+The scroll bar beside the types is drawn as lines, a thin track and a thick
+thumb (`--line-sheet-strong`, `--text-sub`): grey on the dark sheet, black
+and near-black on white. The line that stays at the top while the types
+scroll under it is filled with `--bg`, the sheet's colour with nothing
+see-through in it.
 
 **The foot of a sheet over the bar.** In Dark a sheet is a few percent
 see-through, so the part of it that lies over the bar is made solid by a

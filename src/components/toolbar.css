@@ -339,30 +339,73 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
   -webkit-touch-callout: none;
 }
 
-/* Where it went and what it is. On a small screen with large text this part
-   scrolls; Undo, Photo, Edit and Done under it are always whole. */
+/* Where it went and what it is. There are more types than fit, so this part
+   scrolls: upright it is as tall as the first six and the top of the row
+   after them (MarkSheet.tsx sets that height; a row that is cut off says
+   there is more). Undo, Photo, Edit and Done under it are always whole. */
 .mark-body {
   flex: 0 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* Up and down only: a finger that drifts sideways still scrolls the types. */
+  touch-action: pan-y;
 }
 
 .mark-body > *,
+.mark-photos,
 .mark-actions {
   flex-shrink: 0;
 }
 
-.mark-head {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+/* The scroll bar of the types. A phone hides its own until the list is
+   moved; this one always shows, in the sheet's edge beside the types, so a
+   thumb shorter than its track says there is more before anything is
+   touched. Drawn as lines (a thin track, a thick thumb), the same in both
+   looks. MarkSheet.tsx puts it beside the part that scrolls and moves the
+   thumb. */
+.mark-scrollbar {
+  position: absolute;
+  right: 3px;
+  width: 6px;
+  pointer-events: none;
+}
+
+.mark-scrollbar[hidden] {
+  display: none;
+}
+
+.mark-scrollbar::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  border-left: 2px solid var(--line-sheet-strong);
+}
+
+.mark-scrollbar span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-left: 6px solid var(--text-sub);
+  border-radius: 3px;
 }
 
 .mark-where {
+  /* Where the pin went stays in view: the types scroll under it. (When the
+     last type chosen is used again and its button is far down, the sheet
+     opens scrolled to it, and this line is what says the pin is not where
+     the person stands.) */
+  position: -webkit-sticky;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-bottom: 2px;
+  /* The sheet's colour, solid: nothing of what is scrolled under it shows through. */
+  background: var(--bg);
   color: var(--text-strong);
   font-size: calc(min(16px * var(--text-scale, 1), 21px) / var(--text-scale, 1));
   font-weight: 700;
@@ -397,6 +440,7 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
+  margin-top: 10px;
 }
 
 .mark-type {
@@ -513,13 +557,13 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
 /* Little height (a small phone, or any phone on its side): smaller buttons,
    so the whole sheet shows and the map keeps its room. */
 @media (max-height: 600px) {
-  .app .feature-sheet.mark-sheet,
-  .mark-body {
+  .app .feature-sheet.mark-sheet {
     gap: 8px;
   }
 
   .mark-types {
     gap: 6px;
+    margin-top: 8px;
   }
 
   .mark-type {
@@ -564,6 +608,11 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
     border-top: none;
     border-right: var(--line-w) solid var(--line-sheet);
     border-radius: 0;
+  }
+
+  /* Undo and Done at the foot of the screen, whatever is above them. */
+  .mark-actions {
+    margin-top: auto;
   }
 
   .map-container.marking .map-chrome {
