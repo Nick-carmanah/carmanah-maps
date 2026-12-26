@@ -28,6 +28,15 @@ Without it, satellite is Esri World Imagery, online only
 (`src/map/satellite-source.ts`, `scripts/imagery/README.md`). Use the same
 URL as the website's `.github/workflows/deploy.yml`.
 
+**Which build.** More → Profile and settings ends with the build's version,
+date and short commit, so support can tell which one a phone has
+(`build/build-info.ts`). The commit comes from git; when building from a
+copy without git, give it:
+
+```bash
+CARMANAH_MAPS_COMMIT=<commit> npm run build:embedded
+```
+
 The output is `dist-embedded/`. It differs from the website build
 (`npm run build`) in these ways only:
 

@@ -94,16 +94,18 @@ export default function MapButtons({
   const [terrain, setTerrain] = useState(false)
   const [zoomEnd, setZoomEnd] = useState<'in' | 'out' | null>(null)
 
-  // The right-hand buttons wrapped into a second column: what is between the
-  // columns keeps clear of it. (A container query would need iOS 16.)
+  // The right-hand buttons wrapped into more columns: what is between the
+  // columns keeps clear of them, however many there are (a short map, on its
+  // side with a note under it, takes three). (A container query would need iOS 16.)
   const rightRef = useRef<HTMLDivElement>(null)
-  const [wrapped, setWrapped] = useState(false)
+  const [columns, setColumns] = useState(1)
+  const wrapped = columns > 1
   useEffect(() => {
     const rail = rightRef.current
     if (!rail) return
     const watcher = new ResizeObserver(() => {
       const shown = [...rail.children].filter((c): c is HTMLElement => (c as HTMLElement).offsetWidth > 0)
-      setWrapped(new Set(shown.map((c) => c.offsetLeft)).size > 1)
+      setColumns(Math.max(1, new Set(shown.map((c) => c.offsetLeft)).size))
     })
     watcher.observe(rail)
     return () => watcher.disconnect()
@@ -132,7 +134,7 @@ export default function MapButtons({
   }
 
   return (
-    <div className={`map-rails${wrapped ? ' wrapped' : ''}`}>
+    <div className={`map-rails${wrapped ? ' wrapped' : ''}${columns > 2 ? ` cols-${Math.min(columns, 4)}` : ''}`}>
       <div className="map-foot" ref={footSlot} />
       <div className="map-rail right" ref={rightRef}>
         <MapButton name="layers" label="Layers" title="Layers" icon={<LayersIcon />} onClick={onLayers} />

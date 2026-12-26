@@ -14,6 +14,8 @@ import {
   HINT_MIN_ZOOM,
   mapNotice,
   metresToBox,
+  roughDistance,
+  roundDistance,
   tileAt,
   unsavedHint,
   viewTiles,
@@ -139,6 +141,16 @@ describe('what the map says', () => {
     expect(mapNotice(input({ basemap: 'satellite' }))).toBeNull()
   })
 
+  it('distances are rounded to what is worth saying', () => {
+    expect(roundDistance(104_321)).toBe(104_000)
+    expect(roundDistance(2_345)).toBe(2_300)
+    expect(roundDistance(345)).toBe(350)
+    expect(roughDistance('104.00 km')).toBe('104 km')
+    expect(roughDistance('2.30 km')).toBe('2.3 km')
+    expect(roughDistance('64.66 mi')).toBe('65 mi')
+    expect(roughDistance('350 m')).toBe('350 m')
+  })
+
   it('distance to a box is to its nearest edge', () => {
     expect(metresToBox(INSIDE, FIRE.bbox)).toBe(0)
     expect(metresToBox([-124, 54.4], FIRE.bbox)).toBeGreaterThan(11_000)
@@ -187,7 +199,10 @@ describe('on the map', () => {
     const h = { onShowArea: vi.fn(), onZoomIn: vi.fn(), onOffline: vi.fn() }
     act(() => root.render(createElement(NoMapCard, { notice: mapNotice(input({}))!, ...h })))
     expect(host.querySelector('[role=status]')!.textContent).toContain('No map saved here. No signal. Save an area when you have signal.')
-    click('Go to Made-up fire · ')
+    const go = [...host.querySelectorAll('button')].find((b) => b.textContent!.startsWith('Go to Made-up fire'))!
+    // The distance, rounded to what is worth saying.
+    expect(go.querySelector('small')!.textContent).toBe('104 km away')
+    click('Go to Made-up fire')
     expect(h.onShowArea).toHaveBeenCalledWith(FIRE.bbox)
     click('Offline maps')
     expect(h.onOffline).toHaveBeenCalled()

@@ -237,7 +237,8 @@ exact size and tile count before anything downloads. For C40983 that's
 "9.8 MB · 2,116 tiles". **Download** runs in the background of the page:
 
 - **Resumes.** Files are written as `<name>.part`, one Range read (≤ 2 MB) at
-  a time. A dropped connection waits and retries ("Waiting for signal…"),
+  a time. A dropped connection waits and retries ("Waiting for signal…"), as
+  does a read that gets no answer for 20 s (one weak bar: `src/lib/net.ts`),
   and comes back early when the phone says it's online. A download running
   when the app closed carries on by itself at the next start; a paused one
   waits for **Resume**. After a restart it re-reads the index (pinned to the
@@ -263,11 +264,19 @@ exact size and tile count before anything downloads. For C40983 that's
 Each pack shows its size and date, with **Show** (fit the map to it) and
 **Delete**.
 
+**Outside a saved area with no signal**, or zoomed out past one, the map says
+"No map saved here" with a way to the nearest saved area and to this sheet;
+with signal, a quiet line says when the view isn't saved yet
+([no-signal.md](no-signal.md)).
+
 **Reading packs** (`src/lib/packs/protocol.ts`, `registry.ts`). The style
 keeps its normal network URLs. MapLibre's `transformRequest` sends a tile to
 the `carmanah-pack://` protocol when a pack's bounds and zooms cover it, with
 the network URL as the fallback. The protocol reads the newest pack that has
-the tile, else fetches the network URL. With no packs nothing changes. The
+the tile, else fetches the network URL within the app's time limit. Every
+other outside tile goes through a protocol of its own with the same limit
+(`src/lib/outside-tiles.ts`), so a connection that never answers gives up in
+about 8 s ([no-signal.md](no-signal.md)). The
 basemap's TileJSON always goes through the protocol. Online it's fetched
 and a copy is kept (shared IndexedDB). Offline the protocol uses that copy,
 or builds one from the newest pack's planet build. So the basemap starts

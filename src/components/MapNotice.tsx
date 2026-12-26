@@ -1,4 +1,4 @@
-import type { MapNotice } from '../lib/no-map'
+import { roughDistance, roundDistance, type MapNotice } from '../lib/no-map'
 import { formatDistance } from '../lib/units'
 
 /**
@@ -36,9 +36,14 @@ export function NoMapCard({
         )}
         {notice.kind === 'no-map' && notice.nearest && (
           <button className="btn primary" onClick={() => onShowArea(notice.nearest!.area.bbox)}>
-            {notice.nearest.metres < 50
-              ? `Show ${notice.nearest.area.name}`
-              : `Go to ${notice.nearest.area.name} · ${formatDistance(notice.nearest.metres)}`}
+            {notice.nearest.metres < 50 ? (
+              `Show ${notice.nearest.area.name}`
+            ) : (
+              <>
+                Go to {notice.nearest.area.name}
+                <small>{roughDistance(formatDistance(roundDistance(notice.nearest.metres)))} away</small>
+              </>
+            )}
           </button>
         )}
         {onRetry && (

@@ -179,6 +179,21 @@ export function metresToBox([lng, lat]: [number, number], [w, s, e, n]: SavedAre
   return 2 * 6371008.8 * Math.asin(Math.min(1, Math.sqrt(a)))
 }
 
+/** A distance as it is worth saying: whole km past 10 km, tenths past 1 km. */
+export function roundDistance(metres: number): number {
+  if (metres >= 10_000) return Math.round(metres / 1000) * 1000
+  if (metres >= 1000) return Math.round(metres / 100) * 100
+  return Math.round(metres / 10) * 10
+}
+
+/** A formatted distance without the decimals not worth saying: "104 km", "2.3 km". */
+export function roughDistance(formatted: string): string {
+  return formatted.replace(/^(\d+(?:\.\d+)?) (km|mi|NM|ch)$/, (_, n: string, unit: string) => {
+    const v = Number(n)
+    return `${v >= 10 ? Math.round(v).toLocaleString('en-CA') : v.toFixed(1)} ${unit}`
+  })
+}
+
 function reason(why: NetFailure | null): string {
   if (why === 'no-answer') return 'The signal is too weak to load the map. '
   if (why === 'server') return "The map server isn't working right now. "
