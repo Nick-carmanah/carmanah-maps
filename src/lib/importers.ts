@@ -23,7 +23,7 @@ import {
 } from './layers'
 import { parseCoordinate } from './coords'
 import { isPdfBytes, PDF_HEADER_WINDOW } from './pdf-sniff'
-import { symbolKeyFromName } from './symbols'
+import { symbolFromText, symbolKeyFromName } from './symbols'
 
 type Ctx = { fileName: string; url?: string }
 
@@ -98,7 +98,13 @@ export function addGeoJsonFeatures(b: ImportBuilder, layer: Layer, features: Fea
     const created = toMs(p.time ?? p.timestamp)
     const isPoint = f.geometry?.type === 'Point' || f.geometry?.type === 'MultiPoint'
     const color = hexColor(isPoint ? (p['marker-color'] ?? p['icon-color']) : p.stroke) ?? hexColor(p.fill)
-    const sym = symbolKeyFromName((p.sym ?? p['marker-symbol']) as string | undefined)
+    // A GPX <sym> names a symbol the way this app writes it (a key, kept even
+    // when this version doesn't know it); a GeoJSON "marker-symbol" is another
+    // vocabulary, taken only where it names one of ours.
+    const sym =
+      typeof p.sym === 'string' && p.sym.trim()
+        ? symbolFromText(p.sym)
+        : symbolKeyFromName(p['marker-symbol'] as string | undefined)
     const parts = b.addGeometry(layer.id, f.geometry as Geometry, {
       name: nameKey ? String(p[nameKey]) : '',
       notes: desc ? htmlToText(desc) : '',
@@ -309,7 +315,7 @@ export function parseCsvText(text: string, ctx: Ctx): ImportResult {
     }
     const created = createdI >= 0 ? Date.parse(cell(createdI)) : NaN
     const color = /^#[0-9a-f]{6}$/i.test(cell(colorI)) ? cell(colorI).toLowerCase() : undefined
-    const sym = cell(symI) ? (symbolKeyFromName(cell(symI)) ?? undefined) : undefined
+    const sym = symbolFromText(cell(symI))
     const layer = layerFor(cell(layerI))
     b.addGeometry(layer.id, pos ? { type: 'Point', coordinates: pos } : null, {
       name: cell(nameI),

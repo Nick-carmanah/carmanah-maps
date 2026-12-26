@@ -1,0 +1,287 @@
+/* ---- Pin symbols: the picture, the pin form's symbol field, the picker ----
+   (SymbolIcon, SymbolField, SymbolPicker.)
+
+   Colours are the interface's own, written as the theme's variables with the
+   dark look's value after the comma, so this file reads the same with or
+   without a theme stylesheet. A symbol's own colours are in its drawing
+   (src/lib/symbol-set), never here. */
+
+/* A symbol's picture fills the box its parent gives it. */
+.symbol-icon {
+  display: block;
+  width: 100%;
+  height: 100%;
+  line-height: 0;
+}
+
+.symbol-icon > svg,
+.symbol-icon > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* In front of a pin's name (FeatureIcon): the size of the kind mark by
+   default, bigger where there is a row to hold it. The slot it takes in the
+   row stays the kind mark's 18 px, so names line up under each other. */
+.symbol-kind {
+  height: 18px;
+}
+
+.layer-row > .kind-icon.symbol-kind {
+  width: 32px;
+  height: 32px;
+  margin: -7px;
+}
+
+.sheet-header > .kind-icon.symbol-kind {
+  width: 34px;
+  height: 34px;
+}
+
+.feature-read .sheet-header > .kind-icon.symbol-kind {
+  margin-top: 5px;
+}
+
+/* A pin in the "go to" list (FeaturePicker). */
+.nav-picker-icon > .symbol-icon {
+  width: 26px;
+  height: 26px;
+  margin: 0 -3px;
+}
+
+/* ---- The pin form's symbol field ---- */
+.symbol-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.symbol-current {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.symbol-current-picture {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+
+.symbol-current-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.symbol-current-label {
+  font-size: 12px;
+  color: var(--text-hint, #bdbdbd);
+}
+
+.symbol-current-name {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text, #eee);
+  overflow-wrap: anywhere;
+}
+
+.symbol-current .btn {
+  flex: none;
+  min-height: 44px;
+}
+
+/* One row; more than fit scroll sideways. */
+.symbol-quick {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.symbol-quick-btn {
+  /* Share the row when there is room for all of them; scroll when not. */
+  flex: 1 0 44px;
+  max-width: 56px;
+  height: 48px;
+  padding: 3px;
+  border-radius: 10px;
+  border: 2px solid transparent;
+  background: var(--bg-row, #232323);
+  cursor: pointer;
+}
+
+.symbol-quick-btn.selected {
+  border-color: var(--selected-line, #facc15);
+  background: var(--selected-bg-soft, #2e2a1a);
+}
+
+.symbol-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--text-hint, #bdbdbd);
+}
+
+/* ---- The picker: over the whole screen ---- */
+.symbol-picker {
+  position: fixed;
+  inset: 0;
+  z-index: 210;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg, #1a1a1a);
+  color: var(--text, #eee);
+}
+
+.symbol-picker-top {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 10px
+    max(12px, env(safe-area-inset-left));
+  border-bottom: var(--line-w, 1px) solid var(--line-card, #333);
+}
+
+.symbol-picker-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.symbol-picker-title h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.symbol-picker-title .btn {
+  min-height: 44px;
+  padding: 0 16px;
+  font-size: 15px;
+}
+
+.symbol-search {
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  /* 16 px: an iPhone zooms the page into a smaller text field. */
+  font-size: 16px;
+  font-family: inherit;
+  color: var(--text, #eee);
+  background: var(--bg-control, #2a2a2a);
+  border: var(--line-w, 1px) solid var(--line, #444);
+  border-radius: 8px;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.symbol-search::placeholder {
+  color: var(--text-placeholder, #8f8f8f);
+}
+
+.symbol-picker-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 4px max(12px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom))
+    max(12px, env(safe-area-inset-left));
+}
+
+.symbol-picker-body h3 {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-heading, #facc15);
+}
+
+/* With the phone's text set large the tiles get wider (three to a row on a
+   narrow phone instead of four), and the names under them stop growing at a
+   size that still fits a tile. */
+.symbol-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(78px * min(var(--text-scale, 1), 1.3)), 1fr));
+  gap: 6px;
+}
+
+.symbol-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-height: 78px;
+  padding: 6px 3px;
+  border-radius: 10px;
+  border: 2px solid transparent;
+  background: var(--bg-row, #232323);
+  color: var(--text-soft, #ddd);
+  font-family: inherit;
+  cursor: pointer;
+  text-align: center;
+}
+
+.symbol-tile > .symbol-icon {
+  flex: none;
+  width: 40px;
+  height: 40px;
+}
+
+.symbol-tile-label {
+  font-size: calc(min(12.5px * var(--text-scale, 1), 16px) / var(--text-scale, 1));
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.symbol-tile-note {
+  font-size: calc(min(11px * var(--text-scale, 1), 13px) / var(--text-scale, 1));
+  line-height: 1.1;
+  color: var(--text-hint, #bdbdbd);
+}
+
+.symbol-tile.selected {
+  border-color: var(--selected-line, #facc15);
+  background: var(--selected-bg-soft, #2e2a1a);
+}
+
+.symbol-none {
+  margin: 18px 4px;
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--text-soft, #ddd);
+}
+
+/* A phone on its side: the title gives its line to the symbols. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .symbol-picker-top {
+    flex-direction: row-reverse;
+    align-items: center;
+    padding-bottom: 8px;
+  }
+
+  .symbol-picker-title h2 {
+    display: none;
+  }
+
+  .symbol-search {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+@media (hover: hover) {
+  .symbol-tile:hover,
+  .symbol-quick-btn:hover {
+    background: var(--bg-press-row, #303030);
+  }
+}

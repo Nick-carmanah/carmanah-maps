@@ -12,14 +12,10 @@ import { packRegistry } from '../lib/packs/registry'
 import {
   DEFAULT_FILL_OPACITY,
   DEFAULT_LINE_WIDTH,
-  FIRE_SYMBOLS,
-  renderSymbolImage,
   type UserFeature,
 } from '../lib/features'
 import { visibleStyledFeatures, type Layer } from '../lib/layers'
-import { NWCG_SYMBOLS, nwcgIconUrl } from '../lib/nwcg'
-import { ICON_PREFIX, isImportedIcon } from '../lib/symbols'
-import { getIcon } from '../lib/store'
+import { addSymbolImage, PIN_LABEL_OFFSET } from './symbol-images'
 import { STATUS_COLORS, STATUS_FALLBACK_COLOR, type LiveFires } from '../lib/livefires'
 import {
   encodeRgbFlate,
@@ -335,31 +331,10 @@ const LABEL_PAINT = { 'text-color': '#ffffff', 'text-halo-color': '#000000', 'te
 
 /** The user's layers, styled as MapView draws them on screen (uf-* layers there). */
 async function addPrintLayers(map: MlMap, layers: PrintLayers): Promise<void> {
-  for (const key of Object.keys(FIRE_SYMBOLS)) {
-    map.addImage(`sym-${key}`, renderSymbolImage(key), { pixelRatio: 2 })
-  }
-  // NWCG icons (app files) and icons restored from imported KMZs (IndexedDB),
-  // sized as MapView sizes them.
+  // The symbols these pins use, drawn and sized as MapView draws them, and
+  // all there before the first frame is taken.
   const keys = new Set(layers.features.features.map((f) => String(f.properties?.symbol ?? '')))
-  await Promise.all(
-    [...keys].map(async (key) => {
-      try {
-        if (isImportedIcon(key)) {
-          const asset = await getIcon(key.slice(ICON_PREFIX.length))
-          if (!asset) return
-          const bitmap = await createImageBitmap(asset.blob)
-          map.addImage(`sym-${key}`, bitmap, { pixelRatio: Math.max(1, Math.max(bitmap.width, bitmap.height) / 28) })
-          return
-        }
-        const spec = NWCG_SYMBOLS.find((s) => s.key === key)
-        if (!spec) return
-        const img = await map.loadImage(nwcgIconUrl(spec.file))
-        map.addImage(`sym-${key}`, img.data, { pixelRatio: 2 })
-      } catch {
-        // Icon not available: the pin prints without its symbol.
-      }
-    }),
-  )
+  await Promise.all([...keys].filter(Boolean).map((key) => addSymbolImage(map, key)))
 
   if (layers.liveFires) {
     if (layers.liveFires.perimeters) {
@@ -454,7 +429,7 @@ async function addPrintLayers(map: MlMap, layers: PrintLayers): Promise<void> {
       'text-field': ['get', 'name'],
       'text-font': ['Noto Sans Regular'],
       'text-size': 12,
-      'text-offset': [0, 1.2],
+      'text-offset': PIN_LABEL_OFFSET,
       'text-anchor': 'top',
       'text-optional': true,
     },

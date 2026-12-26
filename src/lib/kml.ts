@@ -23,6 +23,7 @@ import {
 } from './layers'
 import type { UserFeature } from './features'
 import { colorFromIconName, ICON_PREFIX, symbolKeyFromName } from './symbols'
+import { isImportedIcon, isKnownSymbol, isSymbolKeyShaped } from './symbol-set'
 import { newId } from './compat'
 
 export const KML_NS = 'http://www.opengis.net/kml/2.2'
@@ -381,6 +382,15 @@ export function parseKmlDocument(dom: Document, ctx: KmlContext): ImportResult {
     const ref = el.getAttribute('ref')
     if (ref) meta.set(`${el.localName}:${ref}`, el)
   }
+  // The symbol key it names: `sym` (any key), else `symbol` (what versions
+  // before the field symbol set write, and what is still written for the
+  // symbols they know: export.ts, symbolAttribute). Only text with the shape
+  // of a key is one; a picture's id ('icon-…') never is, it is local to the
+  // phone that wrote the file.
+  const metaSymbolKey = (m: Element | undefined): string | undefined => {
+    const key = (m?.getAttribute('sym') || m?.getAttribute('symbol') || '').trim()
+    return isSymbolKeyShaped(key) && !isImportedIcon(key) ? key : undefined
+  }
 
   // Icons: one asset per archive entry; plain dot and our symbols by name.
   const iconCache = new Map<string, { symbol?: string; remote?: string; color?: string }>()
@@ -437,9 +447,13 @@ export function parseKmlDocument(dom: Document, ctx: KmlContext): ImportResult {
       ...(style ? { style } : {}),
     })
     if (style) styledLayers.add(layer.id)
-    const m = meta.get(`layer:${el.getAttribute('id')}`)
-    const metaSymbol = m?.getAttribute('symbol')
-    if (metaSymbol && !metaSymbol.startsWith(ICON_PREFIX)) layer.style.symbol = metaSymbol
+    const key = metaSymbolKey(meta.get(`layer:${el.getAttribute('id')}`))
+    if (key) {
+      const picture = layer.style.symbol
+      layer.style.symbol = key
+      // A key from a newer version of the app: keep the picture that came with it.
+      if (!isKnownSymbol(key) && isImportedIcon(picture)) layer.style.symbolIcon = picture
+    }
     return layer
   }
 
@@ -543,11 +557,18 @@ export function parseKmlDocument(dom: Document, ctx: KmlContext): ImportResult {
           ? s.iconColor.hex
           : undefined
       f.color = m?.getAttribute('color') || tint || icon.color || layer.style.color
-      // Our metadata names built-in symbols; imported icons only come from files.
-      const metaSymbol = m?.getAttribute('symbol')
-      const symbol = (metaSymbol && !metaSymbol.startsWith(ICON_PREFIX) ? metaSymbol : '') || icon.symbol
-      if (symbol) f.symbol = symbol
-      if (icon.remote && !symbol) f.iconHref = icon.remote
+      // Our metadata names a symbol by key; imported icons only come from files.
+      const key = metaSymbolKey(m)
+      if (key) {
+        f.symbol = key
+        // A key this version of the app doesn't know (from a newer one): the
+        // pin keeps the key, and the picture that came with it in the file,
+        // which is what it is drawn with (avenza-icons.ts, displaySymbol).
+        if (!isKnownSymbol(key) && isImportedIcon(icon.symbol)) f.symbolIcon = icon.symbol
+      } else if (icon.symbol) {
+        f.symbol = icon.symbol
+      }
+      if (icon.remote && !f.symbol) f.iconHref = icon.remote
       return
     }
     f.color = s.lineColor?.hex ?? (f.kind === 'area' ? s.polyColor?.hex : undefined) ?? layer.style.color

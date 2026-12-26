@@ -14,8 +14,11 @@
  * The colour pins (red_pin.png …) need no entry; their colour word already
  * colours the dot (symbols.ts, colorFromIconName).
  *
- * No imports, so features.ts and symbols.ts can both use it.
+ * Imports only the symbol list (which imports nothing of the app's), so
+ * features.ts and symbols.ts can both use it.
  */
+import { isDrawableSymbol, isImportedIcon } from './symbol-set'
+
 export const AVENZA_ICON_SYMBOLS: Readonly<Record<string, string>> = {
   firstaid: 'medical',
 }
@@ -28,9 +31,26 @@ export function avenzaIconSymbol(href: string | undefined | null): string | unde
   return name ? AVENZA_ICON_SYMBOLS[name.toLowerCase()] : undefined
 }
 
-/** The symbol a pin is drawn with: its own, else the one standing in for its
- * Avenza icon. Undefined = plain dot. */
-export function displaySymbol(f: { kind: string; symbol?: string; iconHref?: string }): string | undefined {
+/**
+ * The symbol a pin is drawn with. Undefined = a plain pin in the pin's colour.
+ *
+ * - Its own symbol, when this version of the app can draw it.
+ * - A symbol this version doesn't know (a key from a newer version, which the
+ *   pin keeps so it is there again after an update and goes out again in a
+ *   file): the picture that came with it (`symbolIcon`), else a plain pin.
+ *   Never nothing: a pin is not hidden for want of a picture.
+ * - No symbol: the one standing in for its Avenza icon, if there is one.
+ */
+export function displaySymbol(f: {
+  kind: string
+  symbol?: string
+  symbolIcon?: string
+  iconHref?: string
+}): string | undefined {
   if (f.kind !== 'pin') return undefined
-  return f.symbol || avenzaIconSymbol(f.iconHref)
+  if (f.symbol) {
+    if (isDrawableSymbol(f.symbol)) return f.symbol
+    return isImportedIcon(f.symbolIcon) ? f.symbolIcon : undefined
+  }
+  return avenzaIconSymbol(f.iconHref)
 }

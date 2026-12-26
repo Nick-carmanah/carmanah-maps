@@ -1,5 +1,6 @@
 import type { Feature, FeatureCollection, Position } from 'geojson'
 import { displaySymbol } from './avenza-icons'
+import { FIELD_SYMBOLS, symbolGroup } from './symbol-set'
 import { formatCoord } from './coords'
 import { pathLengthMeters, ringAreaSqMeters } from './measure'
 import { segmentedDurationMs, segmentedLengthM, splitSegments } from './track'
@@ -26,10 +27,16 @@ export interface UserFeature {
   coordinates: Position | Position[]
   /** Areas only: inner rings (holes, e.g. unburned islands), each unclosed. */
   holes?: Position[][]
-  /** Pin symbol: a FIRE_SYMBOLS key, an NWCG key ('nwcg-…'), or an icon
-   * imported from a KMZ ('icon-<id>', stored in the icons store).
-   * Empty/undefined = plain dot. */
+  /** Pin symbol: a field symbol key (symbol-set), an NWCG key ('nwcg-…'), an
+   * icon imported from a KMZ ('icon-<id>', stored in the icons store), or a
+   * key this version of the app doesn't know (from a newer version: kept so
+   * it is drawn again after an update and goes out again in a file).
+   * Empty/undefined = plain pin. What is drawn: displaySymbol (avenza-icons.ts). */
   symbol?: string
+  /** The picture that came in the file with a `symbol` this version doesn't
+   * know ('icon-<id>'): what the pin is drawn with until the app knows the
+   * key. Not set for a symbol the app can draw. */
+  symbolIcon?: string
   /** Remote icon URL kept from an import (e.g. Avenza's own pin icons) so a
    * re-export shows the same icon there. Never fetched by us. A few of
    * Avenza's built-in icons are drawn as one of our symbols while `symbol`
@@ -65,71 +72,21 @@ export interface UserFeature {
 export const DEFAULT_LINE_WIDTH = 3
 export const DEFAULT_FILL_OPACITY = 0.25
 
-/** Built-in fire-ops symbol set (Avenza Pro makes you import these). */
-export const FIRE_SYMBOLS: Record<
-  string,
-  {
-    label: string
-    color: string
-    text: string
-    shape: 'circle' | 'triangle' | 'square'
-    layer: string
-  }
-> = {
-  'drop-point': { label: 'Drop point', color: '#111827', text: 'DP', shape: 'circle', layer: 'Operations' },
-  helispot: { label: 'Helispot', color: '#1d4ed8', text: 'H', shape: 'circle', layer: 'Operations' },
-  'safety-zone': { label: 'Safety zone', color: '#15803d', text: 'SZ', shape: 'circle', layer: 'Safety' },
-  staging: { label: 'Staging', color: '#7c3aed', text: 'S', shape: 'circle', layer: 'Operations' },
-  water: { label: 'Water source', color: '#0369a1', text: 'W', shape: 'circle', layer: 'Water & pumps' },
-  pump: { label: 'Pump', color: '#0284c7', text: 'P', shape: 'square', layer: 'Water & pumps' },
-  medical: { label: 'Medical', color: '#b91c1c', text: '+', shape: 'circle', layer: 'Safety' },
-  hazard: { label: 'Hazard', color: '#ca8a04', text: '!', shape: 'triangle', layer: 'Hazards' },
-  'danger-tree': { label: 'Danger tree', color: '#b45309', text: 'DT', shape: 'triangle', layer: 'Danger trees' },
-  hotspot: { label: 'Hotspot', color: '#ea580c', text: 'HS', shape: 'circle', layer: 'Hotspots' },
-  structure: { label: 'Structure', color: '#475569', text: 'ST', shape: 'square', layer: 'Values at risk' },
-  beehive: { label: 'Beehive', color: '#a16207', text: 'BH', shape: 'square', layer: 'Values at risk' },
-  camp: { label: 'Camp', color: '#78350f', text: 'C', shape: 'circle', layer: 'Operations' },
-}
+/**
+ * @deprecated The field symbols as the app first listed them (label, badge
+ * colour and automatic layer by key). The list itself, the search words and
+ * the drawings are in symbol-set; draw a symbol with SymbolIcon / FeatureIcon
+ * or symbol-set/draw.ts.
+ */
+export const FIRE_SYMBOLS: Record<string, { label: string; color: string; layer: string }> = Object.fromEntries(
+  FIELD_SYMBOLS.map((s) => [s.key, { label: s.label, color: s.fill ?? symbolGroup(s.group).fill, layer: s.layer }]),
+)
 
 /** Layer that new features of each kind land in when nothing else applies. */
 export const DEFAULT_LAYERS: Record<UserFeature['kind'], string> = {
   pin: 'Placemarks',
   line: 'Lines',
   area: 'Areas',
-}
-
-/** Rasterize a symbol for maplibre addImage (drawn at 2x for retina). */
-export function renderSymbolImage(key: string): ImageData {
-  const spec = FIRE_SYMBOLS[key]
-  const size = 48
-  const canvas = document.createElement('canvas')
-  canvas.width = size
-  canvas.height = size
-  const ctx = canvas.getContext('2d')!
-  ctx.lineWidth = 3
-  ctx.strokeStyle = '#ffffff'
-  ctx.fillStyle = spec.color
-  if (spec.shape === 'triangle') {
-    ctx.beginPath()
-    ctx.moveTo(size / 2, 4)
-    ctx.lineTo(size - 4, size - 6)
-    ctx.lineTo(4, size - 6)
-    ctx.closePath()
-  } else if (spec.shape === 'square') {
-    ctx.beginPath()
-    ctx.roundRect(5, 5, size - 10, size - 10, 6)
-  } else {
-    ctx.beginPath()
-    ctx.arc(size / 2, size / 2, size / 2 - 4, 0, Math.PI * 2)
-  }
-  ctx.fill()
-  ctx.stroke()
-  ctx.fillStyle = '#ffffff'
-  ctx.font = `bold ${spec.text.length > 1 ? 18 : 24}px -apple-system, sans-serif`
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillText(spec.text, size / 2, spec.shape === 'triangle' ? size * 0.62 : size / 2 + 1)
-  return ctx.getImageData(0, 0, size, size)
 }
 
 export const FEATURE_COLORS = [

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { UserFeature } from '../lib/features'
 import { layerTree, subtreeIds, type Layer } from '../lib/layers'
 import type { ExportFormat, ExportOptions } from '../lib/export'
-import { qrSendFormat } from '../lib/qr/send'
+import { qrSendFormatFor } from '../lib/qr/send'
 
 interface ExportSheetProps {
   layers: Layer[]
@@ -164,10 +164,7 @@ export default function ExportSheet({
               onClick={() =>
                 onSendByQr({
                   // KML is the small one; KMZ only when an imported icon has to travel as a picture.
-                  format: qrSendFormat([
-                    ...layers.filter((l) => chosen.has(l.id)).map((l) => l.style.symbol),
-                    ...picked.map((f) => f.symbol),
-                  ]),
+                  format: qrSendFormatFor([...layers.filter((l) => chosen.has(l.id)).map((l) => l.style), ...picked]),
                   layerIds: [...chosen],
                   includePhotos: false,
                   tracksAsLines,

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import maplibregl, { Map as MlMap, Popup, type LngLatBoundsLike } from 'maplibre-gl'
 import type { FeatureCollection, Position } from 'geojson'
-import { getIcon } from '../lib/store'
 import type { MapLayer } from '../hooks/useMapsLibrary'
 import { bearingDeg, boundsOf, boundsOfPositions } from '../lib/geo'
 import { pathLengthMeters, ringAreaSqMeters } from '../lib/measure'
@@ -19,16 +18,13 @@ import { STATUS_COLORS, STATUS_FALLBACK_COLOR, type LiveFires } from '../lib/liv
 import {
   DEFAULT_FILL_OPACITY,
   DEFAULT_LINE_WIDTH,
-  FIRE_SYMBOLS,
   featuresToGeoJSON,
-  renderSymbolImage,
   type UserFeature,
 } from '../lib/features'
-import { ICON_PREFIX } from '../lib/symbols'
+import { PIN_LABEL_OFFSET, serveSymbolImages } from './symbol-images'
 import { fenceShapes } from '../lib/fences'
 import { splitSegments } from '../lib/track'
 import { buildGrid, gridSystemFor } from '../lib/grid'
-import { NWCG_SYMBOLS, nwcgIconUrl } from '../lib/nwcg'
 import { COORD_FORMATS, FORMAT_LABELS, formatCoord } from '../lib/coords'
 import { BASEMAP_LAYER_IDS, MAP_STYLE, TILEJSON_URL } from './basemap'
 import { nativeCapacitor } from '../lib/storage/capacitor'
@@ -378,32 +374,8 @@ export default function MapView({
       if (e.sourceId === 'satellite' && e.tile) satelliteSignal.tileLoaded()
     })
 
-    // NWCG icons and icons restored from imported KMZ files load lazily the
-    // first time a feature references one.
-    map.on('styleimagemissing', async (e) => {
-      if (e.id.startsWith(`sym-${ICON_PREFIX}`)) {
-        const asset = await getIcon(e.id.slice(`sym-${ICON_PREFIX}`.length))
-        if (!asset || map.hasImage(e.id)) return
-        try {
-          const bitmap = await createImageBitmap(asset.blob)
-          // Show imported icons at about 28 px, whatever size they were saved at.
-          const pixelRatio = Math.max(1, Math.max(bitmap.width, bitmap.height) / 28)
-          if (!map.hasImage(e.id)) map.addImage(e.id, bitmap, { pixelRatio })
-        } catch {
-          // unreadable image — the pin shows without an icon
-        }
-        return
-      }
-      if (!e.id.startsWith('sym-nwcg-')) return
-      const spec = NWCG_SYMBOLS.find((s) => `sym-${s.key}` === e.id)
-      if (!spec) return
-      try {
-        const img = await map.loadImage(nwcgIconUrl(spec.file))
-        if (!map.hasImage(e.id)) map.addImage(e.id, img.data, { pixelRatio: 2 })
-      } catch {
-        // icon missing — feature falls back to unstyled symbol
-      }
-    })
+    // Pin symbols are drawn the first time a pin on the map needs one.
+    serveSymbolImages(map)
 
     // Location: MapLibre's control does the work, our Locate button drives it.
     const geolocate = new maplibregl.GeolocateControl({
@@ -884,13 +856,6 @@ function liveFirePopupContent(props: Record<string, unknown>): {
 }
 
 function addUserFeatureLayers(map: MlMap) {
-  // Register the built-in fire-ops symbol set as map images.
-  for (const key of Object.keys(FIRE_SYMBOLS)) {
-    if (!map.hasImage(`sym-${key}`)) {
-      map.addImage(`sym-${key}`, renderSymbolImage(key), { pixelRatio: 2 })
-    }
-  }
-
   map.addSource('user-features', { type: 'geojson', data: EMPTY_FC })
   map.addLayer({
     id: 'uf-fill',
@@ -929,7 +894,7 @@ function addUserFeatureLayers(map: MlMap) {
       'circle-stroke-color': '#1a1a1a',
     },
   })
-  // …fire-ops symbol icon for pins that have one.
+  // …its symbol for a pin that has one (the images: symbol-images.ts).
   map.addLayer({
     id: 'uf-sym',
     type: 'symbol',
@@ -953,7 +918,7 @@ function addUserFeatureLayers(map: MlMap) {
       'text-field': ['get', 'name'],
       'text-font': ['Noto Sans Regular'],
       'text-size': 12,
-      'text-offset': [0, 1.2],
+      'text-offset': PIN_LABEL_OFFSET,
       'text-anchor': 'top',
       'text-optional': true,
     },

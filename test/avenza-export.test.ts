@@ -250,10 +250,10 @@ describe("Avenza's built-in first-aid icon", () => {
     expect([back.features[1].symbol, back.features[1].iconHref]).toEqual([undefined, AVENZA_FIRST_AID_HREF])
   })
 
-  it('is named "Medical" in GPX and CSV, which cannot carry the link', () => {
+  it('is named by our symbol\'s key in GPX and CSV, which cannot carry the link', () => {
     const input = { layers: r.layers, features: r.features }
     const gpx = featuresToGpx(input, exportOptions(r, 'gpx'))
-    expect(gpx.match(/<sym>Medical<\/sym>/g)).toHaveLength(r.features.length)
+    expect(gpx.match(/<sym>medical<\/sym>/g)).toHaveLength(r.features.length)
     expect(parseGpxBytes(strToU8(gpx), { fileName: 'back.gpx' }).features.map((f) => f.symbol)).toEqual(
       r.features.map(() => 'medical'),
     )
@@ -261,6 +261,12 @@ describe("Avenza's built-in first-aid icon", () => {
     expect(parseCsvText(csv, { fileName: 'back.csv' }).features.map((f) => f.symbol)).toEqual(
       r.features.map(() => 'medical'),
     )
+    // Files from before the field symbol set named it by its label.
+    expect(
+      parseGpxBytes(strToU8(gpx.replace(/<sym>medical<\/sym>/g, '<sym>Medical</sym>')), { fileName: 'old.gpx' }).features.map(
+        (f) => f.symbol,
+      ),
+    ).toEqual(r.features.map(() => 'medical'))
   })
 })
 
