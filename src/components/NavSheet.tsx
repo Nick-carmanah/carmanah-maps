@@ -4,9 +4,11 @@ import type { UserFeature } from '../lib/features'
 import { formatCoord } from '../lib/coords'
 import { useUnitSettings } from '../hooks/useUnitSettings'
 import FeaturePicker from './FeaturePicker'
+import { GOTO_LABELS } from '../lib/toolbar'
 
 /**
- * Tools → Navigate: where to go. Each choice is one big row (gloves).
+ * The tool bar's Go to: find a place, and the ways to navigate to one. Each
+ * choice is one big row (gloves).
  */
 export default function NavSheet({
   features,
@@ -46,10 +48,10 @@ export default function NavSheet({
   return (
     <div className="sheet-wrap">
       <div className="sheet-backdrop" onClick={onClose} />
-      <div className="tool-sheet nav-sheet" role="dialog" aria-label="Navigate">
+      <div className="tool-sheet nav-sheet" role="dialog" aria-label="Go to">
         <div className="sheet-header">
           <span className="kind-icon">🚩</span>
-          <span className="sheet-title">{picking ? 'Go to a feature' : 'Navigate'}</span>
+          <span className="sheet-title">{picking ? 'Go to a feature' : navigating ? 'Go to (navigating now)' : 'Go to'}</span>
           <button className="btn" onClick={picking ? () => setPicking(false) : onClose}>
             {picking ? 'Back' : 'Close'}
           </button>
@@ -67,28 +69,28 @@ export default function NavSheet({
             <button className="tool-row" onClick={onGoCrosshair} disabled={!crosshair}>
               <span className="tool-icon">⌖</span>
               <span className="nav-row-text">
-                Go to the crosshair
+                {GOTO_LABELS.crosshair}
                 {crosshair && <small>{formatCoord(crosshair, units.coords)}</small>}
               </span>
             </button>
             <button className="tool-row" onClick={onGoCoordinates}>
               <span className="tool-icon">🧭</span>
               <span className="nav-row-text">
-                Go to coordinates
-                <small>Type or paste a position, then tap Navigate</small>
+                {GOTO_LABELS.find}
+                <small>Type a position or a name: show it, pin it or navigate to it</small>
               </span>
             </button>
             <button className="tool-row" onClick={() => setPicking(true)}>
               <span className="tool-icon">📍</span>
               <span className="nav-row-text">
-                Go to a placemark or feature
+                {GOTO_LABELS.feature}
                 <small>Nearest first; follow a line point by point</small>
               </span>
             </button>
             <button className="tool-row" onClick={onPlanRoute}>
               <span className="tool-icon">🚩</span>
               <span className="nav-row-text">
-                Plan a route
+                {GOTO_LABELS.route}
                 <small>
                   {draftCount
                     ? `${draftCount} point${draftCount === 1 ? '' : 's'} planned`
@@ -99,18 +101,18 @@ export default function NavSheet({
             <button className="tool-row" onClick={onProject}>
               <span className="tool-icon">📐</span>
               <span className="nav-row-text">
-                Project a point
+                {GOTO_LABELS.project}
                 <small>Bearing and distance from you, the crosshair or a placemark</small>
               </span>
             </button>
             {navigating && (
               <button className="tool-row" onClick={onEnd}>
                 <span className="tool-icon">⏹</span>
-                End navigation
+                {GOTO_LABELS.end}
               </button>
             )}
             <div className="settings-hint">
-              Arrival radius and alerts: Profile and settings → Navigation.
+              Arrival radius and alerts: More → Profile and settings → Navigation.
             </div>
           </>
         )}

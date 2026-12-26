@@ -38,9 +38,9 @@ export interface GpsToolsDeps {
 }
 
 /**
- * The GPS tools in the Tools list that live outside the map: Plot GPS
+ * The GPS tools in the tool bar's More list that live outside the map: Plot GPS
  * average, GPS info, View in Google Maps (crosshair) and Plot photos.
- * Returns the Tools entries and what they render, so App only lists them.
+ * Returns the list's entries and what they render, so App only lists them.
  */
 export function useGpsTools(deps: GpsToolsDeps): { tools: ToolEntry[]; view: ReactNode } {
   const [open, setOpen] = useState<'average' | 'info' | null>(null)

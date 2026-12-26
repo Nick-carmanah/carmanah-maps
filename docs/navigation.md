@@ -22,7 +22,7 @@ metal throws the compass off. Twisting the map with two fingers is off in
 course-up. A blue cone on the location dot shows the heading, wider when
 the compass is unsure.
 
-**Navigate** (Tools → Navigate, or a feature's sheet):
+**Navigate** (**Go to** on the tool bar, or a feature's sheet):
 
 - *Go to the crosshair.* For coordinates, use Find by coordinates first
   (any format), then Go to the crosshair.
@@ -62,7 +62,7 @@ navigating (more battery).
 | Route / projection drawing | `src/map/nav-layers.ts` (own source, added on top) |
 | Settings | `src/lib/nav-settings.ts`, `src/components/NavigationSettings.tsx` |
 | Alerts, keep screen on | `src/lib/nav-alerts.ts` |
-| UI and state | `src/hooks/useNavTools.tsx` (like `useGpsTools`: App lists its Tools entry and renders its view), `NavPanel`, `NavSheet`, `RoutePanel`, `ProjectSheet`, `FeaturePicker`, `navigation.css` |
+| UI and state | `src/hooks/useNavTools.tsx` (like `useGpsTools`: App opens its list from the tool bar's Go to button and renders its view), `NavPanel`, `NavSheet`, `RoutePanel`, `ProjectSheet`, `FeaturePicker`, `navigation.css` |
 
 Notes:
 

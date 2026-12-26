@@ -43,18 +43,6 @@ export const TerrainIcon = () => (
   </Icon>
 )
 
-export const OfflineIcon = () => (
-  <Icon>
-    <path d="M12 3.5v11M7 10l5 5 5-5M4 20.5h16" />
-  </Icon>
-)
-
-export const ToolsIcon = () => (
-  <Icon>
-    <path d="M14.8 3.6a5.4 5.4 0 0 0-5.9 7.3L3.4 16.4a2.3 2.3 0 0 0 0 3.2l1 1a2.3 2.3 0 0 0 3.2 0l5.5-5.5a5.4 5.4 0 0 0 7.3-5.9l-3.3 3.3-3.5-1.1-1.1-3.5z" />
-  </Icon>
-)
-
 /** An arrowhead: hollow until the map is following you. */
 export const LocateIcon = ({ solid }: { solid: boolean }) => (
   <Icon>
@@ -66,6 +54,50 @@ export const SearchIcon = () => (
   <Icon>
     <circle cx="10.5" cy="10.5" r="6.5" />
     <path d="m15.5 15.5 5.5 5.5" />
+  </Icon>
+)
+
+// ---- The tool bar under the map (ToolBar.tsx) ----
+
+export const MarkIcon = () => (
+  <Icon>
+    <path d="M12 21.5s-6.8-6.2-6.8-11.3a6.8 6.8 0 0 1 13.6 0c0 5.1-6.8 11.3-6.8 11.3z" />
+    <circle cx="12" cy="10.2" r="2.3" />
+  </Icon>
+)
+
+export const MeasureIcon = () => (
+  <Icon>
+    <path d="M3 16.2 16.2 3 21 7.8 7.8 21z" />
+    <path d="m7.4 12.4 1.9 1.9M10.4 9.4l1.9 1.9M13.4 6.4l1.9 1.9" />
+  </Icon>
+)
+
+/** A record button: its middle is red and beats while a track is recording (toolbar.css). */
+export const TrackIcon = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="8.6" />
+    <circle className="track-core" cx="12" cy="12" r="3.4" fill="currentColor" stroke="none" />
+  </Icon>
+)
+
+export const PausedIcon = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="8.6" />
+    <path d="M9.8 8.6v6.8M14.2 8.6v6.8" />
+  </Icon>
+)
+
+/** A flag on its pole: the place to get to. */
+export const GoToIcon = () => (
+  <Icon>
+    <path d="M6 21.5V3.5M6 4.5h12.5l-3 4.2 3 4.2H6" />
+  </Icon>
+)
+
+export const MoreIcon = () => (
+  <Icon>
+    <path d="M4 6.5h16M4 12h16M4 17.5h16" />
   </Icon>
 )
 

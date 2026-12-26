@@ -20,6 +20,18 @@ export type LocateState =
   /** Refused: only the phone's settings can change it. */
   | 'blocked'
 
+/** The back layer of the "how to turn location on" steps (hooks/useBackLayer.ts). */
+export const LOCATION_HELP_LAYER = 'location-help'
+
+/**
+ * Would a tap on Locate turn location on (or, refused, show how)? In every
+ * other state a tap turns it off or changes what the map does, which a
+ * "turn it on" button must never do.
+ */
+export function locateCanTurnOn(state: LocateState): boolean {
+  return state === 'off' || state === 'blocked'
+}
+
 export type LocateEvent = 'start' | 'fix' | 'focus' | 'moved-away' | 'end' | 'denied' | 'no-fix'
 
 export function nextLocateState(state: LocateState, event: LocateEvent): LocateState {

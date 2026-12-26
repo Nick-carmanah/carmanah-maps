@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import type { Map as MlMap } from 'maplibre-gl'
 import type { LocateState } from '../map/locate'
-import { LayersIcon, LocateIcon, MinusIcon, OfflineIcon, PlusIcon, TerrainIcon, ToolsIcon } from './icons'
+import { LayersIcon, LocateIcon, MinusIcon, PlusIcon, TerrainIcon } from './icons'
 
 const LOCATE_LABEL: Record<LocateState, string> = {
   off: 'Locate',
@@ -68,30 +68,25 @@ function MapButton({
 }
 
 /**
- * The buttons on the map, in two columns that grow up from the bottom
- * corners: the most used (Layers, Locate, Tools) are nearest the thumb. When
- * the screen is too short for one column (landscape, a tool open below) the
- * right one wraps into two; nothing ever overlaps (phone-ui.css).
+ * The buttons on the map: a column that grows up from the bottom right
+ * corner, the most used (Layers, Locate) nearest the thumb, with the scale
+ * bar and the map credits beside it. When the screen is too short for one
+ * column (landscape, a tool open below) it wraps into two; nothing ever
+ * overlaps (phone-ui.css). The tools themselves are on the bar under the map
+ * (ToolBar.tsx).
  */
 export default function MapButtons({
   map,
   locate,
   onLocate,
-  onTools,
   onLayers,
-  onOffline,
-  offlineStatus,
   compassSlot,
   footSlot,
 }: {
   map: MlMap | null
   locate: LocateState
   onLocate: () => void
-  onTools: () => void
   onLayers: () => void
-  onOffline: () => void
-  /** Short progress of a download ("45%"), or ''. */
-  offlineStatus: string
   /** Where MapView puts the compass, and the scale bar with the map credits. */
   compassSlot: Ref<HTMLDivElement>
   footSlot: Ref<HTMLDivElement>
@@ -138,18 +133,6 @@ export default function MapButtons({
 
   return (
     <div className={`map-rails${wrapped ? ' wrapped' : ''}`}>
-      <div className="map-rail left">
-        <MapButton name="tools" label="Tools" title="Tools" icon={<ToolsIcon />} onClick={onTools} />
-        <MapButton
-          name="offline"
-          className="offline-btn"
-          label={offlineStatus || 'Offline'}
-          title="Offline maps: save a fire, an area, or this view"
-          state={offlineStatus ? 'busy' : undefined}
-          icon={<OfflineIcon />}
-          onClick={onOffline}
-        />
-      </div>
       <div className="map-foot" ref={footSlot} />
       <div className="map-rail right" ref={rightRef}>
         <MapButton name="layers" label="Layers" title="Layers" icon={<LayersIcon />} onClick={onLayers} />

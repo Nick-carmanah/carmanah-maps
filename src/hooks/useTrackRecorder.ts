@@ -2,8 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { positionDenied, subscribeFix } from '../lib/position'
 import {
   appendFix,
+  CLOCK_STOPPED,
+  clockPaused,
+  clockStarted,
   finishTrack,
   markPause,
+  recordingMs,
   type TrackPoint,
 } from '../lib/track'
 
@@ -31,6 +35,8 @@ export function useTrackRecorder(onNotify: (message: string, isError?: boolean) 
   const wakeLockRef = useRef<{ release(): Promise<void> } | null>(null)
   // Re-render every second while recording so the duration display ticks.
   const [, setTick] = useState(0)
+  /** How long it has been recording, pauses left out (lib/track.ts). */
+  const clockRef = useRef(CLOCK_STOPPED)
 
   const addPoint = useCallback((lng: number, lat: number, altitude: number | null = null) => {
     setPoints((prev) => appendFix(prev, [lng, lat], Date.now(), altitude))
@@ -89,6 +95,7 @@ export function useTrackRecorder(onNotify: (message: string, isError?: boolean) 
 
   const start = useCallback(() => {
     setPoints([])
+    clockRef.current = clockStarted(CLOCK_STOPPED, Date.now())
     setPhase('recording')
     listen()
   }, [listen])
@@ -96,18 +103,21 @@ export function useTrackRecorder(onNotify: (message: string, isError?: boolean) 
   const pause = useCallback(() => {
     if (phaseRef.current !== 'recording') return
     stopListening()
+    clockRef.current = clockPaused(clockRef.current, Date.now())
     setPoints(markPause)
     setPhase('paused')
   }, [stopListening])
 
   const resume = useCallback(() => {
     if (phaseRef.current !== 'paused') return
+    clockRef.current = clockStarted(clockRef.current, Date.now())
     setPhase('recording')
     listen()
   }, [listen])
 
   const stop = useCallback(() => {
     stopListening()
+    clockRef.current = clockPaused(clockRef.current, Date.now())
     const kept = finishTrack(pointsRef.current)
     if (kept.length < 2) {
       onNotifyRef.current('Track too short to save', true)
@@ -127,5 +137,7 @@ export function useTrackRecorder(onNotify: (message: string, isError?: boolean) 
 
   useEffect(() => stopListening, [stopListening])
 
-  return { phase, points, start, pause, resume, stop, discard }
+  // Refused before the first point puts the phase back to idle without a stop.
+  const recordedMs = phase === 'idle' ? 0 : recordingMs(clockRef.current, Date.now())
+  return { phase, points, recordedMs, start, pause, resume, stop, discard }
 }

@@ -12,6 +12,10 @@ import { strToU8 } from 'fflate'
 import type { Position } from 'geojson'
 import {
   appendFix,
+  CLOCK_STOPPED,
+  clockPaused,
+  clockStarted,
+  recordingMs,
   finishTrack,
   markPause,
   segmentedDurationMs,
@@ -228,5 +232,42 @@ describe('export and import keep the gap', () => {
     expect(kml).not.toContain('MultiTrack')
     expect(kml.match(/<gx:Track>/g)).toHaveLength(1)
     expect(featuresToGpx(plain(), opts('gpx')).match(/<trkseg>/g)).toHaveLength(1)
+  })
+})
+
+describe('how long a track has been recording (the time on the Track button)', () => {
+  const T = 1_800_000_000_000
+
+  it('runs from the tap on Track, whether or not the phone has moved', () => {
+    const clock = clockStarted(CLOCK_STOPPED, T)
+    expect(recordingMs(clock, T)).toBe(0)
+    expect(recordingMs(clock, T + 61_000)).toBe(61_000)
+  })
+
+  it('stands still while paused, and goes on from there', () => {
+    let clock = clockStarted(CLOCK_STOPPED, T)
+    clock = clockPaused(clock, T + 60_000)
+    expect(recordingMs(clock, T + 60_000)).toBe(60_000)
+    expect(recordingMs(clock, T + 600_000)).toBe(60_000)
+    clock = clockStarted(clock, T + 600_000)
+    expect(recordingMs(clock, T + 630_000)).toBe(90_000)
+    // Stopped: the same as a pause.
+    expect(recordingMs(clockPaused(clock, T + 630_000), T + 999_000)).toBe(90_000)
+  })
+
+  it('starting twice, or pausing twice, changes nothing', () => {
+    const started = clockStarted(CLOCK_STOPPED, T)
+    expect(clockStarted(started, T + 5000)).toEqual(started)
+    const paused = clockPaused(started, T + 5000)
+    expect(clockPaused(paused, T + 9000)).toEqual(paused)
+  })
+
+  it("a phone clock set back while recording doesn't take time off", () => {
+    const clock = clockStarted(clockPaused(clockStarted(CLOCK_STOPPED, T), T + 60_000), T + 120_000)
+    expect(recordingMs(clock, T + 100_000)).toBe(60_000)
+  })
+
+  it('nothing recording: nothing', () => {
+    expect(recordingMs(CLOCK_STOPPED, T)).toBe(0)
   })
 })
