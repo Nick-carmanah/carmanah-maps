@@ -309,6 +309,17 @@ describe('the pin Mark saves', () => {
     expect(markedPin({ id: 'a', position: CROSS, type: PLAIN_PIN, layer: placemarks, layerId: 'L1', taken: [], now: NOW }).symbol).toBe('helispot')
   })
 
+  it('and with it the picture kept for a layer symbol this version can’t draw', () => {
+    const style = { color: '#123456', symbol: 'from-a-newer-version', symbolIcon: 'icon-abc' }
+    const placemarks = layer('L1', 'Placemarks', { style })
+    const pin = markedPin({ id: 'a', position: CROSS, type: PLAIN_PIN, layer: placemarks, layerId: 'L1', taken: [], now: NOW })
+    expect(pin).toMatchObject({ symbol: 'from-a-newer-version', symbolIcon: 'icon-abc' })
+    // A type has its own symbol: the layer's picture is not its picture.
+    const typed = markedPin({ id: 'b', position: CROSS, type: hotspot(), layer: placemarks, layerId: 'L1', taken: [], now: NOW })
+    expect(typed.symbol).toBe('hotspot')
+    expect('symbolIcon' in typed).toBe(false)
+  })
+
   it('a remembered type: its symbol and its name from the first moment', () => {
     const pin = markedPin({ id: 'a', position: CROSS, type: hotspot(), layer: layer('L2', 'Hotspots'), layerId: 'L2', taken: ['Hotspot 1'], now: NOW })
     expect(pin).toMatchObject({ name: 'Hotspot 2', symbol: 'hotspot', layerId: 'L2' })
@@ -385,6 +396,24 @@ describe('choosing what it is', () => {
     const { o } = opts()
     const next = retypedPin({ ...base, iconHref: 'https://example.test/pin.png' }, hotspot(), o)
     expect('iconHref' in next).toBe(false)
+  })
+
+  it('and of the picture kept for a symbol it no longer has; a plain pin takes its layer’s kept picture', () => {
+    const { o } = opts()
+    const next = retypedPin({ ...base, symbol: 'from-a-newer-version', symbolIcon: 'icon-old' }, hotspot(), o)
+    expect(next.symbol).toBe('hotspot')
+    expect('symbolIcon' in next).toBe(false)
+    const all = [layer('L1', 'Placemarks', { style: { color: '#111111', symbol: 'from-a-newer-version', symbolIcon: 'icon-abc' } }), layer('L2', 'Hotspots')]
+    const plain = retypedPin({ ...base, layerId: 'L2', symbol: 'hotspot' }, PLAIN_PIN, {
+      getLayers: () => all, layerFor: (name) => all.find((l) => l.name === name)!.id, taken: [], now: NOW,
+    })
+    expect(plain).toMatchObject({ layerId: 'L1', symbol: 'from-a-newer-version', symbolIcon: 'icon-abc' })
+  })
+
+  it('the pin is stored without the fields it has no use for, not with empty ones', () => {
+    const { o } = opts()
+    const plain = retypedPin(retypedPin(base, hotspot(), o), PLAIN_PIN, o)
+    for (const field of ['symbol', 'symbolIcon', 'iconHref']) expect(field in plain, field).toBe(false)
   })
 
   it('uses the naming convention when one is set', () => {

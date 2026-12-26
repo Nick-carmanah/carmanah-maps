@@ -260,6 +260,15 @@ export function markName(label: string, taken: string[], convention?: (what: str
   return `${label} ${highest + 1}`
 }
 
+/**
+ * A plain pin takes its layer's own symbol, as any new pin does. With it
+ * goes the picture kept for a symbol this version of the app can't draw
+ * (LayerStyle.symbolIcon), or the pin would show as a plain one.
+ */
+function layerPicture(type: MarkType, layer: Layer | undefined): { symbolIcon?: string } {
+  return !type.key && layer?.style.symbol && layer.style.symbolIcon ? { symbolIcon: layer.style.symbolIcon } : {}
+}
+
 /** The pin Mark saves. */
 export function markedPin(input: {
   id: string
@@ -283,6 +292,7 @@ export function markedPin(input: {
     coordinates: input.position,
     layerId: input.layerId,
     ...(symbol ? { symbol } : {}),
+    ...layerPicture(type, layer),
     createdAt: input.now,
     updatedAt: input.now,
   }
@@ -311,11 +321,13 @@ export function retypedPin(
   const current = opts.getLayers().find((l) => l.id === pin.layerId)
   const layerId = isAutoLayer(current) ? opts.layerFor(type.layer) : pin.layerId
   // A plain pin takes its layer's own symbol, if the layer has one, as any new pin does.
-  const symbol = type.key || opts.getLayers().find((l) => l.id === layerId)?.style.symbol
+  const layer = opts.getLayers().find((l) => l.id === layerId)
+  const symbol = type.key || layer?.style.symbol
   const next: UserFeature = {
     ...pin,
     // What choosing a symbol changes on a pin, as the pin's own form does it.
     ...symbolChoicePatch(pin, symbol ?? ''),
+    ...layerPicture(type, layer),
     name: markName(type.label, opts.taken, opts.convention),
     layerId,
     updatedAt: opts.now,

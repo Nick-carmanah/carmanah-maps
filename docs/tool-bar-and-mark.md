@@ -221,13 +221,14 @@ seconds and makes its own pin with its own numbers.
 ### What is it?
 
 Six large buttons, each a symbol picture and a label: **Hotspot, Hazard,
-Danger tree, Water source, Structure, Pin**. The pictures come from the
-app's own symbol drawing (`FeatureIcon`), so they are the symbols as they
-look on the map.
+Danger tree, Water source, Structure, Pin**. The pictures are the field
+symbols' own drawings (`SymbolIcon`), the ones the map, the Layers list and
+the symbol picker show, so a symbol that is redrawn is redrawn here too.
 
 Choosing a type:
 
-- sets the pin's symbol;
+- sets the pin's symbol, by the same rule as choosing one in the pin's own
+  form (`symbolChoicePatch`);
 - files it in that type's layer (Hotspots, Hazards, Danger trees, Water &
   pumps, Values at risk; a plain pin goes in Placemarks), the same rule the
   pin form uses. A layer Mark made is removed again if it ends up empty:
@@ -283,8 +284,9 @@ map where the pin goes, or tap "Pin at the crosshair".
 ## Not done, on purpose
 
 - No haptic tick on Mark: a web page can't vibrate an iPhone.
-- The type buttons are a fixed six. Choosing which six, or adding the new
-  field symbols, is a follow-up once those symbols are in.
+- The type buttons are a fixed six (`MARK_TYPE_KEYS`). Any of the other
+  field symbols is two more taps: **Edit**, then the symbol in the pin's
+  form. Letting a crew choose which six is a follow-up.
 - With large text on a small phone (1.3× at 360×640 with a gesture bar or at
   320×568, 2× at 360×640, and any phone on its side) the second row of types
   is reached by scrolling. The map above always keeps 190 px, and Undo and
