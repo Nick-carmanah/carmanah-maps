@@ -86,7 +86,8 @@ export default function SymbolField({ feature, onPick }: { feature: UserFeature;
         <p className="symbol-note">
           This version of the app has no picture for “{unknown}”
           {shown ? ', so the pin shows the picture that came with it' : ', so the pin shows as a plain pin'}. The pin
-          keeps the symbol: it shows once the app is updated, and it goes with the pin when you share it.
+          keeps the symbol’s name: if a newer version of the app has it, it shows after an update, and the name goes
+          with the pin when you share it.
         </p>
       ) : (
         shown && <p className="symbol-note">A symbol has its own colours. Choose the plain pin to give this pin a colour.</p>

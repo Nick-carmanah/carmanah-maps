@@ -67,12 +67,12 @@ KML/KMZ:
   line colour and width, fill colour and opacity (`<fill>0` = none,
   `<outline>0` = no outline), icon colour, icon href.
 - Icons: an icon file inside the KMZ is stored and drawn as the pin symbol;
-  one whose name matches our symbol set (built-in fire-ops or NWCG, by key,
-  file name or label) becomes that symbol. A remote icon (Avenza's own pins,
-  Google's pushpins) is never fetched: the colour word in its name colours
-  the pin and the URL is kept so a re-export shows the same icon. A few of
-  Avenza's built-in icons are drawn as one of our symbols ("Avenza's built-in
-  icons" below).
+  one whose name matches our symbol set (field symbols or NWCG, by key,
+  file name or label) becomes that symbol (`docs/symbols.md`). A remote
+  icon (Avenza's own pins, Google's pushpins) is never fetched: the colour
+  word in its name colours the pin and the URL is kept so a re-export shows
+  the same icon. A few of Avenza's built-in icons are drawn as one of our
+  symbols ("Avenza's built-in icons" below).
 - Names: layer, placemark and file names are trimmed. Avenza's file names
   end in a space ("Name of layer .kml") and so do its folder names.
 - Photos: images in `pdfmaps_photos`, images in `<description>`, older
@@ -185,7 +185,7 @@ colour. For the others there is a small table, `AVENZA_ICON_SYMBOLS` in
 
 | Avenza icon | Drawn as |
 |---|---|
-| `FirstAid.png` | `medical` (Medical, built-in fire-ops set) |
+| `FirstAid.png` | `medical` (Medical, a field symbol) |
 
 **Add names as real exports show them.** Don't guess other names: a wrong
 match draws the wrong symbol on a fire map, and an unknown icon is safely a
@@ -194,9 +194,9 @@ dot in the layer's colour.
 The alias is only how the pin is drawn (map, printed map, Layers list, pin
 sheet). The pin keeps its `iconHref` and has no `symbol`, so an untouched pin
 goes back out with Avenza's own link and Avenza shows its own icon again.
-Picking a symbol or a colour in the pin sheet replaces it as usual (a colour
-keeps the symbol it was showing). GPX and CSV can't carry the link, so they
-name the symbol ("Medical").
+Picking a symbol in the pin sheet replaces it as usual, and so does picking
+the plain pin (the pin then takes a colour of its own). GPX and CSV can't
+carry the link, so they name the symbol by its key (`medical`).
 
 ## File pickers on phones
 
@@ -246,6 +246,7 @@ KMZ = `doc.kml` (first entry) + `files/` (icons) + `images/` (photos):
   <ExtendedData>
     <avenza:picklist schemaUrl="schema0" avenza:field="Crew"><avenza:picklistvalue><![CDATA[Alpha]]></avenza:picklistvalue>…</avenza:picklist>
     <carmanah:feature ref="f2" symbol="helispot" color="#1d4ed8"/>   symbol keys, geofences
+    <carmanah:feature ref="f3" sym="wasp-nest" color="#facc15"/>      a symbol older versions can't draw (docs/symbols.md)
   </ExtendedData>
   <Schema id="schema0" name="schema0">          one per layer, Avenza's built-ins first
     <SimpleField type="string" name="Description"/>
@@ -279,12 +280,15 @@ Plain KML 2.2 in schema element order. The only extensions are `gx:Track`
 (Google's, read by Avenza and Google Earth) and namespaced elements inside
 the Document's `<ExtendedData>`, which KML 2.2 allows for any XML in another
 namespace; Avenza writes its picklists there itself. Plain-dot pins use a
-white `files/dot.png` tinted by `IconStyle/color`; symbol pins embed their PNG
-(`files/helispot.png`, `files/nwcg-….png`, imported icons). KML export is the
-same without photos or icon files. GPX: waypoints, lines/tracks (with times
-unless "tracks as lines"), areas as closed tracks. CSV: placemarks only;
-Name, Latitude, Longitude, Altitude, Description, Layer (path), Symbol,
-Color, Created, then one column per attribute.
+white `files/dot.png` tinted by `IconStyle/color`; symbol pins embed their PNG,
+named by the symbol's key (`files/helispot.png`, `files/nwcg-….png`; imported
+icons too). KML export is the same without photos or icon files, so there a
+symbol pin's style is a plain pin tinted to the pin's colour and the symbol
+travels in the metadata alone. `docs/symbols.md` has every route. GPX:
+waypoints, lines/tracks (with times unless "tracks as lines"), areas as
+closed tracks. CSV: placemarks only;
+Name, Latitude, Longitude, Altitude, Description, Layer (path), Symbol (its
+key), Color, Created, then one column per attribute.
 
 ## Evidence used (no decompiling)
 
