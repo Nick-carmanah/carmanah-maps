@@ -17,8 +17,10 @@
  * Imports only the symbol list (which imports nothing of the app's), so
  * features.ts and symbols.ts can both use it.
  */
+import { own } from './own'
 import { isDrawableSymbol, isImportedIcon } from './symbol-set'
 
+/** Read with `own` only: the name comes from a file (see own.ts). */
 export const AVENZA_ICON_SYMBOLS: Readonly<Record<string, string>> = {
   firstaid: 'medical',
 }
@@ -27,8 +29,9 @@ const AVENZA_ICON_PATH = /^https?:\/\/[^/]*\bavenza\.com\/(?:.*\/)?pdfmaps_icons
 
 /** Our symbol key for one of Avenza's built-in icon URLs, if we have one. */
 export function avenzaIconSymbol(href: string | undefined | null): string | undefined {
-  const name = AVENZA_ICON_PATH.exec(href?.trim() ?? '')?.[1]
-  return name ? AVENZA_ICON_SYMBOLS[name.toLowerCase()] : undefined
+  if (typeof href !== 'string') return undefined
+  const name = AVENZA_ICON_PATH.exec(href.trim())?.[1]
+  return name ? own(AVENZA_ICON_SYMBOLS, name.toLowerCase()) : undefined
 }
 
 /**
@@ -40,6 +43,10 @@ export function avenzaIconSymbol(href: string | undefined | null): string | unde
  *   file): the picture that came with it (`symbolIcon`), else a plain pin.
  *   Never nothing: a pin is not hidden for want of a picture.
  * - No symbol: the one standing in for its Avenza icon, if there is one.
+ *
+ * Always text or undefined, whatever the pin holds: this is what the lists,
+ * the pin sheet and the map draw from, and a value from a file that isn't
+ * text must not reach them.
  */
 export function displaySymbol(f: {
   kind: string
@@ -48,7 +55,7 @@ export function displaySymbol(f: {
   iconHref?: string
 }): string | undefined {
   if (f.kind !== 'pin') return undefined
-  if (f.symbol) {
+  if (typeof f.symbol === 'string' && f.symbol) {
     if (isDrawableSymbol(f.symbol)) return f.symbol
     return isImportedIcon(f.symbolIcon) ? f.symbolIcon : undefined
   }

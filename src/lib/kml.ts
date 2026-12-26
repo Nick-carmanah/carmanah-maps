@@ -25,6 +25,7 @@ import type { UserFeature } from './features'
 import { colorFromIconName, ICON_PREFIX, symbolKeyFromName } from './symbols'
 import { isImportedIcon, isKnownSymbol, isSymbolKeyShaped } from './symbol-set'
 import { newId } from './compat'
+import { own } from './own'
 
 export const KML_NS = 'http://www.opengis.net/kml/2.2'
 export const GX_NS = 'http://www.google.com/kml/ext/2.2'
@@ -308,7 +309,8 @@ const MIME: Record<string, string> = {
 }
 
 export function mimeFromName(name: string): string {
-  return MIME[name.split('.').pop()?.toLowerCase() ?? ''] ?? 'application/octet-stream'
+  // The extension is a file's own text: only an entry of the table counts (own.ts).
+  return own(MIME, name.split('.').pop()?.toLowerCase() ?? '') ?? 'application/octet-stream'
 }
 
 /** Find an archive entry for a (relative, maybe URL-encoded) reference. */
@@ -391,8 +393,16 @@ export function parseKmlDocument(dom: Document, ctx: KmlContext): ImportResult {
     const key = (m?.getAttribute('sym') || m?.getAttribute('symbol') || '').trim()
     return isSymbolKeyShaped(key) && !isImportedIcon(key) ? key : undefined
   }
+  // The pin colour it names: '#rrggbb' as this app writes it, or nothing.
+  const metaColor = (m: Element | undefined): string | undefined => {
+    const color = (m?.getAttribute('color') ?? '').trim().toLowerCase()
+    return /^#[0-9a-f]{6}$/.test(color) ? color : undefined
+  }
 
   // Icons: one asset per archive entry; plain dot and our symbols by name.
+  // An icon on the web whose file name is one of our symbols' names
+  // ("…/parking.png") is drawn as that symbol, and its link is kept as well
+  // (`remote`), so a pin nobody touched goes out with the icon it came with.
   const iconCache = new Map<string, { symbol?: string; remote?: string; color?: string }>()
   let missingIcons = 0
   const resolveIcon = (href: string) => {
@@ -400,9 +410,10 @@ export function parseKmlDocument(dom: Document, ctx: KmlContext): ImportResult {
     let out: { symbol?: string; remote?: string; color?: string } = {}
     const base = (href.split(/[?#]/)[0].split('/').pop() ?? '').toLowerCase()
     const known = symbolKeyFromName(href)
+    const remote = /^https?:/i.test(href)
     if (base === 'dot.png') out = {}
-    else if (known) out = { symbol: known }
-    else if (/^https?:/i.test(href)) out = { remote: href, color: colorFromIconName(href) }
+    else if (known) out = remote ? { symbol: known, remote: href } : { symbol: known }
+    else if (remote) out = { remote: href, color: colorFromIconName(href) }
     else {
       const entry = findEntry(href)
       if (entry) {
@@ -556,7 +567,7 @@ export function parseKmlDocument(dom: Document, ctx: KmlContext): ImportResult {
         s.iconColor && !(s.iconColor.hex === '#ffffff' && (icon.remote || icon.symbol))
           ? s.iconColor.hex
           : undefined
-      f.color = m?.getAttribute('color') || tint || icon.color || layer.style.color
+      f.color = metaColor(m) || tint || icon.color || layer.style.color
       // Our metadata names a symbol by key; imported icons only come from files.
       const key = metaSymbolKey(m)
       if (key) {
@@ -568,7 +579,10 @@ export function parseKmlDocument(dom: Document, ctx: KmlContext): ImportResult {
       } else if (icon.symbol) {
         f.symbol = icon.symbol
       }
-      if (icon.remote && !f.symbol) f.iconHref = icon.remote
+      // The icon's link stays with the pin when the pin has no symbol, and
+      // when its symbol is only our reading of that link's file name. Picking
+      // a symbol or a colour in the pin sheet lets go of it.
+      if (icon.remote && (!f.symbol || f.symbol === icon.symbol)) f.iconHref = icon.remote
       return
     }
     f.color = s.lineColor?.hex ?? (f.kind === 'area' ? s.polyColor?.hex : undefined) ?? layer.style.color

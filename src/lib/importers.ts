@@ -23,7 +23,7 @@ import {
 } from './layers'
 import { parseCoordinate } from './coords'
 import { isPdfBytes, PDF_HEADER_WINDOW } from './pdf-sniff'
-import { symbolFromText, symbolKeyFromName } from './symbols'
+import { isOwnCsvHeader, isOwnGpxCreator, symbolFromText, symbolKeyFromName } from './symbols'
 
 type Ctx = { fileName: string; url?: string }
 
@@ -67,8 +67,9 @@ const toMs = (v: unknown): number | undefined => {
 
 /** Add GeoJSON features to a layer, keeping attributes, simplestyle styles,
  * names, descriptions and per-vertex times. Sets the layer schema from the
- * (typed) property values. */
-export function addGeoJsonFeatures(b: ImportBuilder, layer: Layer, features: Feature[]) {
+ * (typed) property values. `fromThisApp`: the file was written by this app
+ * (a GPX of ours), so a symbol key this version doesn't know is kept. */
+export function addGeoJsonFeatures(b: ImportBuilder, layer: Layer, features: Feature[], fromThisApp = false) {
   const typed = new Map<string, unknown[]>()
   const added = []
   for (const f of features) {
@@ -98,13 +99,14 @@ export function addGeoJsonFeatures(b: ImportBuilder, layer: Layer, features: Fea
     const created = toMs(p.time ?? p.timestamp)
     const isPoint = f.geometry?.type === 'Point' || f.geometry?.type === 'MultiPoint'
     const color = hexColor(isPoint ? (p['marker-color'] ?? p['icon-color']) : p.stroke) ?? hexColor(p.fill)
-    // A GPX <sym> names a symbol the way this app writes it (a key, kept even
-    // when this version doesn't know it); a GeoJSON "marker-symbol" is another
-    // vocabulary, taken only where it names one of ours.
+    // A GPX <sym> (or a GeoJSON "marker-symbol") names one of our symbols by
+    // key or by name. A key this version doesn't know is kept only from a
+    // file this app wrote; another app's own word names nothing. Neither has
+    // to be text: a GeoJSON property can be a number or an object.
     const sym =
       typeof p.sym === 'string' && p.sym.trim()
-        ? symbolFromText(p.sym)
-        : symbolKeyFromName(p['marker-symbol'] as string | undefined)
+        ? symbolFromText(p.sym, fromThisApp)
+        : symbolKeyFromName(p['marker-symbol'])
     const parts = b.addGeometry(layer.id, f.geometry as Geometry, {
       name: nameKey ? String(p[nameKey]) : '',
       notes: desc ? htmlToText(desc) : '',
@@ -174,7 +176,7 @@ export function parseGpxBytes(bytes: Uint8Array, ctx: Ctx): ImportResult {
     delete p.type
     delete p.keywords
   }
-  addGeoJsonFeatures(b, layer, fc.features)
+  addGeoJsonFeatures(b, layer, fc.features, isOwnGpxCreator(dom.documentElement?.getAttribute('creator')))
   const result = b.result(name)
   if (!result.features.length) throw new Error('GPX contains no map features')
   return result
@@ -247,6 +249,8 @@ export function parseCsvText(text: string, ctx: Ctx): ImportResult {
   const notesI = findCol(headers, NOTES)
   const layerI = findCol(headers, LAYER)
   const symI = findCol(headers, SYMBOL)
+  // Only a CSV this app wrote can name a symbol from a newer version of it.
+  const ours = isOwnCsvHeader(headers)
   const colorI = findCol(headers, COLOR)
   const createdI = findCol(headers, CREATED)
   const altI = findCol(headers, ALT)
@@ -315,7 +319,7 @@ export function parseCsvText(text: string, ctx: Ctx): ImportResult {
     }
     const created = createdI >= 0 ? Date.parse(cell(createdI)) : NaN
     const color = /^#[0-9a-f]{6}$/i.test(cell(colorI)) ? cell(colorI).toLowerCase() : undefined
-    const sym = symbolFromText(cell(symI))
+    const sym = symbolFromText(cell(symI), ours)
     const layer = layerFor(cell(layerI))
     b.addGeometry(layer.id, pos ? { type: 'Point', coordinates: pos } : null, {
       name: cell(nameI),

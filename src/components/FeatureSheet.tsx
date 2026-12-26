@@ -15,6 +15,7 @@ import { inputDistanceUnit } from '../lib/units'
 import { useUnitSettings } from '../hooks/useUnitSettings'
 import { buildConventionName, TRACK_TYPES } from '../lib/naming'
 import { symbolLayer } from '../lib/symbol-set'
+import { symbolChoicePatch } from '../lib/symbols'
 import { navTargetPosition } from '../hooks/useNavigation'
 import FeatureIcon from './FeatureIcon'
 import FeatureReadView, { type PhotoThumb } from './FeatureReadView'
@@ -210,14 +211,8 @@ function FeatureEditForm({
 
   /** A symbol chosen in the form: its key, or '' for a plain pin. */
   const pickSymbol = (key: string) => {
-    if (!key) {
-      // A pin drawn as a symbol only because of its Avenza icon lets go of
-      // that icon, or it would stay a symbol.
-      update({ symbol: '', symbolIcon: undefined, ...(shownSymbol && !feature.symbol ? { iconHref: undefined } : {}) })
-      return
-    }
-    const files = symbolLayer(key)
-    update({ symbol: key, symbolIcon: undefined, iconHref: undefined, ...(files ? autoLayer(files) : {}) })
+    const files = key ? symbolLayer(key) : undefined
+    update({ ...symbolChoicePatch(feature, key), ...(files ? autoLayer(files) : {}) })
   }
 
   return (

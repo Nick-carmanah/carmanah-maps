@@ -78,8 +78,13 @@ export const DEFAULT_FILL_OPACITY = 0.25
  * the drawings are in symbol-set; draw a symbol with SymbolIcon / FeatureIcon
  * or symbol-set/draw.ts.
  */
-export const FIRE_SYMBOLS: Record<string, { label: string; color: string; layer: string }> = Object.fromEntries(
-  FIELD_SYMBOLS.map((s) => [s.key, { label: s.label, color: s.fill ?? symbolGroup(s.group).fill, layer: s.layer }]),
+export const FIRE_SYMBOLS: Record<string, { label: string; color: string; layer: string }> = Object.assign(
+  // No prototype: FIRE_SYMBOLS[text from a file] finds a symbol or nothing,
+  // never "constructor" or "__proto__" (see own.ts).
+  Object.create(null) as Record<string, { label: string; color: string; layer: string }>,
+  Object.fromEntries(
+    FIELD_SYMBOLS.map((s) => [s.key, { label: s.label, color: s.fill ?? symbolGroup(s.group).fill, layer: s.layer }]),
+  ),
 )
 
 /** Layer that new features of each kind land in when nothing else applies. */

@@ -3,6 +3,7 @@ import { nwcgIconUrl } from '../lib/nwcg'
 import { getIcon } from '../lib/store'
 import { ICON_PREFIX, isFieldSymbol, isImportedIcon, nwcgSymbol } from '../lib/symbol-set'
 import { symbolSvg } from '../lib/symbol-set/draw'
+import SymbolBoundary from './SymbolBoundary'
 import './symbols.css'
 
 /** Object URL for a picture that came in an imported KMZ ('icon-<id>'), once it is read. */
@@ -37,27 +38,20 @@ const PLAIN_PIN = (color: string) =>
 
 const HEX = /^#[0-9a-f]{3,8}$/i
 
-/**
- * A pin's symbol as a picture, the same drawing the map uses, filling the
- * box its parent gives it:
- *
- * - a field symbol: drawn here (symbol-set/draw.ts), no file and no font;
- * - an NWCG symbol: its app file;
- * - 'icon-<id>': the picture that came in an imported KMZ, from this phone's store;
- * - nothing, or a key this version of the app can't draw: a plain pin in `color`.
- *
- * Nothing is fetched from the network.
- */
-export default function SymbolIcon({
-  symbol,
-  color = '#f97316',
-  title,
-}: {
+interface SymbolIconProps {
   symbol?: string | null
   /** The pin's colour, for a plain pin. */
   color?: string
   title?: string
-}) {
+}
+
+/** A plain pin in `color` (the default orange if that isn't a colour). */
+function PlainPin({ color, title }: { color?: unknown; title?: string }) {
+  const safe = typeof color === 'string' && HEX.test(color) ? color : '#f97316'
+  return <span className="symbol-icon" title={title} dangerouslySetInnerHTML={{ __html: PLAIN_PIN(safe) }} />
+}
+
+function SymbolPicture({ symbol, color, title }: SymbolIconProps) {
   const iconUrl = useImportedIconUrl(symbol)
   if (isFieldSymbol(symbol)) {
     // Markup made only from the symbol set's own constants.
@@ -78,11 +72,26 @@ export default function SymbolIcon({
       </span>
     )
   }
+  return <PlainPin color={color} title={title} />
+}
+
+/**
+ * A pin's symbol as a picture, the same drawing the map uses, filling the
+ * box its parent gives it:
+ *
+ * - a field symbol: drawn here (symbol-set/draw.ts), no file and no font;
+ * - an NWCG symbol: its app file;
+ * - 'icon-<id>': the picture that came in an imported KMZ, from this phone's store;
+ * - nothing, or a key this version of the app can't draw: a plain pin in `color`.
+ *
+ * Nothing is fetched from the network. If drawing fails for any reason, a
+ * plain pin is shown instead (SymbolBoundary): a picture never breaks the
+ * list or the sheet it is in.
+ */
+export default function SymbolIcon({ symbol, color = '#f97316', title }: SymbolIconProps) {
   return (
-    <span
-      className="symbol-icon"
-      title={title}
-      dangerouslySetInnerHTML={{ __html: PLAIN_PIN(HEX.test(color) ? color : '#f97316') }}
-    />
+    <SymbolBoundary watch={symbol} fallback={<PlainPin color={color} />}>
+      <SymbolPicture symbol={symbol} color={color} title={title} />
+    </SymbolBoundary>
   )
 }

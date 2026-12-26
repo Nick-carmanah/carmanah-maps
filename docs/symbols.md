@@ -24,11 +24,13 @@ All pictures here show made-up data.
 | `src/lib/symbol-set/adapted.ts` | Outlines taken from Maki and Temaki (CC0). |
 | `src/lib/symbol-set/draw.ts` | The one description of a finished symbol, and the two ways it is drawn: SVG for the lists, pin sheet and picker; canvas for the map, the printed map and the PNG a KMZ carries. |
 | `src/lib/symbol-set/recent.ts` | The symbols a person used last. |
-| `src/map/symbol-images.ts` | Symbols as map images, for the map on screen and the printed map. |
+| `src/map/symbol-images.ts` | Symbols as map images, for the map on screen and the printed map; the grey stand-in and the tries that replace it. |
 | `src/components/SymbolIcon.tsx` | Draws any symbol key (or a plain pin) in a list or a button. |
 | `src/components/SymbolPicker.tsx` | The full-screen picker with search. |
 | `src/components/SymbolField.tsx` | The "Symbol" part of the pin form. |
-| `src/lib/symbols.ts` | Reading a symbol's name from a file, and the PNG for a KMZ. |
+| `src/components/SymbolBoundary.tsx` | Catches an error while a pin's picture is drawn and shows a plain pin instead. |
+| `src/lib/symbols.ts` | Reading a symbol's name from a file, how a file shows it is ours, what choosing a symbol changes on a pin, and the PNG for a KMZ. |
+| `src/lib/own.ts` | Looking a name from a file up in a table (see "Names from files are not trusted"). |
 
 ## What a pin's symbol can be
 
@@ -38,7 +40,8 @@ All pictures here show made-up data.
 - an **NWCG** key (`nwcg-…`, the 51 official GeoOps icons in `src/lib/nwcg.ts`, unchanged);
 - `icon-<id>`: a picture that came in an imported KMZ, kept in the `icons` store;
 - a key this version of the app doesn't know, from a newer version. It is
-  kept as it is (see "A symbol this version doesn't know").
+  kept as it is, but only from a file this app wrote (see "A symbol this
+  version doesn't know").
 
 Empty means a plain pin in the pin's colour. What is actually drawn is always
 `displaySymbol(feature)` in `src/lib/avenza-icons.ts`.
@@ -88,7 +91,7 @@ from. "Also found by" are the search words in the picker.
 | `hazard` | Hazard | danger, caution, warning, watch out, unsafe | own |
 | `wasp-nest` | Wasp nest | wasp, bee, bees, bee nest, hornet, yellowjacket, yellow jacket, sting, stings, nest | own |
 | `danger-tree` | Danger tree | snag, hazard tree, widowmaker, widow maker, leaner, dead tree, dt | Temaki `tree_leafless` |
-| `power-line` | Power line | pole, telephone pole, hydro, hydro line, hydro pole, utility pole, power pole, wires, transmission | Temaki `utility_pole` |
+| `power-line` | Power line | pole, telephone pole, phone pole, telephone line, phone line, hydro, hydro line, hydro pole, utility pole, power pole, wires, transmission, transmission line, transmission tower, tower, pylon | Temaki `utility_pole` |
 | `downed-line` | Downed line | line down, wire down, fallen line, live wire, power line down, electrical, shock | own |
 | `propane-tank` | Propane tank | propane, gas, tank, cylinder, lpg, explosion | Temaki `propane_tank` |
 | `hazmat` | Hazmat | hazardous materials, chemical, chemicals, dangerous goods, poison, toxic, skull, explosives, fuel spill | Maki `danger` |
@@ -236,9 +239,33 @@ else is used or shipped. The NWCG icons are the set the app already had.
 | A picture from an imported KMZ | 28 px on the map, as before |
 
 Map images are made the first time a pin needs one (`styleimagemissing`), so
-only the symbols in use are drawn. If a picture can't be made (a stored icon
-that has gone missing, an app file that didn't load), a plain grey pin takes
-its place: the pin stays on the map with its name and still opens.
+only the symbols in use are drawn.
+
+### When a picture can't be made
+
+A pin is never hidden for want of a picture. If one can't be made (a stored
+icon that has gone missing or can't be read, an app file that didn't load), a
+plain grey pin with a dark edge takes its place: the pin stays on the map
+with its name and still opens.
+
+The grey pin is a stand-in, not the answer. `symbol-images.ts` remembers which
+images are stand-ins:
+
+- **On the map on screen** a picture that failed to load is tried for again
+  after 2 seconds, then 10, then 60, and after that whenever the phone comes
+  back into signal or the app comes back on screen. The try that gets the
+  picture puts it in the stand-in's place; nobody has to reload. A symbol
+  with no picture at all (a key the app doesn't know, a stored icon that is
+  gone) is not tried again: there is nothing to fetch.
+- **"Send this area as a map"** tries twice before the first frame. If a
+  symbol still has no picture, the map is made with the grey pin and the
+  sheet says so, by name, under the finished file and as a notice: "Map
+  made, but one symbol couldn't be drawn (Helibase), so pins with it show as
+  plain grey pins. Making the map again may fix it."
+
+In the lists and the pin sheet, drawing a pin's picture sits inside
+`SymbolBoundary`: if it throws for any reason, that one pin shows a plain pin
+and the row, the list and the rest of the app stay on the screen.
 
 ### Why drawn pictures and not phone emoji
 
@@ -285,12 +312,16 @@ and **All symbols**.
 All symbols opens the picker over the whole screen:
 
 - a search box that finds a symbol by its name or by everyday words: "bees"
-  finds Wasp nest and Beehive, "tower" finds Radio tower, "pole" and "hydro"
+  finds Wasp nest and Beehive, "tower" finds Radio tower (and Power line),
+  "telephone pole", "phone line", "utility pole", "hydro pole" and "pole"
   find Power line, "house" finds Structure, "repeater" finds the NWCG
   Repeater and Radio tower;
 - "Plain pin and recently used" first, then the nine groups, then the NWCG
   set (each of those tagged "NWCG" in search results);
-- Android Back or Escape closes the picker and leaves the pin form open.
+- Android Back or Escape closes the picker and leaves the pin form open;
+- it is a dialog over everything else, so focus moves to it when it opens
+  (to the dialog itself, not the search box, which would raise the keyboard
+  over the symbols) and back to "All symbols" when it closes.
 
 Recently used symbols are kept per person on the phone (`recent.ts`, the
 owner preference `recent-symbols`, eight at most). They are a convenience and
@@ -370,8 +401,46 @@ hyphens, 2 to 64 characters); anything else in a file names no symbol.
 Through Avenza and back an unknown key's picture survives as an imported
 icon, but the key is lost with the metadata.
 
-A GPX from another app whose `<sym>` happens to be a lower-case word is
-treated the same way: a plain pin (as before), with the word kept and sent on.
+**Only from a file this app wrote.** A key the app doesn't know is kept only
+when the file shows it came from Carmanah Maps. In anyone else's file a word
+that names none of our symbols is their own word ("campsite", "tree", "12"):
+it is dropped, as it always was, and the pin is a plain pin. Kept, it would
+be passed on in every export, the pin form would wrongly say a newer version
+may have it, and those pins would all change picture the day a release
+happened to add a key of that name. How the app tells:
+
+| File | It is ours when | Where |
+|---|---|---|
+| KML, KMZ, QR | The key is in our own metadata: an element in the namespace `https://carmanahwildfire.com/ns/maps/1`. A key is never read from anywhere else in a KML. | `metaSymbolKey` in `src/lib/kml.ts` |
+| GPX | The file's `creator` is `Carmanah Maps` (or that followed by a space and a version). | `isOwnGpxCreator` in `src/lib/symbols.ts` |
+| CSV | The header row starts with exactly the nine columns this app writes, in order and spelling: `Name, Latitude, Longitude, Altitude, Description, Layer, Symbol, Color, Created`. A CSV has nowhere else to say who made it. | `isOwnCsvHeader` in `src/lib/symbols.ts` |
+| GeoJSON, shapefile | Never: this app doesn't write them. | |
+
+A name that is one of ours ("Wasp nest", `bridge`, `nwcg-repeater`) is read
+as that symbol whoever wrote the file. A CSV made in a spreadsheet from our
+export keeps our header, so it still counts as ours.
+
+### Names from files are not trusted
+
+A plain JavaScript object answers to names nobody wrote in it: `constructor`,
+`__proto__`, `toString`. An icon called `__proto__.png`, looked up in a plain
+table, used to come back as an object, and the lists then threw while drawing
+it: one crafted placemark took the whole app off the screen. So:
+
+- every table that is indexed by text from a file goes through `own()`
+  (`src/lib/own.ts`) or is a `Map`: Avenza's icon names, the colour words in
+  an icon's file name, file extensions. A lookup gives one of our own strings
+  or nothing;
+- what a pin is drawn with (`displaySymbol`) is text or undefined whatever
+  the pin holds, and none of the symbol functions throws for a value that
+  isn't text (a GeoJSON `marker-symbol` can be a number or an object);
+- a name every object answers to is never a symbol key. `constructor` is
+  otherwise the very shape of one, and an older version of the app, which
+  looks keys up in a plain table, would take it for a symbol it has;
+- the pin colour our KML metadata names is only taken when it is `#rrggbb`.
+
+`test/symbol-hostile.test.ts` feeds each of these through import and through
+what the components call.
 
 ### Names shared with the NWCG set
 
@@ -389,10 +458,19 @@ KMZ are not affected.
 
 ### Limits worth knowing
 
-- An icon file in someone else's KMZ whose name is one of our keys or names
-  (`parking.png`, `gate.png`) is taken to be our symbol and drawn as ours,
-  not as their picture. That was already so for the first thirteen; there
-  are more names now.
+- An icon in someone else's file whose file name is one of our keys or
+  names (`parking.png`, `gate.png`) is taken to be our symbol and drawn as
+  ours. That was already so for the first thirteen; there are more names
+  now. What happens to their own icon depends on where it is:
+  - **an icon on the web** (`http://…/parking.png`): the pin keeps the link
+    (`iconHref`) beside the symbol. Untouched, it goes out again with the
+    icon it came with (and `sym="parking"` for us), so the other app gets
+    its own icon back. Picking a symbol or the plain pin in the pin sheet
+    lets go of the link (`symbolChoicePatch` in `src/lib/symbols.ts`);
+  - **a picture inside a KMZ** (`files/parking.png`): it is not kept, and a
+    re-export carries our picture under that name. This is the same reading
+    that brings our own symbols back from Avenza, so it can't be told apart.
+- A layer's default symbol read from another app's icon name keeps no link.
 - Shapefile and GeoJSON carry no symbol of ours (GeoJSON's `marker-symbol`
   is read when it names one).
 
@@ -433,11 +511,26 @@ Tested:
   KMZ with our metadata stripped, GPX, CSV, the QR pack and unpack (with a
   third of the codes never seen), layer defaults, Copy to my layers, and two
   hops in a row; the older-version attribute rule; unknown keys with and
-  without a picture.
+  without a picture, kept from our own files and dropped from anyone else's;
+  another app's web icon kept beside the symbol it names; what choosing a
+  symbol in the pin sheet changes.
+- `test/symbol-hostile.test.ts`: icons, keys, colours and extensions named
+  `__proto__`, `constructor` and the like, and values that aren't text,
+  through import and through every function the lists and the pin sheet
+  call; and a picture that throws while it is drawn, in a list of pins.
+- `test/symbol-images.test.ts`, against a stand-in for the map: a key with
+  no picture, a load that fails and later succeeds, the waits between tries,
+  coming back into signal, a map removed while a picture is on its way, and
+  what the printed map reports.
 - In Chromium at phone sizes (320 × 568, 375 × 812, 360 × 800 with Android's
   large text at 1.5 and 2, landscape): the map, the Layers list, the pin
   sheet, the pin form, the picker and its search, Android Back, the printed
   map renderer.
+- In the app in Chromium: a crafted KML with those icon and key names
+  imports as plain pins and the Layers list and pin form draw; an NWCG icon
+  whose first load was made to fail showed the grey pin, then its own
+  picture about two seconds later with no reload; the printed map with the
+  same failure named the symbol, and with one failure then a success drew it.
 - A build of the previous version reading a file from this one.
 - A browser with the canvas `roundRect` removed, as on iOS 15: the previous
   version stopped with an error while adding the map's layers (its square

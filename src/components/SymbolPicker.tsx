@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useBackLayer } from '../hooks/useBackLayer'
 import { NWCG_GROUP_LABEL, searchSymbols, symbolChoice, symbolChoiceGroups, type SymbolChoice } from '../lib/symbol-set'
@@ -43,6 +43,20 @@ export default function SymbolPicker({ value, color, onPick, onClose }: SymbolPi
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
+  // It says it is a dialog over everything else, so focus goes into it when
+  // it opens: to the dialog itself, which a screen reader then names. Not to
+  // the search box, which would bring the keyboard up over the symbols, and
+  // not to the heading, which a phone on its side doesn't show. When it
+  // closes, focus goes back to where it was (the "All symbols" button).
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    dialogRef.current?.focus({ preventScroll: true })
+    return () => {
+      if (before && document.contains(before)) before.focus({ preventScroll: true })
+    }
+  }, [])
+
   const pick = (key: string) => {
     if (key) rememberSymbol(key)
     onPick(key)
@@ -77,7 +91,14 @@ export default function SymbolPicker({ value, color, onPick, onClose }: SymbolPi
   const recentChoices = recent.map((key) => symbolChoice(key)).filter((s): s is SymbolChoice => !!s)
 
   return createPortal(
-    <div className="symbol-picker" role="dialog" aria-modal="true" aria-label="Choose a symbol">
+    <div
+      ref={dialogRef}
+      className="symbol-picker"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Choose a symbol"
+      tabIndex={-1}
+    >
       <div className="symbol-picker-top">
         <div className="symbol-picker-title">
           <h2>Symbol</h2>

@@ -15,7 +15,7 @@ import {
   type UserFeature,
 } from '../lib/features'
 import { visibleStyledFeatures, type Layer } from '../lib/layers'
-import { addSymbolImage, PIN_LABEL_OFFSET } from './symbol-images'
+import { addSymbolImagesForPrint, PIN_LABEL_OFFSET } from './symbol-images'
 import { STATUS_COLORS, STATUS_FALLBACK_COLOR, type LiveFires } from '../lib/livefires'
 import {
   encodeRgbFlate,
@@ -329,12 +329,14 @@ const STATUS_COLOR = [
 
 const LABEL_PAINT = { 'text-color': '#ffffff', 'text-halo-color': '#000000', 'text-halo-width': 1.5 }
 
-/** The user's layers, styled as MapView draws them on screen (uf-* layers there). */
-async function addPrintLayers(map: MlMap, layers: PrintLayers): Promise<void> {
-  // The symbols these pins use, drawn and sized as MapView draws them, and
-  // all there before the first frame is taken.
-  const keys = new Set(layers.features.features.map((f) => String(f.properties?.symbol ?? '')))
-  await Promise.all([...keys].filter(Boolean).map((key) => addSymbolImage(map, key)))
+/** The user's layers, styled as MapView draws them on screen (uf-* layers
+ * there). Returns the symbol keys whose picture could not be drawn. */
+async function addPrintLayers(map: MlMap, layers: PrintLayers): Promise<string[]> {
+  // The symbols these pins use, drawn and sized as MapView draws them.
+  const symbolsNotDrawn = await addSymbolImagesForPrint(
+    map,
+    layers.features.features.map((f) => String(f.properties?.symbol ?? '')),
+  )
 
   if (layers.liveFires) {
     if (layers.liveFires.perimeters) {
@@ -435,6 +437,7 @@ async function addPrintLayers(map: MlMap, layers: PrintLayers): Promise<void> {
     },
     paint: LABEL_PAINT,
   })
+  return symbolsNotDrawn
 }
 
 // ---- Drawing -----------------------------------------------------------------
@@ -459,6 +462,8 @@ export interface RenderResult {
   failedTiles: number
   /** A piece timed out and was taken before every tile arrived. */
   incomplete: boolean
+  /** Symbol keys whose picture could not be drawn: their pins are plain grey pins on this map. */
+  symbolsNotDrawn: string[]
 }
 
 /** Draw the area, halving the canvas size if the device can't give us a big enough one. */
@@ -528,7 +533,7 @@ async function renderAreaOnce(options: RenderOptions & { maxCanvas: number }): P
       else console.warn('[send area] map error', e.error?.message ?? e)
     })
     await withTimeout(map.once('load') as Promise<unknown>, PIECE_TIMEOUT_MS, 'the map style never finished loading')
-    await addPrintLayers(map, options.layers)
+    const symbolsNotDrawn = await addPrintLayers(map, options.layers)
 
     const pieces: MapImagePiece[] = []
     for (let i = 0; i < plan.length; i++) {
@@ -545,7 +550,7 @@ async function renderAreaOnce(options: RenderOptions & { maxCanvas: number }): P
       // Let the page repaint the progress before the next piece.
       await new Promise((r) => setTimeout(r, 0))
     }
-    return { pieces, failedTiles: failed.size, incomplete }
+    return { pieces, failedTiles: failed.size, incomplete, symbolsNotDrawn }
   } finally {
     map?.remove()
     container.remove()

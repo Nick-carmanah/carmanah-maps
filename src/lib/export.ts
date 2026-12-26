@@ -24,7 +24,7 @@ import { strToU8, zipSync, type Zippable } from 'fflate'
 import { DEFAULT_FILL_OPACITY, DEFAULT_LINE_WIDTH, type UserFeature } from './features'
 import { KML_TYPE, layerTree, type AttrField, type Layer } from './layers'
 import { AVENZA_NS, CARMANAH_NS, GX_NS, KML_NS, NOTES_FIELD, PHOTOS_FIELD } from './kml'
-import { dotPng, sharedSymbolKey } from './symbols'
+import { CSV_COLUMNS, dotPng, GPX_CREATOR, sharedSymbolKey } from './symbols'
 import { isFirstSetSymbol, isImportedIcon, isSymbolKeyShaped } from './symbol-set'
 import { toCsv } from './csv'
 import { bytesToBase64, filesystemPlugin, nativeCapacitor, sharePlugin } from './storage/capacitor'
@@ -175,9 +175,11 @@ export function featuresToKml(input: ExportInput, opts: ExportOptions, assets: K
     return styles.get(body)!
   }
   const iconStyle = (symbol: string | undefined, color: string, remoteHref?: string) => {
-    // A symbol's own picture (a KMZ carries one per symbol it can draw), or
-    // the remote icon an imported pin came with: these keep their own colours.
-    const own = symbol ? assets.iconPath?.(symbol) : remoteHref
+    // The remote icon an imported pin came with (also when the pin is drawn
+    // as one of our symbols because of that icon's name: the symbol goes in
+    // our metadata, the icon stays the file's own), or a symbol's own picture
+    // (a KMZ carries one per symbol it can draw): these keep their own colours.
+    const own = remoteHref ?? (symbol ? assets.iconPath?.(symbol) : undefined)
     // Everything else is a plain pin: a white dot tinted to the pin's colour.
     // That includes a symbol with no picture in this file (a KML has none; a
     // KMZ has none for a key this version can't draw): another app shows a
@@ -381,7 +383,8 @@ export async function featuresToKmz(input: ExportInput, opts: ExportOptions): Pr
   const used = (symbol: string | undefined, picture: string | undefined) => {
     if (symbol && !symbols.get(symbol)) symbols.set(symbol, picture)
   }
-  for (const f of features) if (f.kind === 'pin') used(f.symbol, f.symbolIcon)
+  // (A pin that still has the web icon it came with goes out with that link, not a file.)
+  for (const f of features) if (f.kind === 'pin' && !f.iconHref) used(f.symbol, f.symbolIcon)
   for (const { layer } of tree) used(layer.style.symbol, layer.style.symbolIcon)
   const taken = new Set<string>()
   for (const [sym, picture] of symbols) {
@@ -473,7 +476,8 @@ export function featuresToGpx(input: ExportInput, opts: ExportOptions): string {
     })
   return (
     `<?xml version="1.0" encoding="UTF-8"?>\n` +
-    `<gpx version="1.1" creator="Carmanah Maps" xmlns="http://www.topografix.com/GPX/1/1">\n` +
+    // The reader knows its own files by this creator (symbols.ts, isOwnGpxCreator).
+    `<gpx version="1.1" creator="${esc(GPX_CREATOR)}" xmlns="http://www.topografix.com/GPX/1/1">\n` +
     `  <metadata><name>${esc(opts.docName)}</name></metadata>\n` +
     [...wpts, ...trks].join('\n') +
     `\n</gpx>\n`
@@ -482,9 +486,9 @@ export function featuresToGpx(input: ExportInput, opts: ExportOptions): string {
 
 // ---------- CSV ----------
 
-const CSV_COLUMNS = ['Name', 'Latitude', 'Longitude', 'Altitude', 'Description', 'Layer', 'Symbol', 'Color', 'Created']
-
-/** Placemarks only (like Avenza): one row each, one column per attribute. */
+/** Placemarks only (like Avenza): one row each, one column per attribute.
+ * The first columns are CSV_COLUMNS, always: the reader knows its own files
+ * by them (symbols.ts, isOwnCsvHeader). */
 export function featuresToCsv(input: ExportInput, opts: ExportOptions): string {
   const { tree, features } = exportSelection(input, opts.layerIds)
   const paths = pathsIn(tree)

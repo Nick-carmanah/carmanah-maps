@@ -3,6 +3,7 @@ import { displaySymbol } from '../lib/avenza-icons'
 import type { UserFeature } from '../lib/features'
 import { isImportedIcon, isUnknownSymbol, symbolChoice, symbolLabel, type SymbolChoice } from '../lib/symbol-set'
 import { readRecentSymbols, rememberSymbol } from '../lib/symbol-set/recent'
+import SymbolBoundary from './SymbolBoundary'
 import SymbolIcon from './SymbolIcon'
 import SymbolPicker from './SymbolPicker'
 import './symbols.css'
@@ -17,7 +18,18 @@ const QUICK = 6
  *
  * `onPick` gets the key chosen, or '' for a plain pin.
  */
-export default function SymbolField({ feature, onPick }: { feature: UserFeature; onPick: (key: string) => void }) {
+export default function SymbolField(props: { feature: UserFeature; onPick: (key: string) => void }) {
+  return (
+    <SymbolBoundary
+      watch={props.feature}
+      fallback={<p className="symbol-note">This pin’s symbol can’t be shown. The pin itself is unharmed.</p>}
+    >
+      <SymbolChoices {...props} />
+    </SymbolBoundary>
+  )
+}
+
+function SymbolChoices({ feature, onPick }: { feature: UserFeature; onPick: (key: string) => void }) {
   const [open, setOpen] = useState(false)
   // As they were when the form opened: the row doesn't reorder under a thumb.
   const [recent] = useState(() => readRecentSymbols())

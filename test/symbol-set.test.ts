@@ -35,7 +35,16 @@ import {
   sanitizeRecentSymbols,
   withRecentSymbol,
 } from '../src/lib/symbol-set/recent'
-import { sharedSymbolKey, symbolFromText, symbolKeyFromName } from '../src/lib/symbols'
+import {
+  CSV_COLUMNS,
+  GPX_CREATOR,
+  isOwnCsvHeader,
+  isOwnGpxCreator,
+  sharedSymbolKey,
+  symbolChoicePatch,
+  symbolFromText,
+  symbolKeyFromName,
+} from '../src/lib/symbols'
 
 /** The symbols the app had before the field symbol set: key, label and automatic layer. */
 const BEFORE: [key: string, label: string, layer: string][] = [
@@ -218,15 +227,50 @@ describe('matching a name from a file to a symbol', () => {
     expect(symbolKeyFromName('%E0%A4%A.png')).toBeUndefined()
   })
 
-  it('keeps text shaped like a key as a key from a newer version, and nothing else', () => {
-    expect(symbolFromText('drone-launch')).toBe('drone-launch')
-    expect(symbolFromText('  drone-launch ')).toBe('drone-launch')
-    expect(symbolFromText('Flag, Blue')).toBeUndefined()
-    expect(symbolFromText('Waypoint')).toBeUndefined()
-    expect(symbolFromText('icon-12ab')).toBeUndefined()
-    expect(symbolFromText('x')).toBeUndefined()
-    expect(symbolFromText('')).toBeUndefined()
-    expect(symbolFromText(undefined)).toBeUndefined()
+  it('in a file this app wrote, keeps text shaped like a key as a key from a newer version, and nothing else', () => {
+    expect(symbolFromText('drone-launch', true)).toBe('drone-launch')
+    expect(symbolFromText('  drone-launch ', true)).toBe('drone-launch')
+    expect(symbolFromText('Flag, Blue', true)).toBeUndefined()
+    expect(symbolFromText('Waypoint', true)).toBeUndefined()
+    expect(symbolFromText('icon-12ab', true)).toBeUndefined()
+    expect(symbolFromText('x', true)).toBeUndefined()
+    expect(symbolFromText('', true)).toBeUndefined()
+    expect(symbolFromText(undefined, true)).toBeUndefined()
+  })
+
+  it('in anyone else’s file, takes only what names one of our symbols: their own words are not keys', () => {
+    for (const theirs of ['drone-launch', 'campsite', 'tree', '12', 'waypoint', 'flag-blue', 'poi']) {
+      expect(symbolFromText(theirs), theirs).toBeUndefined()
+      expect(symbolFromText(theirs, false), theirs).toBeUndefined()
+    }
+    // A name of ours is ours whoever wrote it, by key or by label.
+    expect(symbolFromText('wasp-nest')).toBe('wasp-nest')
+    expect(symbolFromText('Bridge')).toBe('bridge')
+    expect(symbolFromText('nwcg-repeater')).toBe('nwcg-repeater')
+  })
+
+  it('tells this app’s GPX by its creator and its CSV by its header row', () => {
+    expect(GPX_CREATOR).toBe('Carmanah Maps')
+    for (const ours of ['Carmanah Maps', ' Carmanah Maps ', 'Carmanah Maps 2.4']) {
+      expect(isOwnGpxCreator(ours), ours).toBe(true)
+    }
+    for (const theirs of ['Garmin Connect', 'Avenza Maps', 'carmanah maps', 'Carmanah Mapsy', 'Not Carmanah Maps', '', null, undefined]) {
+      expect(isOwnGpxCreator(theirs), String(theirs)).toBe(false)
+    }
+
+    expect(CSV_COLUMNS).toEqual(['Name', 'Latitude', 'Longitude', 'Altitude', 'Description', 'Layer', 'Symbol', 'Color', 'Created'])
+    expect(isOwnCsvHeader([...CSV_COLUMNS])).toBe(true)
+    expect(isOwnCsvHeader([...CSV_COLUMNS, 'Status', 'Phone'])).toBe(true)
+    for (const theirs of [
+      ['Name', 'Latitude', 'Longitude', 'Symbol'],
+      ['Name', 'Latitude', 'Longitude', 'Icon'],
+      ['name', 'latitude', 'longitude', 'altitude', 'description', 'layer', 'symbol', 'color', 'created'],
+      ['Latitude', 'Name', 'Longitude', 'Altitude', 'Description', 'Layer', 'Symbol', 'Color', 'Created'],
+      ['Name', 'Latitude', 'Longitude', 'Altitude', 'Description', 'Layer', 'Icon', 'Color', 'Created'],
+      [],
+    ]) {
+      expect(isOwnCsvHeader(theirs), theirs.join(',')).toBe(false)
+    }
   })
 
   it('names a pin in a file by its own key, or by the symbol standing in for its Avenza icon', () => {
@@ -287,6 +331,55 @@ describe('what a pin is drawn with', () => {
   })
 })
 
+describe('choosing a symbol in the pin sheet', () => {
+  const AVENZA = 'http://download.avenza.com/images/pdfmaps_icons/FirstAid.png'
+  const THEIRS = 'http://maps.example.org/icons/parking.png'
+
+  it('a symbol replaces what the pin had: the kept picture and the icon link both go', () => {
+    const newer = { kind: 'pin', symbol: 'drone-launch', symbolIcon: 'icon-77' }
+    expect(symbolChoicePatch(newer, 'hotspot')).toEqual({ symbol: 'hotspot', symbolIcon: undefined, iconHref: undefined })
+    // Both are named in the patch, so the store drops them: undefined, not left out.
+    expect(Object.keys(symbolChoicePatch(newer, 'hotspot')).sort()).toEqual(['iconHref', 'symbol', 'symbolIcon'])
+    for (const pin of [
+      { kind: 'pin', iconHref: AVENZA },
+      { kind: 'pin', symbol: 'parking', iconHref: THEIRS },
+      { kind: 'pin', iconHref: 'http://maps.example.org/icons/red_pin.png' },
+      { kind: 'pin' },
+    ]) {
+      const next = { ...pin, ...symbolChoicePatch(pin, 'wasp-nest') }
+      expect(next).toMatchObject({ symbol: 'wasp-nest' })
+      expect(next.symbolIcon).toBeUndefined()
+      expect(next.iconHref).toBeUndefined()
+      expect(displaySymbol(next)).toBe('wasp-nest')
+    }
+  })
+
+  it('a plain pin lets go of the symbol, its picture, and the icon that made it a symbol', () => {
+    const cases: [pin: { kind: string; symbol?: string; symbolIcon?: string; iconHref?: string }, keepsLink: boolean][] = [
+      [{ kind: 'pin', symbol: 'hotspot' }, false],
+      [{ kind: 'pin', symbol: 'drone-launch', symbolIcon: 'icon-77' }, false],
+      // Drawn as Medical only because of Avenza's own icon.
+      [{ kind: 'pin', iconHref: AVENZA }, false],
+      // Drawn as Parking only because of the icon's file name: left behind,
+      // the link would make it Parking again the next time the file is read.
+      [{ kind: 'pin', symbol: 'parking', iconHref: THEIRS }, false],
+      // Already a plain pin: nothing about its icon changes.
+      [{ kind: 'pin', iconHref: 'http://maps.example.org/icons/red_pin.png' }, true],
+      [{ kind: 'pin', symbol: 'drone-launch', iconHref: 'http://maps.example.org/icons/red_pin.png' }, true],
+    ]
+    for (const [pin, keepsLink] of cases) {
+      const patch = symbolChoicePatch(pin, '')
+      const next = { ...pin, ...patch }
+      expect(next.symbol, JSON.stringify(pin)).toBe('')
+      expect(next.symbolIcon, JSON.stringify(pin)).toBeUndefined()
+      expect('symbolIcon' in patch, JSON.stringify(pin)).toBe(true)
+      expect(next.iconHref, JSON.stringify(pin)).toBe(keepsLink ? pin.iconHref : undefined)
+      expect('iconHref' in patch, JSON.stringify(pin)).toBe(!keepsLink)
+      expect(displaySymbol(next), JSON.stringify(pin)).toBeUndefined()
+    }
+  })
+})
+
 describe('searching the picker', () => {
   const found = (q: string) => searchSymbols(q).map((s) => s.key)
 
@@ -308,6 +401,32 @@ describe('searching the picker', () => {
     expect(found('dozer')).toContain('heavy-equipment')
     expect(found('first aid')[0]).toBe('medical')
     expect(found('dead end')).toEqual(['no-turnaround'])
+  })
+
+  it('finds the pole and the tower by every name crews have for them', () => {
+    // "Telephone pole" was asked for by name. Poles and lines are the Power line symbol.
+    for (const words of [
+      'telephone pole',
+      'phone pole',
+      'hydro pole',
+      'utility pole',
+      'power pole',
+      'phone line',
+      'telephone line',
+      'hydro line',
+      'transmission line',
+      'pole',
+      'pylon',
+    ]) {
+      expect(found(words)[0], words).toBe('power-line')
+    }
+    // A tower is the Radio tower first; a transmission tower is a power line.
+    expect(found('tower').slice(0, 1)).toEqual(['radio-tower'])
+    expect(found('tower')).toContain('power-line')
+    expect(found('transmission tower')).toEqual(['power-line'])
+    for (const words of ['radio tower', 'cell tower', 'repeater tower', 'antenna', 'mast']) {
+      expect(found(words), words).toContain('radio-tower')
+    }
   })
 
   it('finds a symbol while its name is still being typed, and by a plural', () => {

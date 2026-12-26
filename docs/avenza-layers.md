@@ -71,8 +71,12 @@ KML/KMZ:
   file name or label) becomes that symbol (`docs/symbols.md`). A remote
   icon (Avenza's own pins, Google's pushpins) is never fetched: the colour
   word in its name colours the pin and the URL is kept so a re-export shows
-  the same icon. A few of Avenza's built-in icons are drawn as one of our
-  symbols ("Avenza's built-in icons" below).
+  the same icon. A remote icon named like one of our symbols is drawn as
+  that symbol and keeps its URL too, so an untouched pin still goes out
+  with the icon it came with. A few of Avenza's built-in icons are drawn as
+  one of our symbols ("Avenza's built-in icons" below). An icon's name is
+  text from a file: it is only ever looked up with `own()` (`src/lib/own.ts`),
+  so a name such as `__proto__.png` finds nothing.
 - Names: layer, placemark and file names are trimmed. Avenza's file names
   end in a space ("Name of layer .kml") and so do its folder names.
 - Photos: images in `pdfmaps_photos`, images in `<description>`, older
@@ -95,7 +99,9 @@ KMZ, GPX, GeoJSON, CSV, zipped shapefiles and GeoPDF." A file *named* `.kml`,
 `.csv`, `.geojson` or `.shp` keeps that format's own, more exact errors.
 
 GPX: waypoints → pins (name, description, time, `<sym>` matched to our
-symbols), tracks → lines with per-point times, routes → lines. CSV: latitude
+symbols; a `<sym>` that names none of ours is dropped unless the GPX's
+`creator` is this app, see `docs/symbols.md`), tracks → lines with per-point
+times, routes → lines. CSV: latitude
 and longitude columns detected by name (lat/latitude/y…, lon/lng/long/x…,
 also "Nom"), or a single coordinates / WKT `POINT` / MGRS / UTM column, or
 zone + easting + northing; decimal comma, DMS and DDM values; swapped

@@ -139,6 +139,11 @@
   color: var(--text, #eee);
 }
 
+/* It takes focus when it opens (SymbolPicker); a ring round the whole screen says nothing. */
+.symbol-picker:focus {
+  outline: none;
+}
+
 .symbol-picker-top {
   flex: none;
   display: flex;

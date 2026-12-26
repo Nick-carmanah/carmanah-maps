@@ -31,7 +31,7 @@ import {
   type ExportOptions,
 } from '../src/lib/export'
 import { featuresToGeoJSON, type UserFeature } from '../src/lib/features'
-import { parseCsvText, parseGpxBytes, parseImportedFile } from '../src/lib/importers'
+import { geojsonToImport, parseCsvText, parseGpxBytes, parseImportedFile } from '../src/lib/importers'
 import { parseKmlBytes, parseKmz } from '../src/lib/kml'
 import { newLayer, type Layer } from '../src/lib/layers'
 import { NWCG_SYMBOLS } from '../src/lib/nwcg'
@@ -39,6 +39,7 @@ import { QR_SEND_DEFAULTS, QR_SEND_SIZES, qrSendFormat, qrSendFormatFor } from '
 import { QrReceiver, QrSender, packFile, planTransfer } from '../src/lib/qr/transfer'
 import { copyToMyData, toReferenceFeatures, type ReferencePack } from '../src/lib/reference-layers'
 import { sha256Hex } from '../src/lib/sha256'
+import { symbolChoicePatch } from '../src/lib/symbols'
 import { FIELD_SYMBOLS, isFirstSetSymbol } from '../src/lib/symbol-set'
 import { referenceGeoJSON } from '../src/map/reference-layers'
 import { bytesOf, fakeImage } from './fixtures/layers'
@@ -495,26 +496,162 @@ describe('a symbol from a newer version of the app', () => {
     }
   })
 
-  it('in GPX and CSV: text shaped like a key is kept, a name from another app is not', () => {
-    const gpx = (sym: string) => `<?xml version="1.0"?><gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">
+  it('in GPX and CSV from this app: text shaped like a key is kept, a name that is no key is not', () => {
+    const gpx = (sym: string) => `<?xml version="1.0"?><gpx version="1.1" creator="Carmanah Maps" xmlns="http://www.topografix.com/GPX/1/1">
 <wpt lat="51.2" lon="-121.3"><name>Launch site 1</name><sym>${sym}</sym></wpt></gpx>`
     const from = (sym: string) => parseGpxBytes(strToU8(gpx(sym)), { fileName: 'w.gpx' }).features[0]
     expect(from(NEWER)).toMatchObject({ name: 'Launch site 1', symbol: NEWER })
     expect(drawnByName([from(NEWER)])['Launch site 1']).toBe('')
-    // Garmin's own names: a plain pin, as before.
-    for (const sym of ['Flag, Blue', 'Waypoint', 'Campground', 'City (Small)']) {
+    for (const sym of ['Flag, Blue', 'Not A Key', 'x', 'icon-12ab']) {
       expect(from(sym).name, sym).toBe('Launch site 1')
       expect(from(sym).symbol, sym).toBeUndefined()
     }
-    // …unless it is the name of one of ours.
     expect(from('Wasp nest').symbol).toBe('wasp-nest')
-    expect(from('Hazard').symbol).toBe('hazard')
 
-    const csv = (sym: string) => `Name,Latitude,Longitude,Symbol\nLaunch site 1,51.2,-121.3,${sym}\n`
+    const csv = (sym: string) =>
+      `Name,Latitude,Longitude,Altitude,Description,Layer,Symbol,Color,Created\nLaunch site 1,51.2,-121.3,,,,${sym},#3b82f6,2026-08-01T09:00:00.000Z\n`
     const row = (sym: string) => parseCsvText(csv(sym), { fileName: 'w.csv' }).features[0]
-    expect(row(NEWER)).toMatchObject({ name: 'Launch site 1', symbol: NEWER })
+    expect(row(NEWER)).toMatchObject({ name: 'Launch site 1', symbol: NEWER, color: '#3b82f6' })
     expect(row('Blue flag').symbol).toBeUndefined()
     expect(row('').symbol).toBeUndefined()
     expect(row('Radio tower').symbol).toBe('radio-tower')
+  })
+
+  it('is never made from another app’s own words: their file names a symbol of ours or none', () => {
+    // A GPX from another app: its <sym> is that app's vocabulary.
+    const gpx = (creator: string, sym: string) =>
+      `<?xml version="1.0"?><gpx version="1.1" creator="${creator}" xmlns="http://www.topografix.com/GPX/1/1">
+<wpt lat="51.2" lon="-121.3"><name>Their waypoint</name><sym>${sym}</sym></wpt></gpx>`
+    const from = (creator: string, sym: string) =>
+      parseGpxBytes(strToU8(gpx(creator, sym)), { fileName: 'theirs.gpx' }).features[0]
+    for (const creator of ['Garmin Connect', 'Avenza Maps', 'Some Trail App 3.1', '']) {
+      for (const sym of ['campsite', NEWER, 'tree', '12', 'Flag, Blue', 'Waypoint', 'City (Small)']) {
+        const f = from(creator, sym)
+        expect(f.name, `${creator}: ${sym}`).toBe('Their waypoint')
+        expect(f.symbol, `${creator}: ${sym}`).toBeUndefined()
+      }
+      // …unless it is the name of one of ours.
+      expect(from(creator, 'Wasp nest').symbol, creator).toBe('wasp-nest')
+      expect(from(creator, 'Hazard').symbol, creator).toBe('hazard')
+      expect(from(creator, 'bridge').symbol, creator).toBe('bridge')
+    }
+
+    // A spreadsheet someone made, or another app's export: any of the column
+    // names the reader takes for the symbol, holding their own words.
+    for (const column of ['Symbol', 'Icon', 'sym']) {
+      const csv = (value: string) => `Name,Latitude,Longitude,${column}\nTheir row,51.2,-121.3,${value}\n`
+      const row = (value: string) => parseCsvText(csv(value), { fileName: 'theirs.csv' }).features[0]
+      for (const value of ['tree', '12', NEWER, 'campsite', 'poi']) {
+        expect(row(value).name, `${column}: ${value}`).toBe('Their row')
+        expect(row(value).symbol, `${column}: ${value}`).toBeUndefined()
+      }
+      expect(row('Radio tower').symbol, column).toBe('radio-tower')
+      expect(row('hotspot').symbol, column).toBe('hotspot')
+    }
+
+    // What was not kept is not passed on: no export of theirs names it.
+    const theirs = parseGpxBytes(strToU8(gpx('Garmin Connect', 'campsite')), { fileName: 'theirs.gpx' })
+    const model: ExportInput = { layers: theirs.layers, features: theirs.features }
+    expect(featuresToKml(model, optionsFor(model, 'kml'))).not.toMatch(/sym(bol)?="/)
+    expect(featuresToGpx(model, optionsFor(model, 'gpx'))).not.toContain('<sym>')
+    expect(featuresToCsv(model, optionsFor(model, 'csv'))).not.toContain('campsite')
+
+    // A GeoJSON file is never one of ours: this app doesn't write them.
+    const geojson = geojsonToImport(
+      'theirs',
+      {
+        type: 'FeatureCollection',
+        features: [
+          { type: 'Feature', properties: { name: 'A', sym: NEWER }, geometry: { type: 'Point', coordinates: [-121.3, 51.2] } },
+          { type: 'Feature', properties: { name: 'B', 'marker-symbol': 'campsite' }, geometry: { type: 'Point', coordinates: [-121.3, 51.2] } },
+          { type: 'Feature', properties: { name: 'C', 'marker-symbol': 'bridge' }, geometry: { type: 'Point', coordinates: [-121.3, 51.2] } },
+        ],
+      },
+      { kind: 'import', fileName: 'theirs.geojson', format: 'geojson' },
+    )
+    expect(symbolsByName(geojson.features)).toEqual({ A: null, B: null, C: 'bridge' })
+  })
+})
+
+describe('another app’s icon that is named like one of our symbols', () => {
+  const HREF = 'http://maps.example.org/icons/parking.png'
+  const kml = (href: string) => `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>From another app</name>
+<Style id="s1"><IconStyle><Icon><href>${href}</href></Icon></IconStyle></Style>
+<Placemark><name>Their lot</name><styleUrl>#s1</styleUrl><Point><coordinates>-121.3,51.2</coordinates></Point></Placemark>
+</Document></kml>`
+
+  it('is drawn as our symbol and keeps the link it came with', () => {
+    const here = parseKmlBytes(strToU8(kml(HREF)), { fileName: 'theirs.kml', format: 'kml' })
+    expect(here.features[0]).toMatchObject({ name: 'Their lot', symbol: 'parking', iconHref: HREF })
+    expect(displaySymbol(here.features[0])).toBe('parking')
+  })
+
+  it('goes out untouched with the icon it came with, and comes back the same, hop after hop', async () => {
+    const first = parseKmlBytes(strToU8(kml(HREF)), { fileName: 'theirs.kml', format: 'kml' })
+    let model: ExportInput = { layers: first.layers, features: first.features }
+    for (const hop of [1, 2, 3]) {
+      const out = featuresToKml(model, optionsFor(model, 'kml'))
+      // Another app reads the same icon it wrote; ours reads the symbol too.
+      expect(out, `hop ${hop}`).toContain(`<Icon><href>${HREF}</href></Icon>`)
+      expect(out, `hop ${hop}`).toContain('sym="parking"')
+      const back = parseKmlBytes(strToU8(out), { fileName: 'on.kml', format: 'kml' })
+      expect(back.features[0], `hop ${hop}`).toMatchObject({ name: 'Their lot', symbol: 'parking', iconHref: HREF })
+      model = { layers: back.layers, features: back.features }
+    }
+    // In a KMZ too: the link, and no picture of ours in its place.
+    const zip = unzipSync(await bytesOf(await featuresToKmz({ ...model, symbolPng: async (k) => pictureOf(k) }, optionsFor(model, 'kmz'))))
+    expect(strFromU8(zip['doc.kml'])).toContain(`<Icon><href>${HREF}</href></Icon>`)
+    expect(Object.keys(zip).sort()).toEqual(['doc.kml', 'files/dot.png'])
+    // GPX and CSV can carry no link: they name the symbol.
+    expect(featuresToGpx(model, optionsFor(model, 'gpx'))).toContain('<sym>parking</sym>')
+  })
+
+  it('lets go of the link once a person picks a symbol, and the pick is what travels', () => {
+    const here = parseKmlBytes(strToU8(kml(HREF)), { fileName: 'theirs.kml', format: 'kml' })
+    const picked = { ...here.features[0], ...symbolChoicePatch(here.features[0], 'hotspot') }
+    const model: ExportInput = { layers: here.layers, features: [picked] }
+    const out = featuresToKml(model, optionsFor(model, 'kml'))
+    expect(out).not.toContain(HREF)
+    expect(out).toContain('symbol="hotspot"')
+    const back = parseKmlBytes(strToU8(out), { fileName: 'on.kml', format: 'kml' })
+    expect(back.features[0]).toMatchObject({ name: 'Their lot', symbol: 'hotspot' })
+    expect(back.features[0].iconHref).toBeUndefined()
+  })
+
+  it('made a plain pin by a person, it stays a plain pin when the file comes back', () => {
+    const here = parseKmlBytes(strToU8(kml(HREF)), { fileName: 'theirs.kml', format: 'kml' })
+    const plain = { ...here.features[0], ...symbolChoicePatch(here.features[0], '') }
+    const model: ExportInput = { layers: here.layers, features: [plain] }
+    const back = parseKmlBytes(strToU8(featuresToKml(model, optionsFor(model, 'kml'))), { fileName: 'on.kml', format: 'kml' })
+    expect(back.features[0].symbol).toBeUndefined()
+    expect(displaySymbol(back.features[0])).toBeUndefined()
+  })
+
+  it('an icon of theirs with a name that is none of ours is left as it was: a plain pin with its link', () => {
+    const other = 'http://maps.example.org/icons/trailhead_marker.png'
+    const here = parseKmlBytes(strToU8(kml(other)), { fileName: 'theirs.kml', format: 'kml' })
+    expect(here.features[0].symbol).toBeUndefined()
+    expect(here.features[0].iconHref).toBe(other)
+    const model: ExportInput = { layers: here.layers, features: here.features }
+    expect(featuresToKml(model, optionsFor(model, 'kml'))).toContain(`<Icon><href>${other}</href></Icon>`)
+  })
+
+  it('checks the pin colour our metadata names: a colour as this app writes it, or the file’s own', () => {
+    const withMeta = (color: string) => `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:carmanah="https://carmanahwildfire.com/ns/maps/1"><Document><name>Colours</name>
+<Style id="s1"><IconStyle><color>ff00ffff</color></IconStyle></Style>
+<ExtendedData><carmanah:feature ref="f1" symbol="hotspot" color="${color}"/></ExtendedData>
+<Placemark id="f1"><name>Pin</name><styleUrl>#s1</styleUrl><Point><coordinates>-121.3,51.2</coordinates></Point></Placemark>
+</Document></kml>`
+    const colorOf = (color: string) =>
+      parseKmlBytes(strToU8(withMeta(color)), { fileName: 'c.kml', format: 'kml' }).features[0].color
+    expect(colorOf('#3b82f6')).toBe('#3b82f6')
+    expect(colorOf('#3B82F6')).toBe('#3b82f6')
+    expect(colorOf(' #3b82f6 ')).toBe('#3b82f6')
+    // Anything else is not a colour: the pin takes the colour the file's own style gives it.
+    for (const bad of ['red', '#12345', '#3b82f6ff', 'javascript:alert(1)', 'url(x)', '&quot;&gt;&lt;b&gt;', '']) {
+      expect(colorOf(bad), bad).toBe('#ffff00')
+    }
   })
 })

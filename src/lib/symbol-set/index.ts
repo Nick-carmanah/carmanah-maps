@@ -22,10 +22,16 @@
  * version doesn't know (from a newer version of the app): kept as it is and
  * drawn as the picture that came with it, else as a plain pin.
  *
- * No imports from the rest of the app except the NWCG list, so anything can
- * use this module. docs/symbols.md has the list, the sources and how to add one.
+ * A key is text. What reaches these functions from a file or from storage
+ * may be anything (a number, an object): everything that isn't text is no
+ * symbol, and none of them throws.
+ *
+ * No imports from the rest of the app except the NWCG list (and the helper
+ * for names from files), so anything can use this module. docs/symbols.md has
+ * the list, the sources and how to add one.
  */
 import { NWCG_SYMBOLS, type NwcgSymbol } from '../nwcg'
+import { isObjectMemberName } from '../own'
 import { GLYPHS, type FieldSymbolKey, type Glyph } from './glyphs'
 
 export type { FieldSymbolKey, Glyph }
@@ -135,7 +141,13 @@ export const FIELD_SYMBOLS: readonly FieldSymbol[] = [
   sym('danger-tree', 'Danger tree', 'hazards', 'snag, hazard tree, widowmaker, widow maker, leaner, dead tree, dt', {
     layer: 'Danger trees',
   }),
-  sym('power-line', 'Power line', 'hazards', 'pole, telephone pole, hydro, hydro line, hydro pole, utility pole, power pole, wires, transmission'),
+  sym(
+    'power-line',
+    'Power line',
+    'hazards',
+    'pole, telephone pole, phone pole, telephone line, phone line, hydro, hydro line, hydro pole, utility pole, ' +
+      'power pole, wires, transmission, transmission line, transmission tower, tower, pylon',
+  ),
   sym('downed-line', 'Downed line', 'hazards', 'line down, wire down, fallen line, live wire, power line down, electrical, shock'),
   sym('propane-tank', 'Propane tank', 'hazards', 'propane, gas, tank, cylinder, lpg, explosion'),
   sym('hazmat', 'Hazmat', 'hazards', 'hazardous materials, chemical, chemicals, dangerous goods, poison, toxic, skull, explosives, fuel spill'),
@@ -215,17 +227,20 @@ export const FIELD_SYMBOLS: readonly FieldSymbol[] = [
 const BY_KEY = new Map<string, FieldSymbol>(FIELD_SYMBOLS.map((s) => [s.key, s]))
 const NWCG_BY_KEY = new Map<string, NwcgSymbol>(NWCG_SYMBOLS.map((s) => [s.key, s]))
 
+/** Text with something in it. Anything else names no symbol. */
+const isText = (value: unknown): value is string => typeof value === 'string' && value !== ''
+
 /** The field symbol with this key, if it is one. */
 export function fieldSymbol(key: string | undefined | null): FieldSymbol | undefined {
-  return key ? BY_KEY.get(key) : undefined
+  return isText(key) ? BY_KEY.get(key) : undefined
 }
 
 export function isFieldSymbol(key: string | undefined | null): boolean {
-  return !!key && BY_KEY.has(key)
+  return isText(key) && BY_KEY.has(key)
 }
 
 export function nwcgSymbol(key: string | undefined | null): NwcgSymbol | undefined {
-  return key ? NWCG_BY_KEY.get(key) : undefined
+  return isText(key) ? NWCG_BY_KEY.get(key) : undefined
 }
 
 export function symbolGroup(id: SymbolGroupId): SymbolGroup {
@@ -257,19 +272,19 @@ const FIRST_SET: ReadonlySet<string> = new Set<FieldSymbolKey>([
 
 /** A symbol every version of the app can draw: one of the first field symbols, or an NWCG one. */
 export function isFirstSetSymbol(key: string | undefined | null): boolean {
-  return !!key && (FIRST_SET.has(key) || NWCG_BY_KEY.has(key))
+  return isText(key) && (FIRST_SET.has(key) || NWCG_BY_KEY.has(key))
 }
 
 /** Key prefix of a picture that came in a KMZ and lives in the icons store. */
 export const ICON_PREFIX = 'icon-'
 
 export function isImportedIcon(symbol: string | undefined | null): boolean {
-  return !!symbol?.startsWith(ICON_PREFIX)
+  return isText(symbol) && symbol.startsWith(ICON_PREFIX)
 }
 
 /** A field or NWCG symbol: one this version of the app has a picture for. */
 export function isKnownSymbol(key: string | undefined | null): boolean {
-  return !!key && (BY_KEY.has(key) || NWCG_BY_KEY.has(key))
+  return isText(key) && (BY_KEY.has(key) || NWCG_BY_KEY.has(key))
 }
 
 /** Anything the app can draw as it stands: a known symbol or a stored picture. */
@@ -279,14 +294,19 @@ export function isDrawableSymbol(key: string | undefined | null): boolean {
 
 /**
  * What a symbol key looks like: lower-case letters and digits in words joined
- * by single hyphens, 2 to 64 characters. Text from a file that has this shape
- * but isn't a key this version knows is kept as a key from a newer version;
+ * by single hyphens, 2 to 64 characters. In a file this app wrote, text with
+ * this shape that isn't a key this version knows is kept as a key from a
+ * newer version (symbols.ts and kml.ts say how a file shows it is ours);
  * anything else in a file is not a key.
+ *
+ * A name every object answers to ("constructor") is never a key: code that
+ * looks a key up in a plain table, here or in a version of the app already on
+ * crews' phones, would take it for a symbol it has.
  */
 const KEY_SHAPE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
 export function isSymbolKeyShaped(text: string | undefined | null): text is string {
-  return !!text && text.length >= 2 && text.length <= 64 && KEY_SHAPE.test(text)
+  return isText(text) && text.length >= 2 && text.length <= 64 && KEY_SHAPE.test(text) && !isObjectMemberName(text)
 }
 
 /**
@@ -299,7 +319,7 @@ export function isUnknownSymbol(key: string | undefined | null): boolean {
 }
 
 export function symbolLabel(symbol: string | undefined | null): string {
-  if (!symbol) return ''
+  if (!isText(symbol)) return ''
   return (
     BY_KEY.get(symbol)?.label ?? NWCG_BY_KEY.get(symbol)?.label ?? (isImportedIcon(symbol) ? 'Imported icon' : symbol)
   )
@@ -307,7 +327,7 @@ export function symbolLabel(symbol: string | undefined | null): string {
 
 /** Layer a new pin with this symbol is filed in, when layers are automatic. */
 export function symbolLayer(symbol: string | undefined | null): string | undefined {
-  if (!symbol) return undefined
+  if (!isText(symbol)) return undefined
   return BY_KEY.get(symbol)?.layer ?? NWCG_BY_KEY.get(symbol)?.layer
 }
 
@@ -334,12 +354,12 @@ for (const s of FIELD_SYMBOLS) {
  * "drop-point.png"). Search words don't count: a file has to name the symbol.
  */
 export function fieldSymbolFromName(name: string): string | undefined {
-  return FIELD_BY_NAME.get(symbolSlug(name))
+  return isText(name) ? FIELD_BY_NAME.get(symbolSlug(name)) : undefined
 }
 
 /** The NWCG symbol a name stands for: its key, its file or its label. */
 export function nwcgSymbolFromName(name: string): string | undefined {
-  const s = symbolSlug(name)
+  const s = isText(name) ? symbolSlug(name) : ''
   if (!s) return undefined
   for (const n of NWCG_SYMBOLS) {
     if (n.key === s || symbolSlug(n.file) === s || symbolSlug(n.label) === s || `nwcg-${s}` === n.key) return n.key
