@@ -455,7 +455,7 @@ export default function MapView({
       addCoordMarkerLayer(map)
       addMeasureLayers(map)
       setLiveFireData(map, liveFiresRef.current)
-      if (!showLivePerimetersRef.current) {
+      if (!showLivePerimetersRef.current || !liveFiresRef.current) {
         map.setLayoutProperty('live-perim-fill', 'visibility', 'none')
         map.setLayoutProperty('live-perim-line', 'visibility', 'none')
       }
@@ -578,7 +578,8 @@ export default function MapView({
   useEffect(() => {
     const map = mapRef.current
     if (!map || !loadedRef.current) return
-    const visibility = showLivePerimeters ? 'visible' : 'none'
+    // Hidden with no fires shown too, so their credit leaves the corner with them.
+    const visibility = showLivePerimeters && liveFires ? 'visible' : 'none'
     for (const layerId of ['live-perim-fill', 'live-perim-line']) {
       if (map.getLayer(layerId)) map.setLayoutProperty(layerId, 'visibility', visibility)
     }
@@ -851,6 +852,12 @@ function setLiveFireData(map: MlMap, data: LiveFires | null) {
   const points = map.getSource('live-points') as maplibregl.GeoJSONSource | undefined
   perims?.setData(data?.perimeters ?? EMPTY_FC)
   points?.setData(data?.points ?? EMPTY_FC)
+  // The map credits a source while a layer of it is shown: with live fires
+  // off, hide the points so "BC Wildfire Service" isn't credited for nothing.
+  // (The perimeters' visibility also follows their own switch, in MapView.)
+  for (const layerId of ['live-pts', 'live-pts-label']) {
+    if (map.getLayer(layerId)) map.setLayoutProperty(layerId, 'visibility', data ? 'visible' : 'none')
+  }
 }
 
 function liveFirePopupContent(props: Record<string, unknown>): {
