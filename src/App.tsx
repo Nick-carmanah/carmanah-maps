@@ -57,7 +57,7 @@ import { useNavTools } from './hooks/useNavTools'
 import { useMark } from './hooks/useMark'
 import { useDownloadStatus } from './hooks/useDownloadStatus'
 import ToolBar, { BarSheet } from './components/ToolBar'
-import { moreRows, trackRows, type BarRow } from './lib/toolbar'
+import { measureTap, moreRows, trackRows, type BarRow } from './lib/toolbar'
 import type { LocateState } from './map/locate'
 import { useReferenceLayers } from './hooks/useReferenceLayers'
 import { copyToMyData, isReferenceId, type ReferenceFeature } from './lib/reference-layers'
@@ -707,6 +707,13 @@ export default function App() {
     setEditingId(null)
   }, [])
 
+  /** Put away the sheets a tap on the tool bar can find open beside it (phone on its side). */
+  const closeOtherSheets = useCallback(() => {
+    setEditingId(null)
+    setEditingLayerId(null)
+    setSendAreaOpen(false)
+  }, [])
+
   // Mark: one tap saves a pin, then asks what it is (src/hooks/useMark.tsx).
   const markTools = useMark({
     map: mainMap,
@@ -727,13 +734,20 @@ export default function App() {
       setEditingId(id)
     },
     onLocate: () => setLocateNonce((n) => n + 1),
+    beforeMark: () => {
+      closeOtherSheets()
+      // "Tap the map to place a pin" has its pin now. (Measuring stays: a
+      // drawing is never put away by a tap on the bar.)
+      setPinMode(false)
+    },
     notify: showToast,
   })
-  // Its sheet makes way for whatever is opened next; the pin is saved already.
+  // Its sheet makes way for whatever opens over the map (the hook hears each
+  // one open) and for My Maps, which the map closes into.
   const closeMark = markTools.close
   useEffect(() => {
-    if (editingId || editingLayerId || layersOpen || viewer.screen === 'list') closeMark()
-  }, [editingId, editingLayerId, layersOpen, viewer.screen, closeMark])
+    if (viewer.screen === 'list') closeMark()
+  }, [viewer.screen, closeMark])
 
   // Load photo thumbnails when the edit sheet opens; revoke URLs on close.
   useEffect(() => {
@@ -846,11 +860,13 @@ export default function App() {
   useBackLayer(maps.pendingPick != null, () => maps.pendingPick?.resolve(null))
   // The running track's numbers: on the tool bar, in its sheet and on the banner.
   const trackNow = useMemo(() => trackStats(track.points), [track.points])
+  // One time on screen for a running track (the bar, its sheet, the banner):
+  // how long it has been recording. The time between its first and last point
+  // stays at 0:00 until the phone moves. Once stopped, the time that is saved.
+  const trackTimeMs = track.phase === 'review' ? trackNow.durationMs : track.recordedMs
   /** A tap on the tool bar puts away the pin or layer sheet it was showing beside (phone on its side). */
   const closeSheets = () => {
-    setEditingId(null)
-    setEditingLayerId(null)
-    setSendAreaOpen(false)
+    closeOtherSheets()
     markTools.close()
   }
   /** A row of a bar sheet: the sheet closes, then the row does its job. */
@@ -862,9 +878,13 @@ export default function App() {
       row.action()
     },
   })
-  // The tool bar makes way for a list docked under the map, and for framing an
-  // area to send: that sheet's box is measured against the whole map (toolbar.css).
-  const barAway = navTools.docked || (sendAreaOpen && sendAreaLayers != null)
+  // The tool bar makes way for a list docked under the map, for the Mark
+  // sheet (which sits where the bar was, the map above it), and for framing
+  // an area to send: that sheet's box is measured against the whole map
+  // (toolbar.css).
+  const barAway = navTools.docked || markTools.open || (sendAreaOpen && sendAreaLayers != null)
+  /** Points in the drawing being measured (MapView's), so a tap on the bar can't throw them away. */
+  const measurePointsRef = useRef(0)
   // The phone's keyboard mustn't cover the field being typed in.
   useEffect(() => installKeyboardFit(), [])
   useEffect(() => installTextScale(), [])
@@ -907,7 +927,9 @@ export default function App() {
         />
       </header>
 
-      <div className={`map-container${navTools.docked ? ' docked' : ''}${barAway ? ' bar-away' : ''}`}>
+      <div
+        className={`map-container${navTools.docked ? ' docked' : ''}${markTools.open ? ' marking' : ''}${barAway ? ' bar-away' : ''}`}
+      >
         <MapView
           mapLayers={viewer.layers}
           focusRequest={focusRequest}
@@ -936,6 +958,9 @@ export default function App() {
           openOfflineNonce={offlineNonce}
           locateNonce={locateNonce}
           onLocateState={setLocate}
+          onMeasurePoints={(n) => {
+            measurePointsRef.current = n
+          }}
           onLayers={() => setLayersOpen(true)}
           onCancelPin={() => setPinMode(false)}
           onNavigateTo={navTools.goToPoint}
@@ -944,17 +969,23 @@ export default function App() {
         <ToolBar
           measuring={measuring}
           track={track.phase}
-          trackElapsed={formatDuration(trackNow.durationMs)}
+          trackElapsed={formatDuration(trackTimeMs)}
           navigating={navTools.navigating}
           download={download}
-          onMark={() => {
-            closeSheets()
-            markTools.mark()
-          }}
+          // Mark puts the other sheets away itself, and only once it knows
+          // the tap is a mark (not a double tap's second touch).
+          onMark={markTools.mark}
           onMeasure={() => {
+            const tap = measureTap(measuring, measurePointsRef.current)
+            // A drawing with points is never thrown away by a tap on the bar:
+            // its own bar has Save line, Save area and Done.
+            if (tap === 'keep') {
+              showToast('Still drawing. Save it, or tap Done to finish.')
+              return
+            }
             closeSheets()
             setPinMode(false)
-            setMeasuring((on) => !on)
+            setMeasuring(tap === 'start')
           }}
           onTrack={() => {
             closeSheets()
@@ -1139,7 +1170,7 @@ export default function App() {
                 {track.phase === 'recording' && <span className="rec-dot" />}
                 {track.phase === 'recording' ? 'Recording' : track.phase === 'paused' ? 'Paused' : 'Stopped'}
                 {' · '}
-                {formatDistance(trackNow.distanceM)} · {formatDuration(trackNow.durationMs)}
+                {formatDistance(trackNow.distanceM)} · {formatDuration(trackTimeMs)}
               </>
             }
             rows={trackRows(
@@ -1185,7 +1216,7 @@ export default function App() {
               <span className="readout">
                 {track.phase === 'recording' && <span className="rec-dot" />}
                 {track.phase === 'paused' && 'Paused · '}
-                {formatDistance(stats.distanceM)} · {formatDuration(stats.durationMs)}
+                {formatDistance(stats.distanceM)} · {formatDuration(trackTimeMs)}
                 {stats.avgSpeedKmh > 0 && ` · ${formatSpeed(stats.avgSpeedKmh / 3.6)}`}
                 {track.phase === 'review' &&
                   formatPace(stats.durationMs, stats.distanceM) &&

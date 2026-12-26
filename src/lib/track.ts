@@ -147,6 +147,32 @@ export function trackStats(points: TrackPoint[]): TrackStats {
   }
 }
 
+/**
+ * How long a track has been recording, pauses left out: `before` is what ran
+ * up to the last pause, `since` when it last started running (0 = it isn't).
+ * The time between the first and last recorded point (trackStats) is no clock
+ * for the screen: it stays at 0:00 until the phone has moved, and stands
+ * still while the person does.
+ */
+export interface RecordingClock {
+  before: number
+  since: number
+}
+
+export const CLOCK_STOPPED: RecordingClock = { before: 0, since: 0 }
+
+export function clockStarted(clock: RecordingClock, now: number): RecordingClock {
+  return clock.since ? clock : { before: clock.before, since: now }
+}
+
+export function clockPaused(clock: RecordingClock, now: number): RecordingClock {
+  return { before: recordingMs(clock, now), since: 0 }
+}
+
+export function recordingMs(clock: RecordingClock, now: number): number {
+  return clock.before + (clock.since ? Math.max(0, now - clock.since) : 0)
+}
+
 export function formatDuration(ms: number): string {
   const totalSec = Math.floor(ms / 1000)
   const h = Math.floor(totalSec / 3600)

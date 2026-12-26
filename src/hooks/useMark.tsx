@@ -1,35 +1,36 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import type { Map as MlMap } from 'maplibre-gl'
 import type { Position } from 'geojson'
 import MarkSheet from '../components/MarkSheet'
 import type { UserFeature } from '../lib/features'
 import type { Layer } from '../lib/layers'
-import type { LocateState } from '../map/locate'
+import { LOCATION_HELP_LAYER, type LocateState } from '../map/locate'
 import {
   emptyLayersToDrop,
+  lastTypeStored,
   locationStatus,
   markedPin,
   markHeadline,
   markOffer,
   markSubline,
   markTypes,
-  offsetIntoView,
   placeMark,
   PLAIN_PIN,
   readLastType,
+  restoreLastType,
   retypedPin,
+  tapIsMeant,
   writeLastType,
   type MarkPlacement,
   type MarkType,
-  tapIsMeant,
 } from '../lib/mark'
 import { buildConventionName, conventionActive } from '../lib/naming'
 import { pathLengthMeters } from '../lib/measure'
-import { lastFix, positionDenied, positionWatching } from '../lib/position'
+import { fixAgeMs, lastFix, positionDenied, positionWatching } from '../lib/position'
 import { deletePhoto, savePhoto } from '../lib/store'
 import { newId } from '../lib/compat'
 import { formatDistance } from '../lib/units'
-import { useBackLayer } from './useBackLayer'
+import { useBackLayer, useLayerOpens } from './useBackLayer'
 import { useNow } from './useGpsFix'
 import { useUnitSettings } from './useUnitSettings'
 
@@ -50,8 +51,10 @@ export interface MarkDeps {
   removeLayers: (ids: string[]) => void
   /** Open the full pin form. */
   onEdit: (id: string) => void
-  /** What a tap on the Locate button does: turn location on, or show how. */
+  /** Turn location on, or show how when it is refused. Never turns it off. */
   onLocate: () => void
+  /** A pin is about to be marked: put away whatever else is open. Not called for a tap that marks nothing. */
+  beforeMark?: () => void
   notify: (message: string, isError?: boolean) => void
 }
 
@@ -62,37 +65,112 @@ interface Marking {
   /** Its type now ('' = a plain pin). */
   type: string
   how: 'new' | 'chosen' | 'remembered'
-  /** Layers made for this pin, so they don't stay behind empty. */
-  madeLayers: string[]
-  /** Where the crosshair was when Mark was tapped (the map may have been moved to show the pin since). */
-  crosshair: Position
+  /** The type that was remembered before this mark, as stored: Undo puts it back. */
+  lastTypeBefore: string | null
 }
 
-const convention = () => (conventionActive() ? buildConventionName : undefined)
+/** The Mark sheet's back layer (hooks/useBackLayer.ts). */
+const MARK_LAYER = 'mark'
 
-/** How far the crosshair was from where the pin went. */
-const crosshairAway = (m: Marking) => pathLengthMeters([m.crosshair, m.placement.position])
+const convention = () => (conventionActive() ? buildConventionName : undefined)
 
 function crosshairNow(map: MlMap | null): Position | null {
   const c = map?.getCenter()
   return c ? [c.lng, c.lat] : null
 }
 
+/** Where a pin marked this instant would go. */
+function placeNow(d: MarkDeps): MarkPlacement | null {
+  const crosshair = crosshairNow(d.map)
+  if (!crosshair) return null
+  return placeMark({
+    crosshair,
+    fix: lastFix(),
+    ageMs: fixAgeMs(),
+    location: locationStatus(d.locate, positionWatching(), positionDenied()),
+  })
+}
+
+/**
+ * How far the crosshair is from the pin now. Nothing while the map follows
+ * the phone: the crosshair is the blue dot then, though the map may be a
+ * step behind on its way there.
+ */
+function crosshairAwayM(d: MarkDeps, pin: UserFeature): number {
+  const crosshair = crosshairNow(d.map)
+  if (!crosshair || d.locate === 'following') return 0
+  return pathLengthMeters([crosshair, (pin.coordinates as Position).slice(0, 2)])
+}
+
+/** What the sheet can still do about where the pin is, this instant. */
+function offerNow(d: MarkDeps, marking: Marking, pin: UserFeature) {
+  const live = placeNow(d)
+  return live ? { live, offer: markOffer(marking.placement, live, crosshairAwayM(d, pin)) } : null
+}
+
+/**
+ * The sheet, looking again each second at what it can offer (a position may
+ * come in, or the map be moved, while it is open). The tick is in here so
+ * that only the sheet is drawn again, not the whole app.
+ */
+function LiveMarkSheet({
+  depsRef,
+  marking,
+  pin,
+  photos,
+  handlers,
+}: {
+  depsRef: MutableRefObject<MarkDeps>
+  marking: Marking
+  pin: UserFeature
+  photos: { id: string; url: string }[]
+  handlers: {
+    onType: (type: MarkType) => void
+    onOffer: () => void
+    onUndo: () => void
+    onPhotos: (files: FileList) => void
+    onEdit: () => void
+    onDone: () => void
+    meant: () => boolean
+  }
+}) {
+  useUnitSettings() // the headline's distance follows the unit settings
+  useNow(true, 1000)
+  const types = markTypes()
+  const type = types.find((t) => t.key === marking.type) ?? PLAIN_PIN
+  return (
+    <MarkSheet
+      headline={markHeadline(marking.placement, formatDistance)}
+      subline={markSubline(pin, type, marking.how)}
+      types={types}
+      current={marking.type}
+      offer={offerNow(depsRef.current, marking, pin)?.offer ?? null}
+      photos={photos}
+      {...handlers}
+    />
+  )
+}
+
 /**
  * Mark: one tap on the bar saves a pin, then the sheet asks what it is
  * (lib/mark.ts has the rules). Returns the button's action and the sheet, so
  * App only lists them.
+ *
+ * Mark never moves the map. The sheet takes the bottom of the screen and the
+ * map is drawn in the part above it (toolbar.css), so a pin marked at the
+ * crosshair is still under the crosshair, and the coordinate bar still reads
+ * the pin's position, while the sheet is open and after it closes.
  */
 export function useMark(deps: MarkDeps): {
   mark: () => void
   view: ReactNode
+  /** The sheet is up. */
   open: boolean
   /** Put the sheet away; the pin stays. */
   close: () => void
 } {
   const depsRef = useRef(deps)
   depsRef.current = deps
-  useUnitSettings() // the headline's distance follows the unit settings
   const [marking, setMarkingState] = useState<Marking | null>(null)
   const markingRef = useRef<Marking | null>(null)
   const setMarking = useCallback((next: Marking | null) => {
@@ -106,11 +184,21 @@ export function useMark(deps: MarkDeps): {
   const meant = useCallback(() => tapIsMeant(markedAtRef.current, Date.now()), [])
   /** Pins undone while a photo for them was still being saved. */
   const undoneRef = useRef(new Set<string>())
+  /** Layers Mark made, and the pin each was made for. */
+  const madeForRef = useRef(new Map<string, string>())
+  /** The pin being saved right now and the layer it goes in: `features` doesn't have it yet. */
+  const arrivingRef = useRef<{ layerId: string; pinId: string } | null>(null)
 
-  const sheetRef = useRef<HTMLDivElement>(null)
   const close = useCallback(() => setMarking(null), [setMarking])
   // Android's back button means Done: the pin is saved already.
-  useBackLayer(marking != null, close)
+  useBackLayer(marking != null, close, MARK_LAYER)
+  // Whatever else opens over the map (the search sheet, the scanner, Layers,
+  // a pin's own sheet: each is a back layer) puts this sheet away; the pin is
+  // saved already. Not the steps for turning location on: this sheet opens
+  // those itself, and is still wanted afterwards.
+  useLayerOpens(marking != null, (kind) => {
+    if (kind !== MARK_LAYER && kind !== LOCATION_HELP_LAYER) close()
+  })
 
   // The thumbnails belong to one mark.
   const markingId = marking?.id ?? null
@@ -123,7 +211,8 @@ export function useMark(deps: MarkDeps): {
       })
   }, [markingId])
 
-  // The pin was deleted from somewhere else (its layer, say): nothing left to ask about.
+  // The pin was deleted from somewhere else (its layer, say): nothing left to
+  // ask about, and the sheet's place (the bar, Back) is given up.
   const pin = marking ? deps.features.find((f) => f.id === marking.id) : undefined
   const seenRef = useRef<string | null>(null)
   useEffect(() => {
@@ -136,71 +225,58 @@ export function useMark(deps: MarkDeps): {
     }
   }, [marking, pin, setMarking])
 
-  // The pin just marked is shown: when the sheet covers it, or it is off the
-  // screen (marked where you are with the map looking elsewhere), the map
-  // moves to put it in the part left clear. Not while the map is following
-  // you: then the pin is the blue dot, and moving the map would stop that.
-  const pinAt = pin ? (pin.coordinates as Position).slice(0, 2).join(',') : ''
+  // A layer Mark made for a pin goes again when that pin leaves it and
+  // nothing else is in it: another type chosen (here, or later in the pin's
+  // own form), the pin undone or deleted. Trying the buttons leaves no empty
+  // layers behind.
+  const features = deps.features
   useEffect(() => {
-    if (!markingId || !pinAt) return
-    const frame = requestAnimationFrame(() => {
-      const { map, locate } = depsRef.current
-      const sheet = sheetRef.current
-      if (!map || !sheet || locate === 'following') return
-      const [lng, lat] = pinAt.split(',').map(Number)
-      const box = map.getContainer().getBoundingClientRect()
-      const s = sheet.getBoundingClientRect()
-      // What is at the top of the map: the pin isn't put under it either.
-      let top = 0
-      const clearFrom = s.right - box.left < box.width - 80 ? s.right : box.left // beside the sheet, or above it
-      for (const el of document.querySelectorAll('.coord-bar, .nav-panel, .track-chip')) {
-        const r = el.getBoundingClientRect()
-        if (r.height && r.right > clearFrom) top = Math.max(top, r.bottom - box.top)
+    // The pin that was being saved is here: it counts like any other from now on.
+    const arriving = arrivingRef.current
+    if (arriving && features.some((f) => f.id === arriving.pinId)) arrivingRef.current = null
+    const made = madeForRef.current
+    if (!made.size) return
+    const left: string[] = []
+    for (const [layerId, pinId] of [...made]) {
+      if (features.some((f) => f.id === pinId && f.layerId === layerId)) continue
+      // Its pin has left, but the next one is on its way in (Undo, then Mark
+      // again at once): the layer is that pin's now, not an empty one.
+      const next = arrivingRef.current
+      if (next && next.layerId === layerId) {
+        made.set(layerId, next.pinId)
+        continue
       }
-      const offset = offsetIntoView(
-        { width: box.width, height: box.height },
-        { left: s.left - box.left, top: s.top - box.top, right: s.right - box.left, bottom: s.bottom - box.top },
-        map.project([lng, lat]),
-        top,
-      )
-      // offset (not padding): padding would stay on the map and move the
-      // crosshair readout off the crosshair.
-      if (offset) map.easeTo({ center: [lng, lat], offset, duration: 300 })
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [markingId, pinAt])
-
-  /** Where a pin marked this instant would go. */
-  const placeNow = useCallback((now: number): MarkPlacement | null => {
+      made.delete(layerId)
+      left.push(layerId)
+    }
     const d = depsRef.current
-    const crosshair = crosshairNow(d.map)
-    if (!crosshair) return null
-    return placeMark({
-      crosshair,
-      fix: lastFix(),
-      location: locationStatus(d.locate, positionWatching(), positionDenied()),
-      now,
-    })
-  }, [])
+    const drop = emptyLayersToDrop(left, d.getLayers(), features)
+    if (drop.length) d.removeLayers(drop)
+  }, [features])
 
   const mark = useCallback(async () => {
     const d = depsRef.current
     const now = Date.now()
-    // A double tap is one mark, not two pins on the same spot.
+    // A double tap is one mark: its second touch saves no second pin on the
+    // same spot, and touches nothing that is open either.
     if (busyRef.current || !tapIsMeant(markedAtRef.current, now)) return
-    const placement = placeNow(now)
+    const placement = placeNow(d)
     if (!placement) {
       d.notify('The map is still loading. Try again in a moment.', true)
       return
     }
     busyRef.current = true
+    d.beforeMark?.()
+    const lastTypeBefore = lastTypeStored()
+    const before = new Set(d.getLayers().map((l) => l.id))
+    let layerId: string | null = null
+    const pinId = newId()
     try {
       // A row of the same thing: the next one starts as the last type chosen.
       const type = markTypes().find((t) => t.key === readLastType(now)) ?? PLAIN_PIN
-      const before = new Set(d.getLayers().map((l) => l.id))
-      const layerId = d.ensureLayer(type.layer)
+      layerId = d.ensureLayer(type.layer)
       const feature = markedPin({
-        id: newId(),
+        id: pinId,
         position: placement.position,
         type,
         layer: d.getLayers().find((l) => l.id === layerId),
@@ -209,7 +285,9 @@ export function useMark(deps: MarkDeps): {
         convention: convention(),
         now,
       })
+      arrivingRef.current = { layerId, pinId }
       await d.addFeature(feature)
+      if (!before.has(layerId)) madeForRef.current.set(layerId, feature.id)
       if (type.key) writeLastType(type.key, now)
       markedAtRef.current = Date.now()
       setMarking({
@@ -217,20 +295,22 @@ export function useMark(deps: MarkDeps): {
         placement,
         type: type.key,
         how: type.key ? 'remembered' : 'new',
-        madeLayers: before.has(layerId) ? [] : [layerId],
-        // While the map follows the phone the crosshair is the blue dot: one
-        // place, though the map may be a step behind on its way there.
-        crosshair:
-          placement.at === 'gps' && d.locate === 'following'
-            ? placement.position
-            : (crosshairNow(d.map) ?? placement.position),
+        lastTypeBefore,
       })
     } catch (err) {
+      // Nothing was saved: a layer made for it, or kept for it, doesn't stay behind.
+      if (arrivingRef.current?.pinId === pinId) arrivingRef.current = null
+      const keptFor = !!layerId && madeForRef.current.get(layerId) === pinId
+      if (layerId && keptFor) madeForRef.current.delete(layerId)
+      if (layerId && (keptFor || !before.has(layerId))) {
+        const drop = emptyLayersToDrop([layerId], d.getLayers(), depsRef.current.features)
+        if (drop.length) d.removeLayers(drop)
+      }
       d.notify(`Could not save the pin: ${(err as Error).message}`, true)
     } finally {
       busyRef.current = false
     }
-  }, [placeNow, setMarking])
+  }, [setMarking])
 
   const choose = useCallback(
     (type: MarkType) => {
@@ -252,15 +332,9 @@ export function useMark(deps: MarkDeps): {
         convention: convention(),
         now,
       })
+      if (!before.has(next.layerId)) madeForRef.current.set(next.layerId, next.id)
       d.changeFeature(next)
-      const made = before.has(next.layerId) ? m.madeLayers : [...m.madeLayers, next.layerId]
-      const drop = emptyLayersToDrop(
-        made,
-        d.getLayers(),
-        d.features.map((f) => (f.id === next.id ? next : f)),
-      )
-      if (drop.length) d.removeLayers(drop)
-      setMarking({ ...m, type: type.key, how: 'chosen', madeLayers: made.filter((id) => !drop.includes(id)) })
+      setMarking({ ...m, type: type.key, how: 'chosen' })
     },
     [setMarking],
   )
@@ -271,14 +345,10 @@ export function useMark(deps: MarkDeps): {
     if (!m) return
     undoneRef.current.add(m.id)
     setMarking(null)
+    // The mark that is taken back doesn't choose the next one's type.
+    restoreLastType(m.lastTypeBefore)
     try {
       await d.removeFeature(m.id)
-      const drop = emptyLayersToDrop(
-        m.madeLayers,
-        d.getLayers(),
-        depsRef.current.features.filter((f) => f.id !== m.id),
-      )
-      if (drop.length) d.removeLayers(drop)
       d.notify('Undone: that pin is gone.')
     } catch (err) {
       d.notify(`Could not undo: ${(err as Error).message}`, true)
@@ -310,50 +380,42 @@ export function useMark(deps: MarkDeps): {
     depsRef.current.onEdit(m.id)
   }, [setMarking])
 
-  // What the sheet can still do about where the pin is: looked at again each
-  // second, because a position may come in while the sheet is open.
-  const now = useNow(marking != null, 1000)
-  const live = marking ? placeNow(now) : null
-  const offer = marking && live ? markOffer(marking.placement, live, crosshairAway(marking)) : null
-
   const takeOffer = useCallback(() => {
     const d = depsRef.current
     const m = markingRef.current
     const current = m && d.features.find((f) => f.id === m.id)
     if (!m || !current) return
-    const at = Date.now()
-    const live = placeNow(at)
-    if (!live) return
-    const kind = markOffer(m.placement, live, crosshairAway(m))
+    const now = offerNow(d, m, current)
+    if (!now) return
     const moveTo = (position: Position, placement: MarkPlacement) => {
-      d.changeFeature({ ...current, coordinates: position, updatedAt: at })
+      d.changeFeature({ ...current, coordinates: position, updatedAt: Date.now() })
       setMarking({ ...m, placement: { ...placement, position, moved: true } })
     }
-    if (kind === 'turn-on' || kind === 'how-to') d.onLocate()
-    else if (kind === 'move-to-gps') moveTo(live.position, live)
-    else if (kind === 'move-to-crosshair') moveTo(m.crosshair, { ...live, at: 'crosshair', reason: 'off' })
-  }, [placeNow, setMarking])
+    // The crosshair as it is now: the map has not been moved by Mark, only by hand.
+    const crosshair = crosshairNow(d.map)
+    if (now.offer === 'turn-on' || now.offer === 'how-to') d.onLocate()
+    else if (now.offer === 'move-to-gps') moveTo(now.live.position, now.live)
+    else if (now.offer === 'move-to-crosshair' && crosshair)
+      moveTo(crosshair, { ...now.live, at: 'crosshair', reason: 'off' })
+  }, [setMarking])
 
-  const types = markTypes()
-  const type = types.find((t) => t.key === marking?.type) ?? PLAIN_PIN
   const view =
     marking && pin ? (
-      <MarkSheet
-        sheetRef={sheetRef}
-        headline={markHeadline(marking.placement, formatDistance)}
-        subline={markSubline(pin, type, marking.how)}
-        types={types}
-        current={marking.type}
-        offer={offer}
+      <LiveMarkSheet
+        depsRef={depsRef}
+        marking={marking}
+        pin={pin}
         photos={photos}
-        onType={choose}
-        onOffer={takeOffer}
-        onUndo={undo}
-        onPhotos={addPhotos}
-        onEdit={edit}
-        onDone={close}
-        meant={meant}
+        handlers={{
+          onType: choose,
+          onOffer: takeOffer,
+          onUndo: undo,
+          onPhotos: addPhotos,
+          onEdit: edit,
+          onDone: close,
+          meant,
+        }}
       />
     ) : null
-  return { mark, view, open: marking != null, close }
+  return { mark, view, open: view != null, close }
 }

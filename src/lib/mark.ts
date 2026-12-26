@@ -59,13 +59,22 @@ export type LocationStatus =
 /**
  * @param locate   the Locate button's state
  * @param watching a tool is watching GPS (a track recording, navigation, a geofence)
- * @param denied   that watch was refused
+ * @param denied   the last thing a tool's watch was told was "refused", and no
+ *   position has come in since (lib/position.ts)
  */
 export function locationStatus(locate: LocateState, watching: boolean, denied: boolean): LocationStatus {
-  if (locate === 'blocked' || denied) return 'blocked'
-  if (watching || locate === 'following' || locate === 'showing' || locate === 'lost' || locate === 'lost-away')
-    return 'on'
-  return locate === 'waiting' ? 'finding' : 'off'
+  // The Locate button has a position: that is live, and wins over what a
+  // tool's watch was told earlier (refused for Track, then allowed from
+  // Locate, is on).
+  if (locate === 'following' || locate === 'showing' || locate === 'lost' || locate === 'lost-away') return 'on'
+  // The same the other way round: a tool's watch that is running and has not
+  // been refused wins over what the Locate button was told earlier (refused
+  // there, allowed in the phone's settings since, then a track started).
+  if (watching && !denied) return 'on'
+  if (locate === 'blocked') return 'blocked'
+  // Locate was just tapped: its answer is on the way, and says more than an old refusal.
+  if (locate === 'waiting') return 'finding'
+  return denied ? 'blocked' : 'off'
 }
 
 export type MarkReason =
@@ -97,11 +106,15 @@ export function placeMark(input: {
   crosshair: Position
   /** The newest fix any watch has had this session. */
   fix: GpsFix | null
+  /**
+   * How long ago that fix reached the app (lib/position.ts, fixAgeMs): counted
+   * from its arrival, not from its own timestamp, which is the GPS's clock.
+   */
+  ageMs: number | null
   location: LocationStatus
-  now: number
 }): MarkPlacement {
-  const { crosshair, fix, location, now } = input
-  const ageMs = fix ? now - fix.time : null
+  const { crosshair, fix, location } = input
+  const ageMs = fix ? input.ageMs : null
   const atCrosshair = (reason: MarkReason, accuracyM: number | null = null): MarkPlacement => ({
     position: [crosshair[0], crosshair[1]],
     at: 'crosshair',
@@ -111,9 +124,7 @@ export function placeMark(input: {
   })
   if (location === 'blocked') return atCrosshair('blocked')
   if (location === 'off') return atCrosshair('off')
-  // A phone's clock and its GPS clock can be a little apart: a fix "from the
-  // future" by more than the limit is as doubtful as an old one.
-  if (!fix || ageMs == null || Math.abs(ageMs) > MARK_MAX_AGE_MS) {
+  if (!fix || ageMs == null || ageMs > MARK_MAX_AGE_MS) {
     if (location === 'finding') return atCrosshair('finding')
     return atCrosshair(fix ? 'stale' : 'no-fix')
   }
@@ -180,8 +191,8 @@ export const SAME_PLACE_M = 10
 /**
  * @param current where the pin is
  * @param now     where a pin marked this instant would go
- * @param crosshairAwayM how far the crosshair was from the pin when Mark was tapped
- *   (nothing while the map follows the phone: the crosshair is on the blue dot)
+ * @param crosshairAwayM how far the crosshair is from the pin now (nothing while
+ *   the map follows the phone: the crosshair is on the blue dot)
  */
 export function markOffer(current: MarkPlacement, now: MarkPlacement, crosshairAwayM: number): MarkOffer | null {
   if (current.at === 'gps') {
@@ -198,35 +209,6 @@ export const MARK_OFFER_LABEL: Record<MarkOffer, string> = {
   'how-to': 'How to turn it on',
   'move-to-gps': 'Move it to where you are',
   'move-to-crosshair': 'Move it to the crosshair',
-}
-
-// ---- Showing the pin just marked ----
-
-/** Room kept between the pin and the edge of the sheet, so its symbol shows whole. */
-export const VIEW_MARGIN_PX = 36
-
-/**
- * Where the map has to put a point so the sheet doesn't cover it: null when
- * it shows already, else how far from the middle of the map to draw it.
- * The sheet is along the bottom, or (phone on its side) down the left.
- */
-export function offsetIntoView(
-  map: { width: number; height: number },
-  /** The sheet's box, measured from the map's top left corner. */
-  sheet: { left: number; top: number; right: number; bottom: number },
-  point: { x: number; y: number },
-  /** How far down the banners at the top of the map reach (coordinate bar, navigation, a track). */
-  top = 0,
-): [number, number] | null {
-  const beside = sheet.right < map.width - 80
-  const free = beside
-    ? { left: Math.max(0, sheet.right), top, right: map.width, bottom: map.height }
-    : { left: 0, top, right: map.width, bottom: Math.min(map.height, sheet.top) }
-  const m = VIEW_MARGIN_PX
-  const shows =
-    point.x >= free.left + m && point.x <= free.right - m && point.y >= free.top + m && point.y <= free.bottom - m
-  if (shows || free.right - free.left < 2 * m || free.bottom - free.top < 2 * m) return null
-  return [(free.left + free.right) / 2 - map.width / 2, (free.top + free.bottom) / 2 - map.height / 2]
 }
 
 // ---- What it is ----
@@ -383,6 +365,25 @@ export function readLastType(now: number): string {
     return lastTypeFrom(localStorage.getItem(LAST_TYPE_KEY), now)
   } catch {
     return '' // storage unavailable: every mark starts as a plain pin
+  }
+}
+
+/** What is remembered, as stored, so Undo can put it back (null = nothing). */
+export function lastTypeStored(): string | null {
+  try {
+    return localStorage.getItem(LAST_TYPE_KEY)
+  } catch {
+    return null
+  }
+}
+
+/** Undo: the mark that was taken back doesn't choose the next one's type. */
+export function restoreLastType(stored: string | null): void {
+  try {
+    if (stored == null) localStorage.removeItem(LAST_TYPE_KEY)
+    else localStorage.setItem(LAST_TYPE_KEY, stored)
+  } catch {
+    // Storage unavailable: nothing was remembered either.
   }
 }
 

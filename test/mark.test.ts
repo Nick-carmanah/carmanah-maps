@@ -18,11 +18,9 @@ import {
   markOffer,
   markSubline,
   markTypes,
-  offsetIntoView,
   placeMark,
   PLAIN_PIN,
   retypedPin,
-  VIEW_MARGIN_PX,
   type MarkPlacement,
   MARK_SETTLE_MS,
   tapIsMeant,
@@ -36,8 +34,12 @@ const fix = (over: Partial<GpsFix> = {}): GpsFix => ({
   lng: -123.4, lat: 48.4, accuracy: 5, altitude: 212, altitudeAccuracy: 8, speed: 1, heading: 90, time: NOW - 1000, ...over,
 })
 const metres = (m: number) => `${Math.round(m)} m`
-const place = (location: Parameters<typeof placeMark>[0]['location'], f: GpsFix | null) =>
-  placeMark({ crosshair: CROSS, fix: f, location, now: NOW })
+/** `f` reached the app when it was taken, and the app's clocks read NOW (unless an age is given). */
+const place = (
+  location: Parameters<typeof placeMark>[0]['location'],
+  f: GpsFix | null,
+  ageMs: number | null = f ? NOW - f.time : null,
+) => placeMark({ crosshair: CROSS, fix: f, ageMs, location })
 
 describe('is location on?', () => {
   const cases: [LocateState, boolean, boolean, string][] = [
@@ -51,10 +53,23 @@ describe('is location on?', () => {
     // A tool is using GPS (a track recording) while the Locate button is off.
     ['off', true, false, 'on'],
     ['waiting', true, false, 'on'],
-    // Refused wins over everything: nothing will come.
+    // A tool's watch was refused and nothing has come in since.
     ['off', false, true, 'blocked'],
-    ['following', true, true, 'blocked'],
-    ['blocked', true, false, 'blocked'],
+    ['off', true, true, 'blocked'],
+    // Refused at the Locate button, allowed in the phone's settings since, and
+    // a tool's watch is running unrefused: that is on. Refused there too: blocked.
+    ['blocked', true, false, 'on'],
+    ['blocked', true, true, 'blocked'],
+    ['blocked', false, true, 'blocked'],
+    // A live Locate wins over that: refused for a track, then allowed from Locate.
+    ['following', false, true, 'on'],
+    ['following', true, true, 'on'],
+    ['showing', false, true, 'on'],
+    ['lost', true, true, 'on'],
+    ['lost-away', false, true, 'on'],
+    // Locate just tapped: its answer is on the way, and says more than the old refusal.
+    ['waiting', false, true, 'finding'],
+    ['waiting', true, true, 'finding'],
   ]
   for (const [locate, watching, denied, want] of cases)
     it(`Locate ${locate}, ${watching ? 'a tool watching' : 'no tool watching'}${denied ? ', refused' : ''} → ${want}`, () =>
@@ -97,9 +112,21 @@ describe('where the pin goes', () => {
     expect(old.accuracyM).toBeNull() // how good an old fix was says nothing now
   })
 
-  it('a fix stamped far in the future is as doubtful as an old one; a little ahead is fine', () => {
-    expect(place('on', fix({ time: NOW + 2000 }))).toMatchObject({ at: 'gps' })
-    expect(place('on', fix({ time: NOW + MARK_MAX_AGE_MS + 1 }))).toMatchObject({ at: 'crosshair', reason: 'stale' })
+  it("the fix's own time stamp plays no part: only how long ago the app received it", () => {
+    // The GPS's clock an hour out either way (a phone days off the network):
+    // a fix that came in half a second ago is fresh.
+    for (const time of [NOW - 3_600_000, NOW + 3_600_000])
+      expect(place('on', fix({ time }), 500)).toEqual({
+        position: [-123.4, 48.4], at: 'gps', reason: 'gps', accuracyM: 5, ageMs: 500,
+      })
+    // And one stamped "now" that came in long ago is old.
+    expect(place('on', fix({ time: NOW }), MARK_MAX_AGE_MS + 1)).toMatchObject({
+      position: CROSS, at: 'crosshair', reason: 'stale', ageMs: MARK_MAX_AGE_MS + 1,
+    })
+  })
+
+  it('a fix whose age is not known is not trusted', () => {
+    expect(place('on', fix(), null)).toMatchObject({ position: CROSS, at: 'crosshair', reason: 'stale' })
   })
 
   it(`accurate enough up to ±${MARK_MAX_ACCURACY_M} m and no worse`, () => {
@@ -116,7 +143,7 @@ describe('where the pin goes', () => {
 
   it('the crosshair position is a copy without a height', () => {
     const crosshair = [-123.5, 48.5, 900]
-    const p = placeMark({ crosshair, fix: null, location: 'off', now: NOW })
+    const p = placeMark({ crosshair, fix: null, ageMs: null, location: 'off' })
     expect(p.position).toEqual([-123.5, 48.5])
     expect(p.position).not.toBe(crosshair)
   })
@@ -412,40 +439,6 @@ describe('remembering the last type', () => {
     expect(lastTypeFrom(JSON.stringify({ key: 'hotspot', at: 'now' }), NOW)).toBe('')
     expect(lastTypeFrom(lastTypeRecord('old-symbol', NOW), NOW)).toBe('')
     expect(lastTypeFrom(lastTypeRecord('hotspot', NOW + 2 * MARK_REMEMBER_MS), NOW)).toBe('')
-  })
-})
-
-describe('keeping the pin in view', () => {
-  const map = { width: 360, height: 520 }
-  const bottomSheet = { left: 0, top: 300, right: 360, bottom: 520 }
-
-  it('showing already: the map stays put', () => {
-    expect(offsetIntoView(map, bottomSheet, { x: 180, y: 150 })).toBeNull()
-  })
-
-  it('under a bottom sheet: moved to the middle of what is left above it', () => {
-    expect(offsetIntoView(map, bottomSheet, { x: 180, y: 260 + VIEW_MARGIN_PX })).toEqual([0, 150 - 260])
-    expect(offsetIntoView(map, bottomSheet, { x: 180, y: 400 })).toEqual([0, -110])
-  })
-
-  it('off the screen (marked where you are, map looking elsewhere): brought in', () => {
-    expect(offsetIntoView(map, bottomSheet, { x: -4000, y: 9000 })).toEqual([0, -110])
-  })
-
-  it('banners at the top count as covered too', () => {
-    expect(offsetIntoView(map, bottomSheet, { x: 180, y: 90 }, 0)).toBeNull()
-    expect(offsetIntoView(map, bottomSheet, { x: 180, y: 90 }, 120)).toEqual([0, (120 + 300) / 2 - 260])
-  })
-
-  it('phone on its side, sheet down the left: the pin goes to the right of it', () => {
-    const land = { width: 600, height: 320 }
-    const side = { left: -72, top: 40, right: 250, bottom: 320 }
-    expect(offsetIntoView(land, side, { x: 100, y: 160 })).toEqual([(250 + 600) / 2 - 300, 0])
-    expect(offsetIntoView(land, side, { x: 420, y: 160 })).toBeNull()
-  })
-
-  it('no room left to show it in: the map is left alone', () => {
-    expect(offsetIntoView(map, { left: 0, top: 50, right: 360, bottom: 520 }, { x: 180, y: 300 })).toBeNull()
   })
 })
 

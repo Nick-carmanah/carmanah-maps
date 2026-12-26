@@ -41,6 +41,7 @@ function depthOf(state: unknown): number | null {
 
 export class BackStack {
   private layers: OpenLayer[] = []
+  private watchers = new Set<(kind?: string) => void>()
   /** Entries of ours in the history, up to where it is now. */
   private depth: number
   /** Our own history.go() is on its way. */
@@ -57,10 +58,14 @@ export class BackStack {
     if (this.depth) this.plan()
   }
 
-  /** Something opened. Returns what to call when it closes, however it does. */
-  open(close: () => void): () => void {
+  /**
+   * Something opened. Returns what to call when it closes, however it does.
+   * `kind` names it for anyone watching what opens.
+   */
+  open(close: () => void, kind?: string): () => void {
     const layer: OpenLayer = { close }
     this.layers.push(layer)
+    for (const tell of [...this.watchers]) tell(kind)
     this.plan()
     return () => {
       const i = this.layers.indexOf(layer)
@@ -68,6 +73,15 @@ export class BackStack {
       this.layers.splice(i, 1)
       this.plan()
     }
+  }
+
+  /**
+   * Hear of every layer as it opens: for a sheet that makes way for whatever
+   * opens after it. Returns how to stop listening.
+   */
+  watch(tell: (kind?: string) => void): () => void {
+    this.watchers.add(tell)
+    return () => void this.watchers.delete(tell)
   }
 
   /** Match the history once this tap's changes are in: one sheet replacing another changes nothing. */

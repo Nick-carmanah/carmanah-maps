@@ -35,6 +35,69 @@ let lastError: string | null = null
 /** Location was refused (not just no signal). */
 let denied = false
 let latest: GpsFix | null = null
+/** When `latest` reached the app, on both of the phone's own clocks (fixAgeMs). */
+let latestSeen: Clocks | null = null
+/** How old `latest` already was when it reached the app (lateOnArrival). */
+let latestLateMs = 0
+
+/**
+ * The phone's two clocks. `mono` can't be set and never jumps, but stands
+ * still while the phone sleeps; `wall` runs through sleep, but can be set.
+ */
+export interface Clocks {
+  mono: number
+  wall: number
+}
+
+export const clocksNow = (): Clocks => ({
+  mono: typeof performance !== 'undefined' ? performance.now() : 0,
+  wall: Date.now(),
+})
+
+/** After a break in the fixes this long, the next one may be one the phone had kept. */
+export const FIX_BREAK_MS = 5000
+
+/** A fix the app holds: when it arrived, and how old it was by then. */
+export interface HeldFix {
+  fix: GpsFix
+  seen: Clocks
+  lateMs: number
+}
+
+/**
+ * How old a fix already was when it reached the app, as far as the fixes
+ * themselves show it. A phone can hand over a position it had kept: unlocked
+ * after a walk, the first thing it gives may be where it was locked.
+ *
+ * Two signs, neither of which sets a time stamp against the phone's clock
+ * (fixAgeMs says why that can't be trusted). Stamps are only compared with
+ * each other, so a GPS clock that is out by any amount changes nothing:
+ *
+ * - The same reading again (same place, same stamp), from the other watch or
+ *   after a break: it is as old as it was, plus the time since.
+ * - The first fix after a break in the fixes whose stamp is not as much later
+ *   than the last one's as the break was long: it is old by the difference.
+ *
+ * A fix in a running stream is taken as new: nothing in it says otherwise.
+ * So is the very first fix of a session (there is nothing to compare it with).
+ * Where one fix is stamped by the GPS and the next by the phone, the first
+ * after a break can look older than it is; the next one puts that right.
+ */
+export function lateOnArrival(prev: HeldFix | null, fix: GpsFix, seen: Clocks): number {
+  if (!prev) return 0
+  const since = Math.max(0, seen.mono - prev.seen.mono, seen.wall - prev.seen.wall)
+  if (fix.time === prev.fix.time && fix.lng === prev.fix.lng && fix.lat === prev.fix.lat) return prev.lateMs + since
+  if (since < FIX_BREAK_MS) return 0
+  return Math.max(0, since - (fix.time - prev.fix.time))
+}
+
+/** `fix` is the latest from now on. */
+function hold(fix: GpsFix) {
+  const seen = clocksNow()
+  latestLateMs = lateOnArrival(latest && latestSeen ? { fix: latest, seen: latestSeen, lateMs: latestLateMs } : null, fix, seen)
+  latest = fix
+  latestSeen = seen
+}
 
 const finite = (v: number | null | undefined): number | null =>
   typeof v === 'number' && Number.isFinite(v) ? v : null
@@ -54,8 +117,9 @@ export function fixFromPosition(pos: GeolocationPosition): GpsFix {
 }
 
 function emitFix(fix: GpsFix) {
-  latest = fix
+  hold(fix)
   lastError = null
+  denied = false
   for (const s of [...subscribers]) s.fix(fix)
 }
 
@@ -118,9 +182,25 @@ export function positionError(): string | null {
   return watchId === null ? null : lastError
 }
 
-/** The most recent fix this session (may be old: check its time). */
+/** The most recent fix this session (may be old: see fixAgeMs). */
 export function lastFix(): GpsFix | null {
   return latest
+}
+
+/**
+ * How old the latest fix is, or null with none yet.
+ *
+ * Counted on the phone's own clocks from the moment the fix arrived, never
+ * by setting the fix's timestamp against the phone's clock: an Android fix
+ * is stamped by the GPS, and a phone that has been off the network for days
+ * can be many seconds out, so a live fix would look old (or from the future).
+ * The larger of the two clocks' answers: one of them misses the time the
+ * phone slept, the other may have been set back. To that is added how old
+ * the fix already was when it arrived, where that shows (lateOnArrival).
+ */
+export function fixAgeMs(now: Clocks = clocksNow()): number | null {
+  if (!latestSeen) return null
+  return Math.max(0, now.mono - latestSeen.mono, now.wall - latestSeen.wall) + latestLateMs
 }
 
 /** A tool is watching GPS now (a track recording, navigation, a geofence…). */
@@ -130,12 +210,19 @@ export function positionWatching(): boolean {
 
 /**
  * A fix from a watch that isn't this one: the map's Locate button runs
- * MapLibre's own. Kept as the latest when it is the newer, so Mark (lib/mark.ts)
- * knows where the phone is while only the blue dot is on. Subscribers aren't
- * told: they hear from the shared watch.
+ * MapLibre's own. Kept as the latest, so Mark (lib/mark.ts) knows where the
+ * phone is while only the blue dot is on. Subscribers aren't told: they hear
+ * from the shared watch.
+ *
+ * The latest is the one that arrived last. Time stamps are not compared: a
+ * phone stamps a GPS fix with the GPS's clock and a network fix with its own,
+ * and one stamped "earlier" than the last would otherwise be dropped, and
+ * every fix after it, until the position looked old.
  */
 export function noteFix(fix: GpsFix): void {
-  if (!latest || fix.time >= latest.time) latest = fix
+  // A position came in: whatever an earlier watch was told, location is not refused now.
+  denied = false
+  hold(fix)
 }
 
 if (import.meta.env.DEV && typeof window !== 'undefined') {

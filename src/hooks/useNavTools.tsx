@@ -343,10 +343,9 @@ export function useNavTools(deps: NavToolsDeps) {
     {
       icon: '🚩',
       label: navigating ? 'Navigate (navigating now)' : 'Navigate: go to, routes, project a point',
-      action: () => {
-        deps.onBeforeTool()
-        setOpen('hub')
-      },
+      // Opening the list of choices starts nothing: a drawing being measured
+      // is only put away by the tool that is then chosen (start, route, project).
+      action: () => setOpen('hub'),
     },
   ]
 

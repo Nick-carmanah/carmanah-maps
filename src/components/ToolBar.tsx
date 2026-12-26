@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { GoToIcon, MarkIcon, MeasureIcon, MoreIcon, PausedIcon, TrackIcon } from './icons'
-import { trackButton, type BarButtonId, type BarRow, type TrackPhase } from '../lib/toolbar'
+import { downloadBadge, trackButton, type BarButtonId, type BarRow, type TrackPhase } from '../lib/toolbar'
 import './toolbar.css'
 
 function BarButton({
@@ -65,7 +65,7 @@ export default function ToolBar({
 }: {
   measuring: boolean
   track: TrackPhase
-  /** How long the track has run ("12:34"). */
+  /** How long the track has been recording, pauses left out ("12:34"). */
   trackElapsed: string
   navigating: boolean
   /** Short progress of an offline download ("45%"), or ''. */
@@ -115,7 +115,7 @@ export default function ToolBar({
         label="More"
         title={download ? `More tools. Saving an offline map: ${download}` : 'More tools'}
         state={download ? 'busy' : undefined}
-        badge={download || undefined}
+        badge={downloadBadge(download) || undefined}
         icon={<MoreIcon />}
         onClick={onMore}
       />

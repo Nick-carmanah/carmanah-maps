@@ -1,4 +1,4 @@
-import { useRef, type Ref } from 'react'
+import { useRef } from 'react'
 import SymbolPicture from './SymbolPicture'
 import { MARK_OFFER_LABEL, type MarkOffer, type MarkType } from '../lib/mark'
 import './toolbar.css'
@@ -9,7 +9,6 @@ import './toolbar.css'
  * just carrying on) keeps the pin as it is; Undo takes it away again.
  */
 export default function MarkSheet({
-  sheetRef,
   headline,
   subline,
   types,
@@ -24,7 +23,6 @@ export default function MarkSheet({
   onDone,
   meant,
 }: {
-  sheetRef?: Ref<HTMLDivElement>
   /** Where the pin went, and why. */
   headline: string
   subline: string
@@ -53,45 +51,48 @@ export default function MarkSheet({
     if (!meant || meant()) job()
   }
   return (
-    <div ref={sheetRef} className="feature-sheet mark-sheet" role="dialog" aria-label="Mark">
-      <div className="mark-head">
-        <div className="mark-where" role="status">
-          {headline}
+    <div className="feature-sheet mark-sheet" role="dialog" aria-label="Mark">
+      {/* What scrolls when the screen is small and the text large. Undo and Done, below it, never do. */}
+      <div className="mark-body">
+        <div className="mark-head">
+          <div className="mark-where" role="status">
+            {headline}
+          </div>
+          <div className="mark-sub">
+            <span>{subline}</span>
+            {offer && (
+              <button className="btn mark-offer" data-offer={offer} onClick={act(onOffer)}>
+                {MARK_OFFER_LABEL[offer]}
+              </button>
+            )}
+          </div>
         </div>
-        <div className="mark-sub">
-          <span>{subline}</span>
-          {offer && (
-            <button className="btn mark-offer" data-offer={offer} onClick={act(onOffer)}>
-              {MARK_OFFER_LABEL[offer]}
+        <div className="mark-types">
+          {types.map((type) => (
+            <button
+              key={type.key || 'pin'}
+              type="button"
+              className="mark-type"
+              data-type={type.key || 'pin'}
+              aria-pressed={current === type.key}
+              onClick={act(() => onType(type))}
+            >
+              <SymbolPicture symbol={type.key} />
+              <span className="mark-type-label">{type.label}</span>
             </button>
-          )}
-        </div>
-      </div>
-      <div className="mark-types">
-        {types.map((type) => (
-          <button
-            key={type.key || 'pin'}
-            type="button"
-            className="mark-type"
-            data-type={type.key || 'pin'}
-            aria-pressed={current === type.key}
-            onClick={act(() => onType(type))}
-          >
-            <SymbolPicture symbol={type.key} />
-            <span className="mark-type-label">{type.label}</span>
-          </button>
-        ))}
-      </div>
-      {photos.length > 0 && (
-        <div className="mark-photos" aria-label={`${photos.length} photo${photos.length === 1 ? '' : 's'} added`}>
-          {photos.map((p) => (
-            <img key={p.id} src={p.url} alt="" />
           ))}
-          <span>
-            {photos.length} photo{photos.length === 1 ? '' : 's'} added
-          </span>
         </div>
-      )}
+        {photos.length > 0 && (
+          <div className="mark-photos" aria-label={`${photos.length} photo${photos.length === 1 ? '' : 's'} added`}>
+            {photos.map((p) => (
+              <img key={p.id} src={p.url} alt="" />
+            ))}
+            <span>
+              {photos.length} photo{photos.length === 1 ? '' : 's'} added
+            </span>
+          </div>
+        )}
+      </div>
       <div className="mark-actions">
         <button className="btn" data-act="undo" onClick={act(onUndo)}>
           Undo

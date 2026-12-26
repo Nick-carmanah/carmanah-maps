@@ -2,7 +2,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   BAR_BUTTONS,
+  downloadBadge,
+  downloadNote,
   GOTO_LABELS,
+  measureTap,
   MORE_LABELS,
   moreRows,
   tapsTo,
@@ -122,9 +125,44 @@ describe('More', () => {
     const note = (rows: BarRow[]) => rows.find((r) => r.key === 'offline')!.note
     expect(note(more(''))).toBeUndefined()
     expect(note(more('45%'))).toBe('Saving a map now: 45%')
-    expect(note(more('Waiting'))).toBe('Saving a map now: Waiting')
+    expect(note(more('Waiting'))).toBe('Saving a map: waiting for signal')
+    expect(note(more('Saving'))).toBe('Saving a map now')
     // No other row carries a second line: the list has to fit a small phone.
     expect(more('45%').filter((r) => r.note).map((r) => r.key)).toEqual(['offline'])
+  })
+})
+
+describe('the tag on More while a map is being saved', () => {
+  it('a percentage, or one short word: it sits on the corner of a button 60 px wide', () => {
+    expect(downloadBadge('')).toBe('')
+    expect(downloadBadge('0%')).toBe('0%')
+    expect(downloadBadge('45%')).toBe('45%')
+    expect(downloadBadge('100%')).toBe('100%')
+    expect(downloadBadge('Waiting')).toBe('Wait')
+    expect(downloadBadge('Saving')).toBe('0%') // started, nothing counted yet
+    for (const status of ['0%', '45%', '100%', 'Waiting', 'Saving']) expect(downloadBadge(status).length).toBeLessThanOrEqual(4)
+  })
+
+  it('the Offline maps row says the rest in words', () => {
+    expect(downloadNote('')).toBeUndefined()
+    expect(downloadNote('45%')).toBe('Saving a map now: 45%')
+    expect(downloadNote('Waiting')).toBe('Saving a map: waiting for signal')
+    expect(downloadNote('Saving')).toBe('Saving a map now')
+  })
+})
+
+describe('a tap on Measure', () => {
+  it('starts measuring', () => {
+    expect(measureTap(false, 0)).toBe('start')
+    expect(measureTap(false, 3)).toBe('start') // nothing is being drawn while it is off
+  })
+
+  it('stops it again while nothing is drawn', () => {
+    expect(measureTap(true, 0)).toBe('stop')
+  })
+
+  it('never throws away a drawing that has points', () => {
+    for (const points of [1, 2, 3, 40]) expect(measureTap(true, points)).toBe('keep')
   })
 })
 

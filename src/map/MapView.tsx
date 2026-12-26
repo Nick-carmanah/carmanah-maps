@@ -54,7 +54,7 @@ import { Crosshair, SearchIcon } from '../components/icons'
 import { useBackLayer } from '../hooks/useBackLayer'
 import { searchPlaces } from '../lib/place-search'
 import { fixFromPosition, noteFix, retryPosition } from '../lib/position'
-import { watchLocate, type LocateState } from './locate'
+import { LOCATION_HELP_LAYER, locateCanTurnOn, watchLocate, type LocateState } from './locate'
 import { formatMB } from '../lib/packs/format'
 
 /** Where a small area comes from when there's no hosted pack for it. */
@@ -114,10 +114,12 @@ interface MapViewProps {
   openSearchNonce: number
   /** Bump to open the Offline maps sheet (from More, or My Maps → Base map). */
   openOfflineNonce?: number
-  /** Bump to do what a tap on Locate does: turn location on, or show how (from the Mark sheet). */
+  /** Bump to turn location on, or show how if it is refused; never turns it off (from the Mark sheet). */
   locateNonce?: number
   /** The Locate button's state, as it changes. */
   onLocateState?: (state: LocateState) => void
+  /** How many points the drawing being measured has, as it changes. */
+  onMeasurePoints?: (count: number) => void
   onLayers: () => void
   onCancelPin: () => void
   /** Start navigating to a position typed in "Go to a position". */
@@ -148,6 +150,7 @@ export default function MapView({
   openOfflineNonce = 0,
   locateNonce = 0,
   onLocateState,
+  onMeasurePoints,
   onLayers,
   onCancelPin,
   onNavigateTo,
@@ -296,14 +299,18 @@ export default function MapView({
   useEffect(() => {
     onLocateStateRef.current?.(locate)
   }, [locate])
+  // Turn location on, or show how. Never off: the Locate button's own tap
+  // is a switch, and this must not be (Mark's "Turn on location").
+  const locateRef = useRef(locate)
+  locateRef.current = locate
   useEffect(() => {
-    if (locateNonce > 0) geolocateRef.current?.trigger()
+    if (locateNonce > 0 && locateCanTurnOn(locateRef.current)) geolocateRef.current?.trigger()
   }, [locateNonce])
 
   // Android's back button closes these, not the page.
   useBackLayer(searchOpen, closeSearch)
   useBackLayer(offlineOpen, () => setOfflineOpen(false))
-  useBackLayer(locationHelp, () => setLocationHelp(false))
+  useBackLayer(locationHelp, () => setLocationHelp(false), LOCATION_HELP_LAYER)
 
   // Location already refused: the button says so before it's tapped.
   useEffect(() => {
@@ -572,6 +579,13 @@ export default function MapView({
       setMeasurePoints([])
     }
   }, [measureMode])
+
+  // The tool bar's Measure asks before it would throw a drawing away.
+  const onMeasurePointsRef = useRef(onMeasurePoints)
+  onMeasurePointsRef.current = onMeasurePoints
+  useEffect(() => {
+    onMeasurePointsRef.current?.(measurePoints.length)
+  }, [measurePoints.length])
 
   // Push measurement geometry to the map.
   useEffect(() => {

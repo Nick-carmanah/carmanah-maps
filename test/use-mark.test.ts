@@ -1,36 +1,72 @@
 // @vitest-environment jsdom
 /** Mark, wired: one tap saves, the sheet asks, Done and Back keep the pin, Undo takes it and its photos back. */
 import 'fake-indexeddb/auto'
-import { act, createElement, useRef, useState } from 'react'
+import { readFileSync } from 'node:fs'
+import { act, createElement, Fragment, useRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useBackLayer } from '../src/hooks/useBackLayer'
 import { useMark } from '../src/hooks/useMark'
-import { MARK_SETTLE_MS } from '../src/lib/mark'
+import { MARK_MAX_AGE_MS, MARK_SETTLE_MS } from '../src/lib/mark'
 import type { UserFeature } from '../src/lib/features'
 import { newLayer, type Layer } from '../src/lib/layers'
-import { noteFix } from '../src/lib/position'
+import { lastFix, noteFix, positionDenied, subscribeFix } from '../src/lib/position'
 import { deleteFeature, deletePhotosForFeature, listFeatures, listPhotos, saveFeature } from '../src/lib/store'
 import type { LocateState } from '../src/map/locate'
 
 ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
 const CENTRE = { lng: -123.5, lat: 48.5 }
-const easeTo = vi.fn()
-const fakeMap = {
-  getCenter: () => CENTRE,
-  getContainer: () => document.body,
-  project: () => ({ x: 100, y: 100 }),
-  easeTo,
+/** Where the map is looking: the crosshair. A test moves it as a finger would. */
+let centre = { ...CENTRE }
+/** Everything that moves a map. Mark must call none of them; if it did, the crosshair would leave the pin. */
+const nudge = () => void (centre = { lng: centre.lng + 0.002, lat: centre.lat - 0.002 })
+const moves = {
+  easeTo: vi.fn(nudge),
+  panBy: vi.fn(nudge),
+  panTo: vi.fn(nudge),
+  flyTo: vi.fn(nudge),
+  jumpTo: vi.fn(nudge),
+  setCenter: vi.fn(nudge),
+  fitBounds: vi.fn(nudge),
+  setPadding: vi.fn(nudge),
 }
+const fakeMap = {
+  getCenter: () => centre,
+  getContainer: () => document.body,
+  // The middle of a 360 × 520 map: where a pin marked at the crosshair is drawn.
+  project: () => ({ x: 180, y: 260 }),
+  ...moves,
+}
+const mapMoved = () => Object.values(moves).reduce((n, fn) => n + fn.mock.calls.length, 0)
 
 const onEdit = vi.fn()
 const onLocate = vi.fn()
+const beforeMark = vi.fn()
 const notify = vi.fn()
+const otherClosed = vi.fn()
 let api: ReturnType<typeof useMark>
 let state: { features: UserFeature[]; layers: Layer[] }
+/** What the rest of the app does to the data while the sheet is open. */
+let app: {
+  setFeatures: (next: (prev: UserFeature[]) => UserFeature[]) => void
+  ensureLayer: (name: string) => string
+  failSave: Error | null
+  /** A save that is written but has not reached the app's list yet waits for this. */
+  holdSave: Promise<void> | null
+}
+/** How often the component that uses the hook (App) was drawn. */
+let renders = 0
+
+/** Something else that opens over the map and takes Android's Back: a sheet, the scanner. */
+function Other({ kind }: { kind?: string }) {
+  useBackLayer(true, otherClosed, kind)
+  return null
+}
 
 /** As App wires it: features and layers in state and in storage. */
-function Harness({ locate, startLayers }: { locate: LocateState; startLayers: Layer[] }) {
+function Harness({ locate, startLayers, others }: { locate: LocateState; startLayers: Layer[]; others: (string | undefined)[] }) {
+  renders++
   const [features, setFeatures] = useState<UserFeature[]>([])
   const [layers, setLayers] = useState<Layer[]>(startLayers)
   const layersRef = useRef(layers)
@@ -38,21 +74,25 @@ function Harness({ locate, startLayers }: { locate: LocateState; startLayers: La
     layersRef.current = next
     setLayers(next)
   }
+  const ensureLayer = (name: string) => {
+    const found = layersRef.current.find((l) => l.name === name && !l.parentId)
+    if (found) return found.id
+    const made = newLayer(name)
+    put([...layersRef.current, made])
+    return made.id
+  }
   state = { features, layers }
+  app = { setFeatures, ensureLayer, failSave: app?.failSave ?? null, holdSave: app?.holdSave ?? null }
   api = useMark({
     map: fakeMap as never,
     locate,
     features,
     getLayers: () => layersRef.current,
-    ensureLayer: (name) => {
-      const found = layersRef.current.find((l) => l.name === name && !l.parentId)
-      if (found) return found.id
-      const made = newLayer(name)
-      put([...layersRef.current, made])
-      return made.id
-    },
+    ensureLayer,
     addFeature: async (f) => {
+      if (app.failSave) throw app.failSave
       await saveFeature(f)
+      if (app.holdSave) await app.holdSave
       setFeatures((prev) => [...prev, f])
     },
     changeFeature: (f) => {
@@ -67,15 +107,16 @@ function Harness({ locate, startLayers }: { locate: LocateState; startLayers: La
     removeLayers: (ids) => put(layersRef.current.filter((l) => !ids.includes(l.id))),
     onEdit,
     onLocate,
+    beforeMark,
     notify,
   })
-  return api.view
+  return createElement(Fragment, null, api.view, ...others.map((kind, i) => createElement(Other, { key: i, kind })))
 }
 
 let root: Root
 let host: HTMLElement
-const show = (locate: LocateState = 'off', startLayers: Layer[] = []) =>
-  act(() => root.render(createElement(Harness, { locate, startLayers })))
+const show = (locate: LocateState = 'off', startLayers: Layer[] = [], others: (string | undefined)[] = []) =>
+  act(() => root.render(createElement(Harness, { locate, startLayers, others })))
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))))
 // The clock the app reads, which a test can move on: for a moment after a
 // mark the sheet's buttons do nothing (MARK_SETTLE_MS, a double tap's tail).
@@ -111,12 +152,20 @@ const addPhotos = async (n: number) => {
   await act(async () => void input.dispatchEvent(new Event('change', { bubbles: true })))
   await settle()
 }
+/** A position reaches the app now (from the map's Locate), stamped `stampedAgoMs` ago by the GPS. */
+const fixArrives = (lng = -123.4, lat = 48.4, stampedAgoMs = 0, accuracy = 6) =>
+  noteFix({ lng, lat, accuracy, altitude: 300, altitudeAccuracy: 5, speed: null, heading: null, time: Date.now() - stampedAgoMs })
+/** The form, or anything else in the app, changes a pin. */
+const changeElsewhere = (id: string, change: (f: UserFeature) => UserFeature) =>
+  act(async () => app.setFeatures((prev) => prev.map((f) => (f.id === id ? change(f) : f))))
 
 const geo = { watchPosition: vi.fn(), getCurrentPosition: vi.fn(), clearWatch: vi.fn() }
 
 beforeEach(async () => {
   vi.clearAllMocks()
   skew = 0
+  renders = 0
+  centre = { ...CENTRE }
   vi.spyOn(Date, 'now').mockImplementation(() => realNow() + skew)
   localStorage.clear()
   vi.stubGlobal('fetch', () => Promise.reject(new Error('offline')))
@@ -131,6 +180,8 @@ beforeEach(async () => {
   root = createRoot(host)
 })
 afterEach(async () => {
+  if (app) app.failSave = null
+  if (app) app.holdSave = null
   await act(async () => root.unmount())
   await new Promise((r) => setTimeout(r, 50))
   host.remove()
@@ -164,6 +215,32 @@ describe('a double tap on Mark', () => {
     expect(state.features).toHaveLength(1)
     expect(notify).not.toHaveBeenCalled()
     expect(await listFeatures()).toHaveLength(1)
+  })
+
+  it('its second touch puts nothing away: the guard is tested before anything else is done', async () => {
+    show('off')
+    await markOnly()
+    expect(beforeMark).toHaveBeenCalledTimes(1) // the mark itself: other sheets make way
+    const first = state.features[0].id
+    await markOnly()
+    await markOnly()
+    expect(beforeMark).toHaveBeenCalledTimes(1)
+    // The sheet for the pin that was marked is still up, and still about that pin.
+    expect(sheet()).not.toBeNull()
+    pass(MARK_SETTLE_MS)
+    await click('.mark-sheet [data-type=hotspot]')
+    expect(state.features).toHaveLength(1)
+    expect(state.features[0]).toMatchObject({ id: first, symbol: 'hotspot' })
+    // A mark that is meant puts the other sheets away again.
+    await markOnly()
+    expect(beforeMark).toHaveBeenCalledTimes(2)
+    expect(state.features).toHaveLength(2)
+  })
+
+  it('App gives the bar Mark\u2019s own action, so nothing of App\u2019s runs before the guard', () => {
+    const appSource = readFileSync('src/App.tsx', 'utf8')
+    expect(appSource).toMatch(/onMark=\{markTools\.mark\}/)
+    expect(appSource).toMatch(/beforeMark: \(\) => \{\s*closeOtherSheets\(\)/)
   })
 
   it('never holds back Done or Back, and lets every button work once the moment has passed', async () => {
@@ -208,19 +285,19 @@ describe('one tap', () => {
   })
 
   it('marks the phone’s position when location is on and the fix is fresh and good', async () => {
-    noteFix({ lng: -123.4, lat: 48.4, accuracy: 6, altitude: 300, altitudeAccuracy: 5, speed: null, heading: null, time: Date.now() })
+    fixArrives()
     show('following')
     await mark()
     expect(state.features[0].coordinates).toEqual([-123.4, 48.4])
     expect(text('.mark-where')).toMatch(/^Marked where you are, ±/)
     expect(document.querySelector('.mark-offer')).toBeNull()
-    expect(easeTo).not.toHaveBeenCalled() // following: the map is left to follow
+    expect(mapMoved()).toBe(0) // following: the map is left to follow
     expect(geo.watchPosition).not.toHaveBeenCalled()
     expect(geo.getCurrentPosition).not.toHaveBeenCalled()
   })
 
   it('the same fix with location blocked is not used', async () => {
-    noteFix({ lng: -123.4, lat: 48.4, accuracy: 6, altitude: null, altitudeAccuracy: null, speed: null, heading: null, time: Date.now() })
+    fixArrives()
     show('blocked')
     await mark()
     expect(state.features[0].coordinates).toEqual([-123.5, 48.5])
@@ -237,6 +314,20 @@ describe('one tap', () => {
     const buttons = [...document.querySelectorAll('.mark-type')]
     expect(buttons.map((b) => b.querySelector('.mark-type-label')!.textContent)).toEqual(['Hotspot', 'Hazard', 'Danger tree', 'Water source', 'Structure', 'Pin'])
     for (const b of buttons) expect(b.querySelector('.symbol-picture .kind-icon'), b.textContent!).not.toBeNull()
+  })
+
+  it('Undo, Photo, Edit and Done are a foot under the part that scrolls, never inside it', async () => {
+    show()
+    await mark()
+    // toolbar.css scrolls .mark-body when a small screen and large text leave
+    // no room; the row of actions has to stay whole under it.
+    const body = sheet()!.querySelector('.mark-body')!
+    const foot = sheet()!.querySelector('.mark-actions')!
+    expect([...sheet()!.children]).toEqual([body, foot])
+    expect([...foot.querySelectorAll('button')].map((b) => b.getAttribute('data-act'))).toEqual(['undo', 'photo', 'edit', 'done'])
+    expect(body.querySelectorAll('.mark-type')).toHaveLength(6)
+    expect(body.querySelector('.mark-where')).not.toBeNull()
+    expect(body.querySelector('[data-act]')).toBeNull()
   })
 })
 
@@ -391,16 +482,27 @@ describe('the sheet and the rest of the app', () => {
     expect(state.features.map((f) => f.name)).toEqual(['Pin 1', 'Hazard 1'])
   })
 
-  it('the pin deleted from somewhere else: the sheet goes, nothing breaks', async () => {
-    show()
+  it('the pin deleted from somewhere else: the sheet is over, and gives up Back and its place', async () => {
+    // Something that was open before Mark (as the map screen is): Back comes to it next.
+    show('off', [], ['map'])
     await mark()
-    const id = state.features[0].id
+    const pin = state.features[0]
+    // As App does when the pin's layer is deleted with what is in it.
     await act(async () => {
-      await deleteFeature(id)
+      await deleteFeature(pin.id)
+      app.setFeatures((prev) => prev.filter((f) => f.id !== pin.id))
     })
-    // As App does when a layer is deleted with its pins.
-    await act(async () => void (await (async () => api.close())()))
+    await settle()
     expect(sheet()).toBeNull()
+    expect(api.open).toBe(false)
+    // Back is not swallowed by a sheet that is no longer there.
+    await back()
+    expect(otherClosed).toHaveBeenCalledTimes(1)
+    // And a pin with that id coming back (data loaded again) does not bring the sheet back.
+    await act(async () => app.setFeatures((prev) => [...prev, pin]))
+    await settle()
+    expect(sheet()).toBeNull()
+    expect(api.open).toBe(false)
   })
 
   it('close() puts the sheet away and keeps the pin (another sheet opening)', async () => {
@@ -411,5 +513,389 @@ describe('the sheet and the rest of the app', () => {
     expect(sheet()).toBeNull()
     expect(api.open).toBe(false)
     expect(state.features).toHaveLength(1)
+  })
+})
+
+// What these can show is that Mark asks the map to go nowhere. That the sheet
+// then covers none of the map (it stands under it, or beside it) is layout,
+// and is measured in a browser: docs/tool-bar-and-mark.md, "Mark never moves the map".
+describe('Mark calls nothing that moves the map', () => {
+  const frames = () => act(async () => void (await new Promise((r) => setTimeout(r, 80))))
+
+  it('a mark at the crosshair, then Done: no such call, and the crosshair still reads the pin’s position', async () => {
+    show('off')
+    await mark()
+    await frames()
+    expect(mapMoved()).toBe(0)
+    expect(state.features[0].coordinates).toEqual([centre.lng, centre.lat])
+    expect(centre).toEqual(CENTRE)
+    await click('.mark-sheet [data-act=done]')
+    await frames()
+    // Sheet closed: the crosshair, and so the coordinate bar, still read the pin's position.
+    expect(mapMoved()).toBe(0)
+    expect([centre.lng, centre.lat]).toEqual(state.features[0].coordinates)
+  })
+
+  it('Mark, Done, Mark again without touching the map: both pins on the same spot', async () => {
+    show('off')
+    await mark()
+    await frames()
+    await click('.mark-sheet [data-act=done]')
+    await mark()
+    await frames()
+    expect(state.features).toHaveLength(2)
+    expect(state.features[1].coordinates).toEqual(state.features[0].coordinates)
+  })
+
+  it('nor for a mark where you are with the map looking somewhere else, nor for choosing a type, a move or Undo', async () => {
+    fixArrives(-123.4, 48.4)
+    show('showing')
+    await mark()
+    await frames()
+    await click('.mark-type[data-type=hotspot]')
+    await frames()
+    expect(text('.mark-offer')).toBe('Move it to the crosshair')
+    await click('.mark-offer')
+    await frames()
+    await click('.mark-sheet [data-act=undo]')
+    await frames()
+    expect(mapMoved()).toBe(0)
+  })
+})
+
+describe('"Move it to the crosshair" means the crosshair as it is now', () => {
+  it('the map dragged while the sheet is open: the pin goes to where the crosshair has been put', async () => {
+    fixArrives(-123.4, 48.4)
+    show('showing')
+    await mark()
+    expect(state.features[0].coordinates).toEqual([-123.4, 48.4])
+    expect(text('.mark-offer')).toBe('Move it to the crosshair')
+    centre = { lng: -123.52, lat: 48.53 } // a finger drags the map
+    await click('.mark-offer')
+    expect(state.features[0].coordinates).toEqual([-123.52, 48.53])
+    expect(text('.mark-where')).toBe('Moved to the crosshair')
+    // And back again, if that was a mistake.
+    expect(text('.mark-offer')).toBe('Move it to where you are')
+  })
+
+  it('offered only while the crosshair is somewhere else, looked at again each second', async () => {
+    fixArrives(-123.4, 48.4)
+    centre = { lng: -123.4, lat: 48.4 }
+    show('showing')
+    await mark()
+    expect(document.querySelector('.mark-offer')).toBeNull() // the crosshair is on the pin
+    centre = { lng: -123.45, lat: 48.45 }
+    await act(async () => void (await new Promise((r) => setTimeout(r, 1100))))
+    expect(text('.mark-offer')).toBe('Move it to the crosshair')
+  })
+
+  it('not offered while the map follows the phone: the crosshair is the blue dot', async () => {
+    fixArrives(-123.4, 48.4)
+    show('following') // the map is still on its way to the phone
+    await mark()
+    expect(state.features[0].coordinates).toEqual([-123.4, 48.4])
+    expect(document.querySelector('.mark-offer')).toBeNull()
+  })
+})
+
+describe('how old a position is', () => {
+  it('a fix that has just come in is used, though the GPS stamped it an hour ago (its clock, not the phone’s)', async () => {
+    fixArrives(-123.41, 48.41, 3_600_000)
+    show('following')
+    await mark()
+    expect(state.features[0].coordinates).toEqual([-123.41, 48.41])
+    expect(text('.mark-where')).toMatch(/^Marked where you are, ±/)
+  })
+
+  it('and so is one the GPS stamped an hour ahead', async () => {
+    fixArrives(-123.42, 48.42, -3_600_000)
+    show('following')
+    await mark()
+    expect(state.features[0].coordinates).toEqual([-123.42, 48.42])
+  })
+
+  it('the phone unlocked after a walk hands over where it was locked: that is old, not "where you are"', async () => {
+    fixArrives(-123.45, 48.45)
+    const whereItWasLocked = lastFix()!
+    skew += 300_000
+    noteFix(whereItWasLocked) // the same reading again: it has only just arrived, and is five minutes old
+    show('showing')
+    await mark()
+    expect(state.features[0].coordinates).toEqual([CENTRE.lng, CENTRE.lat])
+    expect(text('.mark-where')).toBe('Marked at the crosshair: the last GPS position is 5 min old')
+  })
+
+  it('and the first real one after it is used', async () => {
+    fixArrives(-123.45, 48.45)
+    const whereItWasLocked = lastFix()!
+    skew += 300_000
+    noteFix(whereItWasLocked)
+    fixArrives(-123.47, 48.47)
+    show('showing')
+    await mark()
+    expect(state.features[0].coordinates).toEqual([-123.47, 48.47])
+  })
+
+  it('one that came in a while ago is old, whatever its stamp says', async () => {
+    fixArrives(-123.43, 48.43, -3_600_000)
+    skew += MARK_MAX_AGE_MS + 5000
+    show('showing')
+    await mark()
+    expect(state.features[0].coordinates).toEqual([CENTRE.lng, CENTRE.lat])
+    expect(text('.mark-where')).toBe('Marked at the crosshair: the last GPS position is 20 s old')
+  })
+})
+
+describe('location refused once, working now', () => {
+  /** A tool (a track) asks for the position and the phone says no. */
+  const refuse = () => {
+    let fail!: PositionErrorCallback
+    geo.watchPosition.mockImplementation((_ok: PositionCallback, onError: PositionErrorCallback) => {
+      fail = onError
+      return 1
+    })
+    const stop = subscribeFix(() => {}, () => {})
+    fail({ code: 1 } as GeolocationPositionError)
+    stop()
+    expect(positionDenied()).toBe(true)
+  }
+
+  it('a live Locate with a fresh position wins: the pin goes where you are, and nothing says "blocked"', async () => {
+    refuse()
+    fixArrives(-123.44, 48.44) // allowed from the Locate button since
+    show('following')
+    await mark()
+    expect(state.features[0].coordinates).toEqual([-123.44, 48.44])
+    expect(text('.mark-where')).toMatch(/^Marked where you are, ±/)
+    expect(document.querySelector('.mark-offer')).toBeNull()
+    expect(onLocate).not.toHaveBeenCalled()
+  })
+
+  it('any position coming in clears "refused"', async () => {
+    refuse()
+    fixArrives()
+    expect(positionDenied()).toBe(false)
+    show('off')
+    await mark()
+    expect(text('.mark-where')).toBe('Marked at the crosshair: location is off')
+    expect(text('.mark-offer')).toBe('Turn on location')
+  })
+
+  it('refused at the Locate button, allowed in the phone’s settings since, and a track is recording: the pin goes where you are', async () => {
+    let fixed!: PositionCallback
+    geo.watchPosition.mockImplementation((ok: PositionCallback) => {
+      fixed = ok
+      return 1
+    })
+    const stop = subscribeFix(() => {})
+    fixed({ coords: { longitude: -123.46, latitude: 48.46, accuracy: 6 }, timestamp: Date.now() } as GeolocationPosition)
+    show('blocked') // what the Locate button was told, before the phone's settings were changed
+    await mark()
+    stop()
+    expect(state.features[0].coordinates).toEqual([-123.46, 48.46])
+    expect(text('.mark-where')).toMatch(/^Marked where you are, ±/)
+  })
+
+  it('still refused and nothing live: blocked, and the button shows how to turn it on', async () => {
+    refuse()
+    show('off')
+    await mark()
+    expect(text('.mark-where')).toBe('Marked at the crosshair: location is blocked')
+    expect(text('.mark-offer')).toBe('How to turn it on')
+  })
+})
+
+describe('the sheet makes way for whatever opens over the map', () => {
+  it('the search sheet, the scanner, any sheet: Mark’s sheet goes, the pin stays', async () => {
+    for (const kind of ['search', undefined]) {
+      show('off')
+      await mark()
+      expect(sheet()).not.toBeNull()
+      show('off', [], [kind])
+      await settle()
+      expect(sheet(), String(kind)).toBeNull()
+      expect(api.open).toBe(false)
+      show('off')
+      await settle()
+    }
+    expect(state.features).toHaveLength(2)
+    expect(otherClosed).not.toHaveBeenCalled() // the other sheet was not closed for it
+  })
+
+  it('not for the steps to turn location on, which the sheet opens itself', async () => {
+    show('blocked')
+    await mark()
+    await click('.mark-offer')
+    expect(onLocate).toHaveBeenCalledTimes(1)
+    show('blocked', [], ['location-help'])
+    await settle()
+    expect(sheet()).not.toBeNull()
+    show('blocked')
+    await settle()
+    expect(sheet()).not.toBeNull()
+  })
+
+  it('what was open before Mark stays as it was, and Back still closes the sheet first', async () => {
+    show('off', [], ['map'])
+    await mark()
+    expect(sheet()).not.toBeNull()
+    await back()
+    expect(sheet()).toBeNull()
+    expect(otherClosed).not.toHaveBeenCalled()
+  })
+})
+
+describe('layers Mark made are not left behind empty', () => {
+  it('the pin’s symbol changed later in its own form: the layer Mark made for it goes', async () => {
+    show()
+    await mark()
+    await click('.mark-type[data-type=hotspot]')
+    expect(state.layers.map((l) => l.name)).toEqual(['Hotspots'])
+    await click('.mark-sheet [data-act=edit]')
+    expect(sheet()).toBeNull()
+    // The form: Power line is filed under Hazards.
+    const hazards = await act(async () => app.ensureLayer('Hazards'))
+    await changeElsewhere(state.features[0].id, (f) => ({ ...f, symbol: 'hazard', layerId: hazards as unknown as string }))
+    await settle()
+    expect(state.layers.map((l) => l.name)).toEqual(['Hazards'])
+  })
+
+  it('not while another pin is in it, and never afterwards', async () => {
+    show()
+    await mark()
+    await click('.mark-type[data-type=hotspot]')
+    await click('.mark-sheet [data-act=done]')
+    await mark() // Hotspot 2, like the last one, in the same layer
+    await click('.mark-sheet [data-act=done]')
+    const [one, two] = state.features
+    const hazards = await act(async () => app.ensureLayer('Hazards'))
+    await changeElsewhere(one.id, (f) => ({ ...f, layerId: hazards as unknown as string }))
+    await settle()
+    expect(state.layers.map((l) => l.name).sort()).toEqual(['Hazards', 'Hotspots'])
+    // Now it is someone's layer with a history: emptied later, it stays.
+    await changeElsewhere(two.id, (f) => ({ ...f, layerId: hazards as unknown as string }))
+    await settle()
+    expect(state.layers.map((l) => l.name).sort()).toEqual(['Hazards', 'Hotspots'])
+  })
+
+  it('a pin deleted from its own sheet later takes the layer made for it', async () => {
+    show()
+    await mark()
+    await click('.mark-sheet [data-act=done]')
+    expect(state.layers.map((l) => l.name)).toEqual(['Placemarks'])
+    const id = state.features[0].id
+    await act(async () => app.setFeatures((prev) => prev.filter((f) => f.id !== id)))
+    await settle()
+    expect(state.layers).toEqual([])
+  })
+
+  it('a save that fails leaves no layer, no pin and no sheet, and says so', async () => {
+    const mine = newLayer('Division A')
+    show('off', [mine])
+    app.failSave = new Error('the phone is full')
+    await markOnly()
+    expect(notify).toHaveBeenCalledWith('Could not save the pin: the phone is full', true)
+    expect(state.features).toEqual([])
+    expect(state.layers.map((l) => l.name)).toEqual(['Division A'])
+    expect(sheet()).toBeNull()
+    // And the next one works.
+    app.failSave = null
+    skew += MARK_SETTLE_MS
+    await mark()
+    expect(state.features.map((f) => f.name)).toEqual(['Pin 1'])
+  })
+
+  describe('Undo, then Mark again before the first pin has quite gone', () => {
+    /** Pin 1 made Placemarks; pin 2 is written but not in the app's list yet; pin 1 leaves. */
+    const secondOnItsWay = async () => {
+      show()
+      await mark()
+      const first = state.features[0]
+      let land!: () => void
+      let fail!: (err: Error) => void
+      app.holdSave = new Promise<void>((ok, no) => {
+        land = ok
+        fail = no
+      })
+      app.holdSave.catch(() => {})
+      skew += MARK_SETTLE_MS
+      await markOnly()
+      expect(state.features).toEqual([first])
+      await act(async () => app.setFeatures((prev) => prev.filter((f) => f.id !== first.id)))
+      await settle()
+      return { land, fail }
+    }
+
+    it('the layer the second pin is going into is not taken from under it', async () => {
+      const { land } = await secondOnItsWay()
+      expect(state.layers.map((l) => l.name)).toEqual(['Placemarks'])
+      await act(async () => land())
+      await settle()
+      expect(state.features.map((f) => f.layerId)).toEqual([state.layers[0].id])
+      // It is that pin's layer now: undone, the layer goes with it.
+      skew += MARK_SETTLE_MS
+      await click('.mark-sheet [data-act=undo]')
+      expect(state.features).toEqual([])
+      expect(state.layers).toEqual([])
+    })
+
+    it('and if that save then fails, the layer is not left behind empty', async () => {
+      const { fail } = await secondOnItsWay()
+      await act(async () => fail(new Error('the phone is full')))
+      await settle()
+      expect(notify).toHaveBeenCalledWith('Could not save the pin: the phone is full', true)
+      expect(state.features).toEqual([])
+      expect(state.layers).toEqual([])
+    })
+  })
+
+  it('a save that fails into a layer that was there before leaves that layer alone', async () => {
+    const placemarks = newLayer('Placemarks')
+    show('off', [placemarks])
+    app.failSave = new Error('no room')
+    await markOnly()
+    expect(state.layers.map((l) => l.name)).toEqual(['Placemarks'])
+  })
+})
+
+describe('Undo and the type that is remembered', () => {
+  it('the mark taken back does not choose the next one’s type: what was remembered before it is', async () => {
+    show()
+    await mark()
+    await click('.mark-type[data-type=hotspot]')
+    await click('.mark-sheet [data-act=done]')
+    await mark() // Hotspot 2, like the last one
+    await click('.mark-type[data-type=hazard]')
+    await click('.mark-sheet [data-act=undo]')
+    await mark()
+    expect(state.features.map((f) => f.name)).toEqual(['Hotspot 1', 'Hotspot 2'])
+    expect(state.features[1].symbol).toBe('hotspot')
+  })
+
+  it('nothing was remembered before it: the next one is a plain pin', async () => {
+    show()
+    await mark()
+    await click('.mark-type[data-type=water]')
+    await click('.mark-sheet [data-act=undo]')
+    await mark()
+    expect(state.features.map((f) => f.name)).toEqual(['Pin 1'])
+    expect(state.features[0].symbol).toBeUndefined()
+    expect(text('.mark-sub span')).toBe('Saved already. What is it?')
+  })
+})
+
+describe('the sheet looks again each second without drawing the whole app again', () => {
+  it('a position comes in while it is open: the offer appears, and App was not drawn for it', async () => {
+    fixArrives(-123.4, 48.4)
+    skew += 60_000 // that was a minute ago
+    show('showing')
+    await mark()
+    expect(text('.mark-where')).toMatch(/^Marked at the crosshair: the last GPS position is/)
+    expect(document.querySelector('.mark-offer')).toBeNull()
+    const drawn = renders
+    fixArrives(-123.4, 48.4)
+    await act(async () => void (await new Promise((r) => setTimeout(r, 2200))))
+    expect(text('.mark-offer')).toBe('Move it to where you are')
+    expect(renders).toBe(drawn)
   })
 })

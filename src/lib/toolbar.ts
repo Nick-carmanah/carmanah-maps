@@ -46,6 +46,26 @@ export const MORE_LABELS = {
 export type OwnMoreRow = keyof typeof MORE_LABELS
 
 /**
+ * The tag on More while an offline map is being saved. It sits on a corner of
+ * a button as narrow as 60 px, so it is a percentage or one short word: the
+ * Offline maps row in More says the rest (downloadNote).
+ *
+ * @param status "45%", "Waiting" (for signal), "Saving" (nothing counted yet), or ''
+ */
+export function downloadBadge(status: string): string {
+  if (!status) return ''
+  if (/^\d+%$/.test(status)) return status
+  return status === 'Waiting' ? 'Wait' : '0%'
+}
+
+/** The same in words, under Offline maps in More. */
+export function downloadNote(status: string): string | undefined {
+  if (!status) return undefined
+  if (status === 'Waiting') return 'Saving a map: waiting for signal'
+  return /^\d+%$/.test(status) ? `Saving a map now: ${status}` : 'Saving a map now'
+}
+
+/**
  * More: everything that isn't on the bar itself. The GPS tools list
  * themselves and are shown as they come, so one added there appears here.
  *
@@ -67,7 +87,7 @@ export function moreRows(input: {
   return [
     own('pin', '📍'),
     // One line each, so the whole list fits a small phone; the second line is only for news.
-    own('offline', '📥', download ? `Saving a map now: ${download}` : undefined),
+    own('offline', '📥', downloadNote(download)),
     ...gpsTools.map((t) => ({ key: `gps:${t.label}`, icon: t.icon, label: t.label, action: t.action })),
     own('import', '📂'),
     own('sendArea', '🗺'),
@@ -122,6 +142,17 @@ export function trackRows(
         row('discard', '🗑'),
       ]
   }
+}
+
+/**
+ * What a tap on Measure does. It starts measuring, and stops it again while
+ * nothing is drawn. A drawing with points is kept: a stray thumb or a double
+ * tap on the bar must not throw away a perimeter. Its own bar ends it (Save
+ * line, Save area, Done).
+ */
+export function measureTap(measuring: boolean, points: number): 'start' | 'stop' | 'keep' {
+  if (!measuring) return 'start'
+  return points > 0 ? 'keep' : 'stop'
 }
 
 /** What the Track button shows: a running track is seen without opening anything. */
