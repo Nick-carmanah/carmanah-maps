@@ -60,8 +60,8 @@ Legend: ✅ done · 🟡 partial · ⬜ todo · ➕ ours (no Avenza equivalent)
 | Geotagged photos on placemarks | Free | ✅ | Camera/photo picker per feature; thumbnails + full-screen viewer; blobs in IndexedDB |
 | Plot photos (geotagged photos → placemarks) | Free | ✅ | More → Plot photos: EXIF GPS position, time and direction read offline (JPEG, HEIC, PNG; own reader, no library) → placemarks in a "Photo Library" layer with the photo attached; photos without GPS are listed and skipped |
 | Attribute schema management (custom fields) | Free/Pro | ✅ | Typed per-layer schema (text, whole number, decimal, yes/no) with pick lists, edited in the layer sheet; per-feature extra fields too. Exported as Avenza `<Schema>`/`<SchemaData>` + `avenza:picklist` |
-| Custom symbol sets | Pro | ✅ | Built-in fire-ops set: DP, helispot, safety zone, staging, water, pump, medical, hazard, danger tree, hotspot, structure, beehive, camp. User-imported sets later |
-| Customize symbols/colors per feature | Free | ✅ | Color swatches + symbol picker in edit sheet |
+| Custom symbol sets | Pro | ✅ | 64 built-in field symbols, drawn for the app and the same on every phone: fire, hazards (wasp nest, danger tree, power line…), access (bridge, gate, culvert…), water, operations, communications, medical, values at risk. A pin keeps its symbol through KML, KMZ, GPX, CSV and QR. List and rules: `docs/symbols.md`. User-imported sets later |
+| Customize symbols/colors per feature | Free | ✅ | Symbol picker in the edit sheet: pictures in groups, search by everyday words ("bees", "tower", "hydro"), the ones used last first. Colour swatches for plain pins, lines and areas; a symbol has its own colours |
 | Geofences on features | Pro (unlimited) | ✅ | Per-feature toggle + radius; entry/exit toast, vibration, system notification; dashed outline on map |
 | Geofences on layers / map boundaries / global alerts | Pro | 🟡 | Feature fences unlimited; layer/boundary fences later |
 

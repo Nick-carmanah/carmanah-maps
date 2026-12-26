@@ -13,6 +13,8 @@ import {
 } from './geopdf-write'
 import { renderArea, type PrintLayers, type TileCheck } from '../map/print-render'
 
+export { areaMapProblems } from './send-area-problems'
+
 /**
  * "Send this area as a map": the glue between the sheet (SendAreaSheet), the
  * hidden-map renderer (print-render) and the PDF writer (geopdf-write), plus
@@ -95,6 +97,8 @@ export interface AreaMap {
   pieces: number
   failedTiles: number
   incomplete: boolean
+  /** Symbol keys whose picture could not be drawn: their pins are plain grey pins on this map. */
+  symbolsNotDrawn: string[]
 }
 
 export async function createAreaMap(options: AreaMapOptions): Promise<AreaMap> {
@@ -139,6 +143,7 @@ export async function createAreaMap(options: AreaMapOptions): Promise<AreaMap> {
     pieces: rendered.pieces.length,
     failedTiles: rendered.failedTiles,
     incomplete: rendered.incomplete,
+    symbolsNotDrawn: rendered.symbolsNotDrawn,
   }
 }
 

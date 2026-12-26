@@ -21,11 +21,11 @@
  */
 import type { Position } from 'geojson'
 import { strToU8, zipSync, type Zippable } from 'fflate'
-import { displaySymbol } from './avenza-icons'
 import { DEFAULT_FILL_OPACITY, DEFAULT_LINE_WIDTH, type UserFeature } from './features'
 import { KML_TYPE, layerTree, type AttrField, type Layer } from './layers'
 import { AVENZA_NS, CARMANAH_NS, GX_NS, KML_NS, NOTES_FIELD, PHOTOS_FIELD } from './kml'
-import { dotPng, symbolLabel } from './symbols'
+import { CSV_COLUMNS, dotPng, GPX_CREATOR, sharedSymbolKey } from './symbols'
+import { isFirstSetSymbol, isImportedIcon, isSymbolKeyShaped } from './symbol-set'
 import { toCsv } from './csv'
 import { bytesToBase64, filesystemPlugin, nativeCapacitor, sharePlugin } from './storage/capacitor'
 import { splitSegments } from './track'
@@ -48,7 +48,9 @@ export interface ExportInput {
   features: UserFeature[]
   /** Photos per feature id, oldest first (KMZ). */
   photos?: Map<string, Blob[]>
-  /** PNG for a pin symbol key (KMZ). Null = no icon file. */
+  /** Picture for a pin symbol key (KMZ): a PNG for a field or NWCG symbol,
+   * the stored picture for 'icon-<id>'. Null = none: a plain pin, or a key
+   * this version of the app can't draw. */
   symbolPng?: (symbol: string) => Promise<Blob | null>
 }
 
@@ -139,6 +141,25 @@ function pathsIn(tree: { layer: Layer; depth: number }[]): Map<string, string> {
 
 // ---------- KML ----------
 
+/** A symbol key our metadata can name: the shape of a key, and not a picture
+ * that only lives on this phone ('icon-…', which travels as a file instead). */
+const namedSymbol = (symbol: string | undefined): symbol is string =>
+  isSymbolKeyShaped(symbol) && !isImportedIcon(symbol)
+
+/**
+ * The attribute our metadata names a symbol in. `symbol` for the ones every
+ * version of the app can draw (the first field symbols and the NWCG set),
+ * `sym` for all the rest. Versions from before the field symbol set take any
+ * `symbol` as theirs and hide a pin whose symbol they have no picture for;
+ * they don't read `sym`, so for a newer symbol they show the picture in the
+ * file (KMZ) or a plain pin in the pin's colour (KML, QR). From this version
+ * on, a reader takes either and falls back the same way for a key it doesn't
+ * know (kml.ts, metaSymbolKey).
+ */
+function symbolAttribute(key: string): string {
+  return `${isFirstSetSymbol(key) ? 'symbol' : 'sym'}="${esc(key)}"`
+}
+
 export interface KmlAssets {
   /** Icon file path in the KMZ for a symbol key, or 'dot' for a plain pin. */
   iconPath?: (symbol: string | 'dot') => string | undefined
@@ -154,12 +175,17 @@ export function featuresToKml(input: ExportInput, opts: ExportOptions, assets: K
     return styles.get(body)!
   }
   const iconStyle = (symbol: string | undefined, color: string, remoteHref?: string) => {
-    const href = symbol
-      ? assets.iconPath?.(symbol)
-      : remoteHref ?? assets.iconPath?.('dot')
-    // A plain dot is a white icon tinted to the pin colour; symbol and
-    // remote icons keep their own colours.
-    const tint = !symbol && !remoteHref ? `<color>${kmlColor(color)}</color>` : ''
+    // The remote icon an imported pin came with (also when the pin is drawn
+    // as one of our symbols because of that icon's name: the symbol goes in
+    // our metadata, the icon stays the file's own), or a symbol's own picture
+    // (a KMZ carries one per symbol it can draw): these keep their own colours.
+    const own = remoteHref ?? (symbol ? assets.iconPath?.(symbol) : undefined)
+    // Everything else is a plain pin: a white dot tinted to the pin's colour.
+    // That includes a symbol with no picture in this file (a KML has none; a
+    // KMZ has none for a key this version can't draw): another app shows a
+    // pin in the right colour, and ours reads the symbol from the metadata.
+    const href = own ?? assets.iconPath?.('dot')
+    const tint = own ? '' : `<color>${kmlColor(color)}</color>`
     const icon = href
       ? `<Icon><href>${esc(href)}</href></Icon><hotSpot x="0.5" y="0.5" xunits="fraction" yunits="fraction"/>`
       : ''
@@ -249,10 +275,10 @@ export function featuresToKml(input: ExportInput, opts: ExportOptions, assets: K
     // What plain KML can't carry: our symbol key (and the pin colour behind
     // it), and geofence settings.
     // (Imported icons travel as files/ images instead: their ids are local.)
-    const symbolPin = f.kind === 'pin' && !!f.symbol && !f.symbol.startsWith('icon-')
+    const symbolPin = f.kind === 'pin' && namedSymbol(f.symbol)
     if (symbolPin || f.geofence) {
       const a = [`ref="${pid}"`]
-      if (symbolPin) a.push(`symbol="${esc(f.symbol!)}"`, `color="${esc(f.color)}"`)
+      if (symbolPin) a.push(symbolAttribute(f.symbol!), `color="${esc(f.color)}"`)
       if (f.geofence) {
         a.push(`fence="${f.geofence.radiusM ?? 0}"`, `fenceOn="${f.geofence.enabled ? 1 : 0}"`)
       }
@@ -301,7 +327,9 @@ export function featuresToKml(input: ExportInput, opts: ExportOptions, assets: K
   const children = (parentId: string | undefined) => tree.filter((t) => t.layer.parentId === parentId)
   const folder = (layer: Layer, depth: number): string => {
     const ind = '    ' + '  '.repeat(depth)
-    if (layer.style.symbol && !layer.style.symbol.startsWith('icon-')) meta.push(`      <carmanah:layer ref="${layerIds.get(layer.id)}" symbol="${esc(layer.style.symbol)}"/>`)
+    if (namedSymbol(layer.style.symbol)) {
+      meta.push(`      <carmanah:layer ref="${layerIds.get(layer.id)}" ${symbolAttribute(layer.style.symbol)}/>`)
+    }
     const items = [
       ...(byLayer.get(layer.id) ?? []).map((f) => placemark(f, layer.schema, ind + '  ')),
       ...children(layer.id).map((c) => folder(c.layer, depth + 1)),
@@ -347,15 +375,26 @@ export async function featuresToKmz(input: ExportInput, opts: ExportOptions): Pr
     zip[path] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }]
   }
 
-  // Icons: one file per symbol used, plus the tintable dot.
+  // Icons: one file per symbol used, named by its key, plus the tintable dot.
+  // A key this version can't draw goes out with the picture it came in with
+  // (symbolIcon), so the next phone has something to show for it too.
   const iconPaths = new Map<string, string>()
-  const symbols = new Set<string>()
-  for (const f of features) if (f.kind === 'pin' && f.symbol) symbols.add(f.symbol)
-  for (const { layer } of tree) if (layer.style.symbol) symbols.add(layer.style.symbol)
-  for (const sym of symbols) {
-    const png = await input.symbolPng?.(sym)
+  const symbols = new Map<string, string | undefined>()
+  const used = (symbol: string | undefined, picture: string | undefined) => {
+    if (symbol && !symbols.get(symbol)) symbols.set(symbol, picture)
+  }
+  // (A pin that still has the web icon it came with goes out with that link, not a file.)
+  for (const f of features) if (f.kind === 'pin' && !f.iconHref) used(f.symbol, f.symbolIcon)
+  for (const { layer } of tree) used(layer.style.symbol, layer.style.symbolIcon)
+  const taken = new Set<string>()
+  for (const [sym, picture] of symbols) {
+    const png = (await input.symbolPng?.(sym)) ?? (picture ? await input.symbolPng?.(picture) : null)
     if (!png) continue
-    const path = `files/${asciiSlug(sym, 'icon').slice(0, 48)}.${extFor(png, 'png')}`
+    const base = `files/${asciiSlug(sym, 'icon').slice(0, 48)}`
+    const ext = extFor(png, 'png')
+    let path = `${base}.${ext}`
+    for (let n = 2; taken.has(path.toLowerCase()); n++) path = `${base}_${n}.${ext}`
+    taken.add(path.toLowerCase())
     await store(path, png)
     iconPaths.set(sym, path)
   }
@@ -398,8 +437,10 @@ export function featuresToGpx(input: ExportInput, opts: ExportOptions): string {
     (time !== undefined ? `<time>${iso(time)}</time>` : '') +
     extra +
     `</${tag}>`
-  // GPX (and CSV below) can't carry Avenza's icon link, so a pin drawn as one
-  // of our symbols by the alias table is named by that symbol.
+  // GPX (and CSV below) carry a symbol as its key: exact, the same in every
+  // version of the app, and what older versions match too. They can't carry
+  // Avenza's icon link, so a pin drawn as one of our symbols by the alias
+  // table is named by that symbol.
   const wpts = features
     .filter((f) => f.kind === 'pin')
     .map((f) =>
@@ -410,7 +451,7 @@ export function featuresToGpx(input: ExportInput, opts: ExportOptions): string {
         f.createdAt,
         `<name>${esc(f.name)}</name>` +
           (f.notes ? `<desc>${esc(f.notes)}</desc>` : '') +
-          (displaySymbol(f) ? `<sym>${esc(symbolLabel(displaySymbol(f)))}</sym>` : ''),
+          (sharedSymbolKey(f) ? `<sym>${esc(sharedSymbolKey(f))}</sym>` : ''),
       ),
     )
   const trks = features
@@ -435,7 +476,8 @@ export function featuresToGpx(input: ExportInput, opts: ExportOptions): string {
     })
   return (
     `<?xml version="1.0" encoding="UTF-8"?>\n` +
-    `<gpx version="1.1" creator="Carmanah Maps" xmlns="http://www.topografix.com/GPX/1/1">\n` +
+    // The reader knows its own files by this creator (symbols.ts, isOwnGpxCreator).
+    `<gpx version="1.1" creator="${esc(GPX_CREATOR)}" xmlns="http://www.topografix.com/GPX/1/1">\n` +
     `  <metadata><name>${esc(opts.docName)}</name></metadata>\n` +
     [...wpts, ...trks].join('\n') +
     `\n</gpx>\n`
@@ -444,9 +486,9 @@ export function featuresToGpx(input: ExportInput, opts: ExportOptions): string {
 
 // ---------- CSV ----------
 
-const CSV_COLUMNS = ['Name', 'Latitude', 'Longitude', 'Altitude', 'Description', 'Layer', 'Symbol', 'Color', 'Created']
-
-/** Placemarks only (like Avenza): one row each, one column per attribute. */
+/** Placemarks only (like Avenza): one row each, one column per attribute.
+ * The first columns are CSV_COLUMNS, always: the reader knows its own files
+ * by them (symbols.ts, isOwnCsvHeader). */
 export function featuresToCsv(input: ExportInput, opts: ExportOptions): string {
   const { tree, features } = exportSelection(input, opts.layerIds)
   const paths = pathsIn(tree)
@@ -469,7 +511,7 @@ export function featuresToCsv(input: ExportInput, opts: ExportOptions): string {
       alt !== undefined ? num(alt) : '',
       f.notes,
       paths.get(f.layerId) ?? '',
-      symbolLabel(displaySymbol(f)),
+      sharedSymbolKey(f),
       f.color,
       iso(f.createdAt),
       ...keys.map((k) => attrs.get(k) ?? ''),

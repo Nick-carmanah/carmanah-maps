@@ -19,9 +19,9 @@
  * ordinary feature (copyToMyData).
  */
 import type { Position } from 'geojson'
-import { FIRE_SYMBOLS, type UserFeature } from './features'
+import type { UserFeature } from './features'
 import { parseKmlBytes } from './kml'
-import { NWCG_SYMBOLS } from './nwcg'
+import { isKnownSymbol } from './symbol-set'
 import { readOwnerPref, writeOwnerPref } from './storage/prefs'
 import { newId } from './compat'
 
@@ -94,9 +94,7 @@ const ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
 const FILE_RE = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,120}\.kml$/i
 const AS_OF_RE = /^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$/
 
-export function isKnownSymbol(key: string): boolean {
-  return !!FIRE_SYMBOLS[key] || NWCG_SYMBOLS.some((s) => s.key === key)
-}
+export { isKnownSymbol }
 
 const text = (v: unknown, max: number): string => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 
