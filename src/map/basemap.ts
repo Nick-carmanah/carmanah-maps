@@ -101,6 +101,20 @@ export const MAP_FONTSTACKS = [
 const [background, ...rest] = BASE_LAYERS
 const reliefAt = rest.findIndex((layer) => layer.id === 'waterway_tunnel')
 
+/**
+ * The terrain's credit in the map's corner. The tiles mix many sources, and
+ * their attribution page asks for each source's credit
+ * (github.com/tilezen/joerd/blob/master/docs/attribution.md): the ones for
+ * BC and its neighbours are written out, the rest are behind the link.
+ * "Canada terrain data contains information licensed under the Open
+ * Government Licence – Canada" is the statement that licence asks for.
+ */
+export const TERRAIN_CREDIT =
+  'Terrain: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank">Mapzen and others</a>. ' +
+  '3DEP, SRTM and GMTED2010 courtesy of the U.S. Geological Survey; ETOPO1: U.S. National Oceanic and Atmospheric Administration; ' +
+  'Canada terrain data contains information licensed under the Open Government Licence – Canada; ' +
+  'ArcticDEM: DigitalGlobe imagery, National Science Foundation awards 1043681, 1559691 and 1542736'
+
 export const MAP_STYLE: maplibregl.StyleSpecification = {
   version: 8,
   glyphs: GLYPHS_URL,
@@ -120,7 +134,7 @@ export const MAP_STYLE: maplibregl.StyleSpecification = {
       // packs keep (docs/fire-packs.md), so hillshade looks the same with or
       // without signal. z13–14 would make a 1M ha pack ~0.5 GB bigger.
       maxzoom: 12,
-      attribution: 'Terrain: Mapzen/AWS Open Data',
+      attribution: TERRAIN_CREDIT,
     },
   },
   layers: [

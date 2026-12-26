@@ -14,7 +14,7 @@ import {
 import { useUnitSettings } from '../hooks/useUnitSettings'
 import { UnitScaleControl } from './scale'
 import { CompassControl } from './compass-control'
-import { STATUS_COLORS, STATUS_FALLBACK_COLOR, type LiveFires } from '../lib/livefires'
+import { LIVE_FIRES_CREDIT, STATUS_COLORS, STATUS_FALLBACK_COLOR, type LiveFires } from '../lib/livefires'
 import {
   DEFAULT_FILL_OPACITY,
   DEFAULT_LINE_WIDTH,
@@ -799,8 +799,8 @@ const STATUS_COLOR_EXPR = [
 ] as unknown as maplibregl.ExpressionSpecification
 
 function addLiveFireLayers(map: MlMap) {
-  map.addSource('live-perimeters', { type: 'geojson', data: EMPTY_FC })
-  map.addSource('live-points', { type: 'geojson', data: EMPTY_FC })
+  map.addSource('live-perimeters', { type: 'geojson', data: EMPTY_FC, attribution: LIVE_FIRES_CREDIT })
+  map.addSource('live-points', { type: 'geojson', data: EMPTY_FC, attribution: LIVE_FIRES_CREDIT })
 
   map.addLayer({
     id: 'live-perim-fill',

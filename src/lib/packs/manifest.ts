@@ -93,7 +93,9 @@ export interface Catalog {
 
 export const BASEMAP_ATTRIBUTION = 'OpenFreeMap © OpenMapTiles Data from OpenStreetMap'
 export const TERRAIN_ATTRIBUTION =
-  'Terrain: Mapzen/AWS Open Data. Contains information licensed under the Open Government Licence – Canada'
+  'Terrain: Mapzen terrain tiles on AWS Open Data. 3DEP, SRTM and GMTED2010 courtesy of the U.S. Geological Survey; ' +
+  'ETOPO1: U.S. National Oceanic and Atmospheric Administration; ' +
+  'Canada terrain data contains information licensed under the Open Government Licence – Canada'
 
 const PACK_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
 const FILE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}\.pmtiles$/

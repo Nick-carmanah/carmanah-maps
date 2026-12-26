@@ -106,7 +106,7 @@ AWS's PNG. Two builds with the same inputs (`--created`, a pinned
       "attribution": "OpenFreeMap © OpenMapTiles Data from OpenStreetMap" },
     { "name": "terrain.pmtiles", "source": "terrain", "format": "png", "encoding": "terrarium",
       "minzoom": 6, "maxzoom": 12, "tiles": 160, "bytes": 5732315, "sha256": "14dc…",
-      "from": "aws-terrain-tiles", "attribution": "Terrain: Mapzen/AWS Open Data. …" }
+      "from": "aws-terrain-tiles", "attribution": "Terrain: Mapzen terrain tiles on AWS Open Data. …" }
   ],
   "bytes": 9756622,
   "attribution": "…",
