@@ -53,6 +53,24 @@ export function writeOwnerPref(name: string, value: string): void {
   }
 }
 
+/** The names of this page's person's settings that start with `start` (without the person's prefix). */
+export function ownerPrefNames(start: string): string[] {
+  const store = storage()
+  if (!store) return []
+  const prefix = ownerPrefKey(start)
+  const cut = ownerPrefKey('').length
+  const names: string[] = []
+  try {
+    for (let i = 0; i < store.length; i++) {
+      const key = store.key(i)
+      if (key?.startsWith(prefix)) names.push(key.slice(cut))
+    }
+  } catch {
+    // blocked: none
+  }
+  return names
+}
+
 /** Remove one of this page's person's settings (best effort). */
 export function removeOwnerPref(name: string): void {
   try {

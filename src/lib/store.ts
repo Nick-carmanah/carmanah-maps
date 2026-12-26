@@ -202,21 +202,29 @@ export interface KvChange {
 }
 
 /**
- * Read the personal record `key`, then make the change `decide` asks for,
- * in ONE transaction: nothing else writes in between, and all of the change
- * lands or none of it. `decide` returning null changes nothing. Resolves
- * what it returned.
+ * Read the personal record `key` (and, with `withGroup`, every record under
+ * `key/`), then make the change `decide` asks for, in ONE transaction:
+ * nothing else writes in between, and all of the change lands or none of
+ * it. `decide` returning null changes nothing. Resolves what it returned.
  */
-export async function kvTransact(key: string, decide: (current: unknown) => KvChange | null): Promise<KvChange | null> {
+export async function kvTransact(
+  key: string,
+  decide: (current: unknown, group: unknown[]) => KvChange | null,
+  withGroup = false,
+): Promise<KvChange | null> {
   const store = await db()
   // Decided before the transaction is made would let another write in between: decided inside it.
   const tx = store.transaction(['kv', 'features'], 'readwrite')
   const kv = tx.objectStore('kv')
-  const change = decide(await kv.get(key))
+  const [current, group] = await Promise.all([
+    kv.get(key),
+    withGroup ? kv.getAll(IDBKeyRange.bound(`${key}/`, `${key}/\uffff`)) : Promise.resolve([]),
+  ])
+  const change = decide(current, group)
   const ops: Promise<unknown>[] = []
   for (const [k, value] of Object.entries(change?.put ?? {})) ops.push(kv.put(value, k))
-  const group = change?.deleteGroup
-  if (group) ops.push(kv.delete(group), kv.delete(IDBKeyRange.bound(`${group}/`, `${group}/\uffff`)))
+  const del = change?.deleteGroup
+  if (del) ops.push(kv.delete(del), kv.delete(IDBKeyRange.bound(`${del}/`, `${del}/\uffff`)))
   for (const f of change?.features ?? []) ops.push(tx.objectStore('features').put(f))
   await Promise.all([...ops, tx.done])
   return change

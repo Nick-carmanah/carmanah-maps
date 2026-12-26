@@ -685,7 +685,8 @@ export default function App() {
       })
       trackSavingRef.current = false
       setTrackSaving(false)
-      if (!saved)
+      // Not saved because of another window: the recorder has said why.
+      if (!saved && !track.saveExplained())
         showToast(
           `Couldn't save the track. It's still here. The phone may be out of space: free some, then tap ${as === 'area' ? 'Save as area' : 'Save track'} again.`,
           true,

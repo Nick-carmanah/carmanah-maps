@@ -134,6 +134,35 @@ describe('no fix is lost', () => {
   })
 })
 
+describe('the phone’s clock', () => {
+  it('a fix or two from before the last one kept are dropped; three in a row, each later, mean the clock went back', () => {
+    const t = newLiveTrack()
+    walk(t, { north: 0, time: T0 }, 5)
+    // The clock set back an hour: fixes now read an hour early.
+    const back = T0 - 3_600_000
+    expect(addFix(t, { position: at(0, 25), time: back })).toBe('stale')
+    expect(addFix(t, { position: at(0, 30), time: back + 1000 })).toBe('stale')
+    expect(addFix(t, { position: at(0, 35), time: back + 2000 })).toBe('clock-back')
+    expect(addFix(t, { position: at(0, 40), time: back + 3000 })).toBe('kept')
+    // A new part: nothing drawn or counted across the change.
+    expect(t.starts).toEqual([5])
+    expect(t.points).toHaveLength(7)
+  })
+
+  it('a kept position handed over again and again never counts as the clock going back', () => {
+    const t = newLiveTrack()
+    walk(t, { north: 0, time: T0 }, 5)
+    for (let i = 0; i < 6; i++) expect(addFix(t, { position: at(0, 0), time: T0 - 60_000 })).toBe('stale')
+    expect(t.points).toHaveLength(5)
+  })
+
+  it('fixes taken before recording started or carried on are not recorded', () => {
+    const t = newLiveTrack(T0)
+    expect(addFix(t, { position: at(0, 0), time: T0 - 5000 })).toBe('stale')
+    expect(addFix(t, { position: at(0, 0), time: T0 + 1000 })).toBe('kept')
+  })
+})
+
 describe('fixes that cannot be real', () => {
   it('one wild fix 50 km away is dropped and adds nothing', () => {
     const t = newLiveTrack()
@@ -233,9 +262,15 @@ describe('running totals', () => {
       const live = liveStats(t)
       expect(live.distanceM, `step ${i}`).toBeCloseTo(full.distanceM, 6)
       expect(live.durationMs, `step ${i}`).toBe(full.durationMs)
-      // Every segment but the one being recorded has two fixes or more.
-      const lens = splitSegments(t.points, t.starts).map((p) => p.length)
-      expect(lens.slice(0, -1).every((n) => n >= 2), `step ${i}`).toBe(true)
+      // A lone fix is never left beside a gap in the fixes (it is joined across it); only
+      // between the person's own Pauses (kept, of no length, at Stop).
+      const parts = splitSegments(t.points, t.starts)
+      parts.slice(0, -1).forEach((part, k) => {
+        if (part.length > 1) return
+        const before = k > 0 ? parts[k - 1][parts[k - 1].length - 1] : null
+        expect(before?.gapAfter, `step ${i}, part ${k}`).toBeFalsy()
+        expect(part[0].gapAfter, `step ${i}, part ${k}`).toBeFalsy()
+      })
     })
     expect(checked).toBeGreaterThan(100)
     expect(t.points.length).toBeGreaterThan(2000)

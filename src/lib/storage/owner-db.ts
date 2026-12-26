@@ -95,12 +95,14 @@ export function openOwnerDb(ownerId: string): Promise<IDBPDatabase<OwnerDB>> {
           BLOCKED_MS,
         )
       },
-      blocking() {
+      blocking(_current, wanted) {
         // Another page wants to upgrade or delete this database: a newer
         // version of the app, or the crew app removing this person. Let it,
-        // and reload so this page neither blocks it nor writes on afterwards
-        // (not even on its way out: releaseOwner).
-        releaseOwner(ownerId)
+        // and reload so this page neither blocks it nor writes on afterwards.
+        // Being deleted (no version wanted): nothing of this person's is
+        // written again, not even on the way out (releaseOwner). Upgraded:
+        // settings still are (a track's last fixes, as the page closes).
+        if (wanted === null) releaseOwner(ownerId)
         void opening.then((d) => d.close(), () => {})
         opened.delete(ownerId)
         if (typeof location !== 'undefined' && typeof location.reload === 'function') {

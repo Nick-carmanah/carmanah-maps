@@ -26,13 +26,13 @@ hand-off (the website, or a signed-out phone) the owner is `guest`.
 | What | Where | Personal? |
 |---|---|---|
 | Layers, features (pins, lines, areas, tracks), photos, KMZ icons, personal flags | IndexedDB `carmanah-maps.<ownerId>` (stores `layers`, `features`, `photos`, `icons`, `kv`) | yes |
-| The track being recorded, until it is saved or discarded ([navigation.md](navigation.md#recording-a-track)) | same database, `kv`: `track-recording` and `track-recording/<page>` | yes |
+| Tracks being recorded, until saved or discarded ([navigation.md](navigation.md#recording-a-track)) | same database, `kv`: `recording/<id>` and `recording/<id>/<page>`, one set per recording | yes |
 | Maps library records | same database, `maps` | yes |
 | Pre-layers imports (`overlays`) and pre-library GeoPDF images (`rasters`) | same database | yes |
 | Imported map files: originals, PMTiles pyramids | Files under `maps/<ownerId>/`: Capacitor Filesystem `Directory.LibraryNoCloud` in the app (iOS `Library/NoCloud`: not backed up, not in the Files app), OPFS on the website, or the `files` store of the owner's database on browsers without OPFS | yes |
 | Units of measurement, call-sign profile | localStorage `carmanah-maps.<ownerId>.units`, `carmanah-maps.<ownerId>.profile` | yes |
-| The last points of a track being recorded, kept as Maps leaves the screen in case the database write doesn't finish | localStorage `carmanah-maps.<ownerId>.track-tail` (gone once the database has them) | yes |
-| Which recording was discarded, in case removing it failed | localStorage `carmanah-maps.<ownerId>.track-gone` (gone once it is removed) | yes |
+| The last points of a track being recorded, kept as Maps leaves the screen in case the database write doesn't finish | localStorage `carmanah-maps.<ownerId>.track-tail.<id>.<page>` (gone once the database has them) | yes |
+| A recording discarded whose removal failed | localStorage `carmanah-maps.<ownerId>.track-gone.<id>` (gone once it is removed) | yes |
 | Live-fire cache (BC Wildfire Service data) | IndexedDB `carmanah-maps` → `kv` (`livefires`) | no, shared |
 | Basemap packs | `maps/_packs/<packId>/` | no, shared |
 | Display toggles: grid, basemap choice, live-fire layer on/off | localStorage `carmanah-grid`, `carmanah-basemap`, `carmanah-live-*` | no, per phone |
@@ -106,11 +106,13 @@ It does four things:
 4. **Settings again**, in case a map page open as that person wrote one
    while it was closing.
 
-A map page that is told to let go (the delete above, or a newer version of
-the app upgrading the database) writes nothing of that person's again until
-it reloads (`releaseOwner` in `src/lib/storage/owner.ts`): no database
-write, which would create the database again, and no setting. So a track
-being recorded at that moment can't put any of its points back.
+A map page that is told to let go because the database is being deleted
+writes nothing of that person's again until it reloads (`releaseOwner` in
+`src/lib/storage/owner.ts`): no database write, which would create the
+database again, and no setting. So a track being recorded at that moment
+can't put any of its points back. Told to let go because a newer version of
+the app is upgrading the database, it closes and reloads too, but may still
+keep a track's last fixes in the settings on its way out.
 
 What it guarantees:
 

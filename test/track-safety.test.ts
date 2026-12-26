@@ -173,9 +173,19 @@ async function startTrack(page: Page) {
 }
 
 /** The stored copy of the track being recorded: how many points, and in what state. */
-async function stored(page: Page): Promise<{ count: number; phase: string } | undefined> {
-  const { head } = await page.store.getKvGroup('track-recording')
-  return head as { count: number; phase: string } | undefined
+/** The points of tracks kept in the settings as Maps was about to stop. */
+const tails = () => Object.keys(localStorage).filter((k) => k.startsWith('carmanah-maps.u-crew-1.track-tail.'))
+
+/** The stored copies of tracks being recorded (lib/track-journal.ts): one header each. */
+async function recordings(page: Page) {
+  const { items } = await page.store.getKvGroup('recording')
+  return items.filter((i) => (i as { v?: number }).v === 1) as { id: string; writer: string; count: number; phase: string; savedAt: number }[]
+}
+
+/** The stored copy of the track: the one with points (or, with none, the only one). */
+async function stored(page: Page) {
+  const all = await recordings(page)
+  return all.find((r) => r.count > 0) ?? all[0]
 }
 
 async function screenGoes(page: Page, state: DocumentVisibilityState) {
@@ -266,11 +276,11 @@ describe('stored as it records, offered back at the next start', () => {
     expect((shared.map!.trackPoints as unknown[]).length).toBe(10)
     expect(shared.map!.trackBreaks).toEqual([])
     // Once the database has them all, the copy kept in the settings goes.
-    expect(localStorage.getItem('carmanah-maps.u-crew-1.track-tail')).not.toBeNull()
+    expect(tails()).toHaveLength(1)
     phoneFull(false)
     await screenGoes(page, 'hidden')
     expect(await stored(page)).toMatchObject({ count: 10 })
-    expect(localStorage.getItem('carmanah-maps.u-crew-1.track-tail')).toBeNull()
+    expect(tails()).toEqual([])
   })
 
   it('after a forced close: what was last written comes back', async () => {
@@ -371,7 +381,79 @@ describe('nothing is lost at Stop, or to a stale fix', () => {
   })
 })
 
+describe('nothing stored stops the next track from being kept', () => {
+  it('Track tapped and Maps closed before any fix; then a track recorded and Maps closed: that track is offered back', async () => {
+    const first = await startApp()
+    await startTrack(first)
+    // Closed before the GPS found anything.
+    await first.run(() => window.dispatchEvent(new Event('pagehide')))
+    await first.unmount()
+    const second = await startApp()
+    expect(second.banner()).toBeNull()
+    await startTrack(second)
+    await record(second, 5)
+    await second.run(() => window.dispatchEvent(new Event('pagehide')))
+    await second.unmount()
+    const third = await startApp()
+    expect(third.banner()?.textContent).toContain("This track wasn't finished when Maps closed")
+    expect(third.banner()?.textContent).toContain('40 m')
+  })
+})
+
 describe('two pages, one track', () => {
+  /** Fixes to one page only (each page's GPS listener, captured when it started). */
+  const fixTo = (listeners: ((p: GeolocationPosition) => void)[], east: number, north: number) => {
+    const [lng, lat] = at(east, north)
+    const pos = { coords: { longitude: lng, latitude: lat, accuracy: 5, altitude: 300, altitudeAccuracy: 5, speed: null, heading: null }, timestamp: Date.now() } as unknown as GeolocationPosition
+    for (const ok of listeners) ok(pos)
+  }
+
+  it('saved from a stale offer in a second window: nothing is lost, it is brought up to date and saved whole', async () => {
+    const first = await startApp()
+    await startTrack(first)
+    await record(first, 5)
+    await screenGoes(first, 'hidden')
+    await screenGoes(first, 'visible')
+    const firstGps = [...shared.fixes]
+    // A second window, opened now: it is offered the first 40 m.
+    const second = await startApp()
+    expect(second.banner()?.textContent).toContain('40 m')
+    // The first records on, and stores it.
+    for (let i = 5; i < 10; i++) await first.run(() => fixTo(firstGps, 0, i * 10))
+    await screenGoes(first, 'hidden')
+    await screenGoes(first, 'visible')
+    expect(await stored(first)).toMatchObject({ count: 10 })
+    // Save in the second window: it doesn't save its 40 m over the 90 m; it shows the 90 m and asks again.
+    await second.click(second.button('Save track'))
+    expect(second.toast()).toContain('This track was still being recorded in another window')
+    expect(second.banner()?.textContent).toContain('90 m')
+    expect((await second.store.listFeatures()).filter((f) => f.kind === 'line')).toEqual([])
+    await second.click(second.button('Save track'))
+    expect(second.banner()).toBeNull()
+    expect((await second.store.listFeatures()).filter((f) => f.kind === 'line').map((f) => f.coordinates.length)).toEqual([10])
+  })
+
+  it('back from the back/forward cache after its track was dealt with elsewhere: it stops, and writes nothing back', async () => {
+    const first = await startApp()
+    await startTrack(first)
+    await record(first, 5)
+    await screenGoes(first, 'hidden')
+    await screenGoes(first, 'visible')
+    const second = await startApp()
+    await second.click(second.button('Discard'))
+    await second.click(second.button('Tap again to discard'))
+    // The first page comes back from the cache (no visibility change on the way).
+    await first.run(() => {
+      const shown = new Event('pageshow')
+      Object.defineProperty(shown, 'persisted', { value: true })
+      window.dispatchEvent(shown)
+    })
+    await first.settle()
+    expect(first.banner()).toBeNull()
+    expect(first.toast()).toContain('This track was saved, discarded or carried on in another Maps window')
+    expect(await recordings(first)).toEqual([])
+  })
+
   it('discarded in a second window: the first stops, says so, and writes nothing back', async () => {
     const first = await startApp()
     await startTrack(first)
@@ -390,7 +472,7 @@ describe('two pages, one track', () => {
     expect(first.banner()).toBeNull()
     expect(first.toast()).toContain('This track was saved, discarded or carried on in another Maps window')
     expect(await stored(first)).toBeUndefined()
-    expect(localStorage.getItem('carmanah-maps.u-crew-1.track-tail')).toBeNull()
+    expect(tails()).toEqual([])
   })
 
   it('carried on in a second window: that one records it, the first stops', async () => {
@@ -411,6 +493,35 @@ describe('two pages, one track', () => {
 })
 
 describe('a full phone', () => {
+  it('a projected point that fails to save keeps its sheet, and two taps on Save make one pin', async () => {
+    const page = await startApp()
+    await page.click(page.bar('goto'))
+    await page.click([...page.host.querySelectorAll<HTMLButtonElement>('.tool-row')].find((b) => b.textContent?.includes('Project a point')))
+    await page.run(() => fix(0, 0))
+    await page.settle()
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    const [bearing, distance] = [...page.host.querySelectorAll<HTMLInputElement>('.project-sheet .nav-input')]
+    await page.run(() => {
+      setter.call(bearing, '45')
+      bearing.dispatchEvent(new Event('input', { bubbles: true }))
+      setter.call(distance, '250')
+      distance.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await page.settle()
+    phoneFull(true)
+    await page.click(page.button('Save placemark'))
+    expect(page.toast()).toContain("Couldn't save the pin")
+    expect(page.host.querySelector('.project-sheet')).not.toBeNull()
+    phoneFull(false)
+    await page.run(() => {
+      page.button('Save placemark')!.click()
+      page.button('Save placemark')!.click()
+    })
+    await page.settle()
+    expect((await page.store.listFeatures()).filter((f) => f.kind === 'pin')).toHaveLength(1)
+    expect(page.host.querySelector('.project-sheet')).toBeNull()
+  })
+
   it('a track that fails to save stays on screen with a message, and saves once there is room', async () => {
     const page = await startApp()
     await startTrack(page)

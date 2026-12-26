@@ -66,13 +66,20 @@ climb.
   time Maps was closed. On a shared phone it comes back only to the person
   who recorded it, and removing that person from the phone removes it,
   even with the map open at that moment (the page then writes nothing more
-  of theirs).
+  of theirs). Each recording is kept on its own, so nothing stored can stop
+  the next one being kept: a recording closed before its first fix is
+  simply not offered, and is tidied away later.
 - **One track, two windows.** On the website, a second window opened while
   the first records is offered the track too, but writes nothing of it
-  unless the person carries on, saves or discards it there. Then the first
-  window stops, and says the track was saved, discarded or carried on in
-  another window. A page brought back with the browser's Back button after
-  its track was saved elsewhere stops the same way; it never writes the
+  unless the person carries on, saves or discards it there, and never over
+  what the first window stored: carrying on takes over the track as it is
+  stored then, with everything the first window recorded; saving or
+  discarding a track that has grown since the second window read it does
+  nothing, shows it as it is now and asks again. The first window then
+  stops, and says the track was saved, discarded or carried on in another
+  window; only the last few seconds it hadn't stored yet are not kept, as
+  in a crash. A page brought back with the browser's Back button after its
+  track was dealt with elsewhere stops the same way; it never writes the
   track back. The crew app has one map page.
 - **Recording pauses while the phone is locked or Maps is in the
   background.** This is true in the crew app on iPhone and Android, and on
@@ -92,10 +99,14 @@ climb.
   a minute without one means the signal or the app stopped. Someone who
   stood still meanwhile comes back near where they were, and the line
   simply carries on.
-- **No fix is thrown away.** A part of the line with a single fix (one look
-  at the phone between locks, a moment between two pauses) can't be drawn
-  on its own, so it joins the line before it (or the next fix, if it is the
-  first): ten looks with one fix each make one line of ten points. Stop
+- **No fix is thrown away.** A part of the line with a single fix can't be
+  drawn on its own. Across a gap in the fixes (one look at the phone
+  between locks) it joins the line before it, or else the next fix, as a
+  straight leg, if that leg could be real: ten looks with one fix each make
+  one line of ten points. Across the person's own Pause, or carrying on
+  after Maps closed, nothing is joined: the fix is kept as a part of no
+  length, so no line is drawn and no distance or time is counted across the
+  pause. It goes out and comes back in KML and GPX like any part. Stop
   never drops a fix, and only a track of one fix or none is "too short to
   save".
 - **When a fix was taken, not when it arrived.** After a lock or Resume a
@@ -103,6 +114,10 @@ climb.
   timed by when it was taken, worked out from the fixes themselves (never
   from the GPS's clock against the phone's), so such a position doesn't
   look new and draw a false leg; one from before Resume is not recorded.
+  If the phone's clock is set back, fixes look older than the last one
+  kept: one or two are dropped, and after three in a row, each later than
+  the one before, Maps says the clock went back and carries on in a new
+  part.
 - **Fixes that can't be real are dropped.** A fix the phone says is coarser
   than 100 m (a cell-tower position; GPS under trees reads 20–65 m, an
   iPhone's Wi-Fi position 65 m). After 15 s of nothing but those, Maps says
@@ -141,7 +156,7 @@ climb.
 | Settings | `src/lib/nav-settings.ts`, `src/components/NavigationSettings.tsx` |
 | Alerts, keep screen on | `src/lib/nav-alerts.ts` |
 | Track maths: a fix at a time (gaps, dropped fixes, running totals), segments, the live line in two parts | `src/lib/track.ts` (pure; `test/track-recording.test.ts`, `test/track-pause.test.ts`) |
-| The track being recorded, stored as it grows and read back at start | `src/lib/track-journal.ts` (the person's `kv` store, records `track-recording` and `track-recording/<page>`; each recording has an id and names the page writing it, and every write, take-over and removal checks that in the same transaction; saving stores the feature and removes the recording together; as Maps leaves the screen, the points the database hasn't got yet also go at once to `carmanah-maps.<ownerId>.track-tail` in localStorage, since a database write started then may not finish; a failed removal after Discard is marked in `…track-gone`; `test/track-journal.test.ts`) |
+| The track being recorded, stored as it grows and read back at start | `src/lib/track-journal.ts` (the person's `kv` store, each recording on its own: `recording/<id>` and `recording/<id>/<page>`; the header names the page writing it, and every write, take-over, save and removal reads the stored recording in the same transaction (`kvTransact` in `src/lib/store.ts`); saving stores the feature and removes the recording together; as Maps leaves the screen, the points the database hasn't got yet also go at once to `carmanah-maps.<ownerId>.track-tail.<id>.<page>` in localStorage, since a database write started then may not finish, and only the writer's tail ever adds to what is stored; a failed removal after Discard is marked in `…track-gone.<id>`; `test/track-journal.test.ts`, `test/track-recorder-hook.test.ts`) |
 | Recording: GPS, clock, screen on, Maps leaving the screen, offered back, two-tap Discard | `src/hooks/useTrackRecorder.ts`; the banner and saving in `src/App.tsx` (`test/track-safety.test.ts` runs the whole app) |
 | UI and state | `src/hooks/useNavTools.tsx` (like `useGpsTools`: App opens its list from the tool bar's Go to button and renders its view), `NavPanel`, `NavSheet`, `RoutePanel`, `ProjectSheet`, `FeaturePicker`, `navigation.css` |
 

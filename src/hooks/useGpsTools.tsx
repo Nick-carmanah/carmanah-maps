@@ -49,6 +49,8 @@ export function useGpsTools(deps: GpsToolsDeps): { tools: ToolEntry[]; view: Rea
   const [open, setOpen] = useState<'average' | 'info' | null>(null)
   useBackLayer(open != null, () => setOpen(null))
   const photoInputRef = useRef<HTMLInputElement>(null)
+  /** A GPS average being stored: a second Save waits for it. */
+  const savingRef = useRef(false)
   const depsRef = useRef(deps)
   depsRef.current = deps
 
@@ -131,6 +133,9 @@ export function useGpsTools(deps: GpsToolsDeps): { tools: ToolEntry[]; view: Rea
           layers={deps.layers}
           onClose={() => setOpen(null)}
           onSave={(p: AveragedPlacemark) => {
+            // One pin however often Save is tapped while it is being stored.
+            if (savingRef.current) return
+            savingRef.current = true
             // The sheet, and the average in it, stay until the pin is stored (a full phone).
             void Promise.resolve(
               deps.createPin(p.position, p.notes, {
@@ -139,6 +144,7 @@ export function useGpsTools(deps: GpsToolsDeps): { tools: ToolEntry[]; view: Rea
                 attributes: p.attributes,
               }),
             ).then((saved) => {
+              savingRef.current = false
               if (saved !== null) setOpen(null)
             })
           }}

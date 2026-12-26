@@ -89,6 +89,8 @@ function readJson(name: string): unknown {
  */
 export function useNavTools(deps: NavToolsDeps) {
   const depsRef = useRef(deps)
+  /** A projected point being stored: a second Save waits for it. */
+  const savingPoint = useRef(false)
   depsRef.current = deps
   const { map, features, hiddenLayerIds } = deps
   const settings = useNavSettings()
@@ -405,9 +407,13 @@ export function useNavTools(deps: NavToolsDeps) {
   )
 
   const savePoint = (p: ProjectedPoint) => {
+    // One pin however often Save is tapped while it is being stored.
+    if (savingPoint.current) return
+    savingPoint.current = true
     // The sheet, and the bearing and distance typed in it, stay until the pin is stored (a full phone).
     void Promise.resolve(deps.createFeature('pin', p.position, `Projected ${p.description}`, { label: 'Projected' })).then(
       (saved) => {
+        savingPoint.current = false
         if (saved !== null) setOpen(null)
       },
     )
