@@ -1,7 +1,7 @@
 # Field symbols
 
 A pin can carry a picture of what it marks: a flame for a hotspot, a wasp for
-a nest, a tower, a bridge, a locked gate. There are 64, drawn for this app,
+a nest, a tower, a bridge, a locked gate. There are 66, drawn for this app,
 the same on every phone, and a pin keeps its symbol whichever way it is sent
 from one Carmanah Maps to another.
 
@@ -90,7 +90,7 @@ from. "Also found by" are the search words in the picker.
 |---|---|---|---|
 | `hazard` | Hazard | danger, caution, warning, watch out, unsafe | own |
 | `wasp-nest` | Wasp nest | wasp, bee, bees, bee nest, hornet, yellowjacket, yellow jacket, sting, stings, nest | own |
-| `danger-tree` | Danger tree | snag, hazard tree, widowmaker, widow maker, leaner, dead tree, dt | Temaki `tree_leafless` |
+| `danger-tree` | Danger tree | hazard tree, snag, widowmaker, widow maker, leaner, dead tree, dt | Temaki `tree_leafless` |
 | `power-line` | Power line | pole, telephone pole, phone pole, telephone line, phone line, hydro, hydro line, hydro pole, utility pole, power pole, wires, transmission, transmission line, transmission tower, tower, pylon | Temaki `utility_pole` |
 | `downed-line` | Downed line | line down, wire down, fallen line, live wire, power line down, electrical, shock | own |
 | `propane-tank` | Propane tank | propane, gas, tank, cylinder, lpg, explosion | Temaki `propane_tank` |
@@ -123,7 +123,7 @@ from. "Also found by" are the search words in the picker.
 | Key | Name | Also found by | Drawn from |
 |---|---|---|---|
 | `water` | Water source | water, creek, lake, pond, river, draft, fill site, fill | own |
-| `pump` | Pump | pump site, portable pump, mark 3, wajax, wick | Temaki `powered_pump` |
+| `pump` | Pump site | pump, portable pump, water pump, mark 3, wajax, wick | Temaki `powered_pump` |
 | `water-tank` | Water tank | tank, bladder, pumpkin, porta tank, relay tank, reservoir, cistern | Temaki `storage_tank` |
 | `hydrant` | Hydrant | fire hydrant, standpipe, municipal water | Temaki `fire_hydrant` |
 | `sprinkler` | Sprinkler | sprinklers, structure protection, sps, irrigation | own |
@@ -137,10 +137,10 @@ from. "Also found by" are the search words in the picker.
 | `camp` | Camp | fire camp, base camp, spike camp, tents, sleep | Maki `campsite` |
 | `staging` | Staging | staging area, muster, marshal, assembly | own |
 | `drop-point` | Drop point | drop, drop off, supplies, delivery, dp | own |
-| `helispot` | Helispot | helipad, heli, helicopter, landing, lz, pad | Maki `heliport` |
+| `helispot` | Helispot | heli spot, helipad, heli, helicopter, landing, lz, pad | Maki `heliport` |
 | `safety-zone` | Safety zone | safe, safety, sz, refuge, the black | own |
 | `lookout` | Lookout | look out, spotter, watch, viewpoint, binoculars | Temaki `binoculars` |
-| `command-post` | Command post | icp, command, incident command, ic, office, hq, flag | own |
+| `command-post` | Command post | incident command post, incident commander post, icp, command, incident command, ic, office, hq, flag | own |
 | `fuel-cache` | Fuel cache | fuel, gas, diesel, jerry can, fuel site, tidy tank | Maki `fuel` |
 | `equipment-cache` | Equipment cache | gear, tools, cache, equipment, supplies, tool cache | Temaki `toolbox` |
 | `heavy-equipment` | Heavy equipment | dozer, bulldozer, cat, excavator, machine, skidder, iron, equipment | Temaki `bulldozer` |
@@ -154,10 +154,27 @@ always has.
 
 | Key | Name | Also found by | Drawn from |
 |---|---|---|---|
-| `radio-tower` | Radio tower | tower, repeater, antenna, radio, comms, cell tower, mast | Maki `communications-tower` |
-| `cell-signal` | Cell signal | cell, service, reception, bars, signal, phone, coverage | own |
+| `radio-tower` | Radio tower | repeater, radio repeater, repeater or radio tower, tower, antenna, radio, comms, cell tower, mast | Maki `communications-tower` |
+| `cell-signal` | Cell signal | cell phone service, cell service, phone service, cell, service, reception, bars, signal, phone, coverage | own |
 | `no-signal` | No signal | dead zone, no service, no cell, no reception, no coverage, no bars | own |
 | `weather-station` | Weather station | weather, wind, windsock, fire weather, wx, raws | Temaki `windsock` |
+| `weather-unit` | Mobile weather unit | mwu, portable weather station, weather unit, quick deploy, remote weather, portable raws, fire weather, wx | own |
+| `rain-gauge` | Rain gauge | rain gage, rain, rainfall, precipitation, precip, gauge, gage, mm | own |
+
+The last two were added after the first 64, both drawn for this app:
+
+- **Mobile weather unit** is the weather station a crew carries in and sets
+  up on a fire: wind cups on a mast on a tripod. The cups follow the NWCG's
+  own sign for a mobile weather unit, which is an anemometer; the tripod says
+  it is the portable one. The fixed **Weather station** stays a windsock, and
+  nothing in the new picture is a pole with something flying from it. Its key
+  is `weather-unit`, not `mobile-weather-unit`: see "Adding a symbol".
+- **Rain gauge** is rain falling into a gauge: three drops over a
+  straight-sided tube with a wide rim, the water in it and two marks.
+
+| On the map, in both looks | In the picker, in both looks |
+|---|---|
+| ![The two new symbols beside the windsock on the map, Dark and Sunlight](symbols/new-symbols-map.jpg) | ![The picker's Communications and weather group, Dark and Sunlight](symbols/new-symbols-picker.jpg) |
 
 ### Medical
 
@@ -190,18 +207,69 @@ White on green, never a red cross on white: that emblem is protected by law.
 | `sample-plot` | Sample plot | plot, survey, sample, monitoring, cruise | own |
 | `question` | Question | unknown, check, confirm, unsure, verify, not sure | own |
 
+### Other names a symbol answers to
+
+A file names a symbol by its key, by its name, or by one of the other names
+below, however it is capitalised or punctuated ("Heli Spot", `heli_spot`,
+`Heli spot.png`). The search words in the tables above do not count in a
+file: a file has to name the symbol. In the picker's search these other
+names rank as names do.
+
+| Symbol | Also read from a file as |
+|---|---|
+| `wasp-nest` Wasp nest | Bee nest, Bees nest, Wasp or bee nest |
+| `danger-tree` Danger tree | Hazard tree |
+| `pump` Pump site | Pump (its name until it became "Pump site") |
+| `helispot` Helispot | Heli spot |
+| `command-post` Command post | Incident command post, Incident commander post, ICP |
+| `radio-tower` Radio tower | Repeater, Radio repeater, Repeater or radio tower |
+| `cell-signal` Cell signal | Cell phone service, Cell service, Phone service |
+| `rain-gauge` Rain gauge | Rain gage |
+| `medical` Medical | First aid |
+| `beehive` Beehive | Beehives |
+
+### The fourteen asked for by name
+
+Crews asked for these fourteen by name in December 2026. Each one, typed
+into the picker's search as it was written, shows its symbol first, and a
+pin called that in a file (a GPX `<sym>`, a CSV cell, an icon's file name)
+gets that symbol. `test/fixtures/symbol-names.ts` is the list the tests run.
+
+| Asked for as | Symbol | How it gets there |
+|---|---|---|
+| Pump site | `pump` Pump site | its name now (it was "Pump") |
+| Cell phone service | `cell-signal` Cell signal | another name |
+| Staging | `staging` Staging | its name |
+| Repeater or radio tower | `radio-tower` Radio tower | another name |
+| Camp | `camp` Camp | its name |
+| Bridge | `bridge` Bridge | its name |
+| Culvert | `culvert` Culvert | its name |
+| Hazard tree | `danger-tree` Danger tree | another name |
+| Heli spot | `helispot` Helispot | another name |
+| Incident commander post | `command-post` Command post | another name |
+| Medical | `medical` Medical | its name |
+| Mobile weather unit | `weather-unit` Mobile weather unit | new symbol |
+| Rain gauge | `rain-gauge` Rain gauge | new symbol |
+| Safety zone | `safety-zone` Safety zone | its name |
+
+![Four of the names typed into the picker's search](symbols/asked-names-search.jpg)
+
 ### The thirteen the app had before
 
 `drop-point`, `helispot`, `safety-zone`, `staging`, `water`, `pump`,
 `medical`, `hazard`, `danger-tree`, `hotspot`, `structure`, `beehive` and
-`camp` were letter badges ("HS", "DT"). They keep their keys, names and
-automatic layers, and are redrawn as pictures. A pin made with an older
-version shows the new picture as soon as the app is updated; nothing is
-converted.
+`camp` were letter badges ("HS", "DT"). They keep their keys and automatic
+layers, and are redrawn as pictures. A pin made with an older version shows
+the new picture as soon as the app is updated; nothing is converted.
+
+They keep their names too, but for one: `pump` was "Pump" and is "Pump
+site". The key is the same, so pins and files are untouched, and a file
+that says "Pump" (an older version named symbols by their label in GPX and
+CSV) still means it.
 
 ## Sources and licences
 
-34 pictures are drawn for this app. 30 use an outline from one of two
+36 pictures are drawn for this app. 30 use an outline from one of two
 public-domain icon sets:
 
 - **Maki** (github.com/mapbox/maki), CC0 1.0 Universal: 16 symbols.
@@ -314,14 +382,38 @@ All symbols opens the picker over the whole screen:
 - a search box that finds a symbol by its name or by everyday words: "bees"
   finds Wasp nest and Beehive, "tower" finds Radio tower (and Power line),
   "telephone pole", "phone line", "utility pole", "hydro pole" and "pole"
-  find Power line, "house" finds Structure, "repeater" finds the NWCG
-  Repeater and Radio tower;
+  find Power line, "house" finds Structure, "repeater" finds Radio tower and
+  the NWCG Repeater (how it matches is under "How the search matches");
 - "Plain pin and recently used" first, then the nine groups, then the NWCG
   set (each of those tagged "NWCG" in search results);
 - Android Back or Escape closes the picker and leaves the pin form open;
 - it is a dialog over everything else, so focus moves to it when it opens
   (to the dialog itself, not the search box, which would raise the keyboard
   over the symbols) and back to "All symbols" when it closes.
+
+### How the search matches
+
+`searchSymbols` in `src/lib/symbol-set/index.ts`:
+
+- Every word typed has to fit the symbol: one of the words of its name, of
+  its other names, of its key or of its search words. A word fits by its
+  start ("rep" fits "repeater") or with a plural ending ("towers").
+- **Joining words are let pass.** "or", "and", "the", "of", "a", "an",
+  "for", "to", "at", "in", "on" and "with" never rule a symbol out, so
+  "repeater or radio tower" finds Radio tower. Where one fits it still
+  counts ("the black" is the Safety zone before the Bear).
+- **Words typed apart or run together are the same.** A word also fits
+  together with the word typed before it ("heli spot" fits "Helispot", "hot
+  spot" fits "Hotspot"), and one word fits two of the symbol's that stand
+  side by side ("hoselay" fits "Hose lay", "safetyzone").
+- **Best first.** A fit on a name counts for more than a fit on a search
+  word, and a symbol's other names count as names. So "hazard tree" puts
+  Danger tree first and "repeater" puts Radio tower first, each just ahead
+  of the NWCG symbol of that name; field symbols come before NWCG ones that
+  fit equally well.
+
+When a phrase finds nothing, look here first. A new search word is for a
+word nobody could guess from the name, not for a spelling or a word order.
 
 Recently used symbols are kept per person on the phone (`recent.ts`, the
 owner preference `recent-symbols`, eight at most). They are a convenience and
@@ -401,6 +493,14 @@ hyphens, 2 to 64 characters); anything else in a file names no symbol.
 Through Avenza and back an unknown key's picture survives as an imported
 icon, but the key is lost with the metadata.
 
+The first real use of this was `rain-gauge` and `weather-unit`, the two
+symbols added after the first 64. Files written with them were given to a
+build of the version before. Every pin kept its name, its place and its key.
+From a KML, a GPX, a CSV or a QR code it was a plain pin; from a KMZ it was
+drawn with the picture in the file; a layer whose default symbol was the new
+one kept it. Sent on again from that version in each of the four formats and
+read here, every pin had its symbol back.
+
 **Only from a file this app wrote.** A key the app doesn't know is kept only
 when the file shows it came from Carmanah Maps. In anyone else's file a word
 that names none of our symbols is their own word ("campsite", "tree", "12"):
@@ -444,17 +544,24 @@ what the components call.
 
 ### Names shared with the NWCG set
 
-Nine of the new field symbols have the same name as an NWCG symbol: Aerial
-hazard, Bridge, Culvert, Dip site, Fire origin, Gate, Lookout, Stream
-crossing and Water tank. Eight of the first thirteen always did: Camp, Drop
-point, Hazard, Helispot, Medical, Pump, Safety zone and Water source. Where
-only a name is known, it means the field symbol. Files from this version are
-exact, because they name an NWCG symbol by its key (`nwcg-bridge`).
+Nine of the field symbols added with the set have the same name as an NWCG
+symbol: Aerial hazard, Bridge, Culvert, Dip site, Fire origin, Gate, Lookout,
+Stream crossing and Water tank. Eight of the first thirteen always did: Camp,
+Drop point, Hazard, Helispot, Medical, Pump, Safety zone and Water source.
+Four more names were NWCG's alone until the names crews asked for were
+added: **Mobile weather unit** (the new symbol's name), and **Repeater**,
+**Hazard tree** and **Incident command post** (other names of Radio tower,
+Danger tree and Command post). Where only a name is known, it means the
+field symbol. Files from this version are exact, because they name an NWCG
+symbol by its key (`nwcg-bridge`, `nwcg-repeater`), and the NWCG symbols are
+all still in the picker.
 
-The one case that changes: a GPX or CSV written by an **older** version named
-an NWCG symbol by its label, so one of those nine (its NWCG "Bridge" pin)
-now comes back as the field Bridge. Same meaning, different picture. KML and
-KMZ are not affected.
+What changes with a name: a GPX or CSV written by a version from before the
+field symbols named an NWCG symbol by its label, so its NWCG "Bridge" or
+"Repeater" pin now comes back as the field Bridge or Radio tower. So does a
+pin in anyone's file whose icon is called `repeater.png` or
+`hazard-tree.png`, the names the NWCG's own icon files have. Same meaning,
+different picture. KML and KMZ from this app are not affected.
 
 ### Limits worth knowing
 
@@ -477,15 +584,25 @@ KMZ are not affected.
 ## Adding a symbol
 
 1. **Pick a key**: lower-case words joined by hyphens, never used before, not
-   starting with `nwcg-` or `icon-`.
+   starting with `nwcg-` or `icon-`, and **not a name an NWCG symbol answers
+   to** (`nwcgSymbolFromName(key)` must find nothing). A version of the app
+   that doesn't know the key yet first asks whether the text names an NWCG
+   symbol. `mobile-weather-unit` does (`nwcg-mobile-weather-unit`): the
+   version before this one kept it in a KML, but in a GPX or a CSV it made
+   the pin the NWCG symbol for good, and in a KMZ it threw away the picture
+   that came with it. So that symbol's key is `weather-unit`. Sixteen older
+   keys (`bridge`, `gate`…) do answer; they came in with the reader that
+   tells the two apart, and a test keeps the list from growing.
 2. **Draw it** in `glyphs.ts`: one entry in `GLYPHS`, as `own([...])` in a
    24 × 24 box, or `from('maki:name')` after adding the outline to
    `adapted.ts`. Keep it bold: nothing thinner than about 2 units, nothing a
    thumb-sized picture can't show. Only take outlines that are CC0 or public
    domain, and name the source.
 3. **List it** in `index.ts` with `sym(key, 'Name', group, 'search, words')`.
-   The name is what crews call it. Add `aliases` only for other names a file
-   might use for it.
+   The name is what crews call it, 19 characters at most. Add `aliases` only
+   for other names a file might use for it; they are also names in the
+   picker's search. A name may be reworded later (as "Pump" was); then the
+   old one goes in `aliases`.
 4. **Don't** add it to `FIRST_SET`. That list is the thirteen symbols older
    versions can draw, and it never changes.
 5. **Look at it** on the dev server: in the picker (pin form, All symbols),
@@ -537,6 +654,27 @@ Tested:
   badges used `roundRect`, which Safari has only from 16.0), so no pins,
   lines or areas were drawn there; this version draws them all. `roundRect`
   is now on the list `test/old-safari.test.ts` keeps out of `src/`.
+
+For the two symbols added after the first 64 and the names crews asked for:
+
+- `test/symbol-set.test.ts` and `test/symbol-roundtrip.test.ts`, from the
+  list in `test/fixtures/symbol-names.ts`: each of the fourteen names, and
+  thirteen other ways they are said, typed into the search (the right symbol
+  first) and read from a file (a GPX `<sym>`, a CSV cell under three column
+  names, a KML icon on the web, a KMZ picture's file name), then sent on by
+  key; the two new keys through KML, KMZ, KMZ with our metadata stripped,
+  GPX, CSV and QR; that no key added since the first 64 is a name an NWCG
+  symbol answers to; that every older symbol keeps its key and layer, and
+  that the name it had still means it.
+- A build of the version before this one reading files this one wrote with
+  the two new keys, in each format, and what it sent on read back here.
+- In Chromium, in the Dark and the Sunlight look: at 375 × 667 the map, a
+  pin's sheet, the pin form, the picker's group, the search with all those
+  names, picking from the search, and the Layers list; at 320 × 568, at
+  360 × 800 with Android's large text at 1.5 and 2, and on its side at
+  667 × 375 and 568 × 320, the picker with the two new tiles (no button
+  under 44 px, no name cut, nothing off the side). The printed map renderer
+  drew both, with no symbol reported as not drawn.
 
 Not tested:
 

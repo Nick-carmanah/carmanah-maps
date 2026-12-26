@@ -1139,7 +1139,7 @@ describe('src/sunlight.css', () => {
     // takes currentColor or a class, so its look can be set in a stylesheet.
     const NAMED = [...COLOUR_NAMES].join('|')
     const SVG_COLOUR = new RegExp(`\\b(?:fill|stroke|stop-color|flood-color|lighting-color|color)=\\\\?(?:["']|\\{\\s*['"\`])\\s*(?:#[0-9a-f]{3,8}\\b|(?:rgba?|hsla?)\\(|(?:${NAMED})\\b)`, 'i')
-    // (The 64 field symbols are not written this way: src/lib/symbol-set builds their markup from its own
+    // (The field symbols are not written this way: src/lib/symbol-set builds their markup from its own
     // table of colours, which is data like a pin's colour, the same in files, on paper and on every phone.)
     const DRAWN: Record<string, string> = {
       // The plain pin beside them: a dark edge and a white ring round the pin's own colour, as on the map.

@@ -102,7 +102,7 @@ one edge lower (`sunlight.css`), or the button would have no bottom line.
 
 - The base map's own style, pin colours, track and drawing colours, the
   position dot with its heading cone, and anything printed or exported.
-- **Pin symbols.** The 64 field symbols and the NWCG set keep their own
+- **Pin symbols.** The 66 field symbols and the NWCG set keep their own
   colours in both looks, in the picker, in lists and on the map: they are the
   same in files, on paper and on every phone
   ([symbols.md](symbols.md)). Their colours are in `src/lib/symbol-set` and
