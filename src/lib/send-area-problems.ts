@@ -55,8 +55,12 @@ export function tileNote(t: TileCheck | null): { text: string; warn: boolean; bl
   if (t.notSaved === null) return hills && !t.offline ? { text: hills, warn: true } : null
   if (t.offline) {
     if (t.basemapBlank !== null && t.basemapBlank >= t.basemapTotal) {
+      const next =
+        t.why === 'server'
+          ? 'Try again later, or move the box onto a saved area.'
+          : 'Save it in More → Offline maps when you have signal, or move the box onto a saved area.'
       return {
-        text: `none of this area is saved on this phone, and ${noSignal(t.why)}, so the map would be blank. Save it in More → Offline maps when you have signal, or move the box onto a saved area.`,
+        text: `none of this area is saved on this phone, and ${noSignal(t.why)}, so the map would be blank. ${next}`,
         warn: true,
         block: true,
       }

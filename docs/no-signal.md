@@ -10,13 +10,18 @@ words, and carries on with what is on the phone.
 signal, and nothing saved for this place), it says so under the map's
 buttons. **Go to …** fits the map to the nearest saved area, with how far
 away it is; **Offline maps** opens the list of saved areas. With a weak
-signal there is also **Try again**. Pins, tracks, imported maps and the blue
-dot carry on as usual. It isn't shown over an imported map, nor while the
-map is still loading.
+signal, or when the map couldn't start at all, there is also **Try again**:
+it asks again only for what failed (never for what is already drawn), or
+starts the map again; signal coming back does the same by itself. Pins,
+tracks, imported maps and the blue dot carry on as usual. It isn't shown
+over an imported map, nor while the map is still loading (moving to a new
+place takes it back until that place's tiles have answered). A very coarse
+map drawn in place (more than two zooms out, such as a saved area's
+zoom-6 tile seen at zoom 11) counts as no map.
 
 | Portrait, Dark | On its side, Sunlight |
 |---|---|
-| ![The map with a pin and the blue dot on a plain background, and under the map's buttons: "No map saved here. No signal. Save an area when you have signal." with "Go to Made-up fire, 104 km away" and "Offline maps"](no-signal/no-map-port-dark.jpg) | ![The same note on a phone on its side, in the Sunlight look, the buttons side by side](no-signal/no-map-land-sunlight.jpg) |
+| ![The map with a pin and the blue dot on a plain background, and under the map's buttons: "No map saved here. No signal. Save an area when you have signal." with "Go to Made-up fire, 104 km away", "Try again" and "Offline maps"](no-signal/no-map-port-dark.jpg) | ![The same note on a phone on its side, in the Sunlight look, the buttons side by side](no-signal/no-map-land-sunlight.jpg) |
 
 Zoomed out past what a saved area keeps (they start at zoom 6), it says
 **Zoomed out past the saved map** with **Zoom in**.
@@ -28,15 +33,18 @@ it away until the app is opened again. It goes by itself on a saved area.
 
 ![One line under the map's buttons: "This view isn't saved for offline use." with "Save it" and ✕](no-signal/hint-port-dark.jpg)
 
-**One weak bar.** Every request to a server outside the phone gives up after
-about 8 seconds without an answer, then says so:
+**One weak bar.** A request to a server outside the phone gives up once that
+server has sent nothing at all for about 8 seconds, to it or to any other
+request, then says so. On a slow connection that still works, requests
+waiting their turn behind others aren't given up on, and tiles that did fail
+while a server was slow are asked for again once it answers.
 
 | What | Says, and does |
 |---|---|
 | Satellite | "Satellite isn't loading: the signal is too weak. Showing streets." (no signal: "Satellite needs signal. Showing streets.") |
 | Live fires | "Couldn't update live fires: … Showing the fires saved 3 h ago.", or, with none saved, "None are saved on this phone yet." |
-| A fire link or QR code | "Couldn't download the map: the signal is too weak and the server didn't answer." No signal says no signal; a website that won't let apps download its files says so, and how to get the file anyway |
-| Send this area as a map | Says what can be done: save the area in More → Offline maps when there's signal, or move the box onto a saved area. **Create map** is greyed out (Dark) or dashed (Sunlight) while it can't make a map |
+| A fire link or QR code | At 8 s: "Still waiting for example.org. The signal may be weak, or the website slow." It waits up to 30 s (a website can be slow to start sending), then "Couldn't download the map: example.org didn't answer in 30 s. The signal may be too weak, or the website busy." No signal says no signal; a website that won't let apps download its files says so, and how to get the file anyway |
+| Send this area as a map | Says what can be done: save the area in More → Offline maps when there's signal, or move the box onto a saved area. Streets and terrain are checked apart: with only terrain's server down it says the map won't have hill shading and still makes it. **Create map** is greyed out (Dark) or dashed (Sunlight) while it can't make a map |
 | Heights on a pin | Left out after 8 s instead of waiting |
 | Saving an area | A read that never answers counts as a dropped connection: "Waiting for signal…", then it carries on (these reads wait 20 s, as one is up to 2 MB) |
 
@@ -54,18 +62,23 @@ page. What is saved on the phone is kept.
 ![The safety screen: "The map stopped working", Reload and ‹ Home, and the version line](no-signal/safety-port-dark.jpg)
 
 **Which version.** The foot of More → Profile and settings says which build
-this is, e.g. "Version 0.1.0 · built 26 Dec 2026 · 9ff44e0 · crew app". Read
-it out to support.
+this is: the commit it was built from and that commit's date, e.g.
+"Version 0.1.0 · 9ff44e0 of 26 Dec 2026 · crew app". Read it out to support.
 
 ![The foot of Profile and settings in the Sunlight look, with the version line](no-signal/settings-version-port-sunlight.jpg)
 
 ## How it's built
 
-- **The time limit** is `fetchWithin()` in `src/lib/net.ts`: `ANSWER_WAIT_MS`
-  (8 s) with no answer, or with no more of an answer, and it gives up. A slow
-  answer that keeps coming is never cut off. Its errors carry `failure`:
-  `offline`, `no-answer` or `server`. They are plain `Error` objects, as
-  MapLibre only carries plain ones between its threads.
+- **The time limit** is `fetchWithin()` in `src/lib/net.ts`: it gives up when
+  the server has sent nothing for `ANSWER_WAIT_MS` (8 s), to this request or
+  any other. The browser makes requests to one server wait their turn (about
+  six at a time); on a slow connection the waiting ones hear nothing while
+  the others are arriving, and aren't failed for it. A slow answer that keeps
+  coming is never cut off. The browser giving up by itself after a long
+  silence (30 s for a secure connection that never finishes) counts as no
+  answer. Its errors carry `failure`: `offline`, `no-answer` or `server`.
+  They are plain `Error` objects, as MapLibre only carries plain ones between
+  its threads. Links wait 30 s and say "still waiting" at 8 s (`onSlow`).
 - **Map tiles.** MapLibre fetches tiles itself and has no time limit. Every
   outside tile (streets, terrain, Esri satellite) now goes through
   `carmanah-net://` (`src/lib/outside-tiles.ts`), or through the pack
@@ -73,50 +86,81 @@ it out to support.
   both fetch within the limit. The net protocol fetches only the tile it
   names, from those three servers. The basemap's TileJSON keeps its shorter
   4 s wait, as a saved copy is ready.
-- **No map here.** `MapView` feeds the base map's tile events to
-  `BasemapWatch` (`src/lib/no-map.ts`). Once every base map tile in view has
-  answered (`map.isSourceLoaded`), `mapNotice()` decides what to say, and
-  `components/MapNotice.tsx` shows it. A coarser tile MapLibre still draws in
-  place counts as drawn.
+- **No map here.** `hooks/useBasemapStatus.ts` watches the map's tile
+  events (attached the moment the map is made). What is drawn is what
+  MapLibre says it is drawing (its renderable tiles), at most two zooms
+  coarser. Once every streets tile in view has answered
+  (`map.isSourceLoaded`), `mapNotice()` (`src/lib/no-map.ts`) decides what to
+  say, and `components/MapNotice.tsx` shows it. Try again, and the phone's
+  `online`, refresh only the tiles that failed (MapLibre would also reload
+  drawn ones, and a drawn tile that fails again is lost from the screen), or
+  call the streets source's `setUrl()` when it never started. Tiles that
+  failed are asked for again once a tile arrives from their server (not
+  from a saved area). Where the map is looking changes only on a move of
+  32 px or more, so redraws (a track point, the blue dot) don't restart the
+  "not saved" line's 4 s wait.
 - **Two MapLibre habits that hid the map on a weak bar.** The map's own
   layers (pins, tracks, live fires, the grid) were added on `load`, which
   waits for every outside tile in view to answer: with a connection that
   never answered, they never appeared. They are now added on `style.load`.
   And MapLibre draws again (firing `load` and `idle`) only when something
-  changed on screen, which a failed tile doesn't: `MapView` asks it to.
+  changed on screen, which a failed tile doesn't: the hook asks it to.
 - **Plain words** are `plainError()` in `src/lib/plain-errors.ts`. The app's
   own messages pass through; the browser's are put into words.
 - **The safety screen** is `components/SafetyScreen.tsx`, around `<App />` in
   `src/main.tsx`. It uses only the look's colours.
 - **The version** is set when the app is built (`build/build-info.ts`): the
-  package version, the date, and the short commit from git, or from
-  `CARMANAH_MAPS_COMMIT` or `GITHUB_SHA` where the build has no git.
+  package version, this repo's commit from git (`CARMANAH_MAPS_COMMIT`
+  overrides it; `GITHUB_SHA` only where there is no git, so another project's
+  build running ours still shows ours), and that commit's date, so the same
+  commit always builds the same files. Without git the date comes from
+  `SOURCE_DATE_EPOCH`, or is left out.
 
 Tests: `test/net.test.ts` (the limit, against a real connection that never
-answers), `test/outside-requests.test.ts` (each kind of request),
-`test/no-map.test.ts`, `test/plain-words.test.ts`,
-`test/safety-screen.test.ts`.
+answers, and a slow one), `test/outside-requests.test.ts` (each kind of
+request), `test/no-map.test.ts`, `test/basemap-status.test.ts` (the hook,
+on a stand-in map), `test/mapview-wiring.test.ts` (MapView on a stand-in
+MapLibre: layers at `style.load`, the repaint, Try again),
+`test/plain-words.test.ts`, `test/safety-screen.test.ts`.
 
 ## Measured (2026-12-26)
 
-Headless Chrome on a Mac, both builds, every outside address either
-unreachable ("no signal") or accepting the connection and never answering
-("one weak bar"). Seconds until the app said something, before and after
-this change. "Never" is more than 45 s, with nothing said.
+Headless Chrome on a Mac, the built crew-app and website builds, every
+outside address either unreachable ("no signal") or accepting the
+connection and never answering ("one weak bar"). Seconds until the app said
+something, before and after this change. "Never" is more than 45 s, with
+nothing said.
 
 | | No signal, before | No signal, after | Weak bar, before | Weak bar, after |
 |---|---|---|---|---|
-| No map saved here (nothing saved) | never | 0.2–1.7 | never | 5.1–5.7 |
-| Pins and tracks drawn | only once the map is moved | 0.3–0.8 | never | 0.0–0.2 |
-| Satellite falls back to streets | 0.2 (once the map has loaded) | 0.8 | never | 8.1–9.7 |
-| Live fires | 0 (wrong words) | 0–0.2 | 30 (wrong words) | 8.7–9.2 |
-| A fire link | 0.1–0.3 (wrong words) | 0.4–0.7 | 30 (wrong words) | 8.5–9.1 |
-| Send this area, Create map | 0 (wrong advice) | 0 | 35, or never on the website (wrong advice) | 7.2–7.3 |
+| No map saved here (nothing saved) | never | 0.4 | never | 5.3–5.5 |
+| Pins and tracks drawn | only once the map is moved | 0.4 | never | 0.2–0.4 |
+| Satellite falls back to streets | 0.2 (once the map has loaded) | 0.8 | never | 9.7–9.8 |
+| Live fires | 0 (wrong words) | 0 | 30 (wrong words) | 8.7–8.9 |
+| A fire link | 0.1–0.3 (wrong words) | 0–0.1 | 30 (wrong words) | "still waiting" at 8.1, gives up at 30.1 |
+| Send this area, Create map | 0 (wrong advice) | 0 | 35, or never on the website (wrong advice) | 7.3 |
+
+A slow connection that works, and the cases around it: a local stand-in for
+every server, sending 40 kB/s in all after 0.8 s, made-up content. "First
+try" is the first version of this change, which counted time a request
+spent waiting its turn.
+
+| | Before | First try | After |
+|---|---|---|---|
+| Satellite, 20 tiles of 32 kB | all in 22.5 s | switched to streets; 2 tiles failed; 91 s | all in 22.5 s, none failed |
+| Live fires (60 kB) | 9.9 s | 9.9 s | 9.9 s |
+| A fire link (70 kB) | 11.4 s | 11.4 s | 11.4 s |
+| A website that starts sending after 12 s | 12.3 s, nothing said meanwhile | failed at 8.4 s, blaming the signal | "still waiting" at 8 s, then 12.4 s |
+| A drawn map, then the signal flaps and nothing answers | stays drawn | blanked, "No map saved here" | stays drawn |
+| Weak first start, then Try again once signal improves | no note | note at 4.3 s; Try again did nothing | note at 4.1 s; map drawn 0.3 s after Try again |
+| Send this area, terrain's server not answering | "13 map tiles will download" (no word about hill shading) | blocked, "no signal" | "13 map tiles will download, but hill shading won't be on it", Create allowed |
+| Send this area, streets' server failing | blocked, "Save it offline when you have signal" | "13 map tiles will download" (a map with no streets) | "the map server isn't working right now", Create switched off |
 
 ## Not yet
 
 - Our own Sentinel-2 satellite file (`pmtiles://`, not set up yet) is read
   by the PMTiles reader, which has no time limit of its own. Its first check
   does (`checkSentinelFile`).
-- When the base map couldn't start at all (no signal on the very first
-  start, nothing saved), it starts again only when the app is opened again.
+- A request to a server that keeps sending to other requests can wait for
+  as long as it does: only silence from the whole server ends it. That is
+  the price of not failing requests that are only waiting their turn.

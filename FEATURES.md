@@ -90,7 +90,7 @@ Legend: ✅ done · 🟡 partial · ⬜ todo · ➕ ours (no Avenza equivalent)
 | NASA FIRMS hotspots | ⬜ | v1.5 |
 | FWI / fire danger layers | ⬜ | v1.5 |
 | Radio repeater overlay from Carmanah app | ⬜ | v1.5 |
-| One weak bar: every outside request gives up in about 8 s and says so (satellite falls back to streets, live fires say whether saved fires are shown, fire links, Send this area) | ➕ ✅ | 2026-12-26, docs/no-signal.md. Pins and tracks draw at once even when the map's servers never answer |
+| One weak bar: a request gives up once its server has sent nothing for about 8 s, and says so (satellite falls back to streets, live fires say whether saved fires are shown, fire links say "still waiting" and wait 30 s, Send this area); a slow connection that works isn't cut off | ➕ ✅ | 2026-12-26, docs/no-signal.md. Pins and tracks draw at once even when the map's servers never answer; Try again restarts a map that never started |
 | Messages in plain words: a full phone, a failed import, no signal vs. a weak one; switched-off buttons look it | ➕ ✅ | 2026-12-26, `src/lib/plain-errors.ts` |
 | Safety screen (Reload, ‹ Home in the crew app) instead of a blank page; the build's version in Profile and settings | ➕ ✅ | 2026-12-26 |
 | Photos/placemarks into Carmanah forms | ⬜ | v1.5 |

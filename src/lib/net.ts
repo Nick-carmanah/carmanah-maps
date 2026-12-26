@@ -179,6 +179,12 @@ export async function fetchWithin(url: string, init: RequestInit = {}, opts: Wai
     finish()
     if (gaveUp) throw whyStopped()
     if (outer?.aborted || isCancelled(err)) throw isCancelled(err) ? err : cancelled()
+    // The browser giving up on its own after a long silence (its own limit
+    // for a secure connection that never finishes is 30 s) is no answer too,
+    // not no signal.
+    if (Date.now() - waitingSince >= Math.min(ms, ANSWER_WAIT_MS)) {
+      throw netError('no-answer', `No answer from ${host}: ${(err as Error)?.message ?? err}`)
+    }
     throw netError('offline', `Couldn't reach ${host}: ${(err as Error)?.message ?? err}`)
   }
   stopClock()

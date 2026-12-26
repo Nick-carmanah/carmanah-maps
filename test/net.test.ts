@@ -69,6 +69,15 @@ describe('fetchWithin', () => {
     expect(signal?.aborted).toBe(true)
   })
 
+  it('the browser giving up by itself after a long silence is "no answer", not "offline"', async () => {
+    vi.useFakeTimers()
+    // Chrome's own limit for a secure connection that never finishes is 30 s.
+    const browserGivesUp = vi.fn(() => new Promise<Response>((_, reject) => setTimeout(() => reject(new TypeError('Failed to fetch')), 30_000)))
+    const got = fetchWithin('https://example.test/f.kml', {}, { ms: 31_000, fetch: browserGivesUp as unknown as typeof fetch }).catch((e) => e)
+    await vi.advanceTimersByTimeAsync(30_100)
+    expect(netFailure(await got)).toBe('no-answer')
+  })
+
   it('no connection at all is "offline"', async () => {
     const refused = vi.fn(async () => {
       throw new TypeError('Failed to fetch')

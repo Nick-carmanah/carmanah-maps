@@ -212,7 +212,9 @@ describe('Send this area as a map', () => {
     expect(value).toMatchObject({ offline: true, why: 'server', terrainWhy: null })
     const note = tileNote(value)!
     expect(note.block).toBe(true)
-    expect(note.text).toMatch(/^none of this area is saved on this phone, and the map server isn't working right now/)
+    expect(note.text).toBe(
+      "none of this area is saved on this phone, and the map server isn't working right now, so the map would be blank. Try again later, or move the box onto a saved area.",
+    )
   })
 })
 

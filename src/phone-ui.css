@@ -423,6 +423,11 @@
   text-align: center;
 }
 
+/* The way to a saved area carries a name and a distance: give it the room. */
+.map-notice .dock-actions .btn.primary {
+  flex-grow: 2;
+}
+
 .map-notice .btn small {
   font-size: 12px;
   font-weight: 600;

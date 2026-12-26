@@ -28,10 +28,12 @@ Without it, satellite is Esri World Imagery, online only
 (`src/map/satellite-source.ts`, `scripts/imagery/README.md`). Use the same
 URL as the website's `.github/workflows/deploy.yml`.
 
-**Which build.** More → Profile and settings ends with the build's version,
-date and short commit, so support can tell which one a phone has
-(`build/build-info.ts`). The commit comes from git; when building from a
-copy without git, give it:
+**Which build.** More → Profile and settings ends with the version, the
+short commit and that commit's date, so support can tell which one a phone
+has (`build/build-info.ts`). The commit is this repo's, from git, even when
+your own workflow runs the build; the date is the commit's, so building the
+same commit again gives the same files. When building from a copy without
+git, give it:
 
 ```bash
 CARMANAH_MAPS_COMMIT=<commit> npm run build:embedded
