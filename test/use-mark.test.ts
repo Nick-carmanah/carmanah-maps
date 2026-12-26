@@ -313,7 +313,7 @@ describe('one tap', () => {
     await mark()
     const buttons = [...document.querySelectorAll('.mark-type')]
     expect(buttons.map((b) => b.querySelector('.mark-type-label')!.textContent)).toEqual(['Hotspot', 'Hazard', 'Danger tree', 'Water source', 'Structure', 'Pin'])
-    for (const b of buttons) expect(b.querySelector('.symbol-picture .kind-icon'), b.textContent!).not.toBeNull()
+    for (const b of buttons) expect(b.querySelector('.symbol-picture .symbol-icon > svg'), b.textContent!).not.toBeNull()
   })
 
   it('Undo, Photo, Edit and Done are a foot under the part that scrolls, never inside it', async () => {

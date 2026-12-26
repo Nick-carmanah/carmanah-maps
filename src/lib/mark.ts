@@ -2,6 +2,7 @@ import type { Position } from 'geojson'
 import { DEFAULT_LAYERS, FIRE_SYMBOLS, type UserFeature } from './features'
 import { DEFAULT_LAYER_COLOR, isAutoLayer, type Layer } from './layers'
 import type { GpsFix } from './position'
+import { symbolChoicePatch } from './symbols'
 import type { LocateState } from '../map/locate'
 
 /**
@@ -313,13 +314,16 @@ export function retypedPin(
   const symbol = type.key || opts.getLayers().find((l) => l.id === layerId)?.style.symbol
   const next: UserFeature = {
     ...pin,
+    // What choosing a symbol changes on a pin, as the pin's own form does it.
+    ...symbolChoicePatch(pin, symbol ?? ''),
     name: markName(type.label, opts.taken, opts.convention),
     layerId,
     updatedAt: opts.now,
   }
-  delete next.iconHref
-  if (symbol) next.symbol = symbol
-  else delete next.symbol
+  // Nothing is kept as "no symbol": the pin is stored without the field.
+  if (!next.symbol) delete next.symbol
+  if (next.symbolIcon === undefined) delete next.symbolIcon
+  if (next.iconHref === undefined) delete next.iconHref
   return next
 }
 

@@ -376,26 +376,14 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
   text-align: center;
 }
 
-/* A symbol at button size: the small icon the lists use, drawn twice as big. */
+/* A symbol at button size: the drawing the map uses (SymbolIcon), which
+   fills the box it is given. The drawing keeps clear of its box's edge, so
+   the box may reach a little past the room it takes in the button. */
 .symbol-picture {
   flex: none;
-  width: 36px;
-  height: 36px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.symbol-picture .kind-icon {
-  width: 18px;
-  height: 18px;
-  font-size: calc(13px / var(--text-scale, 1));
-  line-height: 18px;
-  transform: scale(2);
-}
-
-.symbol-picture .kind-icon .symbol-badge {
-  font-size: calc(9px / var(--text-scale, 1));
+  width: 40px;
+  height: 40px;
+  margin: -2px 0;
 }
 
 .mark-photos {
@@ -487,12 +475,8 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
   }
 
   .symbol-picture {
-    width: 32px;
-    height: 32px;
-  }
-
-  .symbol-picture .kind-icon {
-    transform: scale(1.75);
+    width: 36px;
+    height: 36px;
   }
 
   .app .mark-sheet .mark-actions .btn {
