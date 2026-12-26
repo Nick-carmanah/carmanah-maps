@@ -26,6 +26,7 @@ import {
   inlineScriptSources,
   type PrecacheManifest,
 } from '../build/embedded'
+import { NOTICES_FILE, OTHER_PARTS } from '../build/notices'
 import { sampleWanted } from '../build/reference'
 import { themeBootScript } from '../build/theme-boot'
 import { GLYPH_RANGES, MAP_FONTSTACKS, MAP_STYLE } from '../src/map/basemap'
@@ -220,5 +221,35 @@ describe('built-in layers in the crew app build', () => {
 
   it('ships the invented sample pack only when the build was asked for it', () => {
     expect(files.some((f) => f.startsWith('reference/sample/'))).toBe(sampleWanted())
+  })
+})
+
+// Open-source notices (build/notices.ts). The website build's side, and the
+// rules, are in test/notices.test.ts.
+describe('open-source notices in the crew app build', () => {
+  it('ships the notices file, listed for the crew app to keep offline', () => {
+    expect(files).toContain(NOTICES_FILE)
+    const entry = manifest.files.find((f) => f.path === NOTICES_FILE)
+    expect(entry?.url).toBe(`${EMBEDDED_BASE}${NOTICES_FILE}`)
+  })
+
+  it('names every dependency and what maplibre-gl and pdf.js have compiled in, with no service worker packages', () => {
+    const notices = readFileSync(join(out, NOTICES_FILE), 'utf8')
+    const { dependencies } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { dependencies: Record<string, string> }
+    const versionOf = (name: string) =>
+      (JSON.parse(readFileSync(join(ROOT, 'node_modules', name, 'package.json'), 'utf8')) as { version: string }).version
+    for (const name of Object.keys(dependencies)) expect(notices, name).toContain(`\n  ${name} ${versionOf(name)}: `)
+    for (const name of ['earcut', 'kdbush', '@maplibre/maplibre-gl-style-spec']) {
+      expect(notices, name).toContain(`\n  ${name} (compiled into maplibre-gl): `)
+    }
+    expect(notices).toContain('\n  core-js (compiled into pdfjs-dist): MIT')
+    expect(notices).not.toContain('workbox')
+  })
+
+  it('accounts for every folder of the build that isn’t the app’s own code or data', () => {
+    const covered = OTHER_PARTS.flatMap((p) => p.covers ?? [])
+    const folders = new Set(files.filter((f) => f.includes('/')).map((f) => f.split('/').slice(0, f.startsWith('basemap/') ? 2 : 1).join('/')))
+    // assets/: the scripts (the packages in them are listed); reference/: Carmanah's own built-in layers.
+    for (const folder of folders) if (folder !== 'assets' && folder !== 'reference') expect(covered, folder).toContain(folder)
   })
 })
