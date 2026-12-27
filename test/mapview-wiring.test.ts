@@ -260,4 +260,26 @@ describe('MapView', () => {
     expect(note.classList.contains('short')).toBe(true)
     expect(note.textContent).toMatch(/^No map here\./)
   })
+
+  it('with the track banner up, the note steps aside while the map’s credits are open in full, and comes back when they fold', async () => {
+    vi.useFakeTimers()
+    const map = render({ bannerUp: true })
+    act(() => map.emit('style.load'))
+    act(() => map.emit('error', { sourceId: 'openmaptiles', error: { message: 'x', failure: 'offline' } }))
+    await act(async () => void (await vi.advanceTimersByTimeAsync(300)))
+    expect(host.querySelector('.map-notice')).not.toBeNull()
+    // The credits sit in the map's foot (MapLibre's control, its "i" opens them in full).
+    const credits = [...host.querySelectorAll('.map-foot > div, .map-foot div')].at(-1) as HTMLElement
+    expect(credits).toBeTruthy()
+    await act(async () => {
+      credits.classList.add('maplibregl-compact-show')
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(host.querySelector('.map-notice')).toBeNull()
+    await act(async () => {
+      credits.classList.remove('maplibregl-compact-show')
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(host.querySelector('.map-notice')).not.toBeNull()
+  })
 })

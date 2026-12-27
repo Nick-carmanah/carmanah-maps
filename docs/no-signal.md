@@ -20,7 +20,10 @@ map drawn in place (more than two zooms out, such as a saved area's
 zoom-6 tile seen at zoom 11) counts as no map. While a track's banner is up
 (recording, paused, or offered back after Maps closed), the note keeps to one
 line ("No map here." with one way on, and Offline maps), so on a small phone
-it doesn't push the map's buttons up under the banner.
+it doesn't push the map's buttons up under the banner. If the map's credits
+are opened in full (their "i") meanwhile, the note steps aside until they
+fold: on a 320 px phone it leaves them too narrow, and they would reach up
+under the banner.
 
 | Portrait, Dark | On its side, Sunlight |
 |---|---|

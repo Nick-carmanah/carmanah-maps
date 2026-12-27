@@ -228,6 +228,8 @@ export default function MapView({
   const attachStatusRef = useRef(basemapStatus.attach)
   const [savedAreas, setSavedAreas] = useState<SavedArea[]>([])
   const [hintClosed, setHintClosed] = useState(false)
+  // The map's credits opened in full (their "i"), which grow up from the map's foot.
+  const [creditsOpen, setCreditsOpen] = useState(false)
 
   // The saved areas on this phone, for "Go to the nearest saved area".
   useEffect(() => {
@@ -473,6 +475,11 @@ export default function MapView({
     footSlotRef.current?.append(scale.onAdd(map), creditsBox)
     // Credits are shown in full at first, then fold into their "i".
     const foldCredits = setTimeout(() => creditsBox.classList.remove('maplibregl-compact-show'), 6000)
+    // Whether they are open in full, for the "No map" note to step aside (below).
+    const creditsShown = () => setCreditsOpen(creditsBox.classList.contains('maplibregl-compact-show'))
+    const creditsWatch = new MutationObserver(creditsShown)
+    creditsWatch.observe(creditsBox, { attributes: true, attributeFilter: ['class'] })
+    creditsShown()
     setReadyMap(map)
 
     // Center readout for the coordinate bar: throttled while moving, then
@@ -557,6 +564,7 @@ export default function MapView({
       onMapReadyRef.current?.(null)
       setReadyMap(null)
       clearTimeout(foldCredits)
+      creditsWatch.disconnect()
       for (const control of [credits, scale, compass, geolocate]) control.onRemove()
       geolocateRef.current = null
       map.remove()
@@ -742,7 +750,11 @@ export default function MapView({
             compassSlot={compassSlotRef}
             footSlot={footSlotRef}
           />
-          {notice && (
+          {/* With the track banner up on a small phone, the note leaves the map's
+              buttons less room and the credits less width, so credits opened in
+              full would reach up under the banner: the note steps aside until
+              they fold. */}
+          {notice && !(bannerUp && creditsOpen) && (
             <NoMapCard
               notice={notice}
               onShowArea={([w, s, e, n]) => mapRef.current?.fitBounds([[w, s], [e, n]], { padding: 40, duration: 800 })}

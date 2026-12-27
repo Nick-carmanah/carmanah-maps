@@ -86,7 +86,7 @@ otherwise linger.
 | `open-source-notices.txt` | The licences of everything the page ships (§13) | 0.14 MB |
 | `precache-manifest.json` | The list below | |
 
-That's 91 files and 6.7 MB (6,704,211 bytes) in all, as built on
+That's 91 files and 6.7 MB (6,731,807 bytes) in all, as built on
 2026-12-26. The largest are the main script (2.0 MB) and the PDF worker
 (1.2 MB). The manifest's `files` and `bytes` are always the exact numbers.
 
