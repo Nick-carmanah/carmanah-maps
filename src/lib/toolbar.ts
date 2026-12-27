@@ -23,6 +23,8 @@ export interface BarRow {
   /** A second, smaller line. */
   note?: string
   disabled?: boolean
+  /** The sheet stays open after a tap (the first tap of two). */
+  stayOpen?: boolean
   action: () => void
 }
 
@@ -111,6 +113,24 @@ export const TRACK_LABELS = {
 
 export type TrackAction = keyof typeof TRACK_LABELS
 
+/** Labels that change with the track's state. */
+export const TRACK_STATE_LABELS = {
+  /** Resume, for a track brought back after Maps closed. */
+  carryOn: 'Carry on recording',
+  /** Discard after its first tap. */
+  discardArmed: 'Tap again to discard',
+  saving: 'Saving…',
+} as const
+
+export interface TrackRowState {
+  /** Discard has had its first tap. */
+  discardArmed?: boolean
+  /** Brought back after Maps closed, and not carried on yet. */
+  recovered?: boolean
+  /** A save is under way. */
+  saving?: boolean
+}
+
 /**
  * What the Track button does. Not recording: one tap starts. While a track
  * is running a tap never pauses or stops it by itself (a stray thumb on the
@@ -120,6 +140,7 @@ export function trackRows(
   phase: TrackPhase,
   actions: Record<TrackAction, () => void>,
   pointCount: number,
+  state: TrackRowState = {},
 ): BarRow[] {
   const row = (key: TrackAction, icon: string, extra: Partial<BarRow> = {}): BarRow => ({
     key,
@@ -128,6 +149,18 @@ export function trackRows(
     action: actions[key],
     ...extra,
   })
+  const saving = state.saving ? { disabled: true, note: TRACK_STATE_LABELS.saving } : {}
+  // Discard takes two taps, like deleting a layer: the first one only asks.
+  const discard = row(
+    'discard',
+    '🗑',
+    state.discardArmed
+      ? { label: TRACK_STATE_LABELS.discardArmed, disabled: state.saving }
+      : { stayOpen: true, disabled: state.saving, note: 'Asks again before it throws the track away' },
+  )
+  if (phase === 'paused' && state.recovered) {
+    return [row('resume', '▶', { label: TRACK_STATE_LABELS.carryOn }), row('saveLine', '💾', saving), discard]
+  }
   switch (phase) {
     case 'idle':
       return [row('start', '⏺')]
@@ -137,9 +170,9 @@ export function trackRows(
       return [row('resume', '▶'), row('stop', '⏹', { note: 'Then save it as a track or an area, or discard it' })]
     case 'review':
       return [
-        row('saveLine', '💾'),
-        row('saveArea', '⬠', pointCount < 3 ? { disabled: true, note: 'Needs at least 3 points' } : {}),
-        row('discard', '🗑'),
+        row('saveLine', '💾', saving),
+        row('saveArea', '⬠', pointCount < 3 ? { disabled: true, note: 'Needs at least 3 points' } : saving),
+        discard,
       ]
   }
 }

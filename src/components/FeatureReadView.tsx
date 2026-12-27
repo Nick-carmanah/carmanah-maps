@@ -36,6 +36,8 @@ export interface FeatureReadViewProps {
   /** An extra line along the bottom of the sheet, e.g. where a built-in
    * pin's details come from. It stays in view too. */
   footer?: ReactNode
+  /** Something to say first, at the top: a change the phone didn't store. */
+  notice?: ReactNode
 }
 
 /**
@@ -62,6 +64,7 @@ export default function FeatureReadView({
   navigation,
   actions,
   footer,
+  notice,
 }: FeatureReadViewProps) {
   const attributes = readAttributes(layer, feature)
   const [viewPhoto, setViewPhoto] = useState<string | null>(null)
@@ -89,6 +92,7 @@ export default function FeatureReadView({
         </button>
       </div>
       <div className="sheet-scroll">
+        {notice}
         <FeatureStatLine feature={feature} />
         {feature.geofence?.enabled && <div className="sheet-stat">🔔 Geofence alerts on</div>}
 

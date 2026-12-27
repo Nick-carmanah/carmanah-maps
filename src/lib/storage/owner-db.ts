@@ -3,6 +3,7 @@ import type { LibraryMap } from '../library/types'
 import type { UserFeature } from '../features'
 import type { Layer } from '../layers'
 import type { FeaturePhoto, IconAsset, Overlay, RasterOverlay } from '../store'
+import { ownerReleased, releaseOwner } from './owner'
 
 /**
  * The per-person IndexedDB database, `carmanah-maps.<ownerId>` (rebuild plan
@@ -59,6 +60,8 @@ const opened = new Map<string, Promise<IDBPDatabase<OwnerDB>>>()
 const BLOCKED_MS = 4000
 
 export function openOwnerDb(ownerId: string): Promise<IDBPDatabase<OwnerDB>> {
+  // Let go of (removed, or being upgraded elsewhere): opening it again would bring it back.
+  if (ownerReleased(ownerId)) return Promise.reject(new Error('This person’s map data was removed from this phone. Reload to go on.'))
   let db = opened.get(ownerId)
   if (!db) {
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -92,10 +95,14 @@ export function openOwnerDb(ownerId: string): Promise<IDBPDatabase<OwnerDB>> {
           BLOCKED_MS,
         )
       },
-      blocking() {
+      blocking(_current, wanted) {
         // Another page wants to upgrade or delete this database: a newer
         // version of the app, or the crew app removing this person. Let it,
         // and reload so this page neither blocks it nor writes on afterwards.
+        // Being deleted (no version wanted): nothing of this person's is
+        // written again, not even on the way out (releaseOwner). Upgraded:
+        // settings still are (a track's last fixes, as the page closes).
+        if (wanted === null) releaseOwner(ownerId)
         void opening.then((d) => d.close(), () => {})
         opened.delete(ownerId)
         if (typeof location !== 'undefined' && typeof location.reload === 'function') {
@@ -125,6 +132,8 @@ export function openOwnerDb(ownerId: string): Promise<IDBPDatabase<OwnerDB>> {
  * page closes).
  */
 export async function dropOwnerDb(ownerId: string): Promise<void> {
+  // This page writes nothing more of theirs, so nothing comes back after.
+  releaseOwner(ownerId)
   const db = opened.get(ownerId)
   opened.delete(ownerId)
   if (db) await db.then((d) => d.close(), () => {})

@@ -17,7 +17,11 @@ export interface GpsFix {
   time: number
 }
 
-type FixListener = (fix: GpsFix) => void
+/**
+ * A fix, and how old it already was when it reached the app (lateOnArrival):
+ * `Date.now() - lateMs` is when it was taken, on the phone's own clock.
+ */
+type FixListener = (fix: GpsFix, lateMs: number) => void
 type ErrorListener = (message: string) => void
 
 /**
@@ -120,7 +124,7 @@ function emitFix(fix: GpsFix) {
   hold(fix)
   lastError = null
   denied = false
-  for (const s of [...subscribers]) s.fix(fix)
+  for (const s of [...subscribers]) s.fix(fix, latestLateMs)
 }
 
 function emitError(message: string) {

@@ -25,12 +25,15 @@ export interface GpsToolsDeps {
   features: UserFeature[]
   /** Id of the user's top-level layer with this name, created if needed. */
   ensureLayer: (name: string) => string
-  /** Save a placemark the normal way (naming, layer style, opens its sheet). */
+  /**
+   * Save a placemark the normal way (naming, layer style, opens its sheet).
+   * Resolves something only once it is stored (it says itself when it isn't).
+   */
   createPin: (
     position: Position,
     notes: string,
     opts: { label: string; layerId: string | null; attributes: { k: string; v: string }[] },
-  ) => void
+  ) => Promise<unknown> | void
   /** Features already saved to storage: show them. */
   onPlotted: (features: UserFeature[]) => void
   notify: (message: string, isError?: boolean) => void
@@ -47,6 +50,8 @@ export function useGpsTools(deps: GpsToolsDeps): { tools: ToolEntry[]; view: Rea
   const [open, setOpen] = useState<'average' | 'info' | null>(null)
   useBackLayer(open != null, () => setOpen(null))
   const photoInputRef = useRef<HTMLInputElement>(null)
+  /** A GPS average being stored: a second Save waits for it. */
+  const savingRef = useRef(false)
   const depsRef = useRef(deps)
   depsRef.current = deps
 
@@ -129,11 +134,19 @@ export function useGpsTools(deps: GpsToolsDeps): { tools: ToolEntry[]; view: Rea
           layers={deps.layers}
           onClose={() => setOpen(null)}
           onSave={(p: AveragedPlacemark) => {
-            setOpen(null)
-            deps.createPin(p.position, p.notes, {
-              label: 'GPS average',
-              layerId: p.layerId,
-              attributes: p.attributes,
+            // One pin however often Save is tapped while it is being stored.
+            if (savingRef.current) return
+            savingRef.current = true
+            // The sheet, and the average in it, stay until the pin is stored (a full phone).
+            void Promise.resolve(
+              deps.createPin(p.position, p.notes, {
+                label: 'GPS average',
+                layerId: p.layerId,
+                attributes: p.attributes,
+              }),
+            ).then((saved) => {
+              savingRef.current = false
+              if (saved !== null) setOpen(null)
             })
           }}
         />
