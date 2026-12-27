@@ -60,6 +60,17 @@ came, so a retry never takes the map off the screen.
 
 ![Send this area as a map with no signal: the note says no map is saved on this phone yet and what to do, and Create map is greyed out](no-signal/send-area-port-dark.jpg)
 
+**Locate on the move.** A tap on Locate brings the map to you as before: at
+street level (zoom 15), or as close as the first position allows, coming
+closer once the GPS is surer. After that each new position slides the map
+to you and leaves the zoom alone: zoom in or out while it follows (a pinch
+or the zoom buttons) and the map stays at that zoom; course-up keeps turning
+it. Dragging the map stops following, and a tap on Locate starts it again
+at street level. Driving, on a quad or in a helicopter, the map's tiles that
+are on their way keep coming, so on one weak bar the map fills in as you go
+(before, it waited until you stopped), and with no signal "No map saved
+here" shows while it follows.
+
 **Plain words.** A full phone says "This phone is full. Free some space (old
 photos and videos, or offline areas you no longer need), then try again."
 A file that couldn't be imported says which file and why. Nothing on screen
@@ -114,7 +125,13 @@ this is: the commit it was built from and that commit's date, e.g.
   events (attached the moment the map is made). What is drawn is what
   MapLibre says it is drawing (its renderable tiles), at most two zooms
   coarser. Once every streets tile in view has answered
-  (`map.isSourceLoaded`), `mapNotice()` (`src/lib/no-map.ts`) decides what to
+  (`map.isSourceLoaded`; or, while MapLibre is still asking for coarser
+  tiles to draw in place of failed ones, the view's own tiles at its zoom
+  as MapLibre holds them now, each loaded, holding data, or failed: it asks
+  for those coarser ones at each move, one zoom at a time, each with its
+  own wait, and Locate following moves the map at every fix; a tile it let
+  go of and asks for again hasn't answered, whatever happened to it
+  before), `mapNotice()` (`src/lib/no-map.ts`) decides what to
   say, and `components/MapNotice.tsx` shows it. Try again, and the phone's
   `online`, ask again only for tiles that failed, or call the streets
   source's `setUrl()` when it never started. Each failed tile is fetched
@@ -170,6 +187,21 @@ this is: the commit it was built from and that commit's date, e.g.
   build running ours still shows ours), and that commit's date, so the same
   commit always builds the same files. Without git the date comes from
   `SOURCE_DATE_EPOCH`, or is left out.
+- **Locate following** is MapLibre's location control with its camera taken
+  over once the map has been brought to you (`followWithoutZooming()` in
+  `src/map/locate.ts`, through the control's `_updateCamera`). MapLibre's
+  own follow flies to every fix; a flight longer than a frame dips a hair
+  under the zoom it ends at, and for that frame MapLibre wants the coarser
+  tiles, so it cancels the ones on their way and asks for them again a
+  frame later (above zoom 14 the same streets tile, under another zoom).
+  Now the tap's move is still MapLibre's flight (fitted to the fix's
+  accuracy, at most zoom 15), and every fix after it is one `jumpTo` of the
+  middle: no frames in between, the zoom and the turn kept. A fix that
+  allows a closer zoom than the map's (cell towers first, then the GPS)
+  takes it in the same jump until the person zooms; a move under way (a
+  pinch, the tap's flight) is left alone and the next fix catches up. The
+  jumps are marked as the control's own (`geolocateSource`), like
+  course-up's turns, so neither stops following; a pan by hand still does.
 
 Tests: `test/net.test.ts` (the limit, against a real connection that never
 answers, and a slow one), `test/outside-requests.test.ts` (each kind of
@@ -179,7 +211,12 @@ MapLibre: layers at `style.load`, the repaint, Try again),
 `test/plain-words.test.ts`, `test/safety-screen.test.ts`, and
 `test/maplibre-internals.test.ts`, which checks what the app reads of
 MapLibre's internals (`style.tileManagers`, `getRenderableIds`,
-`getTileByID`) against the installed library.
+`getTileByID`, the location control's `_updateCamera`) against the
+installed library, and `test/locate-follow.test.ts` (Locate following on
+MapLibre's own map, camera and location control, with a stand-in worker
+that writes down every tile asked for and cancelled: fixes a second 5, 30
+and 300 m apart at zoom 15, 13.5 and 16.2, the tap, a pan by hand,
+course-up).
 
 ## Measured (2026-12-26)
 
@@ -249,6 +286,25 @@ retry whenever the map moved.
 | Nothing else drawn, the note up, Try again tapped | the failed tile still failed 40 s later | drawn 4 s after the tap |
 | A coarser tile drawn, no note (asked again once a tile arrived) | all 4 failed tiles still failed 40 s later | all 4 drawn within 10 s of the server answering |
 
+Locate following (2026-12-27): one fix a second for 30 s, the stand-in
+streets server either answering each tile 2.5 s after its request or never
+answering, the crew-app build unless it says so, counted from when the
+tap's flight had landed. "Before" is `main` at b76e237. Requests per tile
+are those for the tiles in view.
+
+| | Before | After |
+|---|---|---|
+| Slow server, 30 m a fix, zoom 15: the view drawn | not while following (at 32 s, once stopped) | from 2 s, all the way |
+| … requests per tile; cancelled while on screen | 54 and 57; 110 | 1; 0 |
+| The same, 5 m a fix | drawn from 4 s; 12 and 19 requests; 30 cancelled on screen | drawn from 2 s; 1 request; none |
+| The same, 300 m a fix | not while following; up to 17 requests a tile; 91 cancelled on screen | drawn from 3 s (new ground every second); 1 request a tile; none |
+| The same at the person's own zoom, 13.5 or 16.2 | pulled back to 15 at the next fix; not drawn while following | stays at 13.5 / 16.2; drawn from 3 s |
+| Server never answers, 30 m a fix | no tile ever failed; no note | tiles fail at the 8 s limit; "No map saved here" from 8 s, up for 21 of the 23 s after |
+| The same, 300 m a fix | no tile failed; no note | tiles fail at 8 s; new ground every second holds the note back (up 2 s of 30) |
+| A saved area, no network, 30 m a fix | 2 tiles read, each twice | each once |
+| Website build, its server over HTTP/2 as OpenFreeMap's, slow | drawn from 2 s (its service worker finishes what MapLibre cancels, and the next ask finds it cached) | drawn from 3 s; 1 request |
+| The same, never answers | no note (55 requests for 2 tiles) | note from 8 s, up for 22 of 23 s |
+
 ## Not yet
 
 - Our own Sentinel-2 satellite file (`pmtiles://`, not set up yet) is read
@@ -267,13 +323,42 @@ retry whenever the map moved.
 - The failed terrain and satellite tiles the app remembers (to ask again)
   have no size limit; each is a few bytes, and where MapLibre's list of
   tiles can be read they are let go of once the map stops holding them.
-- With Locate following, a fix that moves the map about 15 m or more makes
-  MapLibre cancel the streets tiles still loading at zoom 15 and ask for them
-  again (on `main` too: its fly-to dips below zoom 15 for a frame). On a
-  slow bar those tiles don't arrive until following stops, and on a server
-  that never answers they stay loading rather than failing, so no note
-  shows while following. Walking pace is mostly unaffected, and saved areas
-  aren't. Its own fix is for another change.
+- Locate's tap is still MapLibre's own flight to you: on the way it asks for
+  tiles it then drops (the flight's, not the view's at the end), and a tap
+  after a pan goes back to zoom 15 (or as close as the fix allows) whatever
+  zoom the map was at. Only following after the tap keeps the zoom.
+- In 3D (terrain, tilted), far tiles are drawn coarser than near ones by
+  their distance, so moving forward hands some far ground to another zoom,
+  as any move of a tilted map does. Not measured.
+- A fix that comes during a pinch or the tap's flight is left out; the next
+  one catches up, so after a long flight the map can jump a few seconds'
+  travel.
+- Turned (course-up) or tilted (3D), the box around the view can take in
+  corner tiles MapLibre never asks for, so the note doesn't come once the
+  view's own tiles have failed there: it waits for MapLibre's own word that
+  every tile it holds has answered, as before.
+- On a slow server the note can show once the view's own tiles have failed
+  and be taken back when a coarser tile then arrives and is drawn.
+- A move the app makes that changes the zoom while Locate follows (Show
+  area, Go to from far out) doesn't end following: it takes the zoom as
+  the person's, so the next fix brings the map back to the person at that
+  zoom, which can be very wide. Before, it came back too, at 15. The app
+  showing something should end following: that is for another change.
+- With a fix's accuracy worse than about 250 m (the map still short of
+  zoom 15), a course-up turn changes the zoom that fits it, so a fix can
+  take the map a step closer.
+- Following at 300 m a fix (about 1,000 km/h), new ground comes into view
+  faster than the 8 s limit, so with no answer "No map" is mostly held
+  back as still on its way.
+- On the website, the service worker finishes fetching tiles MapLibre has
+  let go (it doesn't pass the cancel on). From a server that speaks
+  HTTP/1.1 (terrain, Esri satellite) those hold the browser's six
+  connections, so after a long move (Locate's tap from far away, Go to) the
+  view's own tiles can wait behind them and fail at the 8 s limit while the
+  server is in fact sending: the page doesn't hear the worker's answers.
+  Seen with a stand-in streets server over HTTP/1.1, standing still, before
+  this change and after it alike; OpenFreeMap answers over HTTP/2, where it
+  didn't happen.
 - Try again has no minimum gap between taps (a tap while a round runs waits
   for it, so taps don't pile up requests).
 - When streets' server and terrain are both unreachable, Send this area's
