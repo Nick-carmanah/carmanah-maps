@@ -38,7 +38,9 @@ not every heat detection is a wildfire.
   the satellite's sweep (a VIIRS pixel can be 800 m wide there; MODIS up to
   4.8 km). The squares fade as they age and the oldest have a dashed edge.
   From zoom 13 each square says its age ("9 h").
-- **Tap one** (a tap within about 14 px counts, for gloves): when it was seen
+- **Tap one** (a tap within about 14 px counts, for gloves, when nothing else
+  is right under the finger: a line or an area under the finger opens first):
+  when it was seen
   (local time and "x hours ago"), which satellite, how sure it is, how much
   heat, and one plain line: "Heat somewhere inside this square, about 380 m
   by 590 m. The mark is the square's middle, not the fire." Navigate, Add to
@@ -46,8 +48,14 @@ not every heat detection is a wildfire.
   the square's middle with all of that in its notes, and opens it to change.
 - **Send this area as a map** prints the detections on the map as the screen
   shows them, with a line in the credits: "Heat detections: NASA FIRMS, as of
-  … UTC, newest detection … UTC. Each square is the satellite pixel that saw
-  heat. Not for tactical decisions (LANCE disclaimer, earthdata.nasa.gov)."
+  … UTC. Each square is the satellite pixel that saw heat. Not for tactical
+  decisions." If the file was cut to its newest detections, or the area held
+  more than the 20,000 squares one map draws, the line says so ("only the
+  newest 100,000 of 211,865: there may have been heat where there is no
+  square"; "only the newest 20,000 squares drawn here"). The notes beside the
+  scale bar get smaller (from 5.6 pt down to 4.4 pt) only when they wouldn't
+  otherwise all fit: a letter page standing up with the grid, live fires and
+  heat on needs it.
 
 ### The note, word for word
 
@@ -89,7 +97,9 @@ no mark doesn't mean no fire."
 The last set downloaded stays on the phone (the shared cache, beside Live
 fires) and is shown with its age. After a day the row says "Old: updated
 36 h ago … Tap ↻ with signal." in the warning colour; after 5 days nothing
-is left to show and it says so. The marks re-age every few minutes as the
+is left to show and it says so. A file dated more than a day after the
+phone's clock isn't read ("dated in the future. Check the phone's date and
+time"): its heat would all show as new. The marks re-age every few minutes as the
 clock moves, with no download. The download uses the app's time limit
 (docs/no-signal.md): one weak bar gives up after about 8 s of silence and
 says so ("Couldn't update heat detections: the signal is too weak…

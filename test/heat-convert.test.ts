@@ -330,13 +330,52 @@ describe('reading the file on the phone: it is untrusted', () => {
     expect(decodeHeatFile(JSON.stringify(file)).set.detections.map((d) => d.sat)).toEqual([null, 'NOAA-20'])
   })
 
-  it('reads at most MAX_DETECTIONS rows, the newest, and says the oldest were left out', () => {
+  it('keeps at most MAX_DETECTIONS, the newest, and says the oldest were left out', () => {
     const file = json()
     const row = file.rows[0]
     file.rows = Array.from({ length: MAX_DETECTIONS + 10 }, () => row)
     const { set: back } = decodeHeatFile(JSON.stringify(file))
     expect(back.detections).toHaveLength(MAX_DETECTIONS)
     expect(back.thinned).toBe('oldest')
+  })
+
+  it('keeps the newest of a file too big and in any order, and calls it cut even if the file said only repeats were left out', () => {
+    const file = json()
+    const [newest] = file.rows
+    const t = newest[2] as number
+    // The oldest first: 10 more than are kept, an hour older than the newest, then the newest.
+    file.rows = [...Array.from({ length: MAX_DETECTIONS + 10 }, (_, k) => [-121 - (k % 1000) * 0.001, 50, t - 60, 0, 0, 1, null, null, null]), newest]
+    file.thinned = 'repeats'
+    file.found = 5
+    const { set: back } = decodeHeatFile(JSON.stringify(file))
+    expect(back.detections).toHaveLength(MAX_DETECTIONS)
+    expect(back.detections[0].t).toBe((file.t0 as number) * 60_000 + t * 60_000)
+    expect(back.thinned).toBe('oldest')
+    expect(back.found).toBe(MAX_DETECTIONS + 11)
+  })
+
+  it('refuses a file dated in the future by more than a day, or before there were such satellites, or at the edge of time', () => {
+    const at = (madeAt: string) => () => decodeHeatFile(JSON.stringify({ ...json(), madeAt }), NOW)
+    expect(at(new Date(NOW + 25 * 3_600_000).toISOString())).toThrow(/dated in the future\. Check the phone's date and time/)
+    expect(at(new Date(NOW + 23 * 3_600_000).toISOString())).not.toThrow()
+    expect(at('2001-01-01T00:00:00Z')).toThrow(/doesn't say when it was made/)
+    expect(at('+275760-09-13T00:00:00.000Z')).toThrow(HeatFileError)
+    expect(at('-271821-04-20T00:00:00.000Z')).toThrow(HeatFileError)
+    expect(at('2026-07-20T12:00:00Z'.padEnd(60, ' '))).toThrow(/doesn't say when it was made/)
+  })
+
+  it('skips a row more than an hour later than the file says it was made', () => {
+    const file = json()
+    const t = file.rows[0][2] as number
+    const made = (Date.parse(file.madeAt as string) / 60_000) - (file.t0 as number)
+    file.rows = [
+      [-121, 50, made + 59, 0, 0, 1, null, null, null],
+      [-121, 50, made + 61, 0, 0, 1, null, null, null],
+      [-121, 50, t, 0, 0, 1, null, null, null],
+    ]
+    const { set: back, skipped } = decodeHeatFile(JSON.stringify(file), NOW)
+    expect(skipped).toBe(1)
+    expect(back.detections).toHaveLength(2)
   })
 
   it('puts the detections newest first, whatever order the file had them in', () => {

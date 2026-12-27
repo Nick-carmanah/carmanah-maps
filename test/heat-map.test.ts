@@ -36,6 +36,7 @@ import {
   HEAT_LAYER_IDS,
   HEAT_POINTS_SOURCE,
   HEAT_SQUARES_SOURCE,
+  heatSquares,
   setHeatData,
   HEAT_MAX_SQUARES,
   HEAT_SQUARE_ZOOM,
@@ -46,7 +47,7 @@ import {
   squareRing,
 } from '../src/map/heat-layers'
 import { distanceM as geodesicDistance } from '../src/lib/geodesic'
-import { pickTapTarget, tapKind, tapRank } from '../src/map/tap-target'
+import { pickTap, pickTapTarget, tapKind, tapRank } from '../src/map/tap-target'
 
 const fixture = (name: string) => readFileSync(join(import.meta.dirname, 'fixtures/heat', name), 'utf8')
 const NOW = Date.UTC(2026, 6, 20, 12, 0)
@@ -211,10 +212,11 @@ describe('the credit', () => {
 
   it('is printed on a sent map with the time the set is from', () => {
     expect(heatPrintCredit(SET)).toBe(
-      'Heat detections: NASA FIRMS, as of 2026-07-20 12:00 UTC, newest detection 2026-07-20 11:05 UTC. Each square is the satellite pixel that saw heat. Not for tactical decisions (LANCE disclaimer, earthdata.nasa.gov).',
+      'Heat detections: NASA FIRMS, as of 2026-07-20 12:00 UTC. Each square is the satellite pixel that saw heat. Not for tactical decisions.',
     )
     const lines = attributionLines({ features: { type: 'FeatureCollection', features: [] }, liveFires: null, heat: { set: SET, at: NOW } })
     expect(lines[lines.length - 1]).toBe(heatPrintCredit(SET))
+    expect(heatPrintCredit(SET)).not.toMatch(/only the newest/)
     expect(attributionLines({ features: { type: 'FeatureCollection', features: [] }, liveFires: null }).join(' ')).not.toContain('Heat')
     expect(heatPrintCredit({ ...SET, source: 'nrcan-cwfis' })).toContain('Open Government Licence – Canada')
   })
@@ -297,6 +299,27 @@ describe('on the map', () => {
     expect(HEAT_LAYER_IDS).toEqual(order)
     // The printed map's are its own.
     expect(heatLayerSpecs(HEAT_COLOURS_DEFAULT, NOW, 'print-').every((s) => s.id.startsWith('print-heat-') && 'source' in s && String(s.source).startsWith('print-heat-'))).toBe(true)
+  })
+
+  it('says on a printed map what it left out: a file cut to its newest, or squares past the most one map draws', () => {
+    const cut = { ...SET, thinned: 'oldest' as const, found: 300_000 }
+    expect(heatPrintCredit(cut)).toBe(
+      'Heat detections: NASA FIRMS, as of 2026-07-20 12:00 UTC, only the newest 8 of 300,000: there may have been heat where there is no square. Each square is the satellite pixel that saw heat. Not for tactical decisions.',
+    )
+    expect(heatPrintCredit(SET, { squaresCapped: true })).toContain('as of 2026-07-20 12:00 UTC, only the newest 20,000 squares drawn here.')
+    const lines = attributionLines({ features: { type: 'FeatureCollection', features: [] }, liveFires: null, heat: { set: cut, at: NOW } }, { heatSquaresCapped: true })
+    expect(lines[lines.length - 1]).toMatch(/only the newest 8 of 300,000: .*; only the newest 20,000 squares drawn here\./)
+    // A file cut only of repeats loses no place: nothing to say.
+    expect(heatPrintCredit({ ...SET, thinned: 'repeats', found: 20 })).toBe(heatPrintCredit(SET))
+  })
+
+  it('knows when there were more squares than it draws', () => {
+    const all = [-121.6, 50.4, -121.4, 50.6] as [number, number, number, number]
+    expect(heatSquares(SET, NOW, all).capped).toBe(false)
+    const two = heatSquares(SET, NOW, all, 2)
+    expect(two.capped).toBe(true)
+    expect(two.data.features.map((f) => f.properties!.i)).toEqual([2, 1])
+    expect(heatSquares(SET, NOW, all, 5).capped).toBe(false)
   })
 
   it('takes its colours from src/theme.css', () => {
@@ -409,9 +432,24 @@ describe('a tap', () => {
     expect(opened('heat-pt', 'live-pts')).toBe('live-pts')
   })
 
-  it('is caught a little way off: the map asks for heat marks near the finger too, nearest first', () => {
+  it('is caught a little way off, but only when nothing right under the finger opens', () => {
+    const near = hits('heat-pt')
+    let asked = 0
+    const nearFn = () => {
+      asked++
+      return near
+    }
+    // A track (one of the person's lines) right under the finger, a heat mark beside it: the line.
+    expect(pickTap(hits('uf-line'), nearFn)?.layer.id).toBe('uf-line')
+    expect(pickTap(hits('uf-fill'), nearFn)?.layer.id).toBe('uf-fill')
+    expect(asked).toBe(0)
+    // Nothing under the finger, or only the base map: the heat mark beside it.
+    expect(pickTap(hits('roads', 'water'), nearFn)?.layer.id).toBe('heat-pt')
+    expect(pickTap([], nearFn)?.layer.id).toBe('heat-pt')
+    // A heat mark right under the finger still opens inside an area.
+    expect(pickTap(hits('heat-pt', 'uf-fill'), () => [])?.layer.id).toBe('heat-pt')
     const view = readFileSync(join(import.meta.dirname, '../src/map/MapView.tsx'), 'utf8')
-    expect(view).toContain('pickTapTarget([...map.queryRenderedFeatures(e.point), ...heatNear(map, e.point)])')
+    expect(view).toContain('pickTap(map.queryRenderedFeatures(e.point), () => heatNear(map, e.point))')
   })
 })
 

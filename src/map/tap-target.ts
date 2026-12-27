@@ -21,6 +21,9 @@
  * `-label`) never count: their hit boxes are large and invisible, and would
  * steal taps. Anything else on the map (the base map, opened GeoPDFs, the
  * grid, tracks) is not something a tap opens.
+ *
+ * Heat marks are small, so a tap a little way off one opens it too, but only
+ * when nothing is right under the finger (pickTap).
  */
 
 /** 1 to 6 as above; null for a layer a tap doesn't open. */
@@ -49,6 +52,17 @@ export function tapKind(layerId: string): TapKind | null {
 /** Does a tap on this layer open a pin sheet (My Data or built-in)? Otherwise it's a live fire's popup or a heat detection. */
 export function opensFeature(layerId: string): boolean {
   return tapKind(layerId) === 'feature'
+}
+
+/**
+ * The hit a tap opens: what the map found right under the finger, by the
+ * order above; only when nothing there opens, what was found near it (the
+ * small heat marks, a finger's width around). So a heat mark beside the
+ * finger never takes the tap from a line or an area right under it.
+ * `near` is asked for only when it is needed.
+ */
+export function pickTap<T extends { layer: { id: string } }>(exact: readonly T[], near: () => readonly T[]): T | undefined {
+  return pickTapTarget(exact) ?? pickTapTarget(near())
 }
 
 /** The hit a tap opens, from what the map found at the point (top-most first). */

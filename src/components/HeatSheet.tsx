@@ -29,6 +29,8 @@ interface HeatSheetProps {
   onNavigate: () => void
   /** "Mark as a hotspot": a pin of the person's own, where the square's middle is. */
   onMark: () => void
+  /** The pin is being saved: the button waits. */
+  marking?: boolean
   onClose: () => void
 }
 
@@ -39,7 +41,7 @@ interface HeatSheetProps {
  * as a built-in pin's details are (the pin sheet's read view, read-only),
  * with the layer's note along the bottom.
  */
-export default function HeatSheet({ detection: d, index, source, now, navigation, onNavigate, onMark, onClose }: HeatSheetProps) {
+export default function HeatSheet({ detection: d, index, source, now, navigation, onNavigate, onMark, marking = false, onClose }: HeatSheetProps) {
   const step = ageStep(d.t, now)
   const colours = typeof document === 'undefined' ? HEAT_COLOURS_DEFAULT : heatColours()
   const { nominal } = pixelMetres(d)
@@ -74,8 +76,8 @@ export default function HeatSheet({ detection: d, index, source, now, navigation
       onNavigate={onNavigate}
       onClose={onClose}
       actions={
-        <button className="btn" onClick={onMark} title="Save a Hotspot pin of your own at the middle of this square">
-          Mark as a hotspot
+        <button className="btn" onClick={onMark} disabled={marking} title="Save a Hotspot pin of your own at the middle of this square">
+          {marking ? 'Saving…' : 'Mark as a hotspot'}
         </button>
       }
       footer={HEAT_NOTE_SHORT}
