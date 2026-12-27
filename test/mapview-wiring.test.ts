@@ -167,7 +167,7 @@ const { default: MapView } = await import('../src/map/MapView')
 let root: Root
 let host: HTMLElement
 
-function render() {
+function render(extra: Record<string, unknown> = {}) {
   const noop = () => {}
   act(() =>
     root.render(
@@ -193,6 +193,7 @@ function render() {
         onLayers: noop,
         onCancelPin: noop,
         onNavigateTo: noop,
+        ...extra,
       }),
     ),
   )
@@ -239,5 +240,24 @@ describe('MapView', () => {
     act(() => void again.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     expect(map.sources.get('openmaptiles')!.setUrl).toHaveBeenCalledWith('https://tiles.openfreemap.org/planet')
     expect(note.textContent).toContain('Trying again…')
+  })
+
+  it('App says so whenever a track is recording, paused, offered back or waiting to be saved', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { join } = await import('node:path')
+    const app = readFileSync(join(import.meta.dirname, '..', 'src', 'App.tsx'), 'utf8')
+    expect(app).toContain("bannerUp={track.phase !== 'idle'}")
+    expect(app).toMatch(/\{track\.phase !== 'idle' &&[\s\S]{0,600}className="track-chip"/)
+  })
+
+  it('keeps the note to one line while the track banner is up (#38’s banner sits over the top of the map)', async () => {
+    vi.useFakeTimers()
+    const map = render({ bannerUp: true })
+    act(() => map.emit('style.load'))
+    act(() => map.emit('error', { sourceId: 'openmaptiles', error: { message: 'x', failure: 'offline' } }))
+    await act(async () => void (await vi.advanceTimersByTimeAsync(300)))
+    const note = host.querySelector('.map-notice')!
+    expect(note.classList.contains('short')).toBe(true)
+    expect(note.textContent).toMatch(/^No map here\./)
   })
 })

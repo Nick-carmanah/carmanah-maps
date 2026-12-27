@@ -17,7 +17,10 @@ tracks, imported maps and the blue dot carry on as usual. It isn't shown
 over an imported map, nor while the map is still loading (moving to a new
 place takes it back until that place's tiles have answered). A very coarse
 map drawn in place (more than two zooms out, such as a saved area's
-zoom-6 tile seen at zoom 11) counts as no map.
+zoom-6 tile seen at zoom 11) counts as no map. While a track's banner is up
+(recording, paused, or offered back after Maps closed), the note keeps to one
+line ("No map here." with one way on, and Offline maps), so on a small phone
+it doesn't push the map's buttons up under the banner.
 
 | Portrait, Dark | On its side, Sunlight |
 |---|---|

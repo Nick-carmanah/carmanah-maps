@@ -428,6 +428,31 @@
   flex-grow: 2;
 }
 
+/* One line while the track banner is up (it sits over the top of the map). */
+.map-notice.short {
+  flex-direction: row;
+  align-items: center;
+  padding: 4px 4px 4px 10px;
+}
+
+.map-notice.short .map-notice-text {
+  flex: 1 0 auto;
+  padding: 0;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.map-notice.short .dock-actions {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.map-notice.short .dock-actions .btn {
+  flex: 0 1 auto;
+  min-height: 40px;
+  padding: 2px 8px;
+}
+
 .map-notice .btn small {
   font-size: 12px;
   font-weight: 600;

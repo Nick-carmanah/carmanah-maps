@@ -267,6 +267,21 @@ describe('on the map', () => {
     expect(h.onZoomIn).toHaveBeenCalledWith(6)
   })
 
+  it('one line while the track banner is up: the title and one way on, beside Offline maps', () => {
+    const h = { onShowArea: vi.fn(), onZoomIn: vi.fn(), onOffline: vi.fn(), onRetry: vi.fn() }
+    act(() => root.render(createElement(NoMapCard, { notice: mapNotice(input({ why: 'no-answer' }))!, ...h, short: true })))
+    const card = host.querySelector('.map-notice')!
+    expect(card.classList.contains('short')).toBe(true)
+    expect(card.querySelector('.map-notice-text')!.textContent).toBe('No map here.')
+    expect([...card.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Try again', 'Offline maps'])
+    // Without a weak signal to try again, the way to the nearest saved area.
+    act(() => root.render(createElement(NoMapCard, { notice: mapNotice(input({}))!, ...h, onRetry: undefined, short: true })))
+    expect([...host.querySelectorAll('.map-notice button')].map((b) => b.textContent)).toEqual(['Go to Made-up fire104 km away', 'Offline maps'])
+    act(() => root.render(createElement(NoMapCard, { notice: mapNotice(input({ center: INSIDE, zoom: 5 }))!, ...h, short: true })))
+    expect(host.querySelector('.map-notice-text')!.textContent).toBe('Zoom in for the map.')
+    expect([...host.querySelectorAll('.map-notice button')].map((b) => b.textContent)).toEqual(['Zoom in', 'Offline maps'])
+  })
+
   it('the quiet line: Save it opens Offline maps, ✕ puts it away', () => {
     const h = { onSave: vi.fn(), onClose: vi.fn() }
     act(() => root.render(createElement(UnsavedHint, h)))

@@ -14,6 +14,7 @@ export function NoMapCard({
   onOffline,
   onRetry,
   retrying = false,
+  short = false,
 }: {
   notice: MapNotice
   /** Fit the map to a saved area. */
@@ -25,11 +26,21 @@ export function NoMapCard({
   onRetry?: () => void
   /** A try is under way. */
   retrying?: boolean
+  /**
+   * One line: the title and one way on, beside Offline maps. While the
+   * track banner is over the top of the map, a taller note would push the
+   * map's buttons up under it on a small phone.
+   */
+  short?: boolean
 }) {
+  // Short: one action, the first that applies.
+  const showGo = notice.kind === 'no-map' && !!notice.nearest && (!short || !onRetry)
+  const showRetry = !!onRetry && (!short || notice.kind !== 'zoom-in')
   return (
-    <div className="map-dock map-notice" role="status" data-notice={notice.kind}>
+    <div className={`map-dock map-notice${short ? ' short' : ''}`} role="status" data-notice={notice.kind}>
       <p className="map-notice-text">
-        <strong>{notice.title}.</strong> {notice.text}
+        <strong>{short ? (notice.kind === 'zoom-in' ? 'Zoom in for the map.' : 'No map here.') : `${notice.title}.`}</strong>
+        {!short && <> {notice.text}</>}
       </p>
       <div className="dock-actions">
         {notice.kind === 'zoom-in' && (
@@ -37,7 +48,7 @@ export function NoMapCard({
             Zoom in
           </button>
         )}
-        {notice.kind === 'no-map' && notice.nearest && (
+        {showGo && notice.kind === 'no-map' && notice.nearest && (
           <button className="btn primary" onClick={() => onShowArea(notice.nearest!.area.bbox)}>
             {notice.nearest.metres < 50 ? (
               `Show ${notice.nearest.area.name}`
@@ -49,7 +60,7 @@ export function NoMapCard({
             )}
           </button>
         )}
-        {onRetry && (
+        {showRetry && (
           <button className="btn" onClick={onRetry} disabled={retrying}>
             {retrying ? 'Trying again…' : 'Try again'}
           </button>

@@ -1142,6 +1142,7 @@ export default function App() {
           onCancelPin={() => setPinMode(false)}
           onNavigateTo={navTools.goToPoint}
           quiet={sendAreaOpen || markTools.open}
+          bannerUp={track.phase !== 'idle'}
         />
 
         <ToolBar

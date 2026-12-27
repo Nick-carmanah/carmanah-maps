@@ -132,6 +132,8 @@ interface MapViewProps {
   onNavigateTo: (name: string, position: Position) => void
   /** Something is open over the map (framing an area to send, the Mark sheet): hold the map's own notes. */
   quiet?: boolean
+  /** The track banner is over the top of the map: keep the map's notes to one line. */
+  bannerUp?: boolean
 }
 
 export default function MapView({
@@ -164,6 +166,7 @@ export default function MapView({
   onCancelPin,
   onNavigateTo,
   quiet = false,
+  bannerUp = false,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MlMap | null>(null)
@@ -740,6 +743,7 @@ export default function MapView({
               onOffline={() => setOfflineOpen(true)}
               onRetry={canRetry ? basemapStatus.retry : undefined}
               retrying={basemapStatus.retrying}
+              short={bannerUp}
             />
           )}
           {hintShown && (
