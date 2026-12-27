@@ -52,6 +52,30 @@ async function seedDb(name: string, store: string, record: object, key?: string)
   db.close()
 }
 
+/**
+ * One person's database as the map page leaves it: a pin, and a track being
+ * recorded (`recording/<id>` and its pages, and the single
+ * `track-recording` record of the first builds that kept one).
+ */
+async function seedOwner(who: string) {
+  const open = indexedDB.open(`carmanah-maps.${who}`, 2)
+  open.onupgradeneeded = () => {
+    open.result.createObjectStore('features', { keyPath: 'id' })
+    open.result.createObjectStore('kv')
+  }
+  const db = await req(open)
+  const tx = db.transaction(['features', 'kv'], 'readwrite')
+  tx.objectStore('features').put({ id: `pin-${who}`, kind: 'pin', name: `Pin of ${who}` })
+  tx.objectStore('kv').put({ id: `r-${who}`, startedAt: 1 }, `recording/r-${who}`)
+  tx.objectStore('kv').put([[-120.3, 50.6, 1]], `recording/r-${who}/0`)
+  tx.objectStore('kv').put({ points: [] }, 'track-recording')
+  await new Promise((done, fail) => {
+    tx.oncomplete = done
+    tx.onerror = () => fail(tx.error)
+  })
+  db.close()
+}
+
 async function readAll(name: string, store: string) {
   const db = await req(indexedDB.open(name))
   try {
@@ -101,12 +125,16 @@ beforeEach(async () => {
   cap = mockCapacitor()
   fetches.length = 0
   for (const who of ['u1', 'u12']) {
-    await seedDb(`carmanah-maps.${who}`, 'features', { id: `pin-${who}`, kind: 'pin', name: `Pin of ${who}` })
+    await seedOwner(who)
     file(`maps/${who}/library/originals/map.pdf`, `pdf of ${who}`)
     file(`maps/${who}/library/tiles/m1.pmtiles`, `tiles of ${who}`)
     storage.setItem(`carmanah-maps.${who}.units`, '{"distance":"metric"}')
     storage.setItem(`carmanah-maps.${who}.theme`, 'sunlight')
     storage.setItem(`carmanah-maps.${who}.recent-positions`, '[[-120.3,50.6]]')
+    // A track's last points, kept as Maps left the screen; a discard whose removal failed; and the bare key of earlier builds.
+    storage.setItem(`carmanah-maps.${who}.track-tail.r-${who}.page1`, '[[-120.3,50.6,2]]')
+    storage.setItem(`carmanah-maps.${who}.track-gone.r-old-${who}`, '1')
+    storage.setItem(`carmanah-maps.${who}.track-tail`, '[]')
   }
   // Shared by everyone on the phone.
   await seedDb('carmanah-maps', 'kv', { fetchedAt: 1 }, 'livefires')
@@ -153,10 +181,15 @@ describe('remove-person.js', () => {
       'carmanah-maps._legacy-prefs-adopted',
       'carmanah-maps.u12.recent-positions',
       'carmanah-maps.u12.theme',
+      'carmanah-maps.u12.track-gone.r-old-u12',
+      'carmanah-maps.u12.track-tail',
+      'carmanah-maps.u12.track-tail.r-u12.page1',
       'carmanah-maps.u12.units',
       'carmanah.mapsContext.v1',
     ])
     expect(await readAll('carmanah-maps.u12', 'features')).toEqual([{ id: 'pin-u12', kind: 'pin', name: 'Pin of u12' }])
+    // Person 12's track being recorded is all still there.
+    expect(await readAll('carmanah-maps.u12', 'kv')).toHaveLength(3)
     expect(await readAll('carmanah-maps', 'kv')).toEqual([{ fetchedAt: 1 }])
     expect(fetches).toEqual([])
   })
@@ -186,7 +219,7 @@ describe('remove-person.js', () => {
     await expect(removePerson(12 as unknown as string)).rejects.toThrow(/not an owner id/)
     expect(await databases()).toEqual(['carmanah-maps', 'carmanah-maps.u1', 'carmanah-maps.u12'])
     expect(cap.paths()).toHaveLength(6)
-    expect(keys(storage)).toHaveLength(9)
+    expect(keys(storage)).toHaveLength(15)
   })
 
   it('says what failed, finishes the other steps, and can be run again', async () => {
@@ -263,6 +296,41 @@ describe('remove-person.js', () => {
     holder.close()
     await vi.waitFor(async () => expect(await databases()).toEqual(['carmanah-maps', 'carmanah-maps.u12']))
   })
+
+  it('with a map page open as person 1 and recording: the page lets go and writes nothing more, and what it wrote on the way out goes too', async () => {
+    // The map page, as its own page: the app's own storage code, open as u1.
+    vi.stubGlobal('localStorage', storage)
+    storage.setItem('carmanah.mapsContext.v1', JSON.stringify({ ownerId: 'u1' }))
+    vi.resetModules()
+    const page = {
+      db: await import('../src/lib/storage/owner-db'),
+      prefs: await import('../src/lib/storage/prefs'),
+      owner: await import('../src/lib/storage/owner'),
+    }
+    await page.db.openOwnerDb('u1')
+    page.prefs.writeOwnerPref('track-tail.r-u1.page2', '[[-120.3,50.6,3]]')
+    expect(storage.getItem('carmanah-maps.u1.track-tail.r-u1.page2')).not.toBeNull()
+    // The page, closing as the database is deleted, writes one more setting after the first sweep.
+    const removeItem = storage.removeItem.bind(storage)
+    let late = false
+    storage.removeItem = (key: string) => {
+      removeItem(key)
+      if (!late && key.startsWith('carmanah-maps.u1.')) {
+        late = true
+        storage.setItem('carmanah-maps.u1.track-tail.r-u1.late', '[[-120.3,50.6,4]]')
+      }
+    }
+    // The crew app's page removes person 1.
+    await loadScript()('u1')
+    expect(late).toBe(true)
+    // The map page let go when told the database was being deleted, and writes nothing more of u1's.
+    expect(page.owner.ownerReleased('u1')).toBe(true)
+    page.prefs.writeOwnerPref('track-tail.r-u1.page3', '[[-120.3,50.6,5]]')
+    expect(keys(storage).filter((k) => k.startsWith('carmanah-maps.u1.'))).toEqual([])
+    expect(await databases()).toEqual(['carmanah-maps', 'carmanah-maps.u12'])
+    expect(keys(storage).filter((k) => k.startsWith('carmanah-maps.u12.'))).toHaveLength(6)
+  })
+
 })
 
 /** Just enough of the browser's own file storage (OPFS) for removing a folder. */
@@ -300,4 +368,3 @@ function memoryOpfs(tree: Record<string, unknown>) {
     node.kind === 'file' ? [prefix] : [...node.children].flatMap(([name, child]) => paths(child, prefix ? `${prefix}/${name}` : name))
   return { root: handle(top), paths: () => paths(top, '').sort() }
 }
-
