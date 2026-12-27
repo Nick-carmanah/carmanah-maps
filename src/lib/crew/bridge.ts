@@ -17,7 +17,8 @@
  * slow: no sharing anywhere on the page, and nothing else changes.
  */
 import { EMBEDDED } from '../embedded'
-import { GUEST_OWNER, pageOwnerId, readMapsContext } from '../storage/owner'
+import { crewShareWanted } from './wanted'
+export { crewShareWanted } from './wanted'
 import { checkCrewTrack, type CrewItem, type CrewTrackShape } from './item'
 import { cleanId, cleanText, count, field, isoTime, isRecord, listOf, opaqueKey } from './untrusted'
 
@@ -351,17 +352,6 @@ export function wrapBridge(
 }
 
 // ---- Loading the script ----
-
-/**
- * Should this page load `/crew-share.js` at all? Only in the crew app's
- * build (and the dev server), when the hand-off says `"crewShare": 1`, for
- * someone signed in. The website, an older crew app and a guest: never.
- */
-export function crewShareWanted(build: { embedded: boolean; dev: boolean } = { embedded: EMBEDDED, dev: import.meta.env.DEV }): boolean {
-  if (!build.embedded && !build.dev) return false
-  if (pageOwnerId() === GUEST_OWNER) return false
-  return readMapsContext().crewShare === 1
-}
 
 export interface LoadOptions {
   doc?: Document

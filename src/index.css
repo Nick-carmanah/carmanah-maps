@@ -60,6 +60,22 @@ html, body, #root {
   flex: none;
 }
 
+/* ‹ Home: things saved in the crew app not sent yet (HomeLink.tsx). */
+.home-link .home-count {
+  display: inline-block;
+  min-width: 20px;
+  margin-left: 2px;
+  padding: 0 5px;
+  border: 1.5px solid var(--warn-line);
+  border-radius: 10px;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 17px;
+  text-align: center;
+}
+
 .btn {
   border: var(--line-w) solid var(--line);
   background: var(--bg-control);

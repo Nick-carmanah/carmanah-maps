@@ -11,7 +11,7 @@ import { myDataSummary } from '../lib/layers'
 import { useUnitSettings } from '../hooks/useUnitSettings'
 import type { FileStore } from '../lib/storage/files'
 import { EMBEDDED } from '../lib/embedded'
-import { HomeLink } from './CrewShare'
+import { HomeLink } from './HomeLink'
 import { packRegistry } from '../lib/packs/registry'
 import { installFileReceiver, saveFirstHint } from '../lib/receive-files'
 import { useBackLayer } from '../hooks/useBackLayer'
@@ -49,7 +49,7 @@ interface MyMapsProps {
   onSharpen: (map: LibraryMap) => void
   /** Open the base map with the Offline maps sheet (fire packs, docs/fire-packs.md). */
   onOfflineAreas: () => void
-  /** Things saved in the crew app and not sent yet: a count on ‹ Home (CrewShare.tsx). */
+  /** Things saved in the crew app and not sent yet: a count on ‹ Home (HomeLink.tsx). */
   homeWaiting?: number
 }
 

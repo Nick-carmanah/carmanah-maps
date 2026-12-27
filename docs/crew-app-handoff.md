@@ -77,7 +77,7 @@ otherwise linger.
 | Path | What | Size |
 |---|---|---|
 | `index.html` | The page | 4 kB |
-| `assets/` | App code, styles, the PDF reader and its worker. File names are content-hashed. | 4.5 MB in 8 files |
+| `assets/` | App code, styles, the PDF reader and its worker, and "Share with crew" (`page-*.js` and `.css`, loaded only when your hand-off asks for sharing, §16). File names are content-hashed. | 4.6 MB in 10 files |
 | `basemap/fonts/<font>/<range>.pbf`, `basemap/fonts/OFL.txt` | Label fonts: Noto Sans Regular, Bold and Italic, 6 character ranges each, plus their licence | 1.7 MB in 19 files |
 | `basemap/sprites/ofm*.{json,png}` | Map icons (1× and 2×) | 0.22 MB in 4 files |
 | `nwcg/*.png` | Fire-ops symbols for pins | 0.07 MB in 51 files |
@@ -86,8 +86,8 @@ otherwise linger.
 | `open-source-notices.txt` | The licences of everything the page ships (§13) | 0.14 MB |
 | `precache-manifest.json` | The list below | |
 
-That's 91 files and 6.7 MB (6,731,982 bytes) in all, as built on
-2026-12-26. The largest are the main script (2.0 MB) and the PDF worker
+That's 93 files and 6.8 MB (6,787,104 bytes) in all, as built on
+2026-12-26 with "Share with crew". The largest are the main script (2.0 MB) and the PDF worker
 (1.2 MB). The manifest's `files` and `bytes` are always the exact numbers.
 
 The built-in layers (`reference/`) ship in this build too and are listed in

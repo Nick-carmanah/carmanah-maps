@@ -283,7 +283,7 @@ describe('the Crew layer under Layers', () => {
 
 describe('‹ Home', () => {
   it('has no count when nothing waits, and a small one with words for a screen reader when something does', async () => {
-    const { HomeLink } = await import('../src/components/CrewShare')
+    const { HomeLink } = await import('../src/components/HomeLink')
     await render(createElement(HomeLink, { waiting: 0 }))
     const link = host.querySelector('a')!
     expect(link.getAttribute('href')).toBe('/')

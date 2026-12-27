@@ -22,8 +22,8 @@ import './crew.css'
  *  - CrewShareSection, in a saved track's sheet;
  *  - CrewShareConfirm, the sheet that says who will see it and what is sent;
  *  - CrewLayerSection, the Crew layer under Layers;
- *  - CrewTrackSheet, a crew-mate's track, read-only;
- *  - HomeLink, ‹ Home with the count of things the crew app hasn't sent yet.
+ *  - CrewTrackSheet, a crew-mate's track, read-only.
+ * (‹ Home's count is HomeLink.tsx, which the page has without this file.)
  * Every word from the crew app is shown as text (React escapes it), already
  * cleaned and cut short (src/lib/crew/untrusted.ts).
  */
@@ -361,23 +361,5 @@ export function CrewTrackSheet({ drawn, onClose }: { drawn: DrawnTrack; onClose:
       </div>
       <div className="read-footer">Shared with the crew in the crew app. Read-only: it stays theirs.</div>
     </div>
-  )
-}
-
-/** ‹ Home, with how many things saved in the crew app aren't sent yet (a medical report must not sit unseen). */
-export function HomeLink({ waiting }: { waiting: number }) {
-  const label =
-    waiting > 0
-      ? `Back to the crew app. ${waiting} ${waiting === 1 ? 'thing' : 'things'} saved there not sent yet.`
-      : 'Back to the crew app'
-  return (
-    <a className="btn home-link" href="/" aria-label={label}>
-      ‹ Home
-      {waiting > 0 && (
-        <span className="home-count" aria-hidden="true">
-          {waiting > 99 ? '99+' : waiting}
-        </span>
-      )}
-    </a>
   )
 }

@@ -78,8 +78,8 @@ import {
 import type { LocateState } from './map/locate'
 import { useReferenceLayers } from './hooks/useReferenceLayers'
 import { useCrew } from './hooks/useCrew'
-import { CrewLayerSection, CrewShareSection, CrewTrackSheet, HomeLink } from './components/CrewShare'
-import { CREW_PREFIX, crewShareId, isCrewId } from './map/crew-layer'
+import { HomeLink } from './components/HomeLink'
+import { CREW_PREFIX, crewShareId, isCrewId } from './lib/crew/ids'
 import { boundsOfPositions } from './lib/geo'
 import { copyToMyData, isReferenceId, type ReferenceFeature } from './lib/reference-layers'
 import NavigationSettings from './components/NavigationSettings'
@@ -1308,8 +1308,9 @@ export default function App() {
                 />
               }
               crew={
-                crew.session && (
-                  <CrewLayerSection
+                crew.session &&
+                crew.ui && (
+                  <crew.ui.CrewLayerSection
                     session={crew.session}
                     onOpenTrack={(id) => {
                       setLayersOpen(false)
@@ -1586,7 +1587,7 @@ export default function App() {
           if (isCrewId(editingId)) {
             const id = crewShareId(editingId)
             const drawn = crew.snap?.drawn.find((d) => d.item.id === id)
-            return drawn ? <CrewTrackSheet drawn={drawn} onClose={() => setEditingId(null)} /> : null
+            return drawn && crew.ui ? <crew.ui.CrewTrackSheet drawn={drawn} onClose={() => setEditingId(null)} /> : null
           }
           const builtIn = reference.feature(editingId)
           if (builtIn) {
@@ -1626,8 +1627,8 @@ export default function App() {
               onClose={() => setEditingId(null)}
               crew={(() => {
                 const view = crew.viewFor(feature)
-                return view && crew.session ? (
-                  <CrewShareSection feature={feature} view={view} session={crew.session} status={crew.snap?.status ?? null} />
+                return view && crew.session && crew.ui ? (
+                  <crew.ui.CrewShareSection feature={feature} view={view} session={crew.session} status={crew.snap?.status ?? null} />
                 ) : undefined
               })()}
             />

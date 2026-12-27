@@ -2,6 +2,7 @@ import type { ExpressionSpecification, GeoJSONSource, LayerSpecification, Map as
 import type { Feature, FeatureCollection } from 'geojson'
 import { CREW_PATTERNS } from '../lib/crew/styles'
 import type { DrawnTrack } from '../lib/crew/session'
+import { CREW_PREFIX } from '../lib/crew/ids'
 
 /**
  * The Crew layer on the map: crew-mates' shared tracks (src/lib/crew), on a
@@ -26,11 +27,7 @@ export const CREW_SOURCE = 'crew'
 export const CREW_LAYERS = ['crew-casing', 'crew-line-0', 'crew-line-1', 'crew-line-2', 'crew-hit', 'crew-start', 'crew-label'] as const
 /** The lowest layer of the person's own data (MapView): the Crew layer goes just under it. */
 export const CREW_BEFORE = 'uf-fill'
-/** The id a tap hands over for a crew track: `crew:<share id>`. Nothing in My Data starts so. */
-export const CREW_PREFIX = 'crew:'
-
-export const isCrewId = (id: string | null | undefined): id is string => typeof id === 'string' && id.startsWith(CREW_PREFIX)
-export const crewShareId = (id: string) => id.slice(CREW_PREFIX.length)
+export { CREW_PREFIX, crewShareId, isCrewId } from '../lib/crew/ids'
 
 /** The tracks' lines; the start points are the only points in the source. */
 const LINES = (): ExpressionSpecification => ['!=', ['geometry-type'], 'Point']

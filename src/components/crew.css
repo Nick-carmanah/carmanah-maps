@@ -1,6 +1,6 @@
 /* "Share with crew" (CrewShare.tsx): a saved track's sheet, the sheet that
-   says who will see a share, the Crew layer under Layers, and the count on
-   ‹ Home. Colours only from src/theme.css. */
+   says who will see a share, and the Crew layer under Layers. Colours only
+   from src/theme.css. (‹ Home's count is in index.css.) */
 
 .crew-section {
   display: flex;
@@ -99,20 +99,4 @@
 /* The dark casing the line has on the map, whatever the look. */
 .crew-swatch-casing {
   stroke: var(--crew-casing);
-}
-
-/* ‹ Home: things saved in the crew app not sent yet. */
-.home-link .home-count {
-  display: inline-block;
-  min-width: 20px;
-  margin-left: 2px;
-  padding: 0 5px;
-  border: 1.5px solid var(--warn-line);
-  border-radius: 10px;
-  background: var(--warn-bg);
-  color: var(--warn-text);
-  font-size: 12px;
-  font-weight: 800;
-  line-height: 17px;
-  text-align: center;
 }
