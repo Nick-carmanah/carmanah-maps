@@ -4,9 +4,8 @@
  *
  * The crew app serves a script of its own at the fixed root address
  * `/crew-share.js`. It defines `window.carmanahCrew` (version 1) and does
- * every signed request to the company's server; this page never does one,
- * and never sees a sign-in. We load that script once per page, after the
- * page has started, only when the hand-off says `"crewShare": 1` and someone
+ * all the talking to the company's server; this page talks only to it. We
+ * load that script once per page, after the page has started, only when the hand-off says `"crewShare": 1` and someone
  * is signed in (not `guest`), and only in the crew app's build (or the dev
  * server, where a stand-in answers: build/crew-share-dev.ts).
  *
@@ -125,6 +124,13 @@ export interface WaitingEntry {
   since: number | null
 }
 
+/** What the app holds to send. `complete` is false when an entry couldn't be read or the list was cut off:
+ * then only what is in it can be trusted, never that something isn't. */
+export interface WaitingList {
+  entries: WaitingEntry[]
+  complete: boolean
+}
+
 export interface ShareAnswer {
   id: string
   state: 'waiting' | 'sent'
@@ -142,7 +148,7 @@ export interface CrewBridge {
   list(): Promise<CrewList>
   get(id: string): Promise<CrewBody>
   remove(id: string): Promise<RemoveAnswer>
-  waiting(): Promise<WaitingEntry[]>
+  waiting(): Promise<WaitingList>
   /** The app's change event, if it sends one. Returns a way to stop listening. */
   onChange(listener: () => void): () => void
 }
@@ -289,17 +295,21 @@ function readBody(id: string, value: unknown, now: number): CrewBody {
   return { id, kind: 'track', track: checkCrewTrack(field(value, 'geojson'), now) }
 }
 
-function readWaiting(value: unknown, now: number): WaitingEntry[] {
+function readWaiting(value: unknown, now: number): WaitingList {
   const list = listOf(value, LIST_MAX)
   if (!list) throw new Error('waiting: not a list')
-  const out: WaitingEntry[] = []
+  const entries: WaitingEntry[] = []
+  let complete = list.more === 0
   for (const raw of list.items) {
     const id = cleanId(field(raw, 'id'))
     const action = field(raw, 'action')
-    if (!id || (action !== 'share' && action !== 'remove')) continue
-    out.push({ id, kind: cleanId(field(raw, 'kind')) ?? '', action, since: isoTime(field(raw, 'since'), now) })
+    if (!id || (action !== 'share' && action !== 'remove')) {
+      complete = false
+      continue
+    }
+    entries.push({ id, kind: cleanId(field(raw, 'kind')) ?? '', action, since: isoTime(field(raw, 'since'), now) })
   }
-  return out
+  return { entries, complete }
 }
 
 function readAnswer<S extends string>(id: string, value: unknown, states: readonly S[]): { id: string; state: S } {

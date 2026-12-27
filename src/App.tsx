@@ -900,12 +900,27 @@ export default function App() {
   }, [])
   /** Delete from the feature's own sheet: a failure is said there, and the sheet stays. */
   const deleteFromSheet = useCallback(
-    (id: string) =>
-      void handleFeatureDelete(id).catch(() =>
-        showToastRef.current("Couldn't delete it: the phone didn't take the change. Try again.", true),
-      ),
-    [handleFeatureDelete],
+    (id: string) => {
+      // Shared with the crew: deleting it here leaves the crew's copy, so say where to stop sharing it.
+      const feature = userFeatures.find((f) => f.id === id)
+      const share = feature ? crew.viewFor(feature) : null
+      const stillShared = share?.kind === 'shared' && (share.state === 'sending' || share.state === 'waiting' || share.state === 'sent')
+      const said = crew.ui?.DELETED_STILL_SHARED
+      void handleFeatureDelete(id).then(
+        () => {
+          if (stillShared && said) showToastRef.current(said)
+        },
+        () => showToastRef.current("Couldn't delete it: the phone didn't take the change. Try again.", true),
+      )
+    },
+    [handleFeatureDelete, userFeatures, crew.viewFor, crew.ui],
   )
+
+  // A crew-mate's track whose sheet is open and that leaves the list (they stopped sharing, another deployment): the sheet closes, for good.
+  const crewDrawn = crew.snap?.drawn
+  useEffect(() => {
+    if (isCrewId(editingId) && !(crewDrawn ?? []).some((d) => `${CREW_PREFIX}${d.item.id}` === editingId)) setEditingId(null)
+  }, [editingId, crewDrawn])
 
   /** Put away the sheets a tap on the tool bar can find open beside it (phone on its side). */
   const closeOtherSheets = useCallback(() => {

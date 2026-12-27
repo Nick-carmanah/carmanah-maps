@@ -82,10 +82,10 @@ describe('the Crew layer on the map', () => {
   it('each track is its line and a point where it starts; both carry its id for a tap, the name as text, and the person’s colour and pattern', () => {
     const fc = crewGeoJSON([drawn('s1', 'k1', '<b>Name</b>'), drawn('s2', 'k2', 'Other', 2)])
     expect(fc.features.map((f) => f.properties)).toEqual([
-      expect.objectContaining({ id: `${CREW_PREFIX}s1`, label: '<b>Name</b>' }),
-      expect.objectContaining({ id: `${CREW_PREFIX}s1`, label: '<b>Name</b>' }),
-      expect.objectContaining({ id: `${CREW_PREFIX}s2`, label: 'Other' }),
-      expect.objectContaining({ id: `${CREW_PREFIX}s2`, label: 'Other' }),
+      expect.objectContaining({ id: `${CREW_PREFIX}s1`, label: '<b>Name</b>’s track' }),
+      expect.objectContaining({ id: `${CREW_PREFIX}s1`, label: '<b>Name</b>’s track' }),
+      expect.objectContaining({ id: `${CREW_PREFIX}s2`, label: 'Other’s track' }),
+      expect.objectContaining({ id: `${CREW_PREFIX}s2`, label: 'Other’s track' }),
     ])
     expect(fc.features.map((f) => f.geometry.type)).toEqual(['LineString', 'Point', 'MultiLineString', 'Point'])
     expect((fc.features[3].geometry as { coordinates: number[] }).coordinates).toEqual([-120.5, 50.5])

@@ -101,23 +101,53 @@ export type ShareProblem = 'not-a-track' | 'too-short' | 'too-big' | 'times' | '
 
 const day = (ms: number) => new Date(ms).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' })
 
+/** What about a track decides whether it can be shared, worked out once per version of it (no clock in it). */
+interface TrackFacts {
+  first: number
+  last: number
+  parts: number
+  hasLine: boolean
+  lengthM: number
+}
+const facts = new WeakMap<UserFeature, TrackFacts>()
+function factsOf(f: UserFeature): TrackFacts {
+  let known = facts.get(f)
+  if (!known) {
+    let first = Infinity
+    let last = -Infinity
+    for (const t of f.times!) {
+      if (t < first) first = t
+      if (t > last) last = t
+    }
+    const legs = trackLegs(f)
+    known = {
+      first,
+      last,
+      parts: legs.length,
+      hasLine: legs.some((leg) =>
+        leg.some((p) => round(p[0], DECIMALS) !== round(leg[0][0], DECIMALS) || round(p[1], DECIMALS) !== round(leg[0][1], DECIMALS)),
+      ),
+      lengthM: segmentedLengthM(f.coordinates as Position[], f.segmentStarts),
+    }
+    facts.set(f, known)
+  }
+  return known
+}
+
 /**
  * Why this saved track can't be shared, in plain words, or null if it can.
  * Asked before the button is offered, so a track the crew app would refuse
  * says why instead (no button, nothing sent, nothing to retry): times before
  * 2020 or more than a day ahead (an old import, or a phone clock set wrong),
  * no line once rounded to the metre (a pause where the person stood still),
- * or more than 10,000 km. Too many positions for one share is found when the
- * item is made (buildTrackItem).
+ * more parts than a crew-mate's map draws, or more than 10,000 km. The times
+ * are held against the clock each time it is asked, so a clock put right is
+ * seen at once. Too many positions for one share is found when the item is
+ * made (buildTrackItem).
  */
 export function trackShareProblem(f: UserFeature, now = Date.now()): { problem: ShareProblem; message: string } | null {
   if (!isShareableTrack(f)) return { problem: 'not-a-track', message: 'Only a saved track can be shared with the crew.' }
-  let first = Infinity
-  let last = -Infinity
-  for (const t of f.times!) {
-    if (t < first) first = t
-    if (t > last) last = t
-  }
+  const { first, last, parts, hasLine, lengthM } = factsOf(f)
   if (first < EARLIEST_TIME)
     return {
       problem: 'times',
@@ -128,10 +158,13 @@ export function trackShareProblem(f: UserFeature, now = Date.now()): { problem: 
       problem: 'times',
       message: `This track can’t be shared: its times run to ${day(last)}, after today. The phone’s clock was probably wrong when it was recorded.`,
     }
-  if (!trackLegs(f).some((leg) => leg.some((p) => round(p[0], DECIMALS) !== round(leg[0][0], DECIMALS) || round(p[1], DECIMALS) !== round(leg[0][1], DECIMALS))))
-    return { problem: 'too-short', message: 'This track is too short to share: it has no line to draw.' }
-  if (segmentedLengthM(f.coordinates as Position[], f.segmentStarts) > LENGTH_MAX_M)
-    return { problem: 'too-big', message: 'This track is too long to share: more than 10,000 km.' }
+  if (!hasLine) return { problem: 'too-short', message: 'This track is too short to share: it has no line to draw.' }
+  if (parts > MAX_LEGS)
+    return {
+      problem: 'too-big',
+      message: `This track has more than ${MAX_LEGS} parts (it was paused or broken off that many times), more than a crew-mate’s map draws. Split it into shorter tracks, then share those.`,
+    }
+  if (lengthM > LENGTH_MAX_M) return { problem: 'too-big', message: 'This track is too long to share: more than 10,000 km.' }
   return null
 }
 

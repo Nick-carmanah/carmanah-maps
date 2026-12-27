@@ -23,6 +23,9 @@ import { CREW_PREFIX } from '../lib/crew/ids'
  */
 
 export const CREW_SOURCE = 'crew'
+/** The name, and the dot where a track starts, show from this zoom in: further out the dot would pass for a heat mark. */
+export const CREW_LABEL_MIN_ZOOM = 10
+export const CREW_START_MIN_ZOOM = CREW_LABEL_MIN_ZOOM
 /**
  * Bottom to top. `crew-hit` is a wide, unseen line under the rest: a finger in
  * a glove near a track still opens it, while a finger on the drawn line finds
@@ -76,6 +79,7 @@ const LAYER_SPECS: LayerSpecification[] = [
     type: 'circle',
     source: CREW_SOURCE,
     filter: STARTS(),
+    minzoom: CREW_START_MIN_ZOOM,
     paint: { 'circle-radius': 6, 'circle-color': ['get', 'color'], 'circle-stroke-width': 2.5, 'circle-stroke-color': '#111111' },
   },
   // …with their name beside it.
@@ -84,7 +88,7 @@ const LAYER_SPECS: LayerSpecification[] = [
     type: 'symbol',
     source: CREW_SOURCE,
     filter: STARTS(),
-    minzoom: 10,
+    minzoom: CREW_LABEL_MIN_ZOOM,
     layout: {
       'text-field': ['get', 'label'],
       'text-font': ['Noto Sans Regular'],
@@ -102,7 +106,8 @@ export function crewGeoJSON(tracks: readonly DrawnTrack[]): FeatureCollection {
   return {
     type: 'FeatureCollection',
     features: tracks.flatMap(({ item, track, style }): Feature[] => {
-      const properties = { id: `${CREW_PREFIX}${item.id}`, label: item.by.label, color: style.color, pattern: style.pattern }
+      // "<name>’s track": a name alone would read as a pin's ("SAFETY ZONE").
+      const properties = { id: `${CREW_PREFIX}${item.id}`, label: `${item.by.label}’s track`, color: style.color, pattern: style.pattern }
       return [
         {
           type: 'Feature',

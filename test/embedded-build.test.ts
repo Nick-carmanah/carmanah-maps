@@ -33,7 +33,7 @@ import { browserCheckScript } from '../build/browser-check'
 import { themeBootScript } from '../build/theme-boot'
 import { GLYPH_RANGES, MAP_FONTSTACKS, MAP_STYLE } from '../src/map/basemap'
 import { COMMITTED, expectMedicalPacks } from './helpers/reference-build'
-import { STANDIN_MARKS } from '../build/crew-share-dev'
+import { SHARING_MARKS, STANDIN_MARKS } from '../build/crew-share-dev'
 import { CREW_SCRIPT } from '../src/lib/crew/bridge'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -230,6 +230,17 @@ describe('what the page loads: its own files, /capacitor.js and /crew-share.js, 
       expect(css, file).not.toMatch(/@import/i)
       for (const [, url] of css.matchAll(/url\(\s*['"]?([^'")]+)/gi)) expect(url, file).toMatch(/^(data:|\/maps\/|\.{0,2}\/?[\w.-]+)/)
     }
+  })
+
+  it('has the sharing code in a chunk of its own, loaded only when the hand-off asks for sharing, never in the page’s own script', () => {
+    const js = files.filter((f) => f.endsWith('.js'))
+    const withSharing = js.filter((f) => SHARING_MARKS.some((m) => readFileSync(join(out, f), 'utf8').includes(m)))
+    expect(withSharing).toHaveLength(1)
+    expect(withSharing[0]).toMatch(/^assets\/page-[\w-]{8}\.js$/)
+    for (const mark of SHARING_MARKS) expect(readFileSync(join(out, withSharing[0]), 'utf8'), mark).toContain(mark)
+    const entry = html.match(/<script type="module"[^>]*src="\/maps\/(assets\/[^"]+\.js)"/)![1]
+    expect(entry).not.toBe(withSharing[0])
+    expect(html).not.toContain(withSharing[0])
   })
 
   it('has none of the stand-in for the crew app’s script (dev/ is for the dev server and the tests)', () => {

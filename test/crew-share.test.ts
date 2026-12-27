@@ -20,7 +20,7 @@ import {
   wrapBridge,
   type CrewBridge,
 } from '../src/lib/crew/bridge'
-import { CrewSession, FULL_WAY_OUT, LIST_EVERY_MS, type CrewSnapshot } from '../src/lib/crew/session'
+import { CrewSession, FULL_WAY_OUT, LIST_EVERY_MS, STATUS_EVERY_MS, type CrewSnapshot } from '../src/lib/crew/session'
 import { memoryShareStore } from '../src/lib/crew/shares'
 import type { UserFeature } from '../src/lib/features'
 import { memoryStorage } from './helpers/mock-capacitor'
@@ -218,7 +218,7 @@ describe('sharing a saved track', () => {
     expect(crew.state.list).toMatchObject({ fromServer: false, asOf: Date.parse(reached) })
 
     expect(await crew.share(track())).toEqual({ ok: true, state: 'waiting' })
-    await settle()
+    await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS)
     expect(crew.view(track())).toMatchObject({ kind: 'shared', state: 'waiting' })
     // The share is one more thing waiting in the app.
     expect(crew.state.status?.appWaiting).toBe(2)
@@ -227,7 +227,8 @@ describe('sharing a saved track', () => {
     standin.setMode('signal')
     standin.sendWaiting()
     target.dispatchEvent(new Event(CREW_CHANGE_EVENT))
-    await settle()
+    // "Shared" once the server's list has it (asked at the list's pace).
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     expect(crew.view(track())).toMatchObject({ state: 'sent' })
     expect(crew.state.status?.appWaiting).toBe(1)
   })
@@ -242,6 +243,8 @@ describe('sharing a saved track', () => {
     expect(session.view(track())).toMatchObject({ state: 'waiting' })
     await vi.advanceTimersByTimeAsync(30_000)
     expect(standin.state.queue).toHaveLength(0)
+    // Out of the app's queue: not confirmed until the server's list has it as sent.
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     expect(session.view(track())).toMatchObject({ state: 'sent' })
   })
 
@@ -323,12 +326,13 @@ describe('sharing a saved track', () => {
     await crew.share(track())
     const [rec] = [...store.records.values()]
     standin.setMode('no-signal')
-    expect(await crew.stopSharing(rec.id)).toEqual({ ok: true, state: 'waiting' })
+    expect(await crew.stopSharing(rec.id)).toEqual({ ok: true, removed: false })
     await settle()
     expect(crew.view(track())).toMatchObject({ state: 'removing' })
     standin.setMode('signal')
     standin.sendWaiting()
-    await settle()
+    // The note goes once a fresh list from the server lacks it.
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     expect(store.records.size).toBe(0)
     expect(standin.state.items.some((i) => i.id === rec.id)).toBe(false)
   })
@@ -342,6 +346,8 @@ describe('sharing a saved track', () => {
     expect(crew.view(moved)).toMatchObject({ changed: true })
     expect(crew.view({ ...track(), name: 'renamed', notes: 'changed notes' })).toMatchObject({ changed: false })
     expect(await crew.shareChanged(moved, old)).toEqual({ ok: true, state: 'sent' })
+    // The new one is sent, so the old one comes off.
+    await settle()
     const now = [...store.records.values()]
     expect(now).toHaveLength(1)
     expect(now[0].id).not.toBe(old.id)
@@ -484,15 +490,17 @@ describe('the Crew layer', () => {
     expect(crew.state.drawn).toHaveLength(8)
   })
 
-  it('bodies the app can’t give: left out and counted, asked once each, not in a loop', async () => {
+  it('bodies the app can’t give: left out and counted, asked for again with each newer list, never in a loop', async () => {
     const { crew, calls } = setup({ mode: 'bodies-unavailable' })
     await crew.start()
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS * 5)
+    expect(calls('get')).toBe(3)
     for (let i = 0; i < 10; i++) crew.refresh('visible')
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS * 5)
     expect(crew.state.drawn).toEqual([])
-    expect(crew.state.notDrawn).toBe(3)
-    expect(calls('get')).toBe(3)
+    expect(crew.state.notDrawn).toEqual({ notYet: 3, overLimit: 0 })
+    // Two newer lists (the ten asks: one asked at once, one more when the minute was up), each asking the three once more.
+    expect(calls('get')).toBe(9)
   })
 
   it('never asks for the list more than once a minute, however often something asks', async () => {

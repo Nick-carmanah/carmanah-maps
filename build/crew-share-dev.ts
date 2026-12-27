@@ -15,6 +15,9 @@ import type { Plugin } from 'vite'
 
 export const STANDIN_SOURCE = 'dev/crew-share-standin.ts'
 export const STANDIN_PAGE = '/crew-standin.html'
+/** Words only the sharing code has (src/lib/crew): the website's build must have none of them, the crew app's only in its own chunk. */
+export const SHARING_MARKS = ['carmanahcrewchange', 'Only what you choose to share', 'Shared by you', 'To make room, stop sharing']
+
 /** Words only the stand-in has: a build that contains any of them has the stand-in in it (the build tests). */
 export const STANDIN_MARKS = ['carmanahCrewStandin', 'crew-share-standin', 'carmanah-crew-standin', 'standin-person-a', 'Crew share stand-in']
 
@@ -56,7 +59,7 @@ export const STANDIN_PAGE_HTML = `<!doctype html>
 <script type="module">
   const KEY = 'carmanah-crew-standin'
   const HANDOFF = 'carmanah.mapsContext.v1'
-  const modes = ['signal','no-signal','waiting-then-sent','refuse','not-on-a-crew','bodies-unavailable','never-answers','throws','nonsense','hostile']
+  const modes = ['signal','no-signal','waiting-then-sent','refuse','not-on-a-crew','bodies-unavailable','never-answers','throws','nonsense','hostile','spin']
   const codes = ['unavailable','not-on-a-crew','too-big','not-allowed','gone','not-valid','full']
   const read = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}') } catch { return {} } }
   const write = (patch) => { localStorage.setItem(KEY, JSON.stringify({ ...read(), ...patch })); show() }

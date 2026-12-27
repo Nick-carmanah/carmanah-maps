@@ -2,21 +2,32 @@
  * Sharing with the crew while the map page is open: what the crew app last
  * said, this person's shares, and the crew-mates' tracks being drawn.
  * No React and no map here, so every rule is tested on its own
- * (test/crew-share.test.ts); useCrew (src/hooks/useCrew.ts) shows it.
+ * (test/crew-share.test.ts, test/crew-share-states.test.ts); useCrew
+ * (src/hooks/useCrew.ts) shows it.
  *
  * The rules of the join (docs/crew-app-handoff.md §16):
  *  - Every call has our 10 s limit (bridge.ts); silence is "not available
  *    right now", and nothing waits on it.
- *  - list() is never asked more than once a minute, whatever asks for it:
- *    a second ask inside the minute is answered when the minute is up.
+ *  - Each call is asked at most once at a time and no more often than its
+ *    pace: list() once a minute, status() and waiting() once every 5 s.
+ *    A second ask inside the pace is answered when it is up. So a script
+ *    that sends its change event from inside a call, or before every
+ *    answer, can't make the page spin.
  *  - get() only for crew-mates' tracks about to be drawn, one at a time.
- *    One that can't be had is left out and said, never retried in a loop.
- *  - When crewKey changes (another deployment, another person, a new
- *    sign-in) everything drawn is dropped and the list asked for again.
+ *    One that can't be had is asked for again on a newer list, when the
+ *    phone finds signal, and on the change event, at most every 30 s.
+ *  - When crewKey changes (another deployment, another person) everything
+ *    drawn is dropped and the list asked for again. A missing crewKey is
+ *    not a change.
  *  - Asked again when the sheet or the layer opens, when the phone finds
  *    signal, when the page comes back into view, and on the app's change
  *    event. Nothing else polls.
  *  - Other people's tracks live in this object's memory only.
+ *
+ * What the screens say about a share is only what is known: "Shared" once
+ * share() answered sent or a fresh list from the server has it as sent; a
+ * share note goes only when remove() answered or a fresh list from the
+ * server lacks it (shares.ts, ShareState).
  */
 import type { UserFeature } from '../features'
 import {
@@ -26,7 +37,7 @@ import {
   type CrewList,
   type CrewListItem,
   type CrewStatus,
-  type WaitingEntry,
+  type WaitingList,
 } from './bridge'
 import { buildTrackItem, trackFingerprint, trackShareProblem, type CrewTrackShape } from './item'
 import type { ShareRecord, ShareState, ShareStore } from './shares'
@@ -34,6 +45,10 @@ import { crewStyles, type CrewStyle } from './styles'
 
 /** list() at most this often. */
 export const LIST_EVERY_MS = 60_000
+/** status() and waiting() at most this often each. */
+export const STATUS_EVERY_MS = 5_000
+/** A crew-mate's track that couldn't be had is asked for again no sooner than this. */
+export const RETRY_BODY_MS = 30_000
 /** Crew-mates' tracks drawn at most, newest first. */
 export const MAX_DRAWN = 100
 /** Positions drawn at most, all crew tracks together. */
@@ -41,17 +56,6 @@ export const MAX_DRAWN_POSITIONS = 300_000
 
 /** Said after the crew app's own words when it has no room for another share ("full"). */
 export const FULL_WAY_OUT = 'To make room, stop sharing one of your tracks: Layers → Crew tracks → Shared by you.'
-
-/** Why a track can't be shared, kept per version of the track (a change makes a new feature object). */
-const problems = new WeakMap<UserFeature, string | null>()
-function problemOf(feature: UserFeature, now: number): string | null {
-  let problem = problems.get(feature)
-  if (problem === undefined) {
-    problem = trackShareProblem(feature, now)?.message ?? null
-    problems.set(feature, problem)
-  }
-  return problem
-}
 
 export interface DrawnTrack {
   item: CrewListItem
@@ -69,14 +73,16 @@ export interface CrewSnapshot {
   listProblem: CrewError | null
   /** When list() was last asked, ms; null: not yet. */
   listAskedAt: number | null
-  waiting: WaitingEntry[] | null
+  waiting: WaitingList | null
   layerOn: boolean
   /** Crew-mates' tracks on the map, newest first. */
   drawn: DrawnTrack[]
-  /** Crew-mates' tracks in the list that aren't drawn: can't be had right now, or past the limits. */
-  notDrawn: number
+  /** Crew-mates' tracks in the list that aren't drawn: not here yet (asked for again), or past the limits (never). */
+  notDrawn: { notYet: number; overLimit: number }
   /** This person's shares on this phone. */
   records: ShareRecord[]
+  /** The phone couldn't read them: nothing is said to be shared or not, and nothing new is offered. */
+  recordsUnreadable: boolean
   /** Share ids with a call in flight. */
   busy: ReadonlySet<string>
 }
@@ -85,16 +91,30 @@ export interface CrewSnapshot {
 export type ShareView =
   /** Not shared. `problem`: why it can't be, said instead of offering the button. */
   | { kind: 'none'; problem?: string }
+  /** The phone couldn't read this person's share notes: not known, and Share isn't offered. */
+  | { kind: 'unknown' }
   | {
       kind: 'shared'
       record: ShareRecord
       state: ShareState
-      /** The line has changed since it was shared: the crew has the old one. */
+      /** The line has changed since it was shared. */
       changed: boolean
-      /** In the crew's list from the server (true), missing from it (false), or not known (null). */
+      /** In a fresh list from the server for this deployment, as sent (true), missing from it (false), or not known (null). */
       listed: boolean | null
       busy: boolean
+      /** The same track's other shares still on this phone: an earlier version, still shared or being taken off. */
+      older: ShareRecord[]
     }
+
+/** One of this person's shares, for "Shared by you": from their notes, and from the crew's list. */
+export interface MyShare {
+  id: string
+  /** '' when the note doesn't say (shared from elsewhere). */
+  featureId: string
+  sharedAt: number | null
+  state: ShareState
+  busy: boolean
+}
 
 export interface CrewSessionOptions {
   store: ShareStore
@@ -106,6 +126,99 @@ export interface CrewSessionOptions {
 }
 
 export type ShareOutcome = { ok: true; state: 'waiting' | 'sent' | 'sending' } | { ok: false; message: string; code?: string }
+export type StopOutcome = { ok: true; removed: boolean } | { ok: false; message: string; code?: string }
+
+/**
+ * One call, asked at most once at a time and no more often than `every`.
+ * Marked as asked before the call is made, so a call that sets off another
+ * ask from inside itself only queues one more, for when the pace allows.
+ * A clock set back never makes it wait more than `every`.
+ */
+class Pacer {
+  private last = -Infinity
+  private timer: ReturnType<typeof setTimeout> | null = null
+  private running = false
+  private again = false
+  private waiters: Array<() => void> = []
+  private readonly every: number
+  private readonly now: () => number
+  private readonly run: () => Promise<unknown>
+  private readonly alive: () => boolean
+
+  constructor(every: number, now: () => number, run: () => Promise<unknown>, alive: () => boolean) {
+    this.every = every
+    this.now = now
+    this.run = run
+    this.alive = alive
+  }
+
+  /** Asked now, or as soon as the pace allows. */
+  ask(): void {
+    if (!this.alive()) return this.settle()
+    if (this.running) {
+      this.again = true
+      return
+    }
+    if (this.timer) return
+    const since = this.now() - this.last
+    const wait = since < 0 ? this.every : this.every - since
+    if (wait > 0) {
+      // When the wait is up it is asked, whatever the clock says by then.
+      this.timer = setTimeout(() => {
+        this.timer = null
+        this.go()
+      }, Math.min(wait, this.every))
+      return
+    }
+    this.go()
+  }
+
+  private go(): void {
+    if (!this.alive()) return this.settle()
+    if (this.running) {
+      this.again = true
+      return
+    }
+    this.running = true
+    this.last = this.now()
+    let asking: Promise<unknown>
+    try {
+      asking = this.run()
+    } catch {
+      asking = Promise.resolve()
+    }
+    void asking
+      .catch(() => {})
+      .finally(() => {
+        this.running = false
+        this.settle()
+        if (this.again) {
+          this.again = false
+          this.ask()
+        }
+      })
+  }
+
+  /** Resolves when the next answer (or the one on its way) is in. */
+  next(): Promise<void> {
+    return new Promise((done) => {
+      this.waiters.push(done)
+      if (!this.running) this.ask()
+    })
+  }
+
+  private settle(): void {
+    const waiters = this.waiters
+    this.waiters = []
+    for (const done of waiters) done()
+  }
+
+  stop(): void {
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = null
+    this.settle()
+  }
+}
 
 export class CrewSession {
   private readonly bridge: CrewBridge
@@ -113,18 +226,18 @@ export class CrewSession {
   private snap: CrewSnapshot
   private readonly listeners = new Set<() => void>()
   /** The crewKey last seen; undefined until one is. */
-  private key: string | null | undefined = undefined
-  private listLast = -Infinity
-  private listTimer: ReturnType<typeof setTimeout> | null = null
-  private listInFlight = false
-  private listAgain = false
-  private statusInFlight: Promise<void> | null = null
-  private statusAgain = false
-  private waitingInFlight: Promise<void> | null = null
-  private waitingAgain = false
+  private key: string | undefined = undefined
+  private readonly statusPacer: Pacer
+  private readonly waitingPacer: Pacer
+  private readonly listPacer: Pacer
+  private statusAt: number | null = null
   private readonly bodies = new Map<string, CrewTrackShape>()
-  private readonly unavailable = new Set<string>()
+  /** Crew-mates' tracks that couldn't be had, and when. */
+  private readonly unavailable = new Map<string, number>()
   private fetching = false
+  private fetchAgain = false
+  /** No get() before this: the app went quiet on one. */
+  private bodiesQuietUntil = 0
   private stopped = false
   private panelOpen = false
   private offChange: (() => void) | null = null
@@ -134,10 +247,16 @@ export class CrewSession {
   private readonly recEpoch = new Map<string, number>()
   /** The epoch when the list in hand was asked for. */
   private listEpoch = -1
+  /** Earlier versions already asked to come off, this page. */
+  private readonly replacing = new Set<string>()
 
   constructor(bridge: CrewBridge, opts: CrewSessionOptions) {
     this.bridge = bridge
     this.opts = opts
+    const alive = () => !this.stopped
+    this.statusPacer = new Pacer(STATUS_EVERY_MS, () => this.now(), () => this.runStatus(), alive)
+    this.waitingPacer = new Pacer(STATUS_EVERY_MS, () => this.now(), () => this.runWaiting(), alive)
+    this.listPacer = new Pacer(LIST_EVERY_MS, () => this.now(), () => this.runList(), alive)
     this.snap = {
       on: true,
       status: null,
@@ -148,8 +267,9 @@ export class CrewSession {
       waiting: null,
       layerOn: opts.layerOn,
       drawn: [],
-      notDrawn: 0,
+      notDrawn: { notYet: 0, overLimit: 0 },
       records: [],
+      recordsUnreadable: false,
       busy: new Set(),
     }
   }
@@ -176,31 +296,47 @@ export class CrewSession {
   /** Read this person's shares, then ask the app what it knows; listen for its change event. */
   async start(): Promise<void> {
     this.offChange ??= this.bridge.onChange(() => this.refresh('change'))
-    try {
-      this.set({ records: await this.opts.store.list() })
-    } catch {
-      // Their database can't be read just now: nothing is shown as shared, and nothing breaks.
-    }
+    await this.readRecords()
     this.refresh('start')
+  }
+
+  private async readRecords(): Promise<void> {
+    try {
+      const records = await this.opts.store.list()
+      this.set({ records, recordsUnreadable: false })
+    } catch {
+      // Their database can't be read just now: nothing is said to be shared or not.
+      this.set({ recordsUnreadable: true })
+    }
   }
 
   stop(): void {
     this.stopped = true
     this.offChange?.()
     this.offChange = null
-    if (this.listTimer) clearTimeout(this.listTimer)
+    this.statusPacer.stop()
+    this.waitingPacer.stop()
+    this.listPacer.stop()
     this.listeners.clear()
   }
 
   /**
    * Ask again, for one of the join's reasons: the sheet or the layer opened,
    * the phone found signal, the page came back into view, the app said
-   * something changed, or the page started.
+   * something changed, or the page started. Each call keeps its own pace.
    */
-  refresh(_reason: 'start' | 'sheet' | 'layer' | 'online' | 'visible' | 'change'): void {
-    void this.askStatus()
-    if (this.snap.records.length) void this.askWaiting()
-    if (this.wantsList()) this.askList()
+  refresh(reason: 'start' | 'sheet' | 'layer' | 'online' | 'visible' | 'change'): void {
+    if (this.stopped) return
+    if (this.snap.recordsUnreadable && reason !== 'start') void this.readRecords()
+    this.statusPacer.ask()
+    if (this.snap.records.length) this.waitingPacer.ask()
+    if (this.wantsList()) this.listPacer.ask()
+    if (reason === 'online') {
+      // Signal again: whatever couldn't be had may be had now.
+      this.unavailable.clear()
+      this.bodiesQuietUntil = 0
+    }
+    if (reason === 'online' || reason === 'change' || reason === 'layer') void this.fetchBodies()
   }
 
   /** The list is needed: the layer is on or open, or there are shares to follow. */
@@ -219,49 +355,42 @@ export class CrewSession {
     this.set({ layerOn: on })
     this.redraw()
     if (on) {
-      this.askList()
+      this.listPacer.ask()
       void this.fetchBodies()
     }
   }
 
-  // ---- status ----
-
-  private askStatus(): Promise<void> {
-    // Asked while one is on its way (less than 10 s ago): that one's answer is what the
-    // caller gets, and it is asked again after it, so nothing newer is missed.
-    if (this.statusInFlight) {
-      this.statusAgain = true
-      return this.statusInFlight
-    }
-    const asking = this.bridge
-      .status()
-      .then(
-        (status) => {
-          this.noteKey(status.crewKey, 'status')
-          this.set({ status, statusProblem: null })
-        },
-        (err: unknown) => this.set({ statusProblem: err instanceof CrewError ? err : new CrewError('unavailable') }),
-      )
-      .finally(() => {
-        this.statusInFlight = null
-        if (this.statusAgain && !this.stopped) {
-          this.statusAgain = false
-          void this.askStatus()
-        }
-      })
-    this.statusInFlight = asking
-    return asking
+  /** Ask for the list again, at the list's pace. */
+  askList(): void {
+    this.listPacer.ask()
   }
 
-  /** Ask the app's status now (the confirm sheet needs the audience). */
-  status(): Promise<CrewStatus | null> {
-    return this.askStatus().then(() => (this.snap.statusProblem ? null : this.snap.status))
+  // ---- status ----
+
+  private runStatus(): Promise<void> {
+    return this.bridge.status().then(
+      (status) => {
+        this.statusAt = this.now()
+        this.noteKey(status.crewKey, 'status')
+        this.set({ status, statusProblem: null })
+      },
+      (err: unknown) => this.set({ statusProblem: err instanceof CrewError ? err : new CrewError('unavailable') }),
+    )
+  }
+
+  /** The app's status for the confirm sheet (it says who will see a share): a recent one, or the next one. */
+  async status(): Promise<CrewStatus | null> {
+    const at = this.statusAt
+    const recent = at !== null && this.now() >= at && this.now() - at < STATUS_EVERY_MS
+    if (!recent || this.snap.statusProblem || !this.snap.status) await this.statusPacer.next()
+    return this.snap.statusProblem ? null : this.snap.status
   }
 
   // ---- crewKey ----
 
-  /** A crewKey seen in an answer. A new one drops everything drawn and asks again. */
+  /** A crewKey seen in an answer. A new one drops everything drawn and asks again; a missing one is no change. */
   private noteKey(key: string | null, from: 'status' | 'list'): void {
+    if (key === null) return
     if (this.key === undefined) {
       this.key = key
       return
@@ -272,89 +401,49 @@ export class CrewSession {
     this.unavailable.clear()
     if (from === 'status') {
       // The list in hand is for the old key: not shown, and asked again.
-      this.set({ list: null, drawn: [], notDrawn: 0 })
-      if (this.wantsList()) this.askList()
+      this.set({ list: null, drawn: [], notDrawn: { notYet: 0, overLimit: 0 } })
+      if (this.wantsList()) this.listPacer.ask()
     } else {
-      this.set({ drawn: [], notDrawn: 0 })
+      this.set({ drawn: [], notDrawn: { notYet: 0, overLimit: 0 } })
     }
   }
 
-  // ---- list: never more than once a minute ----
+  // ---- list ----
 
-  /** Ask for the list now, or when the minute since the last ask is up. */
-  askList(): void {
-    if (this.stopped) return
-    if (this.listInFlight) {
-      this.listAgain = true
-      return
-    }
-    const wait = this.listLast + LIST_EVERY_MS - this.now()
-    if (wait > 0) {
-      this.listTimer ??= setTimeout(() => {
-        this.listTimer = null
-        this.askList()
-      }, wait)
-      return
-    }
-    this.listInFlight = true
-    this.listLast = this.now()
+  private runList(): Promise<void> {
     const epoch = this.epoch
-    this.set({ listAskedAt: this.listLast })
-    this.bridge
-      .list()
-      .then(
-        (list) => {
-          this.noteKey(list.crewKey, 'list')
-          this.listEpoch = epoch
-          this.set({ list, listProblem: null })
-          this.reconcile()
-          this.redraw()
-          void this.fetchBodies()
-        },
-        (err: unknown) => this.set({ listProblem: err instanceof CrewError ? err : new CrewError('unavailable') }),
-      )
-      .finally(() => {
-        this.listInFlight = false
-        if (this.listAgain) {
-          this.listAgain = false
-          this.askList()
-        }
-      })
+    this.set({ listAskedAt: this.now() })
+    return this.bridge.list().then(
+      (list) => {
+        this.noteKey(list.crewKey, 'list')
+        this.listEpoch = epoch
+        this.set({ list, listProblem: null })
+        this.reconcile()
+        this.redraw()
+        void this.fetchBodies()
+      },
+      (err: unknown) => this.set({ listProblem: err instanceof CrewError ? err : new CrewError('unavailable') }),
+    )
   }
 
   // ---- waiting ----
 
-  private askWaiting(): Promise<void> {
-    if (this.waitingInFlight) {
-      this.waitingAgain = true
-      return this.waitingInFlight
-    }
+  private runWaiting(): Promise<void> {
     const epoch = this.epoch
-    const asking = this.bridge
-      .waiting()
-      .then(
-        (waiting) => {
-          // A share changed while this was asked: this answer may not have it yet.
-          if (epoch !== this.epoch) {
-            this.waitingAgain = true
-            return
-          }
-          this.set({ waiting })
-          this.reconcile()
-        },
-        () => {
-          // Not known right now: the shares keep their last state.
-        },
-      )
-      .finally(() => {
-        this.waitingInFlight = null
-        if (this.waitingAgain && !this.stopped) {
-          this.waitingAgain = false
-          void this.askWaiting()
+    return this.bridge.waiting().then(
+      (waiting) => {
+        // A share changed while this was asked: this answer may not have it yet; asked again at the pace.
+        if (epoch !== this.epoch) {
+          this.waitingPacer.ask()
+          return
         }
-      })
-    this.waitingInFlight = asking
-    return asking
+        this.set({ waiting })
+        this.reconcile()
+      },
+      () => {
+        // Not known right now: the shares keep their last state.
+      },
+    )
   }
 
   // ---- what is drawn ----
@@ -372,67 +461,90 @@ export class CrewSession {
     const ids = new Set(wanted.map((i) => i.id))
     // Stopped sharing, or gone from the list: no longer kept.
     for (const id of [...this.bodies.keys()]) if (!ids.has(id)) this.bodies.delete(id)
+    for (const id of [...this.unavailable.keys()]) if (!ids.has(id)) this.unavailable.delete(id)
     const styles = crewStyles(wanted.map((i) => i.by.key))
     const drawn: DrawnTrack[] = []
     let positions = 0
-    for (const item of wanted) {
-      if (drawn.length >= MAX_DRAWN) break
+    let notYet = 0
+    let overLimit = Math.max(0, wanted.length - MAX_DRAWN)
+    for (const item of wanted.slice(0, MAX_DRAWN)) {
       const track = this.bodies.get(item.id)
-      if (!track) continue
-      if (positions + track.positions > MAX_DRAWN_POSITIONS) continue
+      if (!track) {
+        // Not here yet; past the positions the map draws, it never will be.
+        if (positions >= MAX_DRAWN_POSITIONS) overLimit++
+        else notYet++
+        continue
+      }
+      if (positions + track.positions > MAX_DRAWN_POSITIONS) {
+        overLimit++
+        continue
+      }
       positions += track.positions
       drawn.push({ item, track, style: styles.get(item.by.key)! })
     }
-    this.set({ drawn: this.snap.layerOn ? drawn : [], notDrawn: wanted.length - drawn.length })
+    this.set({ drawn: this.snap.layerOn ? drawn : [], notDrawn: { notYet, overLimit } })
   }
 
-  /** get() each track about to be drawn and not here yet, one at a time. */
+  /** get() each track about to be drawn and not here yet, one at a time; once more if the list changed meanwhile. */
   private async fetchBodies(): Promise<void> {
-    if (this.fetching || !this.snap.layerOn) return
+    if (!this.snap.layerOn || this.stopped) return
+    if (this.fetching) {
+      this.fetchAgain = true
+      return
+    }
     this.fetching = true
     try {
-      const key = this.key
-      for (const item of this.wanted().slice(0, MAX_DRAWN)) {
-        if (this.stopped || !this.snap.layerOn || this.key !== key) break
-        if (this.bodies.has(item.id) || this.unavailable.has(item.id)) continue
-        // No more than can be drawn is ever held.
-        let held = 0
-        for (const t of this.bodies.values()) held += t.positions
-        if (held >= MAX_DRAWN_POSITIONS) break
-        if (!this.wanted().some((i) => i.id === item.id)) continue
-        try {
-          const body = await this.bridge.get(item.id)
-          if (this.key !== key) break
-          this.bodies.set(item.id, body.track)
-          this.redraw()
-        } catch (err) {
-          // Silence: the app is busy or gone quiet; the next ask tries again. Anything else: left out until the list changes.
-          if (crewProblem(err) === 'no-answer') break
-          this.unavailable.add(item.id)
-          this.redraw()
-        }
-      }
+      do {
+        this.fetchAgain = false
+        await this.fetchRound()
+      } while (this.fetchAgain && !this.stopped)
     } finally {
       this.fetching = false
     }
   }
 
-  // ---- this person's shares ----
-
-  private async saveRecords(records: ShareRecord[], changed: ShareRecord[], dropped: string[]): Promise<void> {
-    this.set({ records })
-    for (const r of changed) await this.opts.store.put(r).catch(() => {})
-    for (const id of dropped) await this.opts.store.drop(id).catch(() => {})
+  private async fetchRound(): Promise<void> {
+    const key = this.key
+    for (const item of this.wanted().slice(0, MAX_DRAWN)) {
+      if (this.stopped || !this.snap.layerOn || this.key !== key) return
+      if (this.now() < this.bodiesQuietUntil) return
+      if (this.bodies.has(item.id)) continue
+      const failedAt = this.unavailable.get(item.id)
+      if (failedAt !== undefined && this.now() >= failedAt && this.now() - failedAt < RETRY_BODY_MS) continue
+      // No more than can be drawn is ever held.
+      let held = 0
+      for (const t of this.bodies.values()) held += t.positions
+      if (held >= MAX_DRAWN_POSITIONS) return
+      if (!this.wanted().some((i) => i.id === item.id)) continue
+      try {
+        const body = await this.bridge.get(item.id)
+        if (this.key !== key) return
+        this.bodies.set(item.id, body.track)
+        this.unavailable.delete(item.id)
+      } catch (err) {
+        // Silence: the app is busy or gone quiet; asked again later, not at once.
+        if (crewProblem(err) === 'no-answer') {
+          this.bodiesQuietUntil = this.now() + RETRY_BODY_MS
+          this.redraw()
+          return
+        }
+        this.unavailable.set(item.id, this.now())
+      }
+      this.redraw()
+    }
   }
 
-  /** Bring the shares up to date with what the app says is waiting and what the crew's list has. */
+  // ---- this person's shares ----
+
+  /** The list in hand, if it came from the server and was asked for after this share last changed. */
+  private freshServerList(id: string): CrewList | null {
+    const list = this.snap.list
+    return list?.fromServer && this.listEpoch >= (this.recEpoch.get(id) ?? 0) ? list : null
+  }
+
+  /** Bring the shares up to date with what the app says it holds and what the server's list has. */
   private reconcile(): void {
     const waiting = this.snap.waiting
-    const list = this.snap.list
-    if (!waiting && !list) return
-    const fromServer = list?.fromServer ? new Set(list.items.map((i) => i.id)) : null
-    /** In the server's list, not in it, or not known (no such list, or asked before this share last changed). */
-    const listed = (id: string): boolean | null => (fromServer && this.listFresh(id) ? fromServer.has(id) : null)
     const changed: ShareRecord[] = []
     const dropped: string[] = []
     const next: ShareRecord[] = []
@@ -441,12 +553,24 @@ export class CrewSession {
         next.push(rec)
         continue
       }
-      const w = waiting?.find((e) => e.id === rec.id)
+      const queued = waiting?.entries.find((e) => e.id === rec.id)
+      /** The app's answer, read whole, says it doesn't hold this. */
+      const notQueued = !!waiting && waiting.complete && !queued
+      const server = this.freshServerList(rec.id)
+      const onServer = server?.items.find((i) => i.id === rec.id)
       let state: ShareState | 'drop' = rec.state
-      if (w) state = w.action === 'share' ? 'waiting' : 'removing'
-      else if (waiting && rec.state === 'removing') state = listed(rec.id) ? 'removing' : 'drop'
-      else if (waiting && rec.state === 'waiting') state = 'sent'
-      else if (rec.state === 'sending' && listed(rec.id)) state = 'sent'
+      if (queued) {
+        if (queued.action === 'share' && (rec.state === 'sending' || rec.state === 'waiting')) state = 'waiting'
+        if (queued.action === 'remove' && (rec.state === 'stopping' || rec.state === 'removing')) state = 'removing'
+      } else if (rec.state === 'sending' || rec.state === 'waiting') {
+        if (onServer?.state === 'sent') state = 'sent'
+        // Left the app's queue unsent: not confirmed, with Try again.
+        else if (rec.state === 'waiting' && notQueued) state = 'sending'
+      } else if (rec.state === 'removing' || rec.state === 'stopping') {
+        if (server && !onServer) state = 'drop'
+        // The app doesn't hold the removal any more: stopping isn't confirmed until the server's list says so.
+        else if (rec.state === 'removing' && notQueued) state = 'stopping'
+      }
       if (state === 'drop') {
         dropped.push(rec.id)
         continue
@@ -457,7 +581,24 @@ export class CrewSession {
         next.push(r)
       } else next.push(rec)
     }
-    if (changed.length || dropped.length) void this.saveRecords(next, changed, dropped)
+    if (changed.length || dropped.length) {
+      this.set({ records: next })
+      for (const r of changed) void this.opts.store.put(r).catch(() => {})
+      for (const id of dropped) void this.opts.store.drop(id).catch(() => {})
+    }
+    this.takeOffReplaced()
+  }
+
+  /** A new version is sent: the one it replaces comes off now, once per page. */
+  private takeOffReplaced(): void {
+    for (const rec of this.snap.records) {
+      const old = rec.replaces
+      if (rec.state !== 'sent' || !old || this.replacing.has(old)) continue
+      const earlier = this.snap.records.find((r) => r.id === old)
+      if (!earlier || earlier.state === 'removing' || earlier.state === 'stopping') continue
+      this.replacing.add(old)
+      void this.stopSharing(old)
+    }
   }
 
   private setBusy(id: string, busy: boolean): void {
@@ -465,11 +606,6 @@ export class CrewSession {
     if (busy) next.add(id)
     else next.delete(id)
     this.set({ busy: next })
-  }
-
-  /** The list in hand was asked for after this share last changed. */
-  private listFresh(id: string): boolean {
-    return this.listEpoch >= (this.recEpoch.get(id) ?? 0)
   }
 
   private async putRecord(rec: ShareRecord): Promise<void> {
@@ -486,47 +622,75 @@ export class CrewSession {
     await this.opts.store.drop(id).catch(() => {})
   }
 
-  /** The share of this track to show on its sheet: the newest that isn't on its way out, else the one that is. */
+  /** The share of this track to show on its sheet: the newest that isn't on its way out, else the newest. */
   view(feature: UserFeature): ShareView {
+    if (this.snap.recordsUnreadable) return { kind: 'unknown' }
     const mine = this.snap.records.filter((r) => r.featureId === feature.id).sort((a, b) => b.sharedAt - a.sharedAt)
-    const rec = mine.find((r) => r.state !== 'removing') ?? mine[0]
+    const rec = mine.find((r) => r.state !== 'removing' && r.state !== 'stopping') ?? mine[0]
     if (!rec) {
-      const problem = problemOf(feature, this.now())
+      const problem = trackShareProblem(feature, this.now())?.message
       return problem ? { kind: 'none', problem } : { kind: 'none' }
     }
-    const list = this.snap.list
+    const server = this.freshServerList(rec.id)
     const listed =
-      list?.fromServer && list.crewKey === this.key && this.listFresh(rec.id) ? list.items.some((i) => i.id === rec.id) : null
+      server && server.crewKey !== null && server.crewKey === this.key
+        ? server.items.some((i) => i.id === rec.id && i.state === 'sent')
+        : null
     return {
       kind: 'shared',
       record: rec,
       state: rec.state,
-      changed: rec.state !== 'removing' && rec.fingerprint !== trackFingerprint(feature),
+      changed: rec.fingerprint !== trackFingerprint(feature),
       listed,
       busy: this.snap.busy.has(rec.id),
+      older: mine.filter((r) => r.id !== rec.id),
     }
   }
 
+  /** Everything this person shared that this phone knows of, newest first: their notes, and the crew's list. */
+  mine(): MyShare[] {
+    const out = new Map<string, MyShare>()
+    for (const item of this.snap.list?.items ?? []) {
+      if (!item.by.me || item.kind !== 'track') continue
+      out.set(item.id, {
+        id: item.id,
+        featureId: '',
+        sharedAt: item.sharedAt ?? item.madeAt,
+        state: item.state === 'sent' ? 'sent' : 'waiting',
+        busy: false,
+      })
+    }
+    for (const rec of this.snap.records) {
+      out.set(rec.id, { id: rec.id, featureId: rec.featureId, sharedAt: rec.sharedAt, state: rec.state, busy: this.snap.busy.has(rec.id) })
+    }
+    return [...out.values()].sort((a, b) => (b.sharedAt ?? 0) - (a.sharedAt ?? 0))
+  }
+
   /**
-   * Share this saved track. The record is kept before the call, so an id is
+   * Share this saved track. The note is kept before the call, so an id is
    * never lost: a share that got no answer is sent again under the same id
-   * (`again`), which the app counts as one item.
+   * (`again`), which the app counts as one item; a Try again that is refused
+   * keeps its note, since the first try may have gone through.
    */
-  async share(feature: UserFeature, again?: ShareRecord): Promise<ShareOutcome> {
+  async share(feature: UserFeature, again?: ShareRecord, replaces?: string): Promise<ShareOutcome> {
+    if (this.snap.recordsUnreadable)
+      return { ok: false, message: 'The phone can’t read which tracks you’ve shared just now, so nothing new is shared. Try again in a moment.' }
     const id = again?.id ?? this.opts.newId()
     const built = buildTrackItem(feature, id, new Date(this.now()))
     if (!built.ok) return { ok: false, message: built.message, code: built.problem }
+    const replacing = again?.replaces ?? replaces
     const rec: ShareRecord = {
       id,
       featureId: feature.id,
       sharedAt: again?.sharedAt ?? this.now(),
       state: 'sending',
       fingerprint: again?.fingerprint ?? trackFingerprint(feature),
+      ...(replacing ? { replaces: replacing } : {}),
     }
     try {
       await this.putRecord(rec)
     } catch {
-      await this.dropRecord(id)
+      if (!again) await this.dropRecord(id)
       return { ok: false, message: 'The phone couldn’t keep a note of this share, so nothing was sent. It may be out of space.' }
     }
     this.setBusy(id, true)
@@ -536,58 +700,64 @@ export class CrewSession {
       return { ok: true, state: answer.state }
     } catch (err) {
       const problem = crewProblem(err)
-      if (problem === 'no-answer' || problem === 'nonsense') {
-        // It may have gone: kept as "not confirmed", with Try again under the same id.
-        return { ok: true, state: 'sending' }
-      }
-      // Refused: nothing was shared. Said once, in the app's words; never sent again by itself.
-      await this.dropRecord(id)
+      // No answer, or one that can't be read: it may have gone. Not confirmed, with Try again under the same id.
+      if (problem === 'no-answer' || problem === 'nonsense') return { ok: true, state: 'sending' }
+      // Refused. A first try: nothing was shared. Said once, in the app's words; never sent again by itself.
+      if (!again) await this.dropRecord(id)
       const message = (err as Error).message
       return { ok: false, message: problem === 'full' ? `${message} ${FULL_WAY_OUT}` : message, code: problem }
     } finally {
       this.setBusy(id, false)
-      void this.askStatus()
-      void this.askWaiting()
-      if (this.wantsList()) this.askList()
+      this.takeOffReplaced()
+      this.statusPacer.ask()
+      this.waitingPacer.ask()
+      if (this.wantsList()) this.listPacer.ask()
     }
   }
 
-  /** Share the track as it is now under a new id, then stop sharing the old one (there is no update). */
+  /**
+   * "Share this version": the track as it is now under a new id. The old one
+   * comes off only once the new one is sent (confirmed), here or later; until
+   * then the crew keeps the old one.
+   */
   async shareChanged(feature: UserFeature, old: ShareRecord): Promise<ShareOutcome> {
-    const out = await this.share(feature)
-    if (out.ok) await this.stopSharing(old.id)
-    return out
+    return this.share(feature, undefined, old.id)
   }
 
   /** Stop sharing: the app removes it from the crew, now or when it has signal. */
-  async stopSharing(id: string): Promise<ShareOutcome & { removed?: boolean }> {
+  async stopSharing(id: string): Promise<StopOutcome> {
     const rec = this.snap.records.find((r) => r.id === id)
     const marked: ShareRecord = rec
-      ? { ...rec, state: 'removing' }
-      : { id, featureId: '', sharedAt: this.now(), state: 'removing', fingerprint: '' }
+      ? { ...rec, state: 'stopping' }
+      : { id, featureId: '', sharedAt: this.now(), state: 'stopping', fingerprint: '' }
     await this.putRecord(marked).catch(() => {})
     this.setBusy(id, true)
     try {
       const answer = await this.bridge.remove(id)
       if (answer.state === 'removed') {
         await this.dropRecord(id)
-        return { ok: true, state: 'sent', removed: true }
+        return { ok: true, removed: true }
       }
-      return { ok: true, state: 'waiting' }
+      await this.putRecord({ ...marked, state: 'removing' }).catch(() => {})
+      return { ok: true, removed: false }
     } catch (err) {
       const problem = crewProblem(err)
       if (problem === 'gone') {
         // Not there: nothing is shared under this id.
         await this.dropRecord(id)
-        return { ok: true, state: 'sent', removed: true }
+        return { ok: true, removed: true }
       }
-      if (problem !== 'no-answer' && problem !== 'nonsense' && rec) await this.putRecord(rec).catch(() => {})
+      // Refused outright: still shared as it was. No answer: not confirmed, and the note stays (Stop again).
+      if (problem !== 'no-answer' && problem !== 'nonsense') {
+        if (rec) await this.putRecord(rec).catch(() => {})
+        else await this.dropRecord(id)
+      }
       return { ok: false, message: (err as Error).message, code: problem }
     } finally {
       this.setBusy(id, false)
-      void this.askStatus()
-      void this.askWaiting()
-      if (this.wantsList()) this.askList()
+      this.statusPacer.ask()
+      this.waitingPacer.ask()
+      if (this.wantsList()) this.listPacer.ask()
     }
   }
 }

@@ -101,6 +101,19 @@
   flex: none;
 }
 
+/* Stop sharing on a row of "Shared by you": a button, not the panel's bare icon buttons. */
+.layer-panel .crew-mine .layer-row button.btn {
+  border: var(--line-w) solid var(--line);
+  background: var(--bg-control);
+  color: var(--text);
+  font-size: 14px;
+  padding: 6px 12px;
+}
+
+.crew-mine .crew-stopped {
+  padding: 2px 12px 6px;
+}
+
 /* The dark casing the line has on the map, whatever the look. */
 .crew-swatch-casing {
   stroke: var(--crew-casing);

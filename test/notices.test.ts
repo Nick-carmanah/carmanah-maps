@@ -28,7 +28,7 @@ import {
   type OtherPart,
 } from '../build/notices'
 import { browserCheckScript } from '../build/browser-check'
-import { STANDIN_MARKS } from '../build/crew-share-dev'
+import { SHARING_MARKS, STANDIN_MARKS } from '../build/crew-share-dev'
 import { NOTICES_FILE as APP_NOTICES_FILE } from '../src/components/AboutSettings'
 import { WEBSITE_WORKER_PACKAGES } from '../vite.config'
 
@@ -294,6 +294,8 @@ describe('the website build', () => {
       )
     const everything = built('').map((f) => readFileSync(join(out, f), 'utf8')).join('\n')
     expect(everything).not.toContain('crew-share.js')
+    // Not the loader alone: none of the sharing code (the session, the sheets) is in it either.
+    for (const mark of SHARING_MARKS) expect(everything, mark).not.toContain(mark)
     for (const mark of STANDIN_MARKS) expect(everything, mark).not.toContain(mark)
   })
 

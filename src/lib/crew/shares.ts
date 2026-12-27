@@ -14,13 +14,19 @@ import { cleanId, field, isRecord } from './untrusted'
 export const SHARES_KEY = 'crew-share'
 
 /**
- * sending: asked, no answer yet (or none in time); the same id is sent again on Try again.
- * waiting: the crew app has it, and sends it when it has signal.
- * sent:    the crew app sent it.
- * removing: asked to stop; the crew app sends that when it has signal.
+ * sending:  not confirmed. Asked, with no answer yet (or none in time), or the
+ *           app let go of it unsent; Try again sends the same id.
+ * waiting:  the crew app has it, and sends it when it has signal.
+ * sent:     confirmed: share() answered sent, or a fresh list from the server
+ *           has it as sent.
+ * removing: Stop asked and the crew app has the removal, to send when it has signal.
+ * stopping: Stop asked and not confirmed (no answer, or the app let go of it
+ *           unsent). The crew may still have it; Stop again.
+ * A note goes only when remove() answered, or a fresh list from the server
+ * lacks the share.
  */
-export type ShareState = 'sending' | 'waiting' | 'sent' | 'removing'
-const STATES: readonly ShareState[] = ['sending', 'waiting', 'sent', 'removing']
+export type ShareState = 'sending' | 'waiting' | 'sent' | 'removing' | 'stopping'
+const STATES: readonly ShareState[] = ['sending', 'waiting', 'sent', 'removing', 'stopping']
 
 export interface ShareRecord {
   /** The id the track was shared under (a UUID this page made). */
@@ -32,6 +38,8 @@ export interface ShareRecord {
   state: ShareState
   /** The track's line when it was shared (item.ts trackFingerprint). */
   fingerprint: string
+  /** "Share this version": the share this one replaces, taken off once this one is sent. */
+  replaces?: string
 }
 
 export const shareKey = (id: string) => `${SHARES_KEY}/${id}`
@@ -46,7 +54,8 @@ export function readShareRecord(raw: unknown): ShareRecord | null {
   const fingerprint = field(raw, 'fingerprint')
   if (!id || typeof featureId !== 'string' || typeof sharedAt !== 'number' || !Number.isFinite(sharedAt)) return null
   if (!STATES.includes(state as ShareState) || typeof fingerprint !== 'string') return null
-  return { id, featureId, sharedAt, state: state as ShareState, fingerprint }
+  const replaces = cleanId(field(raw, 'replaces'))
+  return { id, featureId, sharedAt, state: state as ShareState, fingerprint, ...(replaces ? { replaces } : {}) }
 }
 
 export interface ShareStore {

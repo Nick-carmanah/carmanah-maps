@@ -1,14 +1,19 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { CrewStatus } from '../lib/crew/bridge'
-import type { CrewSession, DrawnTrack, ShareOutcome, ShareView } from '../lib/crew/session'
+import type { CrewSession, DrawnTrack, ShareView } from '../lib/crew/session'
 import { CREW_PATTERNS, type CrewStyle } from '../lib/crew/styles'
 import {
   asOfLine,
   audienceLine,
   crewTrackTitle,
+  emptyListLine,
   LONG_WAITS,
+  myShareWord,
+  olderLine,
   SHARE_PROMISE,
+  shareStateLine,
+  shareStateWord,
   shortWhen,
   WHAT_IS_SENT,
 } from '../lib/crew/words'
@@ -46,26 +51,41 @@ interface SectionProps {
   status: CrewStatus | null
 }
 
-/** In a saved track's sheet: Share with crew, or how its share stands, with Stop sharing. */
+/** A result to say under the share, for as long as the share stays as it was when it was said. */
+interface Said {
+  text: string
+  error: boolean
+  /** The share and its state it was said for. */
+  about: string
+}
+
+const aboutOf = (view: ShareView) => (view.kind === 'shared' ? `${view.record.id}:${view.state}:${view.busy}` : view.kind)
+
+/** In a saved track's sheet: Share with crew, or how its share stands, with what can be done about it. */
 export function CrewShareSection({ feature, view, session, status }: SectionProps) {
   const [confirm, setConfirm] = useState<null | 'new' | 'changed' | 'again'>(null)
-  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null)
+  const [said, setSaid] = useState<Said | null>(null)
   const [armed, arm, disarm] = useArmed()
   // The sheet opening is one of the times to ask the crew app again.
   useEffect(() => session.refresh('sheet'), [session])
 
-  const said = (out: ShareOutcome, done: string) => {
-    if (!out.ok) setMessage({ text: out.message, error: true })
-    else setMessage({ text: done, error: false })
-  }
+  /** Say the result against the share as it is once the call is done. */
+  const say = (text: string, error: boolean) => setSaid({ text, error, about: aboutOf(session.view(feature)) })
   const stop = async (id: string) => {
     disarm()
     const out = await session.stopSharing(id)
-    said(out, out.ok && out.removed ? 'Stopped sharing. The crew no longer gets this track.' : 'Stopping: the crew app does it when it has signal.')
+    if (!out.ok) say(out.code === 'no-answer' ? 'The crew app didn’t answer, so stopping isn’t confirmed.' : out.message, true)
+    else say(out.removed ? 'Stopped sharing. The crew no longer gets this track.' : 'Stopping: the crew app does it when it has signal.', false)
   }
 
   let body
-  if (view.kind === 'none' && view.problem) {
+  if (view.kind === 'unknown') {
+    body = (
+      <div className="crew-note crew-cannot">
+        The phone can’t read which of your tracks are shared just now, so nothing new is shared. Try again in a moment.
+      </div>
+    )
+  } else if (view.kind === 'none' && view.problem) {
     // The crew app would refuse it: say why, and offer nothing to tap.
     body = <div className="crew-note crew-cannot">{view.problem}</div>
   } else if (view.kind === 'none') {
@@ -78,45 +98,54 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
       </>
     )
   } else {
-    const { record, state, changed, listed, busy } = view
-    const line =
-      state === 'sending'
-        ? 'Not confirmed: the crew app didn’t answer when you shared this.'
-        : state === 'waiting'
-          ? 'Waiting for signal. The crew app sends it when it has signal; that can be until you next open Home.'
-          : state === 'removing'
-            ? 'Stopping sharing: waiting for signal. The crew app does it when it has signal.'
-            : listed === false
-              ? 'Shared, but it isn’t in the crew’s list now (another deployment, or taken off).'
-              : `Shared with the crew${status?.audience ? `: ${status.audience}` : ''}.`
+    const { record, state, changed, busy, older } = view
+    const sent = state === 'sent'
+    const live = state === 'sending' || state === 'waiting' || state === 'sent'
     body = (
       <>
         <div className={`crew-state crew-state-${state}`} role="status">
-          <span className="crew-state-word">
-            {state === 'sent' ? 'Shared' : state === 'waiting' ? 'Waiting for signal' : state === 'removing' ? 'Stopping' : 'Not confirmed'}
+          <span className="crew-state-word">{shareStateWord(view)}</span>
+          <span>{shareStateLine(view, status)}</span>
+          <span className="crew-note">
+            {sent ? `Shared ${shortWhen(record.sharedAt)}.` : `You tapped Share at ${shortWhen(record.sharedAt)}.`}
           </span>
-          <span>{line}</span>
-          <span className="crew-note">Shared {shortWhen(record.sharedAt)}.</span>
         </div>
-        {changed && (
-          <div className="crew-note">Changed since you shared it: the crew has it as it was then.</div>
+        {changed && live && (
+          <div className="crew-note">
+            {sent ? 'Changed since you shared it: the crew has it as it was then.' : 'Changed since you tapped Share.'}
+          </div>
         )}
+        {older.length > 0 && <div className="crew-note crew-older">{olderLine(view)}</div>}
+        {live && <div className="crew-note">If you delete this track, the crew keeps it until you stop sharing it.</div>}
         <div className="crew-actions">
-          {state === 'sending' && (
-            <button className="btn" disabled={busy} onClick={() => setConfirm('again')}>
+          {state === 'sending' && !busy && !changed && (
+            <button className="btn" onClick={() => setConfirm('again')}>
               Try again
             </button>
           )}
-          {changed && state !== 'removing' && (
-            <button className="btn primary" disabled={busy} onClick={() => setConfirm('changed')}>
+          {changed && live && !busy && (
+            <button className="btn primary" onClick={() => setConfirm('changed')}>
               Share this version
             </button>
           )}
-          {state !== 'removing' && (
+          {live && (
             <button className="btn danger" disabled={busy} onClick={() => (armed ? void stop(record.id) : arm())}>
               {armed ? 'Tap again to stop sharing' : 'Stop sharing'}
             </button>
           )}
+          {(state === 'removing' || state === 'stopping') && (
+            <button className="btn" disabled={busy} onClick={() => void stop(record.id)}>
+              Stop again
+            </button>
+          )}
+          {sent &&
+            older
+              .filter((r) => r.state !== 'removing')
+              .map((r) => (
+                <button key={r.id} className="btn" disabled={session.state.busy.has(r.id)} onClick={() => void stop(r.id)}>
+                  Stop the earlier version
+                </button>
+              ))}
         </div>
       </>
     )
@@ -126,9 +155,9 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
     <div className="crew-section" data-crew-share>
       <div className="attr-title">Crew</div>
       {body}
-      {message && (
-        <div className={message.error ? 'crew-message error' : 'crew-message'} role={message.error ? 'alert' : 'status'}>
-          {message.text}
+      {said && said.about === aboutOf(view) && (
+        <div className={said.error ? 'crew-message error' : 'crew-message'} role={said.error ? 'alert' : 'status'}>
+          {said.text}
         </div>
       )}
       {confirm && (
@@ -137,22 +166,18 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
           title={confirm === 'changed' ? 'Share this version with the crew?' : 'Share this track with the crew?'}
           onCancel={() => setConfirm(null)}
           onShare={async () => {
-            const old = view.kind === 'shared' ? view.record : undefined
+            const current = view.kind === 'shared' ? view.record : undefined
             const out =
-              confirm === 'changed' && old
-                ? await session.shareChanged(feature, old)
-                : confirm === 'again' && old
-                  ? await session.share(feature, old)
+              confirm === 'changed' && current
+                ? await session.shareChanged(feature, current)
+                : confirm === 'again' && current
+                  ? await session.share(feature, current)
                   : await session.share(feature)
             setConfirm(null)
-            said(
-              out,
-              out.ok && out.state === 'sent'
-                ? 'Shared. Your crew gets it next time their crew app has signal.'
-                : out.ok && out.state === 'waiting'
-                  ? 'Waiting for signal: the crew app sends it when it can.'
-                  : 'Not confirmed: the crew app didn’t answer. Try again in a moment.',
-            )
+            // Said only where it adds to the state shown ("Waiting for signal" says it all).
+            if (!out.ok) say(out.message, true)
+            else if (out.state === 'sent') say('Shared. Your crew gets it next time their crew app has signal.', false)
+            else if (out.state === 'sending') say('The crew app didn’t answer. Try again in a moment.', false)
           }}
         />
       )}
@@ -171,7 +196,11 @@ interface ConfirmProps {
 export function CrewShareConfirm({ session, title, onShare, onCancel }: ConfirmProps) {
   const [status, setStatus] = useState<CrewStatus | null | 'asking'>('asking')
   const [sending, setSending] = useState(false)
-  useBackLayer(true, onCancel)
+  const sendingRef = useRef(false)
+  sendingRef.current = sending
+  useBackLayer(true, () => {
+    if (!sendingRef.current) onCancel()
+  })
   const ask = () => {
     setStatus('asking')
     void session.status().then(setStatus)
@@ -181,7 +210,7 @@ export function CrewShareConfirm({ session, title, onShare, onCancel }: ConfirmP
   const canShare = status !== 'asking' && status !== null && status.canShare
   const sheet = (
     <div className="sheet-wrap over-sheets crew-confirm-wrap">
-      <div className="sheet-backdrop" onClick={onCancel} />
+      <div className="sheet-backdrop" onClick={() => !sending && onCancel()} />
       <div className="tool-sheet crew-confirm" role="dialog" aria-label={title}>
         <h2 className="crew-confirm-title">{title}</h2>
         {status === 'asking' ? (
@@ -217,7 +246,8 @@ export function CrewShareConfirm({ session, title, onShare, onCancel }: ConfirmP
               </button>
             )
           )}
-          <button className="btn" onClick={onCancel}>
+          {/* Once sent, there is nothing to cancel: the answer comes within 10 s. */}
+          <button className="btn" disabled={sending} onClick={onCancel}>
             Cancel
           </button>
         </div>
@@ -267,13 +297,32 @@ export function CrewLayerSection({ session, onOpenTrack }: LayerProps) {
     }
   }, [session])
   const { list, status, drawn, notDrawn, layerOn, listProblem } = snap
-  const mine = (list?.items ?? []).filter((i) => i.by.me && i.kind === 'track')
+  // snap is read so this redraws with the session; mine() reads the same state.
+  const mine = snap && session.mine()
   const [armedId, setArmedId] = useState<string | null>(null)
+  /** What the last Stop on each row came to, said on the row until its state moves on (or under the list, once the row is gone). */
+  const [stopSaid, setStopSaid] = useState<Record<string, { text: string; state: string; name: string }>>({})
   useEffect(() => {
     if (!armedId) return
     const t = setTimeout(() => setArmedId(null), 4000)
     return () => clearTimeout(t)
   }, [armedId])
+  const stop = async (id: string) => {
+    setArmedId(null)
+    const out = await session.stopSharing(id)
+    const text = !out.ok
+      ? out.code === 'no-answer'
+        ? 'Stopping is not confirmed: the crew app didn’t answer.'
+        : out.message
+      : out.removed
+        ? 'Stopped.'
+        : 'Stopping: the crew app does it when it has signal.'
+    const before = mine.find((m) => m.id === id)
+    const now = session.mine().find((m) => m.id === id)
+    const when = before?.sharedAt ? shortWhen(before.sharedAt) : null
+    setStopSaid((prev) => ({ ...prev, [id]: { text, state: now?.state ?? 'gone', name: `your track${when ? `, ${when}` : ''}` } }))
+  }
+  const stoppedGone = Object.entries(stopSaid).filter(([id, said]) => said.state === 'gone' && !mine.some((m) => m.id === id))
 
   return (
     <div className="crew-layer" data-crew-layer>
@@ -307,34 +356,60 @@ export function CrewLayerSection({ session, onOpenTrack }: LayerProps) {
             <span className="name">{crewTrackTitle(d.item, d.track)}</span>
           </button>
         ))}
-      {layerOn && notDrawn > 0 && (
+      {layerOn && notDrawn.notYet > 0 && (
         <div className="meta crew-more">
-          {notDrawn === 1 ? '1 crew track' : `${notDrawn} crew tracks`} can’t be shown right now. They come when the crew
-          app has them.
+          {notDrawn.notYet === 1 ? '1 crew track' : `${notDrawn.notYet} crew tracks`} can’t be shown right now. They’re asked
+          for again when the crew app has them.
         </div>
       )}
-      {layerOn && list && drawn.length === 0 && notDrawn === 0 && <div className="meta crew-more">No crew-mate has shared a track.</div>}
-      {mine.length > 0 && (
+      {layerOn && notDrawn.overLimit > 0 && (
+        <div className="meta crew-more">
+          {notDrawn.overLimit === 1 ? '1 older crew track isn’t' : `${notDrawn.overLimit} older crew tracks aren’t`} drawn: the
+          map shows the newest ones only.
+        </div>
+      )}
+      {layerOn && list && drawn.length === 0 && notDrawn.notYet === 0 && notDrawn.overLimit === 0 && (
+        <div className="meta crew-more">{emptyListLine(list)}</div>
+      )}
+      {(mine.length > 0 || stoppedGone.length > 0) && (
         <div className="crew-mine">
           <div className="meta">Shared by you:</div>
-          {mine.map((item) => (
-            <div className="layer-row" key={item.id}>
-              <span className="name">
-                Your track{item.madeAt ? `, ${shortWhen(item.madeAt)}` : ''}
-                {item.state === 'waiting' && <div className="meta">Waiting for signal</div>}
-              </span>
-              <button
-                className="btn small"
-                onClick={() => {
-                  if (armedId !== item.id) return setArmedId(item.id)
-                  setArmedId(null)
-                  void session.stopSharing(item.id)
-                }}
-              >
-                {armedId === item.id ? 'Tap again' : 'Stop sharing'}
-              </button>
+          {stoppedGone.map(([id, said]) => (
+            <div className="meta crew-stopped" key={id} role="status">
+              Stopped sharing {said.name}.
             </div>
           ))}
+          {mine.map((share) => {
+            const when = share.sharedAt ? shortWhen(share.sharedAt) : null
+            const name = `your track${when ? `, ${when}` : ''}`
+            const result = stopSaid[share.id]
+            const stopping = share.state === 'removing' || share.state === 'stopping'
+            return (
+              <div className="layer-row" key={share.id}>
+                <span className="name">
+                  Your track{when ? `, ${when}` : ''}
+                  <div className="meta">{myShareWord(share.state)}</div>
+                  {result && result.state === share.state && <div className="meta crew-stop-said">{result.text}</div>}
+                </span>
+                {share.state !== 'removing' && (
+                  <button
+                    className="btn small"
+                    disabled={share.busy}
+                    aria-label={
+                      armedId === share.id
+                        ? `Tap again to stop sharing ${name}`
+                        : stopping
+                          ? `Stop sharing ${name}, again`
+                          : `Stop sharing ${name}`
+                    }
+                    onClick={() => (armedId === share.id ? void stop(share.id) : setArmedId(share.id))}
+                  >
+                    {armedId === share.id ? 'Tap again' : stopping ? 'Stop again' : 'Stop sharing'}
+                  </button>
+                )}
+              </div>
+            )
+          })}
         </div>
       )}
       <div className="meta crew-more">{SHARE_PROMISE} Read-only here.</div>

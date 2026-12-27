@@ -26,8 +26,13 @@
  *   hostile            labels and tracks built to hurt: markup, reversed and
  *                      invisible text, huge strings, NaN, wrong types, getters
  *                      that throw, Proxies, 60,000 positions, a thousand items
+ *   spin               as signal, but status(), waiting() and list() send the
+ *                      change event from inside the call and again just before
+ *                      each answer: a script that would make the page spin
  * Plus `changeCrewKey()`, `otherWaiting` (things saved in the crew app, like a
- * medical report, not yet sent: the Home count) and `addCrewTrack()`.
+ * medical report, not yet sent: the Home count), `addCrewTrack()`, and
+ * `dropWaiting()` (the app lets go of what it held without sending it, as
+ * when the server refuses it later).
  *
  * Self-contained (no imports), so the dev server can serve it as one plain
  * script.
@@ -44,6 +49,7 @@ export type StandinMode =
   | 'throws'
   | 'nonsense'
   | 'hostile'
+  | 'spin'
 
 export const STANDIN_MODES: readonly StandinMode[] = [
   'signal',
@@ -56,6 +62,7 @@ export const STANDIN_MODES: readonly StandinMode[] = [
   'throws',
   'nonsense',
   'hostile',
+  'spin',
 ]
 
 export const STANDIN_REFUSALS = ['unavailable', 'not-on-a-crew', 'too-big', 'not-allowed', 'gone', 'not-valid', 'full'] as const
@@ -293,6 +300,8 @@ export interface Standin {
   addCrewTrack(label?: string, positions?: number): string
   /** Send what is waiting (what waiting-then-sent does after its time). */
   sendWaiting(): void
+  /** Let go of what is waiting without sending it (the server refused it later, or the app was reset). */
+  dropWaiting(): void
 }
 
 export function createCrewStandin(options: StandinOptions = {}): Standin {
@@ -344,7 +353,10 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
       }, state.sendAfterMs)
     }
   }
-  const sends = () => state.mode === 'signal'
+  /** Shares and removals go at once. */
+  const sends = () => state.mode === 'signal' || state.mode === 'spin'
+  /** The app reaches the server (on its own time in waiting-then-sent): its list is the server's. */
+  const online = () => sends() || state.mode === 'waiting-then-sent'
 
   /** Every call goes through here, so the modes that break calls break them all. */
   const call = <T>(name: string, answer: () => T | Promise<T>): Promise<T> => {
@@ -352,6 +364,14 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
     if (state.mode === 'never-answers') return new Promise<T>(() => {})
     if (state.mode === 'throws') throw new Error(`stand-in ${name} threw`)
     if (state.mode === 'nonsense') return Promise.resolve({ nonsense: true, items: 'no' } as unknown as T)
+    if (state.mode === 'spin' && (name === 'status' || name === 'waiting' || name === 'list')) {
+      // From inside the call, then again just before the answer.
+      changed()
+      return Promise.resolve().then(() => {
+        changed()
+        return answer()
+      })
+    }
     try {
       return Promise.resolve(answer())
     } catch (err) {
@@ -367,9 +387,9 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
         why: state.mode === 'not-on-a-crew' ? 'You aren’t on a deployment right now (stand-in).' : undefined,
         audience: 'everyone on K00000 (stand-in)',
         crewKey: state.crewKey,
-        asOf: sends() ? iso(now()) : state.reachedAt,
+        asOf: online() ? iso(now()) : state.reachedAt,
         appWaiting: state.queue.length + state.otherWaiting,
-        syncNote: sends() ? undefined : 'The crew app sends these next time you open Home with signal (stand-in).',
+        syncNote: online() ? undefined : 'The crew app sends these next time you open Home with signal (stand-in).',
       })),
     share: (item: unknown) =>
       call('share', () => {
@@ -402,8 +422,8 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
           .filter((q) => q.action === 'share' && q.item)
           .map((q) => ({ ...q.item!, state: 'waiting' }))
         return {
-          asOf: sends() ? iso(now()) : state.reachedAt,
-          fromServer: sends(),
+          asOf: online() ? iso(now()) : state.reachedAt,
+          fromServer: online(),
           crewKey: state.crewKey,
           items: [
             ...state.items.map((i) => ({
@@ -480,6 +500,10 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
       return id
     },
     sendWaiting,
+    dropWaiting() {
+      state.queue = []
+      changed()
+    },
   }
 }
 

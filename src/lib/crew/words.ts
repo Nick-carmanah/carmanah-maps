@@ -5,6 +5,8 @@
  */
 import type { CrewList, CrewListItem, CrewStatus } from './bridge'
 import type { CrewTrackShape } from './item'
+import type { ShareView } from './session'
+import type { ShareState } from './shares'
 
 /** "14:02" today, "Tue 14:02" this week, "Dec 12, 14:02" before that. */
 export function shortWhen(ms: number, now = Date.now()): string {
@@ -40,7 +42,8 @@ export function crewTrackTitle(item: CrewListItem, track?: CrewTrackShape, now =
 export function asOfLine(list: CrewList | null, status: CrewStatus | null, now = Date.now()): string {
   if (!list) return 'The crew app hasn’t said yet.'
   const asOf = list.asOf ?? status?.asOf ?? null
-  const when = asOf ? `as of ${shortWhen(asOf, now)} (${ago(asOf, now)})` : 'time not known'
+  // A time ahead of this phone's clock (the phone's clock is behind): its time, and no "just now".
+  const when = asOf ? `as of ${shortWhen(asOf, now)}${asOf > now + 60_000 ? '' : ` (${ago(asOf, now)})`}` : 'time not known'
   return list.fromServer ? `From the crew app, ${when}.` : `The crew app’s copy on this phone, ${when}. Newer tracks come when it has signal.`
 }
 
@@ -54,5 +57,76 @@ export function audienceLine(status: CrewStatus | null): string {
 export const WHAT_IS_SENT =
   'What is sent: the line, its start and end time and its length. Not its name, notes or photos.'
 
+/** Said when a track still shared with the crew is deleted from the person's map. */
+export const DELETED_STILL_SHARED =
+  'Deleted from your map. The crew still has this track: to stop sharing it, go to Layers → Crew tracks → Shared by you.'
+
 export const LONG_WAITS =
   'With no signal it waits in the crew app until it can be sent. That can be until you next open Home with signal.'
+
+/** An empty Crew layer, said for what it is. */
+export function emptyListLine(list: CrewList): string {
+  if (!list.items.length && list.skipped > 0) return 'The crew’s list couldn’t be read. It’s asked for again when the crew app has it.'
+  return list.fromServer ? 'No crew-mate has shared a track.' : 'No crew-mate’s track is on this phone yet.'
+}
+
+/** The one word over a share's state on its track's sheet. */
+export function shareStateWord(view: Extract<ShareView, { kind: 'shared' }>): string {
+  switch (view.state) {
+    case 'sending':
+      return view.busy ? 'Sending' : 'Not confirmed'
+    case 'waiting':
+      return 'Waiting for signal'
+    case 'sent':
+      return 'Shared'
+    case 'removing':
+      return 'Stopping'
+    case 'stopping':
+      return 'Stopping not confirmed'
+  }
+}
+
+/** What a share's state means, in a line. Who has it only when a fresh list from the server for this deployment says so. */
+export function shareStateLine(view: Extract<ShareView, { kind: 'shared' }>, status: CrewStatus | null): string {
+  switch (view.state) {
+    case 'sending':
+      return view.busy
+        ? 'Sending to the crew app…'
+        : 'Not confirmed: the crew app hasn’t said it has this. Try again, or stop sharing it.'
+    case 'waiting':
+      return 'Waiting for signal. The crew app sends it when it has signal; that can be until you next open Home.'
+    case 'sent':
+      if (view.listed === true && status?.audience) return `Shared with the crew: ${status.audience}.`
+      if (view.listed === false) return 'Shared, but it isn’t in the crew’s list now (another deployment, or taken off).'
+      return 'Shared with the crew.'
+    case 'removing':
+      return 'Stopping sharing: waiting for signal. The crew app does it when it has signal.'
+    case 'stopping':
+      return 'Stopping isn’t confirmed: the crew app hasn’t said it’s done, so the crew may still have it.'
+  }
+}
+
+/** An earlier version of the same track, still with the crew or on its way off. */
+export function olderLine(view: Extract<ShareView, { kind: 'shared' }>): string {
+  const stillShared = view.older.some((r) => r.state !== 'removing')
+  if (view.state !== 'sent') return 'The crew keeps the earlier version until this one is sent.'
+  return stillShared
+    ? 'The earlier version is still shared: taking it off isn’t confirmed.'
+    : 'The earlier version is coming off when the crew app has signal.'
+}
+
+/** A row of "Shared by you". */
+export function myShareWord(state: ShareState): string {
+  switch (state) {
+    case 'sending':
+      return 'Not confirmed'
+    case 'waiting':
+      return 'Waiting for signal'
+    case 'sent':
+      return 'Shared'
+    case 'removing':
+      return 'Stopping: waiting for signal'
+    case 'stopping':
+      return 'Stopping not confirmed'
+  }
+}
