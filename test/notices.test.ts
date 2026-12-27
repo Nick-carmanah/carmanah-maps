@@ -28,6 +28,7 @@ import {
   type OtherPart,
 } from '../build/notices'
 import { browserCheckScript } from '../build/browser-check'
+import { STANDIN_MARKS } from '../build/crew-share-dev'
 import { NOTICES_FILE as APP_NOTICES_FILE } from '../src/components/AboutSettings'
 import { WEBSITE_WORKER_PACKAGES } from '../vite.config'
 
@@ -283,6 +284,17 @@ describe('the website build', () => {
   it('starts the page with the old-browser check, as the crew app build does', () => {
     // src/lib/browser-check.ts; the rest of it is in test/browser-check.test.ts and test/embedded-build.test.ts.
     expect(readFileSync(join(out, 'index.html'), 'utf8')).toContain(`<script>${browserCheckScript(ROOT)}</script>`)
+  })
+
+  // "Share with crew" is the crew app's build only: the public test site never asks for the crew app's script.
+  it('has no sharing: never asks for /crew-share.js, and has none of the stand-in', () => {
+    const built = (dir: string): string[] =>
+      readdirSync(join(out, dir), { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory() ? built(join(dir, e.name)) : /\.(js|html|json|css)$/.test(e.name) ? [join(dir, e.name)] : [],
+      )
+    const everything = built('').map((f) => readFileSync(join(out, f), 'utf8')).join('\n')
+    expect(everything).not.toContain('crew-share.js')
+    for (const mark of STANDIN_MARKS) expect(everything, mark).not.toContain(mark)
   })
 
   it('has the notices file next to index.html, and the service worker keeps it offline', () => {

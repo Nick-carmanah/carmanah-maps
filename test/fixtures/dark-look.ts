@@ -33,6 +33,7 @@ export const DARK_LOOK: Record<string, string> = {
   '--scale-text': '#111',
   '--credits-bg': 'rgba(255, 255, 255, 0.92)',
   '--credits-text': '#111',
+  '--crew-casing': '#111',
   '--area-box': '#fb923c',
   '--area-box-edge': '#1a1a1a',
   '--area-dim': 'rgba(0, 0, 0, 0.42)',

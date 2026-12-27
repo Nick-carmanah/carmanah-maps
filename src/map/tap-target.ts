@@ -9,7 +9,8 @@
  *  1. one of the person's own pins (My Data),
  *  2. a built-in layer's pin (src/map/reference-layers.ts),
  *  3. one of the person's own lines or areas,
- *  4. a live fire: its point or its perimeter.
+ *  4. a crew-mate's shared track (src/map/crew-layer.ts),
+ *  5. a live fire: its point or its perimeter.
  *
  * So a built-in pin opens when it lies inside a drawn area, under a line or
  * inside a fire perimeter, and the person's own pin on the same spot still
@@ -18,20 +19,21 @@
  * map, opened GeoPDFs, the grid, tracks) is not something a tap opens.
  */
 
-/** 1 to 4 as above; null for a layer a tap doesn't open. */
+/** 1 to 5 as above; null for a layer a tap doesn't open. */
 export function tapRank(layerId: string): number | null {
   if (layerId.endsWith('-label')) return null
   if (layerId === 'uf-pts' || layerId === 'uf-sym') return 1
   if (layerId.startsWith('ref-')) return 2
   if (layerId.startsWith('uf-')) return 3
-  if (layerId.startsWith('live-')) return 4
+  if (layerId.startsWith('crew-')) return 4
+  if (layerId.startsWith('live-')) return 5
   return null
 }
 
-/** Does a tap on this layer open a pin sheet (My Data or built-in)? Otherwise it's a live-fire popup. */
+/** Does a tap on this layer open a sheet (My Data, built-in, a crew track)? Otherwise it's a live-fire popup. */
 export function opensFeature(layerId: string): boolean {
   const rank = tapRank(layerId)
-  return rank !== null && rank <= 3
+  return rank !== null && rank <= 4
 }
 
 /** The hit a tap opens, from what the map found at the point (top-most first). */

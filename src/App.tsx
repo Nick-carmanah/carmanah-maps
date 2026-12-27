@@ -71,6 +71,10 @@ import {
 } from './lib/toolbar'
 import type { LocateState } from './map/locate'
 import { useReferenceLayers } from './hooks/useReferenceLayers'
+import { useCrew } from './hooks/useCrew'
+import { CrewLayerSection, CrewShareSection, CrewTrackSheet, HomeLink } from './components/CrewShare'
+import { CREW_PREFIX, crewShareId, isCrewId } from './map/crew-layer'
+import { boundsOfPositions } from './lib/geo'
 import { copyToMyData, isReferenceId, type ReferenceFeature } from './lib/reference-layers'
 import NavigationSettings from './components/NavigationSettings'
 import { useGeofences } from './hooks/useGeofences'
@@ -731,6 +735,8 @@ export default function App() {
   // Built-in layers (the medical centres…): read-only packs that ship with
   // the app. Never part of My Data (src/lib/reference-layers.ts).
   const reference = useReferenceLayers(mainMap, showToast)
+  // Share with crew: only where the crew app's script is here (docs/crew-app-handoff.md §16).
+  const crew = useCrew(mainMap)
   const referencePack = reference.pack
   /** "Copy to my layers": an ordinary pin of the person's own, in a layer named after the pack's group. */
   const copyReferencePin = useCallback(
@@ -1077,11 +1083,7 @@ export default function App() {
     >
       <header className="topbar">
         {/* In the crew app this page has no browser chrome, so it links back. */}
-        {EMBEDDED && (
-          <a className="btn home-link" href="/" aria-label="Back to the crew app">
-            ‹ Home
-          </a>
-        )}
+        {EMBEDDED && <HomeLink waiting={crew.appWaiting} />}
         <button className="btn maps-back" onClick={showMyMaps} aria-label="My Maps">
           ‹ Maps
         </button>
@@ -1236,6 +1238,20 @@ export default function App() {
                   onShown={reference.retry}
                 />
               }
+              crew={
+                crew.session && (
+                  <CrewLayerSection
+                    session={crew.session}
+                    onOpenTrack={(id) => {
+                      setLayersOpen(false)
+                      const shown = crew.snap?.drawn.find((d) => d.item.id === id)
+                      const bounds = shown ? boundsOfPositions(shown.track.legs.flat()) : null
+                      if (bounds) setFocusRequest({ id: '', nonce: Date.now(), bounds })
+                      setEditingId(`${CREW_PREFIX}${id}`)
+                    }}
+                  />
+                )
+              }
               hasMyData={layers.length > 0}
               myData={
                 layers.length > 0 && (
@@ -1310,6 +1326,7 @@ export default function App() {
             readOriginal={maps.readOriginal}
             onShare={maps.shareFile}
             onSharpen={maps.sharpen}
+            homeWaiting={crew.appWaiting}
             onOfflineAreas={() => {
               viewer.open({ kind: 'base' })
               setOfflineNonce((n) => n + 1)
@@ -1474,6 +1491,11 @@ export default function App() {
 
       {editingId &&
         (() => {
+          if (isCrewId(editingId)) {
+            const id = crewShareId(editingId)
+            const drawn = crew.snap?.drawn.find((d) => d.item.id === id)
+            return drawn ? <CrewTrackSheet drawn={drawn} onClose={() => setEditingId(null)} /> : null
+          }
           const builtIn = reference.feature(editingId)
           if (builtIn) {
             return (
@@ -1510,6 +1532,12 @@ export default function App() {
                 setNavTargetId(id)
               }}
               onClose={() => setEditingId(null)}
+              crew={(() => {
+                const view = crew.viewFor(feature)
+                return view && crew.session ? (
+                  <CrewShareSection feature={feature} view={view} session={crew.session} status={crew.snap?.status ?? null} />
+                ) : undefined
+              })()}
             />
           ) : null
         })()}

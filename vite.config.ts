@@ -7,6 +7,7 @@ import { NOTICES_FILE, openSourceNotices } from './build/notices'
 import { referencePacks } from './build/reference'
 import { themeBoot } from './build/theme-boot'
 import { buildInfoPlugin } from './build/build-info'
+import { crewShareDev, crewStandinGuard } from './build/crew-share-dev'
 
 /** Tile hosts the service worker keeps (cache-first) for offline use. */
 export const TILE_CACHE_PATTERN =
@@ -77,6 +78,9 @@ export default defineConfig(({ mode }) => {
       browserCheck(),
       // Which build this is, shown in Profile and settings: build/build-info.ts.
       buildInfoPlugin(),
+      // "Share with crew" on the dev server: a stand-in at /crew-share.js. Never in a build (the guard).
+      crewShareDev(),
+      crewStandinGuard(),
       // Built-in layers (build/reference.ts). Before the two below: each lists
       // the build's files, after this one has taken out what this build must
       // not ship (the sample pack; in the website build, private local packs).

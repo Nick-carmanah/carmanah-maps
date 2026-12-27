@@ -33,6 +33,8 @@ import { browserCheckScript } from '../build/browser-check'
 import { themeBootScript } from '../build/theme-boot'
 import { GLYPH_RANGES, MAP_FONTSTACKS, MAP_STYLE } from '../src/map/basemap'
 import { COMMITTED, expectMedicalPacks } from './helpers/reference-build'
+import { STANDIN_MARKS } from '../build/crew-share-dev'
+import { CREW_SCRIPT } from '../src/lib/crew/bridge'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const SPRITE_FILES = ['ofm.json', 'ofm.png', 'ofm@2x.json', 'ofm@2x.png']
@@ -179,6 +181,61 @@ describe('the embedded page', () => {
     }
     for (const sprite of SPRITE_FILES) expect(files).toContain(`basemap/sprites/${sprite}`)
     expect(scripts).not.toMatch(/openfreemap\.org\/(fonts|sprites)/)
+  })
+})
+
+// "Share with crew" (docs/crew-app-handoff.md §16): the crew app's own script is
+// loaded from /crew-share.js after the page has started. What a
+// Content-Security-Policy must allow for scripts is then 'self' (§7 item 9).
+describe('what the page loads: its own files, /capacitor.js and /crew-share.js, nothing else', () => {
+  /** Every text in the built scripts that is an address of a script or a stylesheet outside the build's own relative paths. */
+  const absoluteScriptAddresses = () => {
+    const found = new Map<string, string>()
+    const take = (text: unknown, file: string) => {
+      if (typeof text !== 'string' || text.length > 400) return
+      if (!/\.(m?js|css)([?#].*)?$/i.test(text)) return
+      if (!/^(\/|[a-z][a-z0-9+.-]*:|\/\/)/i.test(text)) return
+      found.set(text, file)
+    }
+    for (const file of files.filter((f) => f.endsWith('.js'))) {
+      const walk = (node: unknown): void => {
+        if (!node || typeof node !== 'object') return
+        const n = node as { type?: string; value?: unknown; quasis?: { value: { cooked?: string } }[] }
+        if (n.type === 'Literal') take(n.value, file)
+        if (n.type === 'TemplateLiteral') for (const q of n.quasis ?? []) take(q.value.cooked, file)
+        for (const [key, value] of Object.entries(node)) {
+          if (key === 'type') continue
+          if (Array.isArray(value)) value.forEach(walk)
+          else if (value && typeof value === 'object') walk(value)
+        }
+      }
+      walk(parseAst(readFileSync(join(out, file), 'utf8')))
+    }
+    return found
+  }
+
+  it('asks for no script and no stylesheet from anywhere but its own files, except /capacitor.js and /crew-share.js', () => {
+    const outside = [...absoluteScriptAddresses()].filter(([address]) => !address.startsWith(EMBEDDED_BASE))
+    expect(outside.map(([address]) => address).sort()).toEqual([CREW_SCRIPT])
+    // index.html: /capacitor.js, then the page's own files under /maps/ (the test above says how).
+    const pageAddresses = [...html.matchAll(/\b(?:src|href)="([^"]+)"/g)].map((m) => m[1]).filter((u) => !u.startsWith(EMBEDDED_BASE))
+    // (The old-browser check names /capacitor.js too, to find its tag.)
+    expect([...new Set(pageAddresses)]).toEqual([CAPACITOR_SCRIPT])
+    expect(CREW_SCRIPT).toBe('/crew-share.js')
+  })
+
+  it('pulls in no stylesheet or font from outside: no @import, and url() only of its own files or data', () => {
+    for (const file of files.filter((f) => f.endsWith('.css'))) {
+      const css = readFileSync(join(out, file), 'utf8')
+      expect(css, file).not.toMatch(/@import/i)
+      for (const [, url] of css.matchAll(/url\(\s*['"]?([^'")]+)/gi)) expect(url, file).toMatch(/^(data:|\/maps\/|\.{0,2}\/?[\w.-]+)/)
+    }
+  })
+
+  it('has none of the stand-in for the crew app’s script (dev/ is for the dev server and the tests)', () => {
+    const everything = files.filter((f) => /\.(js|html|json|css|txt)$/.test(f)).map((f) => readFileSync(join(out, f), 'utf8')).join('\n')
+    for (const mark of STANDIN_MARKS) expect(everything, mark).not.toContain(mark)
+    expect(files.some((f) => /standin|crew-share/i.test(f))).toBe(false)
   })
 })
 

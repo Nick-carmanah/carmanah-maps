@@ -11,6 +11,7 @@ import { myDataSummary } from '../lib/layers'
 import { useUnitSettings } from '../hooks/useUnitSettings'
 import type { FileStore } from '../lib/storage/files'
 import { EMBEDDED } from '../lib/embedded'
+import { HomeLink } from './CrewShare'
 import { packRegistry } from '../lib/packs/registry'
 import { installFileReceiver, saveFirstHint } from '../lib/receive-files'
 import { useBackLayer } from '../hooks/useBackLayer'
@@ -48,6 +49,8 @@ interface MyMapsProps {
   onSharpen: (map: LibraryMap) => void
   /** Open the base map with the Offline maps sheet (fire packs, docs/fire-packs.md). */
   onOfflineAreas: () => void
+  /** Things saved in the crew app and not sent yet: a count on ‹ Home (CrewShare.tsx). */
+  homeWaiting?: number
 }
 
 const folderLabel = (folder: string) => folder || UNSORTED
@@ -77,6 +80,7 @@ export default function MyMaps({
   onShare,
   onSharpen,
   onOfflineAreas,
+  homeWaiting = 0,
 }: MyMapsProps) {
   const [filter, setFilter] = useState('')
   const [openId, setOpenId] = useState<string | null>(null)
@@ -169,11 +173,7 @@ export default function MyMaps({
     <div className="my-maps" role="main" aria-label="My Maps">
       <header className="my-maps-header">
         {/* In the crew app this page has no browser chrome, so it links back. */}
-        {EMBEDDED && (
-          <a className="btn home-link" href="/" aria-label="Back to the crew app">
-            ‹ Home
-          </a>
-        )}
+        {EMBEDDED && <HomeLink waiting={homeWaiting} />}
         <h1>My Maps</h1>
         <button
           className="btn primary my-maps-add"

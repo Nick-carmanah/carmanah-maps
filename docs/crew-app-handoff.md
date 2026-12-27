@@ -95,7 +95,8 @@ The built-in layers (`reference/`) ship in this build too and are listed in
 
 Nothing is private. No data, no keys, no crew-only material: it's the same
 code as the public website. Outside scripts: none. The page loads only its own
-files and `/capacitor.js`. At run time it fetches map tiles, terrain, satellite
+files, `/capacitor.js`, and, when your hand-off says `"crewShare": 1`, your
+own `/crew-share.js` (§16). At run time it fetches map tiles, terrain, satellite
 imagery and live fire data from public map services, as the website does.
 Never cache satellite tiles (`server.arcgisonline.com`) in the crew app's
 service worker: Esri's terms don't allow keeping them offline outside Esri
@@ -250,6 +251,7 @@ it at sign-out. The page only ever reads it
 | `fireNumber` | Yes | Text, trimmed, at most 40 characters. `fire_number` and `fire` are also accepted. |
 | `callSign` | Yes | Text, trimmed, at most 40 characters. `call_sign` and `callsign` are also accepted. |
 | `receivesFiles` | Yes | The boolean `true`, and only from a build that declares the file types in §11 and whose pages collect `carmanah.mapsOpenedLinks.v1` (§11.4). It's a fact about the app, not the person: send it whoever is signed in, or nobody. Leave it out until then. |
+| `crewShare` | Yes | The number `1`: your app serves `/crew-share.js` at version 1 of the join in §16. The page then loads that script (never for `guest`). Anything else, or leaving it out, means no sharing anywhere on the page. A fact about the app, like `receivesFiles`. |
 | `name`, `crew`, `asOf`, anything else | No | Ignored. Never put sign-in tokens here. |
 
 Where the page uses them:
@@ -261,6 +263,8 @@ Where the page uses them:
   - New features are named the BCWS way, e.g. `Edge_NOV18_K61067_2P14`.
 - Fire number alone: the default maps-library folder.
 - Settings shows the call sign and fire number it received.
+- `crewShare`: "Share with crew" on a saved track, the Crew layer under
+  Layers, and the count on ‹ Home (§16).
 - `receivesFiles`: the page listens for files opened in the app while it is
   showing, and stops telling people to save a received file first (§11.1).
 
@@ -435,7 +439,9 @@ the compass button or on Go/Start. To check in the store app:
 8. Account removal calls `carmanahMapsRemovePerson(ownerId)` from
    `/maps/remove-person.js`, or does its three steps by hand (§5).
 9. If the maps page ever gets a Content-Security-Policy, it must allow
-   `script-src 'self'`, `worker-src blob:`,
+   `script-src 'self'` (which covers `/capacitor.js` and `/crew-share.js`:
+   they are the only scripts the page loads from outside `/maps/`, and a
+   test of the build keeps it so, §16.7), `worker-src blob:`,
    `img-src 'self' data: blob:`, and `connect-src` to the app's own scheme
    plus the map, terrain and fire-data hosts and the offline-map bucket
    (`VITE_PACKS_URL`'s host). iPhones on iOS 15.0 to 15.3 also need
@@ -464,6 +470,11 @@ the compass button or on Go/Start. To check in the store app:
     `window.carmanahMaps.importFiles`, the Android copy folder
     `cache/incoming/` in the app's own cache dir, and clearing the list, the
     kept links and the received copies at sign-out.
+13. Once tracks can be shared (§16): the address `/crew-share.js` at the
+    root, `window.carmanahCrew` with `version: 1` and its six calls, the
+    hand-off's `"crewShare": 1`, and the item's shape. A change to any of
+    them goes through both masters.
+
 
 ## 8. Known limits in this build
 
@@ -510,6 +521,18 @@ the compass button or on Go/Start. To check in the store app:
 > Map tracks, pins, photos and imported maps stay on your phone. They leave it
 > only when you share them yourself, for example by AirDrop or Quick Share, and
 > none of it is sent to Carmanah.
+
+Once "Share with crew" (§16) is switched on with `"crewShare": 1`, that line
+is no longer true for a shared track. The line to use from then on:
+
+> Map tracks, pins, photos and imported maps stay on your phone. They leave it
+> only when you share them yourself: by AirDrop or Quick Share, or a track you
+> choose to share with your crew, which goes to Carmanah so the people on your
+> deployment can see it. Nothing is shared by itself, and the map never sends
+> where you are as you move.
+
+Nick's to approve, and the crew app's to publish, before the first build that
+sends `"crewShare": 1`.
 
 ## 10. What was tested in the iOS simulator
 
@@ -1267,3 +1290,230 @@ satellite and live fires on, the opening credits stay below the crosshair:
 |---|---|---|---|
 | ![](crew-handoff/credits-320-dark-satellite-fires.jpg) | ![](crew-handoff/credits-320-sunlight-satellite-fires.jpg) | ![](crew-handoff/credits-320-dark-streets-fires.jpg) | ![](crew-handoff/credits-375-sunlight-satellite-fires.jpg) |
 
+
+## 16. Share with crew: `/crew-share.js`
+
+Nick asked for "a simple button that allows you to share your tracks with
+the whole crew". A crew is the people on one deployment. Nothing goes phone
+to phone: a shared track goes to the company's server through the crew app,
+and crew-mates get it the next time their app has signal. The crew app does
+every signed request; the map page never makes one and never sees a
+sign-in. Nothing is shared by itself, and there is no live position: only
+what the person chooses to share.
+
+This section is our half, built against a stand-in for your script
+(§16.6). The join below was agreed between the two masters on 2026-12-26:
+any change to it goes through both.
+
+### 16.1 The script and when it loads
+
+- **Address:** `/crew-share.js` at the root of the app's own origin, fixed in
+  our code (`src/lib/crew/bridge.ts`), never read from data.
+- **When:** on every open of the map page, after the page has started (an
+  `async` script added from code, never a tag in `index.html`), only when the
+  hand-off carries `"crewShare": 1` (§5) and the owner is not `guest`, and
+  only in this build (the website build hasn't even got the loader). It stays
+  for the life of the page.
+- **What it defines:** `window.carmanahCrew` with `version: 1` and the six
+  calls below, before its `load` event. It may run timers and listen for
+  signal and visibility; it draws nothing and touches only its own storage.
+- **Missing, failed, too slow (10 s), another version, or a call missing:**
+  no sharing anywhere on the page (no button, no layer, no count), and
+  nothing else changes. Arriving after the 10 s changes nothing until the
+  next open.
+
+### 16.2 The calls
+
+Each returns a promise. The page puts its own **10 s limit** around every
+call and treats silence as "not available right now"; it never waits on one.
+
+| Call | Answer | What the page does with it |
+|---|---|---|
+| `status()` | `{ canShare, why?, audience?, crewKey?, asOf, appWaiting, syncNote? }` | `audience` on the confirm sheet; `why` when `canShare` is false; `appWaiting` is the count on ‹ Home; `syncNote` beside the Crew layer's "as of"; `crewKey` compared only. |
+| `share(item)` | `{ id, state: "waiting" \| "sent" }` | Shows "Shared" or "Waiting for signal". |
+| `list()` | `{ asOf, fromServer, crewKey, items: [{ id, kind, by: { label, key, me }, sharedAt, madeAt, state }] }` | The Crew layer's list. Never asked more than once a minute, whatever asks for it. |
+| `get(id)` | `{ id, kind, geojson }` | Only for crew-mates' tracks about to be drawn, one at a time. |
+| `remove(id)` | `{ id, state: "waiting" \| "removed" }` | Stop sharing, own items only. |
+| `waiting()` | `[{ id, kind, action: "share" \| "remove", since }]` | Whether this person's shares and removals have gone yet. |
+
+- **Refusals** reject with `{ code, message }`, `code` one of `unavailable`,
+  `not-on-a-crew`, `too-big`, `not-allowed`, `gone`, `not-valid`, `full`.
+  The page shows `message` as it is, as text. Anything else thrown or
+  rejected counts as `unavailable` and the page says so in its own words, so
+  a script's own error text never reaches a crew member.
+- **`carmanahcrewchange`** on `window` (optional): the page asks again. Without
+  it, the page asks again when a track's sheet or the Layers panel opens, on
+  `online`, and when the page comes back into view. Nothing polls.
+- **`crewKey`** changes when the deployment shown, the person's access or the
+  sign-in changes. When it does, the page drops everything it was drawing and
+  asks for the list again. It is never stored.
+- **The same id twice is one item.** The page keeps the id before it calls
+  `share()`, so a share that got no answer is sent again under the same id
+  (Try again). An id is used once: after `remove()`, sharing the track again
+  makes a new id. There is no update: a changed track is a new share.
+- **Long waits are normal.** Your first version may not be able to send from
+  the map page after about an hour without a visit to Home, so `share()`
+  often answers `waiting` and `list()` often comes from the phone with an old
+  `asOf`. The page says so plainly and never blocks.
+
+### 16.3 The item
+
+```json
+{
+  "id": "<UUID the page made>",
+  "kind": "track",
+  "madeAt": "2026-08-02T18:00:00.000Z",
+  "geojson": {
+    "type": "Feature",
+    "geometry": { "type": "LineString", "coordinates": [[-120.5, 50.5], [-120.49991, 50.50012]] },
+    "properties": { "kind": "track", "startedAt": "…", "endedAt": "…", "lengthM": 3712, "pointCount": 414, "v": 1 }
+  }
+}
+```
+
+- One GeoJSON Feature, WGS84. `LineString`, or `MultiLineString` for a
+  paused recording (one line per leg, none across a pause).
+- Positions `[lon, lat]` rounded to 5 decimals, or `[lon, lat, elevation]`
+  (metres, 1 decimal) when every position has an elevation; never a mix.
+  No time on each position.
+- Properties exactly these six. `startedAt` and `endedAt` are the first and
+  last fix; `lengthM` the recorded line's length in whole metres, gaps left
+  out (what the track's sheet shows); `pointCount` the positions in this
+  item. No name, notes, attributes, colour, layer or photo: the person is
+  told that, and the server refuses anything else.
+- **Thinning** (`src/lib/crew/item.ts`): Douglas-Peucker measured on the
+  ground at **2 m**, then rounding (about a metre). A phone's GPS is good to
+  3 to 10 m and the recorder already ignores moves under 3 m, so the line a
+  crew-mate sees is the recorded one to within what the phone itself can
+  tell. A made-up 8-hour walk, one fix a second (28,800 fixes), goes as 3,352
+  positions, 72 KB, no recorded fix more than 2.4 m from the line sent; one
+  hour is 414 positions, 9 KB. A track still over 6,000 positions or 200 KB
+  is thinned again at 3, 4, then 5 m, and no further: past 5 m it would cut
+  corners a crew-mate could walk. Over the join's ceiling (1 MB or 50,000
+  positions) even at 5 m it isn't sent, and the person reads "This track is
+  too long to share in one piece". Thinning never stalls the page: a line
+  that would make Douglas-Peucker slow is thinned in one pass instead, with
+  the same promise.
+
+### 16.4 What the page shows
+
+- **A saved track's sheet** has a "Crew" part: **Share with crew**, with
+  "Only what you choose to share. Nothing is shared by itself, and never
+  where you are now." Tapping it opens a sheet that asks the app's `status()`
+  and says who will see it (`audience`), what is sent ("the line, its start
+  and end time and its length. Not its name, notes or photos") and that with
+  no signal it waits until Home. Then the sheet says **Shared**, **Waiting
+  for signal**, **Not confirmed** (no answer: Try again sends the same id),
+  or **Stopping** (a removal waiting for signal), with **Stop sharing** (two
+  taps). A track changed since it was shared says so, with **Share this
+  version** (a new id; the old one is then taken off). A track still
+  recording isn't a saved track, so it has no button. Pins, areas and drawn
+  lines have none.
+- **The Crew layer**, under Layers after the built-in layers: "Crew tracks"
+  with a switch (on unless the person switches it off), its "as of" time
+  always shown (from the app, or "the crew app's copy on this phone, as of
+  …"), `syncNote` beside it, and each crew-mate's track as "<who>'s track,
+  <time>". Read-only. Each person has a colour and a line pattern (solid,
+  dashed, dotted), and where each track starts the map shows a dot in their
+  colour with their name beside it, so colour is never the only way to tell
+  people apart; the colours are the
+  same in Dark and Sunlight, on a dark casing, like the map's own track
+  colours. Tracks that can't be had right now are counted ("2 crew tracks
+  can't be shown right now"). "Shared by you" lists this person's own shares
+  with Stop sharing, including any whose track isn't on this phone. A tap on
+  a crew track on the map opens it read-only; the person's own things and
+  built-in pins win the tap. The newest 100 tracks are drawn, 300,000
+  positions in all at most.
+- **‹ Home** shows a small count when `appWaiting` is above 0, and tells a
+  screen reader "N things saved there not sent yet": something saved in the
+  crew app with no signal, a medical report say, must not sit unseen while
+  someone works on the map.
+- **No bridge** (the website, an older app, a guest): none of the above.
+
+### 16.5 What the page keeps, and what it doesn't
+
+- Per person, in their own database (§5, [owner-data.md](owner-data.md)):
+  one record per share, `kv` key `crew-share/<share id>`, holding the share
+  id, which track, when, how it stands, and a short mark of the track's line
+  (to tell that it changed). And the Crew layer's switch,
+  `carmanah-maps.<ownerId>.crew-layer`. Both go with
+  `carmanahMapsRemovePerson` (tested).
+- Nothing of anyone else's: crew-mates' tracks are drawn from `get()` and
+  kept in the page's memory only, dropped when `crewKey` changes or the page
+  closes.
+- Everything from the script is untrusted data: words are cleaned (no
+  controls, no text-reversing marks) and cut short (names 48 characters, who
+  will see it 120, messages 240), and shown as text, never markup. Ids and
+  keys are checked. A track from `get()` is checked as strictly as a file
+  being imported (a Feature; a LineString or MultiLineString of real
+  `[lon, lat(, elevation)]` positions, 50,000 at most, 500 lines at most) and
+  copied before it is drawn. At most 1,000 headers of `list()` and
+  `waiting()` are read. A script that never answers, answers nonsense or
+  throws costs the page nothing but the sharing.
+
+### 16.6 What we need from your script
+
+- Define `window.carmanahCrew` when the script runs, with `version: 1`.
+- Treat the same `id` twice as one item.
+- `by.label` and `audience` are shown to crews: your wording, short.
+- Your script runs inside the map page, so **whatever it fetches is under
+  the map page's Content-Security-Policy**, if you give it one: its
+  `connect-src` must include whatever your script talks to (yours to fill
+  in; this public repository doesn't name it). Our page itself needs nothing
+  new: `script-src 'self'` covers `/crew-share.js` (§7 item 9).
+- Answer `/crew-share.js` on the crew website as on the store app, and keep
+  it in the website's service worker, so the page finds it offline. Where it
+  is missing the page simply has no sharing.
+
+### 16.7 Tested
+
+- `test/crew-share-item.test.ts`: the item's shape (exactly six
+  properties, nothing typed, 5 decimals, elevation all or none, MultiLineString
+  for a paused track), thinning (the walks above, the 5 m cap, the ceiling,
+  a line that would stall Douglas-Peucker), and 22 kinds of hostile track
+  refused.
+- `test/crew-share.test.ts`, against the stand-in through the real wrapper:
+  the 10 s limit on every call; refusals of each code with the app's words;
+  nonsense, throwing and never-answering scripts; with signal, with no signal
+  then sent, waiting then sent by itself, not on a crew, Try again under the
+  same id, Stop sharing with and without signal, a changed track; the Crew
+  layer drawing crew-mates' tracks only, `get()` one at a time and only while
+  the layer is on, bodies that can't be had asked once, `list()` never more
+  than once a minute over ten minutes of constant asking, a `crewKey` change
+  dropping what was drawn, hostile labels and tracks, nothing of anyone else's
+  stored; and `carmanahMapsRemovePerson` removing one person's share notes and
+  setting and leaving another's.
+- `test/crew-share-ui.test.ts` (jsdom): when the script is loaded and when it
+  never is (website, guest, no `crewShare`, `crewShare` other than `1`; missing,
+  failed, unusable, too slow), the sheet's states and wording, the confirm
+  sheet, two-tap Stop sharing, the app's words as text, the Crew layer's rows
+  and "as of", ‹ Home's count.
+- `test/crew-layer-map.test.ts`: where the layer sits, the tap order, one look
+  per person.
+- `test/embedded-build.test.ts`: this build asks for no script or stylesheet
+  outside its own files except `/capacitor.js` and `/crew-share.js`, and has
+  none of the stand-in. `test/notices.test.ts`: the website build has no
+  `/crew-share.js` and none of the stand-in. `test/crew-share-build.test.ts`:
+  a build that pulls in anything from `dev/` fails.
+
+**Trying it without the crew app.** `npm run dev`, open
+`/crew-standin.html`, pick Person A and what the stand-in plays (signal, no
+signal, waiting then sent, each refusal, a new `crewKey`, bodies unavailable,
+never answering, throwing, nonsense, hostile), then Open the map. Person B
+sees Person A's shares in the Crew layer. The stand-in
+(`dev/crew-share-standin.ts`) answers at `/crew-share.js` on the dev server
+only (`build/crew-share-dev.ts`); the dev server has no ‹ Home, so the count
+is seen in this build with a script of yours.
+
+**Not proved here:** your real script; any phone, iOS or Android; a real
+Content-Security-Policy; hours-long waits on a real phone.
+
+### 16.8 Not decided yet (Nick's)
+
+- Whether a crew-mate may keep a copy of a shared track in their own map. If
+  yes, it is a button on the crew track's sheet that saves the line into the
+  person's own layers as "Crew track, <date>", with no one's name.
+- Whether crew tracks print in "Send this area as a map". If yes, they are
+  drawn without names.
+
+The Crew layer is view-only until then; both are small additions.

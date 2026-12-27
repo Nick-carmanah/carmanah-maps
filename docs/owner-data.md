@@ -28,9 +28,11 @@ hand-off (the website, or a signed-out phone) the owner is `guest`.
 | Layers, features (pins, lines, areas, tracks), photos, KMZ icons, personal flags | IndexedDB `carmanah-maps.<ownerId>` (stores `layers`, `features`, `photos`, `icons`, `kv`) | yes |
 | Tracks being recorded, until saved or discarded ([navigation.md](navigation.md#recording-a-track)) | same database, `kv`: `recording/<id>` and `recording/<id>/<page>`, one set per recording | yes |
 | Maps library records | same database, `maps` | yes |
+| Which of their own tracks they shared with the crew, and under which ids ([crew-app-handoff.md §16](crew-app-handoff.md#16-share-with-crew-crew-sharejs)) | same database, `kv`: `crew-share/<share id>`, one per share: the share id, the track's id, when, how it stands (sending, waiting, sent, removing) and a short mark of the track's line | yes |
+| Crew-mates' shared tracks | **nowhere**: drawn from the crew app's answers and kept in the page's memory only | n/a |
 | Pre-layers imports (`overlays`) and pre-library GeoPDF images (`rasters`) | same database | yes |
 | Imported map files: originals, PMTiles pyramids | Files under `maps/<ownerId>/`: Capacitor Filesystem `Directory.LibraryNoCloud` in the app (iOS `Library/NoCloud`: not backed up, not in the Files app), OPFS on the website, or the `files` store of the owner's database on browsers without OPFS | yes |
-| Units of measurement, call-sign profile, look, navigation and QR settings, recent positions, built-in layers on/off, Mark's last type | localStorage `carmanah-maps.<ownerId>.<name>` (`units`, `profile`, `theme`, `mark-last`, …) | yes |
+| Units of measurement, call-sign profile, look, navigation and QR settings, recent positions, built-in layers on/off, Crew layer on/off, Mark's last type | localStorage `carmanah-maps.<ownerId>.<name>` (`units`, `profile`, `theme`, `crew-layer`, `mark-last`, …) | yes |
 | The last points of a track being recorded, kept as Maps leaves the screen in case the database write doesn't finish | localStorage `carmanah-maps.<ownerId>.track-tail.<id>.<page>` (gone once the database has them) | yes |
 | A recording discarded whose removal failed | localStorage `carmanah-maps.<ownerId>.track-gone.<id>` (gone once it is removed) | yes |
 | Live-fire cache (BC Wildfire Service data) | IndexedDB `carmanah-maps` → `kv` (`livefires`) | no, shared |
@@ -186,6 +188,8 @@ it, so their files never seem to vanish. Following
 - `test/remove-person.test.ts`: the built `remove-person.js`, run on its
   own with two people on one phone (`u1`, `u12`) and no signal: everything
   of `u1` goes, nothing of `u12`, the packs or the shared database does.
+- `test/crew-share.test.ts`: `carmanahMapsRemovePerson('u1')` takes `u1`'s
+  crew share notes and Crew layer setting, and leaves `u12`'s.
 - `test/packs-my-area.test.ts`: a "My area" pack writes neither the drawn
   shape nor its name anywhere in `maps/_packs/`.
 - `test/owner-storage.test.ts`: old database → guest with nothing lost, run
