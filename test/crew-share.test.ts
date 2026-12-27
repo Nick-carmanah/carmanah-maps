@@ -20,7 +20,7 @@ import {
   wrapBridge,
   type CrewBridge,
 } from '../src/lib/crew/bridge'
-import { CrewSession, LIST_EVERY_MS, type CrewSnapshot } from '../src/lib/crew/session'
+import { CrewSession, FULL_WAY_OUT, LIST_EVERY_MS, type CrewSnapshot } from '../src/lib/crew/session'
 import { memoryShareStore } from '../src/lib/crew/shares'
 import type { UserFeature } from '../src/lib/features'
 import { memoryStorage } from './helpers/mock-capacitor'
@@ -250,7 +250,7 @@ describe('sharing a saved track', () => {
       const { crew, store } = setup({ mode: 'refuse', refuseCode: code })
       await crew.start()
       const out = await crew.share(track())
-      expect(out).toEqual({ ok: false, code, message: `Stand-in refused: ${code}.` })
+      expect(out).toEqual({ ok: false, code, message: `Stand-in refused: ${code}.${code === 'full' ? ` ${FULL_WAY_OUT}` : ''}` })
       expect(store.records.size).toBe(0)
       expect(crew.view(track())).toEqual({ kind: 'none' })
     })
@@ -355,6 +355,90 @@ describe('sharing a saved track', () => {
     await crew.start()
     expect(await crew.stopSharing('from-elsewhere')).toMatchObject({ ok: true, removed: true })
     expect(standin.state.items.some((i) => i.id === 'from-elsewhere')).toBe(false)
+  })
+})
+
+// What the crew app refuses (docs/crew-app-handoff.md §16.3), as the person meets it.
+describe('what the crew app refuses, as the person meets it', () => {
+  it('6. full (100 tracks, or about 20 MB, per person per deployment): the app’s words and the way out; stopping one makes room; no retry', async () => {
+    const { crew, standin, calls } = setup()
+    const mine = standin.state.me
+    for (let i = 0; i < 100; i++) standin.state.items.push({ ...standin.state.items[0], id: `mine-${String(i).padStart(3, '0')}`, by: mine })
+    await crew.start()
+    const out = await crew.share(track())
+    expect(out).toEqual({
+      ok: false,
+      code: 'full',
+      message: `You already share 100 tracks on this deployment (stand-in). ${FULL_WAY_OUT}`,
+    })
+    expect(FULL_WAY_OUT).toBe('To make room, stop sharing one of your tracks: Layers → Crew tracks → Shared by you.')
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS * 3)
+    expect(calls('share')).toBe(1)
+    // The way out works: stop one, share again.
+    expect(await crew.stopSharing('mine-000')).toMatchObject({ ok: true, removed: true })
+    expect(await crew.share(track())).toEqual({ ok: true, state: 'sent' })
+  })
+
+  it('1. a track with times before 2020 never reaches the crew app: the sheet says why instead of offering the button', async () => {
+    const { crew, calls } = setup()
+    await crew.start()
+    const old = { ...track(), times: track().times!.map((t) => t - 8 * 365 * 24 * 3600_000) }
+    const view = crew.view(old)
+    expect(view.kind).toBe('none')
+    expect(view.kind === 'none' && view.problem).toMatch(/only tracks from 2020 on can be/)
+    expect(await crew.share(old)).toMatchObject({ ok: false, code: 'times' })
+    expect(calls('share')).toBe(0)
+  })
+
+  it('7. every share has a new id, a share again after Stop sharing too; the same id only for Try again', async () => {
+    const { crew, store, standin } = setup()
+    await crew.start()
+    await crew.share(track())
+    const [first] = [...store.records.values()]
+    await crew.stopSharing(first.id)
+    await crew.share(track())
+    const [second] = [...store.records.values()]
+    expect(second.id).not.toBe(first.id)
+    for (const id of [first.id, second.id]) expect(id).toMatch(/^[A-Za-z0-9_-]{8,64}$/)
+    expect(standin.state.items.filter((i) => i.by.key === standin.state.me.key).map((i) => i.id)).toEqual([second.id])
+  })
+
+  it('the stand-in refuses, whole, what the crew app’s server refuses', async () => {
+    const { bridge } = setup()
+    const good = {
+      id: '7d0c1b4e-2f5a-4c39-9a51-3e8f6b2d1c04',
+      kind: 'track',
+      madeAt: '2026-08-02T18:00:00.000Z',
+      geojson: {
+        type: 'Feature',
+        geometry: { type: 'LineString', coordinates: [[-120.5, 50.5], [-120.49, 50.51]] },
+        properties: { kind: 'track', startedAt: '2026-08-02T15:00:00.000Z', endedAt: '2026-08-02T16:00:00.000Z', lengthM: 1300, pointCount: 2, v: 1 },
+      },
+    }
+    expect(await bridge.share(good as never)).toEqual({ id: good.id, state: 'sent' })
+    const variant = (change: (g: typeof good) => void) => {
+      const g = JSON.parse(JSON.stringify(good)) as typeof good
+      g.id = '8e1d2c5f-3a6b-4d40-8b62-4f9a7c3e2d15'
+      change(g)
+      return g
+    }
+    const refused = [
+      variant((g) => (g.geojson.properties.startedAt = '2019-12-31T23:00:00.000Z')),
+      variant((g) => (g.madeAt = '2026-08-04T18:00:00.000Z')),
+      variant((g) => (g.geojson.properties.endedAt = '2026-08-02T14:00:00.000Z')),
+      variant((g) => (g.geojson.properties.startedAt = '2026-08-02T15:00:00Z')),
+      variant((g) => (g.geojson.geometry = { type: 'MultiLineString', coordinates: [[[-120.5, 50.5], [-120.49, 50.51]], [[-120.4, 50.5]]] } as never)),
+      variant((g) => (g.geojson.geometry.coordinates = [[-120.5, 50.5, 9001], [-120.49, 50.51, 900]])),
+      variant((g) => (g.geojson.geometry.coordinates = [[-120.123456, 50.5], [-120.49, 50.51]])),
+      variant((g) => (g.geojson.properties.pointCount = 3)),
+      variant((g) => (g.geojson.properties.lengthM = 10_000_001)),
+      variant((g) => Object.assign(g.geojson, { bbox: [0, 0, 1, 1] })),
+      variant((g) => (g.id = 'short')),
+    ]
+    for (const item of refused) {
+      const err = (await bridge.share(item as never).catch((e) => e)) as CrewError
+      expect(err.code, JSON.stringify(item).slice(0, 200)).toBe('not-valid')
+    }
   })
 })
 

@@ -43,6 +43,16 @@ export const THIN_TOLERANCES_M = [2, 3, 4, 5] as const
 export const DECIMALS = 5
 /** Item format version. */
 export const ITEM_VERSION = 1
+/** What the crew app takes (docs/crew-app-handoff.md §16.3): times from 2020 to a day from now… */
+export const EARLIEST_TIME = Date.UTC(2020, 0, 1)
+export const AHEAD_MS = 24 * 3600_000
+/** …heights in metres from -500 to 9,000 (a position outside sends no heights at all)… */
+export const HEIGHT_MIN_M = -500
+export const HEIGHT_MAX_M = 9000
+/** …a length up to 10,000 km… */
+export const LENGTH_MAX_M = 10_000_000
+/** …and an id of 8 to 64 letters, digits, dashes or underscores (a UUID). */
+export const ITEM_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
 
 export interface CrewTrackProperties {
   kind: 'track'
@@ -75,11 +85,54 @@ export interface CrewItem {
   geojson: CrewTrackFeature
 }
 
-/** A saved track: a line with a time for every position. Pins, areas and drawn lines aren't. */
+/** A saved track: a line with a time for every position. Pins, areas and drawn lines aren't, and have no button. */
 export function isShareableTrack(f: UserFeature): boolean {
   if (f.kind !== 'line' || !Array.isArray(f.times)) return false
   const coords = f.coordinates as Position[]
-  return Array.isArray(coords) && coords.length >= 2 && f.times.length === coords.length
+  return (
+    Array.isArray(coords) &&
+    coords.length >= 2 &&
+    f.times.length === coords.length &&
+    f.times.every((t) => typeof t === 'number' && Number.isFinite(t))
+  )
+}
+
+export type ShareProblem = 'not-a-track' | 'too-short' | 'too-big' | 'times' | 'clock'
+
+const day = (ms: number) => new Date(ms).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' })
+
+/**
+ * Why this saved track can't be shared, in plain words, or null if it can.
+ * Asked before the button is offered, so a track the crew app would refuse
+ * says why instead (no button, nothing sent, nothing to retry): times before
+ * 2020 or more than a day ahead (an old import, or a phone clock set wrong),
+ * no line once rounded to the metre (a pause where the person stood still),
+ * or more than 10,000 km. Too many positions for one share is found when the
+ * item is made (buildTrackItem).
+ */
+export function trackShareProblem(f: UserFeature, now = Date.now()): { problem: ShareProblem; message: string } | null {
+  if (!isShareableTrack(f)) return { problem: 'not-a-track', message: 'Only a saved track can be shared with the crew.' }
+  let first = Infinity
+  let last = -Infinity
+  for (const t of f.times!) {
+    if (t < first) first = t
+    if (t > last) last = t
+  }
+  if (first < EARLIEST_TIME)
+    return {
+      problem: 'times',
+      message: `This track can’t be shared: its times start on ${day(first)}, and only tracks from 2020 on can be. It may have been recorded on a phone whose clock was wrong.`,
+    }
+  if (last > now + AHEAD_MS)
+    return {
+      problem: 'times',
+      message: `This track can’t be shared: its times run to ${day(last)}, after today. The phone’s clock was probably wrong when it was recorded.`,
+    }
+  if (!trackLegs(f).some((leg) => leg.some((p) => round(p[0], DECIMALS) !== round(leg[0][0], DECIMALS) || round(p[1], DECIMALS) !== round(leg[0][1], DECIMALS))))
+    return { problem: 'too-short', message: 'This track is too short to share: it has no line to draw.' }
+  if (segmentedLengthM(f.coordinates as Position[], f.segmentStarts) > LENGTH_MAX_M)
+    return { problem: 'too-big', message: 'This track is too long to share: more than 10,000 km.' }
+  return null
 }
 
 const round = (v: number, places: number) => {
@@ -181,7 +234,9 @@ export function trackLegs(f: UserFeature): Position[][] {
 
 /** Every position has a usable elevation: send them; otherwise none (never a mix). */
 function withElevation(legs: readonly Position[][]): boolean {
-  return legs.every((leg) => leg.every((p) => p.length >= 3 && Number.isFinite(p[2]) && p[2] > -1000 && p[2] < 10_000))
+  return legs.every((leg) =>
+    leg.every((p) => p.length >= 3 && Number.isFinite(p[2]) && p[2] >= HEIGHT_MIN_M && p[2] <= HEIGHT_MAX_M),
+  )
 }
 
 /** Thin, round, and drop the positions rounding made the same as the one before. */
@@ -214,18 +269,24 @@ export type BuildResult =
       /** The item's size as JSON. */
       bytes: number
     }
-  | { ok: false; problem: 'not-a-track' | 'too-short' | 'too-big'; message: string }
+  | { ok: false; problem: ShareProblem; message: string }
 
 /**
  * The item to send for this saved track, with a new id. `id` is made by the
  * caller (a UUID), so the same tap can be sent again under the same id.
  */
 export function buildTrackItem(f: UserFeature, id: string, now: Date = new Date()): BuildResult {
-  if (!isShareableTrack(f)) return { ok: false, problem: 'not-a-track', message: 'Only a saved track can be shared with the crew.' }
+  if (!ITEM_ID_RE.test(id)) throw new Error('A share id is 8 to 64 letters, digits, dashes or underscores')
+  if (!(now.getTime() >= EARLIEST_TIME))
+    return {
+      ok: false,
+      problem: 'clock',
+      message: `The phone’s clock says ${day(now.getTime())}, so nothing can be shared. Set the phone’s date and time, then share again.`,
+    }
+  const problem = trackShareProblem(f, now.getTime())
+  if (problem) return { ok: false, ...problem }
   const legs = trackLegs(f)
-  const times = (f.times ?? []).filter((t) => Number.isFinite(t))
-  if (!legs.length || !times.length)
-    return { ok: false, problem: 'too-short', message: 'This track is too short to share: it has no line to draw.' }
+  const times = f.times!
   const elevation = withElevation(legs)
   const recorded = legs.reduce((n, leg) => n + leg.length, 0)
   let startedAt = Infinity

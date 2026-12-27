@@ -173,23 +173,56 @@ function defaults(now: number): StandinState {
 }
 
 const ITEM_PROPS = ['kind', 'startedAt', 'endedAt', 'lengthM', 'pointCount', 'v']
+const ISO_MS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
+const keysAre = (o: unknown, keys: string[]) =>
+  !!o && typeof o === 'object' && Object.keys(o).sort().join() === [...keys].sort().join()
+const fiveDecimals = (v: number) => Math.round(v * 1e5) / 1e5 === v
 
-/** What the server would refuse: anything but the item of the join. */
-function serverCheck(item: unknown): { code: string; message: string } | null {
+/** Per person per deployment, as the crew app's server allows (docs/crew-app-handoff.md §16.3). */
+export const STANDIN_MAX_SHARED = 100
+export const STANDIN_MAX_TOTAL_BYTES = 20_000_000
+
+/**
+ * What the crew app's server refuses, whole, with words that say what is
+ * wrong (agreed with the Carmanah App master, 2026-12-27). The stand-in
+ * plays it so the tests hold the page to it.
+ */
+function serverCheck(item: unknown, now: number): { code: string; message: string } | null {
+  const notValid = (why: string) => ({ code: 'not-valid', message: `Stand-in server: ${why}.` })
   const it = item as Record<string, unknown>
-  const gj = it?.geojson as Record<string, unknown> | undefined
-  const geom = gj?.geometry as Record<string, unknown> | undefined
-  const props = gj?.properties as Record<string, unknown> | undefined
-  if (!it || typeof it.id !== 'string' || it.kind !== 'track' || typeof it.madeAt !== 'string' || !gj || gj.type !== 'Feature')
-    return { code: 'not-valid', message: 'Stand-in server: that isn’t an item.' }
-  if (!geom || (geom.type !== 'LineString' && geom.type !== 'MultiLineString'))
-    return { code: 'not-valid', message: 'Stand-in server: not a line.' }
-  if (!props || Object.keys(props).sort().join() !== [...ITEM_PROPS].sort().join())
-    return { code: 'not-valid', message: 'Stand-in server: properties other than the six.' }
-  if (Object.keys(it).sort().join() !== ['geojson', 'id', 'kind', 'madeAt'].join())
-    return { code: 'not-valid', message: 'Stand-in server: fields other than id, kind, madeAt, geojson.' }
-  const size = JSON.stringify(item).length
-  if (size > 1_000_000) return { code: 'too-big', message: 'Stand-in server: more than 1 MB.' }
+  if (!keysAre(it, ['geojson', 'id', 'kind', 'madeAt'])) return notValid('fields other than id, kind, madeAt, geojson')
+  if (typeof it.id !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(it.id)) return notValid('the id is not 8 to 64 letters, digits, dashes or underscores')
+  if (it.kind !== 'track') return notValid('not a track')
+  const gj = it.geojson as Record<string, unknown>
+  if (!keysAre(gj, ['geometry', 'properties', 'type']) || gj.type !== 'Feature') return notValid('not one Feature of type, geometry and properties')
+  const geom = gj.geometry as { type?: unknown; coordinates?: unknown }
+  const props = gj.properties as Record<string, unknown>
+  if (!keysAre(props, ITEM_PROPS)) return notValid('properties other than the six')
+  const lines =
+    geom?.type === 'LineString' ? [geom.coordinates] : geom?.type === 'MultiLineString' && Array.isArray(geom.coordinates) ? geom.coordinates : null
+  if (!lines || !lines.length) return notValid('not a LineString or MultiLineString')
+  let positions = 0
+  for (const line of lines) {
+    if (!Array.isArray(line) || line.length < 2) return notValid('a line with fewer than 2 positions')
+    for (const p of line) {
+      if (!Array.isArray(p) || (p.length !== 2 && p.length !== 3) || !p.every((v) => typeof v === 'number' && Number.isFinite(v)))
+        return notValid('a position is not [lon, lat] or [lon, lat, height]')
+      if (p[0] < -180 || p[0] > 180 || p[1] < -90 || p[1] > 90 || !fiveDecimals(p[0]) || !fiveDecimals(p[1]))
+        return notValid('a longitude or latitude out of range, or with more than 5 decimals')
+      if (p.length === 3 && (p[2] < -500 || p[2] > 9000)) return notValid('a height outside -500 to 9,000 m')
+      positions++
+    }
+  }
+  if (positions > 50_000) return { code: 'too-big', message: 'Stand-in server: more than 50,000 positions.' }
+  const times = [props.startedAt, props.endedAt, it.madeAt]
+  if (!times.every((t) => typeof t === 'string' && ISO_MS.test(t))) return notValid('a time not in ISO form with milliseconds and Z')
+  const [start, end, made] = times.map((t) => Date.parse(t as string))
+  if ([start, end, made].some((t) => t < Date.UTC(2020, 0, 1) || t > now + 24 * 3600_000)) return notValid('a time before 2020 or more than a day ahead')
+  if (end < start) return notValid('it ends before it starts')
+  if (props.kind !== 'track' || props.v !== 1) return notValid('kind or v')
+  if (typeof props.lengthM !== 'number' || props.lengthM < 0 || props.lengthM > 10_000_000) return notValid('a length outside 0 to 10,000 km')
+  if (props.pointCount !== positions) return notValid('pointCount is not the positions sent')
+  if (new TextEncoder().encode(JSON.stringify(gj)).length > 1_000_000) return { code: 'too-big', message: 'Stand-in server: more than 1 MB.' }
   return null
 }
 
@@ -342,9 +375,15 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
       call('share', () => {
         if (state.mode === 'refuse') return refuse(state.refuseCode, `Stand-in refused: ${state.refuseCode}.`)
         if (state.mode === 'not-on-a-crew') return refuse('not-on-a-crew', 'You aren’t on a deployment right now (stand-in).')
-        const bad = serverCheck(item)
+        const bad = serverCheck(item, now())
         if (bad) return refuse(bad.code, bad.message)
         const it = item as { id: string; kind: string; madeAt: string; geojson: unknown }
+        const mine = [...state.items.filter((i) => i.by.key === state.me.key), ...state.queue.filter((q) => q.action === 'share' && q.item).map((q) => q.item!)]
+        const isNew = !mine.some((i) => i.id === it.id)
+        if (isNew && mine.length >= STANDIN_MAX_SHARED)
+          return refuse('full', `You already share ${STANDIN_MAX_SHARED} tracks on this deployment (stand-in).`)
+        if (isNew && mine.reduce((n, i) => n + JSON.stringify(i.geojson).length, 0) + JSON.stringify(it.geojson).length > STANDIN_MAX_TOTAL_BYTES)
+          return refuse('full', 'You already share 20 MB of tracks on this deployment (stand-in).')
         const shared: ServerItem = { id: it.id, kind: it.kind, by: state.me, sharedAt: iso(now()), madeAt: it.madeAt, geojson: it.geojson }
         // The same id twice is one item.
         if (state.items.some((i) => i.id === it.id)) return { id: it.id, state: 'sent' }

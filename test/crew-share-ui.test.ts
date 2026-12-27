@@ -12,7 +12,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCrewStandin, type StandinOptions } from '../dev/crew-share-standin'
 import { CREW_CALL_MS, CREW_LOAD_MS, CREW_SCRIPT, wrapBridge } from '../src/lib/crew/bridge'
-import { CrewSession, LIST_EVERY_MS } from '../src/lib/crew/session'
+import { CrewSession, FULL_WAY_OUT, LIST_EVERY_MS } from '../src/lib/crew/session'
 import { memoryShareStore } from '../src/lib/crew/shares'
 import type { UserFeature } from '../src/lib/features'
 import { memoryStorage } from './helpers/mock-capacitor'
@@ -144,7 +144,7 @@ const track = (): UserFeature => {
 async function session(options: StandinOptions = {}) {
   const target = new EventTarget()
   const standin = createCrewStandin({ target, ...options })
-  const s = new CrewSession(wrapBridge(standin.bridge, target)!, { store: memoryShareStore(), layerOn: true, newId: () => `id-${Math.random()}` })
+  const s = new CrewSession(wrapBridge(standin.bridge, target)!, { store: memoryShareStore(), layerOn: true, newId: () => crypto.randomUUID() })
   await s.start()
   return { s, standin }
 }
@@ -195,6 +195,18 @@ describe('a saved track’s sheet', () => {
     await unmount()
   })
 
+  it('a track the crew app would refuse (times before 2020) says why, and offers no button', async () => {
+    const { CrewShareSection } = await import('../src/components/CrewShare')
+    const { s, standin } = await session()
+    const f = track()
+    const old = { ...f, times: f.times!.map((t) => t - 8 * 365 * 24 * 3600_000) }
+    await render(createElement(CrewShareSection, { feature: old, view: s.view(old), session: s, status: s.state.status }))
+    expect(buttonNamed('Share with crew')).toBeUndefined()
+    expect(host.querySelector('.crew-cannot')?.textContent).toMatch(/This track can’t be shared: its times start on .*2018/)
+    expect(standin.calls).not.toContain('share')
+    await unmount()
+  })
+
   it('Stop sharing takes two taps', async () => {
     const { standin } = await sheet()
     await click(buttonNamed('Share with crew'))
@@ -240,7 +252,8 @@ describe('a saved track’s sheet', () => {
     await click([...host.querySelectorAll('[role=dialog] button')].find((b) => b.textContent === 'Share with crew'))
     await flush()
     const msg = host.querySelector('.crew-message.error')!
-    expect(msg.textContent).toBe('<img src=x onerror="window.hurt=1"> Full <b>now</b>')
+    // "full" also says how to make room (the crew app's limit of shares per person).
+    expect(msg.textContent).toBe(`<img src=x onerror="window.hurt=1"> Full <b>now</b> ${FULL_WAY_OUT}`)
     expect(host.querySelector('img, b')).toBeNull()
     expect((window as unknown as Record<string, unknown>).hurt).toBeUndefined()
     await unmount()

@@ -65,7 +65,10 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
   }
 
   let body
-  if (view.kind === 'none') {
+  if (view.kind === 'none' && view.problem) {
+    // The crew app would refuse it: say why, and offer nothing to tap.
+    body = <div className="crew-note crew-cannot">{view.problem}</div>
+  } else if (view.kind === 'none') {
     body = (
       <>
         <button className="btn primary crew-share-btn" onClick={() => setConfirm('new')}>

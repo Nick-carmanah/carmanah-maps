@@ -28,7 +28,7 @@ import {
   type CrewStatus,
   type WaitingEntry,
 } from './bridge'
-import { buildTrackItem, trackFingerprint, type CrewTrackShape } from './item'
+import { buildTrackItem, trackFingerprint, trackShareProblem, type CrewTrackShape } from './item'
 import type { ShareRecord, ShareState, ShareStore } from './shares'
 import { crewStyles, type CrewStyle } from './styles'
 
@@ -38,6 +38,20 @@ export const LIST_EVERY_MS = 60_000
 export const MAX_DRAWN = 100
 /** Positions drawn at most, all crew tracks together. */
 export const MAX_DRAWN_POSITIONS = 300_000
+
+/** Said after the crew app's own words when it has no room for another share ("full"). */
+export const FULL_WAY_OUT = 'To make room, stop sharing one of your tracks: Layers → Crew tracks → Shared by you.'
+
+/** Why a track can't be shared, kept per version of the track (a change makes a new feature object). */
+const problems = new WeakMap<UserFeature, string | null>()
+function problemOf(feature: UserFeature, now: number): string | null {
+  let problem = problems.get(feature)
+  if (problem === undefined) {
+    problem = trackShareProblem(feature, now)?.message ?? null
+    problems.set(feature, problem)
+  }
+  return problem
+}
 
 export interface DrawnTrack {
   item: CrewListItem
@@ -69,7 +83,8 @@ export interface CrewSnapshot {
 
 /** What a track's sheet says about sharing it. */
 export type ShareView =
-  | { kind: 'none' }
+  /** Not shared. `problem`: why it can't be, said instead of offering the button. */
+  | { kind: 'none'; problem?: string }
   | {
       kind: 'shared'
       record: ShareRecord
@@ -475,7 +490,10 @@ export class CrewSession {
   view(feature: UserFeature): ShareView {
     const mine = this.snap.records.filter((r) => r.featureId === feature.id).sort((a, b) => b.sharedAt - a.sharedAt)
     const rec = mine.find((r) => r.state !== 'removing') ?? mine[0]
-    if (!rec) return { kind: 'none' }
+    if (!rec) {
+      const problem = problemOf(feature, this.now())
+      return problem ? { kind: 'none', problem } : { kind: 'none' }
+    }
     const list = this.snap.list
     const listed =
       list?.fromServer && list.crewKey === this.key && this.listFresh(rec.id) ? list.items.some((i) => i.id === rec.id) : null
@@ -522,9 +540,10 @@ export class CrewSession {
         // It may have gone: kept as "not confirmed", with Try again under the same id.
         return { ok: true, state: 'sending' }
       }
-      // Refused: nothing was shared.
+      // Refused: nothing was shared. Said once, in the app's words; never sent again by itself.
       await this.dropRecord(id)
-      return { ok: false, message: (err as Error).message, code: problem }
+      const message = (err as Error).message
+      return { ok: false, message: problem === 'full' ? `${message} ${FULL_WAY_OUT}` : message, code: problem }
     } finally {
       this.setBusy(id, false)
       void this.askStatus()

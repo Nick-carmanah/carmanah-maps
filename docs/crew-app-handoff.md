@@ -1378,8 +1378,9 @@ call and treats silence as "not available right now"; it never waits on one.
 - One GeoJSON Feature, WGS84. `LineString`, or `MultiLineString` for a
   paused recording (one line per leg, none across a pause).
 - Positions `[lon, lat]` rounded to 5 decimals, or `[lon, lat, elevation]`
-  (metres, 1 decimal) when every position has an elevation; never a mix.
-  No time on each position.
+  (metres, 1 decimal) when every position has an elevation from -500 to
+  9,000 m; one outside that sends no heights at all, never a mix. No time
+  on each position.
 - Properties exactly these six. `startedAt` and `endedAt` are the first and
   last fix; `lengthM` the recorded line's length in whole metres, gaps left
   out (what the track's sheet shows); `pointCount` the positions in this
@@ -1398,6 +1399,21 @@ call and treats silence as "not available right now"; it never waits on one.
   too long to share in one piece". Thinning never stalls the page: a line
   that would make Douglas-Peucker slow is thinned in one pass instead, with
   the same promise.
+
+**What the crew app refuses, whole, and how the page keeps to it** (agreed
+with the crew app on 2026-12-27). Each is checked before anything is sent,
+so a person never sends something to be refused, and a refusal is said once,
+never retried by itself:
+
+| The crew app refuses | On the map page |
+|---|---|
+| A time (`startedAt`, `endedAt`, `madeAt`) before 2020 or more than a day ahead, or an end before the start. Times are ISO UTC text with milliseconds and `Z`. | A track whose times are before 2020 or run past tomorrow (an old import, a phone clock set wrong) has no button; its sheet says why. A phone whose clock says before 2020 shares nothing and says to set the clock. The start and end are the earliest and latest fix, so the end is never before the start. A line without a time on every position is never offered. |
+| Anything but one Feature of exactly `type`, `geometry`, `properties`; a line with fewer than 2 positions. | After thinning, rounding and dropping repeated positions, a leg left with one position (a pause where the person stood still) is dropped; with nothing left of 2 positions, the sheet says the track is too short. |
+| Positions other than `[lon, lat]` or `[lon, lat, height]` with at most 5 decimals and heights from -500 to 9,000 m. | As above: 5 decimals; heights only when all are in range. |
+| Properties other than the six; `lengthM` outside 0 to 10,000 km; `pointCount` other than the positions sent. | A track over 10,000 km has no button and says why. |
+| More than 50,000 positions or 1 MB of JSON text. | Measured on the UTF-8 text of the whole item, which is larger than the Feature alone. With heights, 1 MB comes first (about 35,000 positions). |
+| More than 100 tracks, or about 20 MB, shared at once by one person on one deployment (`full`). | The app's words, then "To make room, stop sharing one of your tracks: Layers → Crew tracks → Shared by you." |
+| An id other than 8 to 64 letters, digits, dashes or underscores, or one used before. | A new UUID for every share, a share again after Stop sharing too; the same id only for Try again after no answer. |
 
 ### 16.4 What the page shows
 
@@ -1474,8 +1490,11 @@ call and treats silence as "not available right now"; it never waits on one.
 - `test/crew-share-item.test.ts`: the item's shape (exactly six
   properties, nothing typed, 5 decimals, elevation all or none, MultiLineString
   for a paused track), thinning (the walks above, the 5 m cap, the ceiling,
-  a line that would stall Douglas-Peucker), and 22 kinds of hostile track
-  refused.
+  a line that would stall Douglas-Peucker), everything the crew app refuses
+  (times before 2020 and past tomorrow, a phone clock before 2020, a leg that
+  rounds to one position, heights at -501, -500, 9,000 and 9,001 m, 10,000 km,
+  1 MB before 50,000 positions with heights, ids), and 22 kinds of hostile
+  track refused.
 - `test/crew-share.test.ts`, against the stand-in through the real wrapper:
   the 10 s limit on every call; refusals of each code with the app's words;
   nonsense, throwing and never-answering scripts; with signal, with no signal
@@ -1485,8 +1504,10 @@ call and treats silence as "not available right now"; it never waits on one.
   the layer is on, bodies that can't be had asked once, `list()` never more
   than once a minute over ten minutes of constant asking, a `crewKey` change
   dropping what was drawn, hostile labels and tracks, nothing of anyone else's
-  stored; and `carmanahMapsRemovePerson` removing one person's share notes and
-  setting and leaving another's.
+  stored; "full" at 100 shared tracks with the way out, and stopping one to
+  make room; a new id for every share; and `carmanahMapsRemovePerson` removing
+  one person's share notes and setting and leaving another's. The stand-in
+  refuses, whole, what the crew app refuses (the table above).
 - `test/crew-share-ui.test.ts` (jsdom): when the script is loaded and when it
   never is (website, guest, no `crewShare`, `crewShare` other than `1`; missing,
   failed, unusable, too slow), the sheet's states and wording, the confirm
