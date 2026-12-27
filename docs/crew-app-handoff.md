@@ -86,7 +86,7 @@ otherwise linger.
 | `open-source-notices.txt` | The licences of everything the page ships (§13) | 0.14 MB |
 | `precache-manifest.json` | The list below | |
 
-That's 93 files and 6.8 MB (6,840,589 bytes) in all, as built on
+That's 93 files and 6.8 MB (6,840,979 bytes) in all, as built on
 2026-12-26 with "Share with crew". The largest are the main script (2.0 MB) and the PDF worker
 (1.2 MB). The manifest's `files` and `bytes` are always the exact numbers.
 
@@ -1449,12 +1449,17 @@ never retried by itself:
   - **Stopping…** while `remove()` is on its way; **Stopping** while the crew
     app holds the removal; **Stopping not confirmed** when Stop got no
     answer, or the removal left the app's queue unconfirmed, with **Stop
-    again**. The note goes only when `remove()` answered `removed` or `gone`
-    (`gone` counts only once the share itself isn't still on its way), or
-    a list proves the share gone: from the server, asked after the note last
-    changed, whole, for the deployment it was shared on, with the app's
-    queue read whole and not holding it. After a confirmed Stop nothing says
-    "Shared" until a list asked afterwards does.
+    again**. The note goes only when `remove()` answered `removed`, or `gone`
+    (counted only once the share itself isn't still on its way, and only on
+    the deployment the share was made on: from another one the note stays,
+    and the page says the crew app can't find it from this deployment and it
+    may still be shared on the one it was made on), or a list proves the
+    share gone: from the server, asked after the note last changed, whole,
+    for the deployment it was shared on, with the app's queue read whole and
+    not holding it. After a confirmed Stop nothing says "Shared" until a
+    list from the server asked afterwards does; a share with no note on this
+    phone is listed only from the server's list, never from the phone's
+    copy, which may be from before a Stop.
   - Only one of the join's refusals means "not done". An answer that never
     comes, can't be read, or a script that throws, leaves a share "Not
     confirmed" and a Stop "Stopping not confirmed".
@@ -1553,6 +1558,10 @@ half, 2026-12-27; passed to the crew app's master):
   let it say why at once.
 - `crewKey` in every `status()` (the page takes an answer without one as no
   change, but can then only guess which deployment a share belongs to).
+- Whether `remove(id)` reaches a share made on another deployment than the
+  one shown, and what `gone` means. Today the page takes `gone` as proof only
+  on the deployment the share was made on; if `gone` comes to mean "nowhere",
+  that rule can go.
 - Don't send `carmanahcrewchange` from inside your own calls or just before
   each answer. The page paces its calls so it can't spin, but every event
   costs a round of asking.
