@@ -388,6 +388,8 @@ const NOT_CHECKED: Record<string, string[]> = {
     '--photo-backdrop',
   ],
   'paper behind a small picture of a map': ['--paper', '--paper-wait'],
+  // The person's own colour in the line is what shows; the casing is drawn as it is on the map.
+  'the dark casing under a crew track in the Layers list, as on the map': ['--crew-casing'],
   'the dot at the middle of the crosshair (the cross itself is checked)': ['--crosshair-dot'],
   'under the phone’s own clock: the phone writes on it, not the app': ['--status-bar-bg'],
   'the back of the pointer, under its own edge': ['--nav-pointer-line'],

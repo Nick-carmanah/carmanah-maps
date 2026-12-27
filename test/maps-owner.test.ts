@@ -28,6 +28,14 @@ describe('parseMapsContext', () => {
     expect(parseMapsContext(null).receivesFiles).toBeUndefined()
   })
 
+  it('reads "crew share" only as the number 1 (docs/crew-app-handoff.md §16)', () => {
+    expect(parseMapsContext(handOff({ ownerId: 'u1', crewShare: 1 }))).toEqual({ ownerId: 'u1', crewShare: 1 })
+    for (const crewShare of [true, '1', 2, 0, 1.5, {}, [1], null]) {
+      expect(parseMapsContext(handOff({ ownerId: 'u1', crewShare })).crewShare, String(crewShare)).toBeUndefined()
+    }
+    expect(parseMapsContext(null).crewShare).toBeUndefined()
+  })
+
   it('takes the call sign from the other spellings, and leaves it out when blank or not text', () => {
     expect(parseMapsContext(handOff({ ownerId: 'u1', call_sign: ' 2P14 ' })).callSign).toBe('2P14')
     expect(parseMapsContext(handOff({ ownerId: 'u1', callsign: '7T3' })).callSign).toBe('7T3')

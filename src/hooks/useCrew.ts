@@ -1,0 +1,107 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { Map as MlMap } from 'maplibre-gl'
+import type { CrewSession, CrewSnapshot, ShareView } from '../lib/crew/session'
+import { crewShareWanted } from '../lib/crew/wanted'
+import { newId } from '../lib/compat'
+import { EMBEDDED } from '../lib/embedded'
+import type { UserFeature } from '../lib/features'
+import { readOwnerPref, writeOwnerPref } from '../lib/storage/prefs'
+
+/** This person's choice for the Crew layer on the map: on unless switched off. */
+const LAYER_PREF = 'crew-layer'
+
+type CrewPage = typeof import('../lib/crew/page')
+
+/**
+ * "Share with crew" on this page (src/lib/crew/session.ts). Until the crew
+ * app's script has loaded and answered to the join, and for ever on the
+ * website, an older crew app or a guest, `on` is false: no button, no layer,
+ * no count anywhere.
+ *
+ * The sharing code is a chunk of its own (src/lib/crew/page.ts), loaded only
+ * in the crew app's build (and the dev server) when the hand-off asks for
+ * sharing: the website's build has none of it, and the map never waits on it.
+ */
+export function useCrew(map: MlMap | null) {
+  const [ui, setUi] = useState<CrewPage | null>(null)
+  const [session, setSession] = useState<CrewSession | null>(null)
+  const [snap, setSnap] = useState<CrewSnapshot | null>(null)
+
+  useEffect(() => {
+    let live = true
+    let made: CrewSession | null = null
+    const stops: Array<() => void> = []
+    // Folded away at build time in the website's build, the import with it.
+    if (EMBEDDED || import.meta.env.DEV) {
+      if (crewShareWanted()) {
+        void import('../lib/crew/page').then(async (page) => {
+          // After the page has started: never in the way of the map opening.
+          const bridge = await page.crewBridge()
+          if (!live || !bridge) return
+          const s = new page.CrewSession(bridge, {
+            store: page.ownerShareStore,
+            layerOn: readOwnerPref(LAYER_PREF) !== 'off',
+            saveLayerOn: (on) => writeOwnerPref(LAYER_PREF, on ? 'on' : 'off'),
+            newId,
+          })
+          made = s
+          stops.push(s.subscribe(() => setSnap(s.state)))
+          setUi(page)
+          setSession(s)
+          setSnap(s.state)
+          const online = () => s.refresh('online')
+          const visible = () => {
+            if (document.visibilityState === 'visible') s.refresh('visible')
+          }
+          window.addEventListener('online', online)
+          document.addEventListener('visibilitychange', visible)
+          stops.push(
+            () => window.removeEventListener('online', online),
+            () => document.removeEventListener('visibilitychange', visible),
+          )
+          void s.start()
+        }, () => {
+          // The chunk didn't load (a broken install): no sharing, nothing else changes.
+        })
+      }
+    }
+    return () => {
+      live = false
+      for (const stop of stops) stop()
+      made?.stop()
+    }
+  }, [])
+
+  // The Crew layer on the map, under the person's own things.
+  const drawn = snap?.drawn
+  useEffect(() => {
+    if (!map || !drawn || !ui) return
+    return ui.drawCrewWhenReady(map, drawn)
+  }, [map, drawn, ui])
+  useEffect(() => {
+    if (!map || !ui) return
+    return () => ui.removeCrew(map)
+  }, [map, ui])
+
+  /** What a saved track's sheet says about sharing it; null when it can't be shared here. */
+  const viewFor = useCallback(
+    (feature: UserFeature): ShareView | null =>
+      session && snap && ui && ui.isShareableTrack(feature) ? session.view(feature) : null,
+    // snap is here because the view changes with it.
+    [session, snap, ui],
+  )
+
+  return {
+    /** Sharing exists on this page. */
+    on: !!session && !!snap,
+    /** The sheets and the layer's rows, once the sharing code is here. */
+    ui,
+    session,
+    snap,
+    /** Things saved in the crew app and not sent yet: the count on ‹ Home. */
+    appWaiting: snap?.status?.appWaiting ?? 0,
+    viewFor,
+  }
+}
+
+export type Crew = ReturnType<typeof useCrew>

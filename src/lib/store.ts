@@ -180,6 +180,12 @@ export async function setCached(key: string, value: unknown): Promise<void> {
   await (await db()).put('kv', value, key)
 }
 
+/** Remove a personal key-value record. */
+export async function deleteCached(key: string): Promise<void> {
+  if (SHARED_CACHE_KEYS.has(key)) throw new Error(`${key} is shared`)
+  await (await db()).delete('kv', key)
+}
+
 /** The personal key-value record `prefix`, and those under `prefix/` in key order: read together. */
 export async function getKvGroup(prefix: string): Promise<{ head: unknown; items: unknown[] }> {
   const tx = (await db()).transaction('kv')

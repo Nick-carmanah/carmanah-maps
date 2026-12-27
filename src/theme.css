@@ -80,6 +80,10 @@
   --camera-warn: #fbbf24;
   --photo-backdrop: rgba(0, 0, 0, 0.94);
 
+  /* A crew-mate's track in the Layers list (CrewShare.tsx): its line on the
+     dark casing it has on the map, whatever the look. */
+  --crew-casing: #111;
+
   /* A page of a map shown small: paper, whatever the look. */
   --paper: #f3f3f0;
   --paper-wait: #ddd;
