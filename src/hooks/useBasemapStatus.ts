@@ -114,24 +114,33 @@ const hostOf = (url: string) => {
 
 type TileManagerHeld = { getIds(): string[]; getTileByID(id: string): { state?: string; tileID?: { canonical?: Tile } } | undefined }
 
-/** The failed tiles MapLibre holds for a source (it holds only what the view needs), or null where it can't say. */
-export function heldFailedTiles(map: unknown, source: string): Tile[] | null {
+/**
+ * Every tile MapLibre holds for a source, in any state (it holds only what
+ * the view needs), by the server's tile (`z/x/y`, which several of its tiles
+ * can share): failed when any of them is. Null where it can't say.
+ */
+function heldTiles(map: unknown, source: string): Map<string, { tile: Tile; failed: boolean }> | null {
   const tm = (map as { style?: { tileManagers?: Record<string, TileManagerHeld> } }).style?.tileManagers?.[source]
   if (!tm || typeof tm.getIds !== 'function' || typeof tm.getTileByID !== 'function') return null
   try {
-    const seen = new Set<string>()
-    return tm.getIds().flatMap((id) => {
+    const held = new Map<string, { tile: Tile; failed: boolean }>()
+    for (const id of tm.getIds()) {
       const t = tm.getTileByID(id)
       const c = t?.tileID?.canonical
-      if (t?.state !== 'errored' || !c) return []
+      if (!c) continue
       const k = `${c.z}/${c.x}/${c.y}`
-      if (seen.has(k)) return []
-      seen.add(k)
-      return [{ z: c.z, x: c.x, y: c.y }]
-    })
+      held.set(k, { tile: { z: c.z, x: c.x, y: c.y }, failed: !!held.get(k)?.failed || t?.state === 'errored' })
+    }
+    return held
   } catch {
     return null
   }
+}
+
+/** The failed tiles MapLibre holds for a source (it holds only what the view needs), or null where it can't say. */
+export function heldFailedTiles(map: unknown, source: string): Tile[] | null {
+  const held = heldTiles(map, source)
+  return held ? [...held.values()].filter((h) => h.failed).map((h) => h.tile) : null
 }
 
 const at = (e: TileEvent): Tile | undefined => e.tile?.tileID?.canonical
@@ -229,7 +238,8 @@ export function useBasemapStatus(): BasemapStatus {
      * carries only so much), the least tried first, then the finest (the
      * view's own before the coarser ones MapLibre also holds). On their own
      * (a tile arriving from a server, a round that brought some) each tile is
-     * tried 5 times at most, counted while MapLibre holds it as failed; Try
+     * tried 5 times at most, counted until it loads or MapLibre lets it go
+     * (a tile being loaded again keeps its count); Try
      * again and signal back always ask and use none of those. A batch that
      * brings some but not all is followed by another 10 s later, while tiles
      * have tries left. Try again (or signal back) while a batch runs gets a
@@ -241,12 +251,14 @@ export function useBasemapStatus(): BasemapStatus {
     /** A round asked for while another ran, to run when it ends. */
     let manualAfter: Promise<boolean> | null = null
     let tappedMeanwhile = false
-    /** Tries on the app's own per tile, `${source}/${z}/${x}/${y}`, while MapLibre holds it as failed. */
+    /** Tries on the app's own per tile, `${source}/${z}/${x}/${y}`, until it loads or MapLibre lets it go. */
     const tries = new Map<string, number>()
     const triesOf = (source: string, t: Tile) => tries.get(`${source}/${tileKey(t)}`) ?? 0
     /** The failed tiles to ask for, for a source: those MapLibre holds (it holds only what the view needs). */
     const failedIn = (source: string): Tile[] => {
-      const held = heldFailedTiles(map, source)
+      const all = heldTiles(map, source)
+      const held = all ? [...all.values()].filter((h) => h.failed).map((h) => h.tile) : null
+      const [offset, maxZoom] = TILE_ZOOMS[source]
       let failed: Tile[]
       if (held) {
         // What MapLibre no longer holds is out of the view: forget it.
@@ -257,14 +269,23 @@ export function useBasemapStatus(): BasemapStatus {
         failed = held
       } else {
         // MapLibre can't say: the failed tiles at the zoom it asks for now, in view.
-        const all = source === BASEMAP ? watch.failedTiles() : [...failedBy[source].values()]
-        const [offset, maxZoom] = TILE_ZOOMS[source]
+        const recorded = source === BASEMAP ? watch.failedTiles() : [...failedBy[source].values()]
         const view = viewNowAt(offset, maxZoom)
-        failed = all.filter((t) => t.z === view.z && tileInView(t, view))
+        failed = recorded.filter((t) => t.z === view.z && tileInView(t, view))
       }
-      // A tile no longer held as failed (it came, or the map let it go) starts afresh if it fails again.
-      const still = new Set(failed.map((t) => `${source}/${tileKey(t)}`))
-      for (const k of [...tries.keys()]) if (k.startsWith(`${source}/`) && !still.has(k)) tries.delete(k)
+      // A tile's count goes when it loads (onData), or once MapLibre holds it
+      // no more in any state (it left the view), so one back in view later gets
+      // a fresh five. A tile being loaded again (refreshTiles makes a failed
+      // one 'expired' at once) keeps its count, or a tile that comes but can't
+      // be drawn would be asked for without end.
+      const prefix = `${source}/`
+      const view = all ? null : viewNowAt(offset, maxZoom)
+      for (const k of [...tries.keys()]) {
+        if (!k.startsWith(prefix)) continue
+        const key = k.slice(prefix.length)
+        const [z, x, y] = key.split('/').map(Number)
+        if (all ? !all.has(key) : !tileInView({ z, x, y }, view!)) tries.delete(k)
+      }
       return failed
     }
     const askAgain = (manual = false): Promise<boolean> => {

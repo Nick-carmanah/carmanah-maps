@@ -138,10 +138,12 @@ this is: the commit it was built from and that commit's date, e.g.
   network from their server (not from a saved area or the website's cache),
   at most every 10 s, and again 10 s after a round that brought some but not
   all. On its own the app asks for each tile five times at most, counted
-  while MapLibre holds it as failed (one it lets go of and that fails again
-  later starts afresh); Try again and the phone's `online` always ask, and
-  don't count. Either, while a round runs, gets a round of its own when that
-  one ends, for the view as it is then ("Trying again…" stays up meanwhile).
+  until it loads or MapLibre lets go of it (a tile being loaded again keeps
+  its count; one that leaves the view and fails again later starts afresh);
+  Try again and the phone's `online` always ask, and don't count. Either,
+  while a round runs, gets a round of its own when that one ends, for the
+  view as it is then ("Trying again…" shows for up to 12 s from the tap, and
+  again when that round starts).
   Where the map is looking follows the map whenever it settles, but
   changes only on a move of 32 px or more, so redraws (a track point, the
   blue dot) don't restart the "not saved" line's 4 s wait.
@@ -281,3 +283,12 @@ retry whenever the map moved.
   whole of Send this area's page.
 - "Go to" with a long saved-area name can take the one-line note (while a
   track's banner is up) onto two lines.
+- "Trying again…" is taken down 12 s after the tap even when the round
+  already running takes longer; it comes back when the round asked for
+  starts.
+- While the track banner is up and the credits are open in full, the
+  hidden note takes its Try again and Offline maps with it. If the credits
+  first appear after their 6 s fold, they stay open, so the note stays
+  hidden until the map is dragged or their "i" is tapped.
+- A tile that arrives but can't be drawn is still tried five times, and
+  each try can hide the coarser map drawn in its place for a moment.

@@ -55,11 +55,27 @@ class FakeMap implements StatusMap {
   isSourceLoaded() {
     return this.sourceLoaded
   }
+  /** Tiles (`z/x/y`) whose bytes come but which MapLibre can't load: each reload fails. */
+  reloadFails = new Set<string>()
+  /** Tiles MapLibre is loading again, per source (state 'expired'). */
+  expired: Record<string, Tile[]> = {}
   refreshTiles(source: string, tiles?: Tile[]) {
     this.refreshed.push([source, tiles ?? []])
-    // As MapLibre does: the tile is taken from memory (fetched first) and loads.
+    const failing = (tiles ?? []).filter((t) => this.reloadFails.has(`${t.z}/${t.x}/${t.y}`))
+    const same = (a: Tile) => (b: Tile) => a.z === b.z && a.x === b.x && a.y === b.y
+    // As MapLibre does: a failed tile asked for again is 'expired' at once, then 'errored' again when it can't load.
+    for (const t of failing) {
+      if (this.held) this.held[source] = (this.held[source] ?? []).filter((h) => !same(t)(h))
+      ;(this.expired[source] ??= []).push(t)
+      setTimeout(() => {
+        this.expired[source] = this.expired[source].filter((h) => !same(t)(h))
+        if (this.held) (this.held[source] ??= []).push(t)
+        this.emit('error', { sourceId: source, tile: { tileID: { canonical: t } }, error: { message: 'Unimplemented type: 3' } })
+      }, 10)
+    }
+    // Otherwise the tile is taken from memory (fetched first) and loads.
     queueMicrotask(() => {
-      for (const t of tiles ?? []) this.emit('sourcedata', { sourceId: source, tile: { tileID: { canonical: t } } })
+      for (const t of tiles ?? []) if (!failing.some(same(t))) this.emit('sourcedata', { sourceId: source, tile: { tileID: { canonical: t } } })
     })
   }
   /** Failed tiles MapLibre would hold, per source (null: it can't say, the app falls back on its own record). */
@@ -83,13 +99,18 @@ class FakeMap implements StatusMap {
     if (!drawn && !held) return undefined
     const manager = (source: string) => {
       const errored = held?.[source] ?? []
-      const ids = [...(source === 'openmaptiles' && drawn ? drawn : []).map((t) => `d:${t.z}/${t.x}/${t.y}`), ...errored.map((t) => `e:${t.z}/${t.x}/${t.y}`)]
+      const expired = held ? (this.expired[source] ?? []) : []
+      const ids = [
+        ...(source === 'openmaptiles' && drawn ? drawn : []).map((t) => `d:${t.z}/${t.x}/${t.y}`),
+        ...errored.map((t) => `e:${t.z}/${t.x}/${t.y}`),
+        ...expired.map((t) => `x:${t.z}/${t.x}/${t.y}`),
+      ]
       return {
         getRenderableIds: () => ids.filter((i) => i.startsWith('d:')),
         getIds: held ? () => ids : undefined,
         getTileByID: (id: string) => {
           const [z, x, y] = id.slice(2).split('/').map(Number)
-          return { state: id.startsWith('e:') ? 'errored' : 'loaded', tileID: { canonical: { z, x, y } } }
+          return { state: id.startsWith('e:') ? 'errored' : id.startsWith('x:') ? 'expired' : 'loaded', tileID: { canonical: { z, x, y } } }
         },
       }
     }
@@ -496,6 +517,30 @@ describe('asking again on one bar', () => {
     expect(askedFor(t)).toBe(3)
     await serverAnswers(80)
     expect(askedFor(t)).toBe(3 + 5)
+  })
+
+  it('tiles that come but can’t be drawn (each reload fails): each asked for five times at most on the app’s own, then the rounds stop', async () => {
+    const [a, b] = near(2)
+    for (const t of [a, b]) await fire('error', tileEvent('openmaptiles', t, noAnswer))
+    map.held = { openmaptiles: [a, b] }
+    for (const t of [a, b]) map.reloadFails.add(`${t.z}/${t.x}/${t.y}`)
+    // Both come with a 200; b a little later, so a is failed again before the round ends (some came, some left).
+    network.mockImplementation((input: unknown) => {
+      const url = String(input)
+      if (url === urlOf(STREETS, a)) return Promise.resolve(new Response(new Uint8Array(8)))
+      if (url === urlOf(STREETS, b)) return new Promise<Response>((r) => setTimeout(() => r(new Response(new Uint8Array(8))), 50))
+      return Promise.reject(new TypeError('Failed to fetch'))
+    })
+    // A tile arrives from the server now and then, as on one bar.
+    await serverAnswers(4)
+    await wait(200_000)
+    const settled = network.mock.calls.length
+    expect(askedFor(a)).toBeLessThanOrEqual(5)
+    expect(askedFor(b)).toBeLessThanOrEqual(5)
+    expect(askedFor(a) + askedFor(b)).toBeGreaterThanOrEqual(6) // asked again, and again, until the five ran out
+    await serverAnswers(60)
+    await wait(100_000)
+    expect(network.mock.calls.length).toBe(settled) // the rounds have stopped
   })
 
   it('a tile MapLibre let go of and holds as failed again gets a fresh five (and its count isn’t kept meanwhile)', async () => {
