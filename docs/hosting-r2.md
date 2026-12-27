@@ -75,7 +75,7 @@ imagery/<product>/<area>/<period>.pmtiles
                                       satellite imagery (scripts/imagery), e.g.
                                       imagery/s2-quarterly/bc/2026-q3.pmtiles; listed in catalog.json "sources.imagery"
 feeds/<feed>/index.json               daily data (fires): when last checked, which days exist (§9)
-feeds/<feed>/<YYYY-MM-DD>.json        that BC day's copy; five days kept, older ones deleted by the job
+feeds/<feed>/<YYYY-MM-DD>.json        that feed day's copy (the date at UTC−7); five days kept, older ones deleted by the job
 ```
 
 Upload headers (set by `scripts/packs/upload.ts` from `scripts/packs/layout.ts`):
@@ -403,10 +403,11 @@ rules. `--throttle-kbps 300` slows it to field-LTE speeds for resume tests.
 ## 9. The daily fire data
 
 Every hour, a job on GitHub fetches BC Wildfire Service's current fires,
-checks them, and keeps one file a day in the bucket under `feeds/`, five
-days of them ([daily-fire-data.md](daily-fire-data.md)). Phones read the
-fires from there first. Until these steps are done it doesn't run, and
-phones fetch the fires from BC Wildfire Service themselves, as they do now.
+checks them, and keeps one file a day under `feeds/`, five days of them
+([daily-fire-data.md](daily-fire-data.md)). Phones read the fires from
+there first. Until the bucket exists, the test site carries these files
+itself (no setup needed); the crew app's build fetches the fires from BC
+Wildfire Service itself, as it does now.
 
 Allow 15 minutes, after the bucket exists (§3).
 
@@ -463,6 +464,10 @@ From then on it runs every hour at 17 minutes past.
 Nothing more, if the app is already built with `VITE_PACKS_URL` (§8): the
 fire data is read from the same address. To read it from somewhere else,
 build with `VITE_FEEDS_URL` set to that address.
+
+For the test site: add a repository variable `PAGES_FEEDS` = `false` (so it
+stops carrying its own copy and redeploying hourly), and give its build
+`VITE_PACKS_URL` (§8).
 
 ### 9.5 A run in red
 

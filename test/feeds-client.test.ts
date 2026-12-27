@@ -165,3 +165,93 @@ describe('five days on the phone', () => {
     expect(await readFeedDays(firesSource)).toEqual([{ feed: 'fires', day: '2026-12-21', fetchedAt: 1, data: { type: 'FeatureCollection', features: [] } }])
   })
 })
+
+/** A made-up source a phone can't fetch itself (its server sends no CORS headers): job only. */
+const jobOnly: FeedSource<{ n: number }, { n: number }> = {
+  id: 'test-job-only',
+  name: 'test detections',
+  publisher: 'Made-up Agency',
+  credit: 'Made-up Agency',
+  creditOf: (d) => `Made-up Agency (${d.n})`,
+  phoneFetch: false,
+  fetchDirect: async () => ({ n: 1 }),
+  parse: (raw) => {
+    const n = (raw as { n?: unknown })?.n
+    if (typeof n !== 'number') throw new Error('no n')
+    return { n }
+  },
+  implausible: () => null,
+  history: (d) => d,
+  parseHistory: (raw) => raw as { n: number },
+  maxBytes: 10_000,
+}
+
+/** A bucket the job wrote for `src`, one run per entry: [day of the month, hour UTC, n]. */
+async function bucketOf(src: FeedSource<{ n: number }, { n: number }>, runs: [number, number, number][]) {
+  const root = mkdtempSync(join(tmpdir(), 'feeds-client-'))
+  dirs.push(root)
+  const asked: string[] = []
+  const write = async (d: number, h: number, n: number) =>
+    buildFeed({ root, source: { ...src, fetchDirect: async () => ({ n }) } as FeedSource<unknown, unknown>, get: nodeGetJson(), now: Date.parse(`2026-12-${d}T${String(h).padStart(2, '0')}:30:00Z`), force: true })
+  for (const [d, h, n] of runs) await write(d, h, n)
+  const fetch = async (url: string) => {
+    asked.push(url)
+    if (!url.startsWith(BASE)) throw new Error(`asked the publisher: ${url}`)
+    try {
+      return new Response(readFileSync(join(root, new URL(url).pathname)))
+    } catch {
+      return new Response('NoSuchKey', { status: 404 })
+    }
+  }
+  return { asked, fetch, write }
+}
+
+describe('a source a phone can’t fetch itself (job only)', () => {
+  it('with no bucket: not set up, nothing asked, no problem to report', async () => {
+    let asked = 0
+    const r = await refreshFeed(jobOnly, { base: '', fetch: async () => (asked++, new Response('')), now: () => noon(22) })
+    expect(r).toEqual({ status: 'not-set-up', copy: null, filled: [] })
+    expect(asked).toBe(0)
+  })
+
+  it('with a bucket: from the bucket only, never from the publisher, even when the bucket is down', async () => {
+    const b = await bucketOf(jobOnly, [[22, 19, 5]])
+    const r = await refreshFeed(jobOnly, { base: BASE, fetch: b.fetch, now: () => noon(22) })
+    expect(r).toMatchObject({ status: 'updated', copy: { from: 'bucket', data: { n: 5 }, credit: 'Made-up Agency (5)' } })
+    resetRefreshes()
+    const down = await refreshFeed(jobOnly, { base: BASE, fetch: async () => Promise.reject(netError('offline', 'x')), now: () => noon(22) + 600_000 })
+    expect(down.status).toBe('kept')
+    expect(down.copy?.data).toEqual({ n: 5 })
+    expect(b.asked.every((u) => u.startsWith(BASE))).toBe(true)
+  })
+
+  it('a phone’s own way, from another publisher, is used instead of the job’s', async () => {
+    const own = { ...jobOnly, phoneFetch: async () => ({ n: 42 }), fetchDirect: async () => Promise.reject(new Error('the job’s publisher')) }
+    const r = await refreshFeed(own, { base: '', fetch: async () => new Response(''), now: () => noon(22) })
+    expect(r).toMatchObject({ status: 'updated', copy: { from: 'direct', data: { n: 42 }, credit: 'Made-up Agency (42)' } })
+  })
+})
+
+describe('a kept day that changed in the bucket', () => {
+  it('is fetched again by its sha256; days that didn’t change aren’t', async () => {
+    // Dec 20 and 21 written; the phone refreshes at noon on the 21st.
+    const b = await bucketOf(jobOnly, [[20, 22, 1], [21, 19, 2]])
+    await refreshFeed(jobOnly, { base: BASE, fetch: b.fetch, now: () => noon(21) })
+    expect((await readFeedDays(jobOnly)).map((d) => [d.day, d.data.n])).toEqual([['2026-12-21', 2], ['2026-12-20', 1]])
+    // The 21st's afternoon (n=3), then the 22nd.
+    await b.write(21, 23, 3)
+    await b.write(22, 19, 4)
+    b.asked.length = 0
+    resetRefreshes()
+    const r = await refreshFeed(jobOnly, { base: BASE, fetch: b.fetch, now: () => noon(22) })
+    expect(r.filled).toEqual(['2026-12-21'])
+    expect(b.asked.map((u) => new URL(u).pathname)).toEqual(['/feeds/test-job-only/index.json', '/feeds/test-job-only/2026-12-22.json', '/feeds/test-job-only/2026-12-21.json'])
+    expect((await readFeedDays(jobOnly)).map((d) => [d.day, d.data.n])).toEqual([['2026-12-22', 4], ['2026-12-21', 3], ['2026-12-20', 1]])
+    // Again, with nothing changed: only the index.
+    b.asked.length = 0
+    resetRefreshes()
+    const again = await refreshFeed(jobOnly, { base: BASE, fetch: b.fetch, now: () => noon(22) + 600_000 })
+    expect(again.filled).toEqual([])
+    expect(b.asked.map((u) => new URL(u).pathname)).toEqual(['/feeds/test-job-only/index.json'])
+  })
+})

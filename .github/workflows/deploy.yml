@@ -1,22 +1,68 @@
 name: Deploy to GitHub Pages
 
+# The test site, from main. Also every hour, for the daily fire data
+# (docs/daily-fire-data.md §3): the site carries feeds/ until the tile
+# bucket exists, so the fire data (and later heat detections) work on the
+# test site with no secrets. Turn that off with the repository variable
+# PAGES_FEEDS = false.
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: '17 * * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  # Fetched data is handled here, with nothing but read access to the
+  # repository: no Pages or token permissions. It starts from the files the
+  # site serves now, fetches what is due, checks it, and hands the result to
+  # the deploy as an artifact. A source that fails keeps the site's files.
+  feeds:
+    if: vars.PAGES_FEEDS != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      outcome: ${{ steps.feeds.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # No install scripts: nothing the job uses needs them.
+      - run: npm ci --ignore-scripts
+      - name: Daily fire data
+        id: feeds
+        continue-on-error: true
+        run: node scripts/feeds/daily.ts --out site-feeds --pull https://nick-carmanah.github.io/carmanah-maps/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: feeds
+          path: site-feeds/feeds
+          if-no-files-found: ignore
+          retention-days: 1
+
+  deploy:
+    needs: feeds
+    # Deploys even when the fire data failed: the site must not wait on BC
+    # Wildfire Service. The hourly runs are only for the fire data.
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || vars.PAGES_FEEDS != 'false') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -36,6 +82,18 @@ jobs:
           # Empty: satellite is Esri World Imagery, online only. See
           # src/map/satellite-source.ts and scripts/imagery/README.md.
           VITE_SATELLITE_PMTILES_URL: ''
+          # The daily fire data from this site's own feeds/ (the feeds job above).
+          # Empty: phones fetch fires straight from BC Wildfire Service.
+          VITE_FEEDS_URL: ${{ vars.PAGES_FEEDS != 'false' && '/carmanah-maps/' || '' }}
+      # The checked feed files, into the built site. After the build, so the
+      # service worker never precaches them and the app's own files are the
+      # same from one hourly deploy to the next.
+      - uses: actions/download-artifact@v4
+        if: needs.feeds.result == 'success'
+        continue-on-error: true
+        with:
+          name: feeds
+          path: dist/feeds
       - uses: actions/configure-pages@v5
         with:
           enablement: true
@@ -44,3 +102,14 @@ jobs:
           path: dist
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # The site is up either way; a fire data run that failed still shows red.
+  fire-data-failed:
+    needs: [feeds, deploy]
+    if: ${{ !cancelled() && needs.feeds.result != 'skipped' && (needs.feeds.result != 'success' || needs.feeds.outputs.outcome != 'success') }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: |
+          echo "::error title=Daily fire data::The site was deployed, but the fire data step failed. Its log (the feeds job) says why. The site keeps the previous fire data."
+          exit 1

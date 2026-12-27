@@ -284,3 +284,128 @@ describe('the workflow', () => {
     for (const l of lines.filter((l) => /^\s+(- )?run:/.test(l))) expect(l).not.toContain('${{')
   })
 })
+
+/** A made-up source of CSV files, as a heat-detection source would be: job only, several files a fetch. */
+function csvSource(files: string[], extra: Partial<FeedSource<unknown, unknown>> = {}): FeedSource<unknown, unknown> {
+  return {
+    id: 'test-csv',
+    name: 'test detections',
+    publisher: 'Made-up Agency',
+    credit: 'Made-up Agency',
+    phoneFetch: false,
+    fetchDirect: async (get) => ({ rows: (await Promise.all(files.map((u, i) => get.text(u, `file ${i}`)))).flatMap((t) => t.trim().split('\n').slice(1)) }),
+    parse: (raw) => raw,
+    implausible: () => null,
+    history: (d) => d,
+    parseHistory: (d) => d,
+    maxBytes: 10_000,
+    ...extra,
+  }
+}
+const csvServer = (rows: Record<string, number>) =>
+  (async (input: RequestInfo | URL) => {
+    const name = new URL(String(input)).pathname.slice(1)
+    const n = rows[name] ?? 0
+    return new Response(['lat,lon,frp', ...Array.from({ length: n }, (_, i) => `50.${i},-121.${i},${i}`)].join('\n'), { headers: { 'content-type': 'text/csv' } })
+  }) as typeof fetch
+
+describe('each source on its own terms', () => {
+  it('text files, several in one fetch, each answer capped at the source’s own maxBytes', async () => {
+    const root = bucket()
+    const files = ['https://example.test/a.csv', 'https://example.test/b.csv', 'https://example.test/c.csv']
+    const ok = await runFeeds({ root, sources: [csvSource(files)], now: noon(20), fetchImpl: csvServer({ 'a.csv': 3, 'b.csv': 2, 'c.csv': 1 }), log: () => {} })
+    expect(ok[0].status).toBe('written')
+    const doc = parseFeedDoc(JSON.parse(readFileSync(join(root, 'feeds/test-csv/2026-12-20.json'), 'utf8')), 'test-csv')
+    expect((doc.data as { rows: string[] }).rows).toHaveLength(6)
+    // One file of many MB on a bad day: over this source's cap, so nothing changes.
+    const big = await runFeeds({ root, sources: [csvSource(files)], now: noon(21), fetchImpl: csvServer({ 'a.csv': 3, 'b.csv': 2000, 'c.csv': 1 }), log: () => {} })
+    expect(big[0]).toMatchObject({ status: 'failed' })
+    expect(big[0].reason).toMatch(/file 1: the answer passed the 10000 bytes/)
+  })
+
+  it('as often as the source asks; a source not due is left exactly as it was; --force runs it anyway', async () => {
+    const root = bucket()
+    // Every 3 hours, except hourly from May to October (fire season).
+    const src = csvSource(['https://example.test/a.csv'], { jobEveryMinutes: (now) => ([4, 5, 6, 7, 8, 9].includes(new Date(now).getUTCMonth()) ? 60 : 180) })
+    const run = (at: number, force = false) => runFeeds({ root, sources: [src], now: at, force, fetchImpl: csvServer({ 'a.csv': 1 }), log: () => {} })
+    const winter = Date.parse('2026-12-20T20:17:00Z')
+    expect((await run(winter))[0].status).toBe('written')
+    const before = snapshot(root)
+    expect((await run(winter + 3600_000))[0]).toMatchObject({ status: 'skipped', put: [], removed: [] })
+    expect((await run(winter + 2 * 3600_000 - 4 * 60_000))[0].status).toBe('skipped')
+    expect(snapshot(root)).toEqual(before)
+    expect((await run(winter + 3600_000, true))[0].status).toBe('unchanged')
+    expect((await run(winter + 4 * 3600_000 - 5 * 60_000))[0].status).toBe('unchanged') // a run 5 minutes early still counts
+    const summer = Date.parse('2027-07-20T20:17:00Z')
+    expect((await run(summer))[0].status).toBe('written')
+    expect((await run(summer + 3600_000 - 3 * 60_000))[0].status).toBe('unchanged')
+  })
+
+  it('each source’s own folder has a cap of its own', async () => {
+    const root = bucket()
+    const src = csvSource(['https://example.test/a.csv'], { maxFolderBytes: 300 })
+    const r = await runFeeds({ root, sources: [src], now: noon(20), fetchImpl: csvServer({ 'a.csv': 2 }), log: () => {} })
+    expect(r[0].status).toBe('failed')
+    expect(r[0].reason).toMatch(/feeds\/test-csv\/ would hold \d+ bytes, over this source's cap of 300/)
+    expect(snapshot(root)).toEqual({})
+  })
+
+  it('the credit travels with each copy', async () => {
+    const root = bucket()
+    const src = csvSource(['https://example.test/a.csv'], { creditOf: (d) => `Made-up Agency, ${(d as { rows: string[] }).rows.length} rows` })
+    await runFeeds({ root, sources: [src], now: noon(20), fetchImpl: csvServer({ 'a.csv': 4 }), log: () => {} })
+    expect(parseFeedDoc(JSON.parse(readFileSync(join(root, 'feeds/test-csv/2026-12-20.json'), 'utf8')), 'test-csv').credit).toBe('Made-up Agency, 4 rows')
+  })
+})
+
+describe('published with the test site', () => {
+  it('starts from the files the site serves now, adds today, keeps five days, and compares with the site’s copy', async () => {
+    const site = bucket()
+    const fires = fakeFires(40, { perimeters: 8 })
+    for (const d of [17, 18, 19, 20, 21]) await run(site, fakeBcws(fires), noon(d))
+    const server = await startServer({ root: site, port: 0, policy: [{ AllowedOrigins: ['*'], AllowedMethods: ['GET', 'HEAD'], AllowedHeaders: ['*'] }] })
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+      const dist = bucket()
+      const lines: string[] = []
+      const r = await runFeeds({ root: dist, sources: [source], pull: base, get: nodeGetJson({ fetchImpl: fakeBcws(fires).fetch as typeof fetch }), now: noon(22), log: (l) => lines.push(l) })
+      expect(r[0]).toMatchObject({ status: 'written', removed: ['feeds/fires/2026-12-17.json'] })
+      expect(lines[0]).toBe("fires: the site's copy: 2026-12-21, 2026-12-20, 2026-12-19, 2026-12-18, 2026-12-17")
+      expect(readdirSync(join(dist, 'feeds/fires')).sort()).toEqual(['2026-12-18.json', '2026-12-19.json', '2026-12-20.json', '2026-12-21.json', '2026-12-22.json', 'index.json'])
+      expect(readFileSync(join(dist, 'feeds/fires/2026-12-21.json'), 'utf8')).toBe(readFileSync(join(site, 'feeds/fires/2026-12-21.json'), 'utf8'))
+      // The site's copy is the one compared with: a sudden "no fires" isn't believed.
+      const gone = await runFeeds({ root: bucket(), sources: [source], pull: base, get: nodeGetJson({ fetchImpl: fakeBcws(fires, { trouble: 'gone' }).fetch as typeof fetch }), now: noon(21) + 3600_000, log: () => {} })
+      expect(gone[0].reason).toMatch(/not believable/)
+      // A site with no fire data yet: a fresh start.
+      const fresh = await runFeeds({ root: bucket(), sources: [csvSource(['https://example.test/a.csv'])], pull: base, now: noon(22), fetchImpl: ((u: RequestInfo | URL) => (String(u).startsWith(base) ? fetch(u) : csvServer({ 'a.csv': 1 })(u))) as typeof fetch, log: () => {} })
+      expect(fresh[0].status).toBe('written')
+      // A site file that doesn't match its checksum: that source sits the run out, nothing written for it.
+      writeFileSync(join(site, 'feeds/fires/2026-12-20.json'), readFileSync(join(site, 'feeds/fires/2026-12-20.json'), 'utf8').replace('Madeup Creek 1', 'Madeup Creek X'))
+      const dist2 = bucket()
+      const bad = await runFeeds({ root: dist2, sources: [source], pull: base, get: nodeGetJson({ fetchImpl: fakeBcws(fires).fetch as typeof fetch }), now: noon(22), log: () => {} })
+      expect(bad[0]).toMatchObject({ status: 'failed', put: [] })
+      expect(bad[0].reason).toMatch(/couldn't read the site's current copy: the site's 2026-12-20 file doesn't match its checksum/)
+      expect(snapshot(dist2)).toEqual({})
+    } finally {
+      server.close()
+    }
+  })
+
+  it('the deploy workflow: fetched data only in a job that can just read the repository; files added after the build; the site deploys either way; red if the data failed', () => {
+    const wf = readFileSync(join(import.meta.dirname, '../.github/workflows/deploy.yml'), 'utf8')
+    const feeds = wf.slice(wf.indexOf('\n  feeds:\n'), wf.indexOf('\n  deploy:\n'))
+    expect(feeds).toContain('permissions:\n      contents: read\n')
+    expect(feeds).not.toMatch(/pages: write|id-token|secrets\./)
+    expect(feeds).toContain('node scripts/feeds/daily.ts --out site-feeds --pull https://nick-carmanah.github.io/carmanah-maps/')
+    expect(feeds).toContain('persist-credentials: false')
+    const deploy = wf.slice(wf.indexOf('\n  deploy:\n'), wf.indexOf('\n  fire-data-failed:\n'))
+    expect(deploy).not.toContain('scripts/feeds')
+    expect(deploy.indexOf('npm run build')).toBeLessThan(deploy.indexOf('actions/download-artifact'))
+    expect(deploy.indexOf('actions/download-artifact')).toBeLessThan(deploy.indexOf('upload-pages-artifact'))
+    expect(deploy).toContain("if: ${{ !cancelled() && (github.event_name != 'schedule' || vars.PAGES_FEEDS != 'false') }}")
+    expect(wf).toMatch(/\npermissions:\n {2}contents: read\n/)
+    for (const l of wf.split('\n').filter((l) => /^\s+(- )?run:/.test(l))) expect(l).not.toContain('${{')
+    expect(wf).not.toMatch(/\$\{\{\s*secrets\./)
+    expect(wf.slice(wf.indexOf('\n  fire-data-failed:\n'))).toContain('exit 1')
+  })
+})

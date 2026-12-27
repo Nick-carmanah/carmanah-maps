@@ -37,9 +37,11 @@ export function liveFiresOf(copy: StoredCopy<FiresData> | null): LiveFires | nul
 const LEGACY_KEY = 'livefires'
 
 /**
- * The copy an older version kept, moved once into the feed's store (so the
- * map still has fires offline after the update), then removed from where
- * it was. null if there is none or it doesn't read.
+ * The copy an older version kept, moved once into the feed's store, then
+ * removed from where it was. All on the phone, no network: a phone updated
+ * with no signal still shows the fires it had. Called when the app starts
+ * and the feed's store has no copy yet (useFeed's `legacy`). null if there
+ * is none or it doesn't read.
  */
 export async function legacyLiveFires(): Promise<StoredCopy<FiresData> | null> {
   const old = await getSharedCache<{ fetchedAt?: unknown; points?: unknown; perimeters?: unknown }>(LEGACY_KEY).catch(() => undefined)
@@ -50,7 +52,7 @@ export async function legacyLiveFires(): Promise<StoredCopy<FiresData> | null> {
   } catch {
     return null
   }
-  const copy: StoredCopy<FiresData> = { feed: 'fires', day: dayOf(old.fetchedAt), fetchedAt: old.fetchedAt, checkedAt: old.fetchedAt, from: 'direct', data }
+  const copy: StoredCopy<FiresData> = { feed: 'fires', day: dayOf(old.fetchedAt), fetchedAt: old.fetchedAt, checkedAt: old.fetchedAt, from: 'direct', credit: firesSource.credit, data }
   await writeLatest(copy as StoredCopy)
   await writeDay({ feed: 'fires', day: copy.day, fetchedAt: copy.fetchedAt, data: firesSource.history(data) })
   await removeSharedCache(LEGACY_KEY).catch(() => {})

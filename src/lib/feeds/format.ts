@@ -7,9 +7,13 @@
 //                                   refresh, so an unchanged day costs ~1 kB)
 //   feeds/<feed>/<YYYY-MM-DD>.json  that day's newest copy (a FeedDoc)
 //
-// Days are British Columbia dates (America/Vancouver). The job keeps the last
-// KEEP_DAYS of them, today included, and the phone keeps one copy a day for
-// the same days.
+// A day is a "feed day": the date at UTC−7 (FEED_DAY_UTC_OFFSET_H). That is
+// BC's clock all through fire season, under the old rule (daylight time in
+// summer) and the new one (daylight time all year) alike, and it is worked out
+// the same on the job's machine and on every phone, whatever time-zone data
+// each has. The job keeps the last KEEP_DAYS of them, today included, and the
+// phone keeps one copy a day for the same days. Times shown to people stay in
+// the phone's own time zone.
 //
 // Shared by the app and the job (scripts/feeds/): no DOM, no Node, imports
 // carry their .ts extension so Node runs this file as it is.
@@ -22,8 +26,13 @@ export const FEED_VERSION = 1
 
 /** Days kept, today included: today and the four before it. */
 export const KEEP_DAYS = 5
-/** The time zone a "day" is counted in: the crews'. */
-export const FEED_TIME_ZONE = 'America/Vancouver'
+/**
+ * A feed day starts at 07:00 UTC: midnight at UTC−7. A fixed offset, not a
+ * time zone: Node 22's data had BC at UTC−8 in winter while newer browsers
+ * have it on UTC−7 all year, and a job and a phone mustn't disagree about
+ * which day a copy belongs to.
+ */
+export const FEED_DAY_UTC_OFFSET_H = -7
 
 /** A feed's id: also its folder in the bucket and its key on the phone. */
 export const FEED_ID_RE = /^[a-z][a-z0-9-]{0,31}$/
@@ -41,13 +50,10 @@ export function isDay(v: unknown): v is string {
   return d.toISOString().slice(0, 10) === v
 }
 
-const dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: FEED_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' })
-
-/** The BC date at a moment: `2026-12-26`. */
+/** The feed day at a moment: `2026-12-26` from 2026-12-26T07:00Z to 2026-12-27T06:59:59.999Z. */
 export function dayOf(at: number | Date): string {
-  const parts = dayFormat.formatToParts(typeof at === 'number' ? new Date(at) : at)
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? ''
-  return `${get('year')}-${get('month')}-${get('day')}`
+  const t = typeof at === 'number' ? at : at.getTime()
+  return new Date(t + FEED_DAY_UTC_OFFSET_H * 3600_000).toISOString().slice(0, 10)
 }
 
 /** Whole days from `a` to `b` (both YYYY-MM-DD): positive when b is later. */
@@ -74,16 +80,16 @@ export const feedDayKey = (feed: string, day: string) => `feeds/${feed}/${day}.j
 /** Exactly the keys the job may delete: a feed's dated files, nothing else. */
 export const FEED_DAY_KEY_RE = /^feeds\/[a-z][a-z0-9-]{0,31}\/\d{4}-\d{2}-\d{2}\.json$/
 
-/** One day's copy of a feed: what `feeds/<feed>/<day>.json` holds. */
+/** One feed day's copy of a feed: what `feeds/<feed>/<day>.json` holds. */
 export interface FeedDoc<D = unknown> {
   format: typeof FEED_FORMAT
   version: typeof FEED_VERSION
   feed: string
-  /** BC date of the copy. */
+  /** Feed day of the copy. */
   day: string
   /** When it was fetched from the publisher (ISO, UTC). */
   fetchedAt: string
-  /** The credit the publisher's licence asks for (plain text). */
+  /** The credit this copy's publisher asks for (plain text): it travels with the data. */
   credit: string
   data: D
 }

@@ -72,8 +72,8 @@ Service itself, as the app always has. Why the bucket first:
 - **The days a phone missed.** A phone out of signal for three days gets the
   three days' edges when it's back (§5).
 
-The phone goes straight to BC Wildfire Service when there is no bucket (the
-test website today), when the bucket doesn't answer, or when the job's last
+The phone goes straight to BC Wildfire Service when there is no bucket,
+when the bucket doesn't answer, or when the job's last
 check is **over 3 hours old**: a job that has stopped never leaves crews
 with an older picture than the Province's own. What comes straight from BC
 Wildfire Service is checked the same way the job checks it (§3).
@@ -81,8 +81,8 @@ Wildfire Service is checked the same way the job checks it (§3).
 ### Every fire, past 1,000
 
 Both of BC Wildfire Service's services answer at most 1,000 fires a request.
-The app used to ask once, so at the height of a big season it could have
-missed fires without saying so. It now reads every page, and first asks how
+The app used to ask once (and `main` still does), so at the height of a big
+season it could miss fires without saying so: 2026 had 1,482 fires in all. It now reads every page, and first asks how
 many there are: the two must agree (§3).
 
 ### Perimeters within 2 m
@@ -100,12 +100,19 @@ code, once, so they are alike; reading a copy again never changes it.
 ## 2. The bucket's files
 
 Same bucket as the offline maps ([hosting-r2.md](hosting-r2.md)), under
-`feeds/`:
+`feeds/`, and, until the bucket exists, on the test site itself (§3):
 
 ```
 feeds/<feed>/index.json          the "latest": when the job last checked, and which days exist
-feeds/<feed>/<YYYY-MM-DD>.json   that day's newest copy (a BC date, America/Vancouver)
+feeds/<feed>/<YYYY-MM-DD>.json   that feed day's newest copy
 ```
+
+**A feed day** is the date at UTC−7: day N runs from 07:00 UTC on N to
+06:59:59 UTC on N+1 (`dayOf` in `src/lib/feeds/format.ts`). A fixed offset,
+not a time zone, so the job and every phone agree whatever time-zone data
+each has: Node 22 has BC at UTC−8 in winter, newer browsers have it on
+UTC−7 all year. UTC−7 is BC's clock all through fire season under either
+rule. Times shown to people ("as of 14:00") are in the phone's own time.
 
 `index.json` is small (about 300 bytes) and read on every refresh:
 
@@ -131,6 +138,8 @@ A day file is that day's last copy:
 
 - Five days are kept: today and the four before it. The job deletes older
   ones.
+- `credit` travels with each copy: a source with more than one publisher
+  gives each copy its own.
 - Today's file is rewritten through the day, only when the data changes.
   When it hasn't, only `index.json` is rewritten (its `checkedAt`).
 - The day file is written before the index, so the index never names a file
@@ -139,16 +148,20 @@ A day file is that day's last copy:
 - Cache-Control: `index.json` 60 s, day files 300 s
   (`scripts/packs/layout.ts`).
 
-`VITE_FEEDS_URL` is the bucket's public base URL for the feeds. Unset, it is
-`VITE_PACKS_URL` (the same bucket); both unset, the phone fetches straight
-from BC Wildfire Service, which is how the test website works today.
+`VITE_FEEDS_URL` is the base URL the feeds are read from: the bucket, or
+`/carmanah-maps/` for the test site's own copy. Unset, it is
+`VITE_PACKS_URL` (the same bucket); both unset (the crew-app build today),
+the phone fetches fires straight from BC Wildfire Service.
 
 ---
 
 ## 3. The daily job
 
-`scripts/feeds/daily.ts`, every hour at :17 by `.github/workflows/daily-feeds.yml`,
-or by hand on the Mac. For each source (fires today):
+`scripts/feeds/daily.ts`, every hour at :17, by `.github/workflows/deploy.yml`
+for the test site and by `.github/workflows/daily-feeds.yml` for the bucket,
+or by hand on the Mac. For each source (fires today) that is due (a source
+says how often it wants fetching, `jobEveryMinutes`: fires every hour; one
+that isn't due is left exactly as it is):
 
 1. **Fetch** from BC Wildfire Service: the count, then every page, within a
    time limit (90 s a request) and a size cap (60 MB an answer).
@@ -158,8 +171,9 @@ or by hand on the Mac. For each source (fires today):
    points. A few broken fires are left out; more than one in twenty means
    the answer itself is broken.
 3. **Believable?** (below)
-4. **Within the caps**: the day file at most 40 MB, all of `feeds/` at most
-   500 MB, counted before anything is written.
+4. **Within the caps**: the day file at most the source's `maxBytes` (fires
+   40 MB), its own folder at most `maxFolderBytes` (fires 240 MB), all of
+   `feeds/` at most 500 MB, counted before anything is written.
 5. **Write** today's file (only if the data changed), drop days past five,
    write the index; then, with `--r2`, upload in that order and delete the
    bucket's old days.
@@ -189,9 +203,10 @@ Two checks tell them apart.
 
 If a real drop is ever refused (BC Wildfire Service closing many fires at
 once at the end of a season), check its own map, then run the workflow by
-hand with **accept_drop** ticked: Actions → Daily fire data → Run workflow.
-Until then phones use BC Wildfire Service directly, so they are never stuck
-with the old picture.
+hand with **accept_drop** ticked: Actions → Daily fire data → Run workflow
+(the bucket's workflow), or wait for the next day: a copy over 36 hours old
+says nothing about the next one. Until then phones use BC Wildfire Service
+directly, so they are never stuck with the old picture.
 
 ### On the Mac (no credentials)
 
@@ -214,10 +229,41 @@ node scripts/feeds/daily.ts --r2
 ```
 
 It copies the bucket's `feeds/` to a temporary folder first, so the checks
-compare with what phones have. Options: `--feed <id>`, `--accept-drop`,
-`--max-bytes <n>`.
+compare with what phones have. Options: `--feed <id>`, `--force` (fetch
+sources that aren't due), `--accept-drop`, `--max-bytes <n>`.
 
-### The workflow
+### On the test site, until the bucket exists
+
+The test site carries `feeds/` itself, so the fire data, and heat detections
+(which a phone can't fetch from NASA itself), work there with no bucket and
+no secrets. `.github/workflows/deploy.yml` runs on every push to `main`, by
+hand, and now every hour at :17:
+
+1. **The `feeds` job** reads the repository and nothing more: no Pages
+   permission, no token, no secret. It copies the site's current
+   `feeds/<feed>/` (the index and each listed day, sha256-checked, all or
+   nothing) as the starting point, runs the job into it
+   (`daily.ts --out site-feeds --pull https://nick-carmanah.github.io/carmanah-maps/`),
+   and hands the folder on as an artifact.
+2. **The `deploy` job** runs the tests, builds the site as before with
+   `VITE_FEEDS_URL=/carmanah-maps/`, puts the artifact's files into
+   `dist/feeds/`, and deploys. It runs no code on fetched data.
+3. If the fire data failed, the site deploys anyway: a source that failed
+   keeps the site's files, one whose site copy couldn't be read sits the run
+   out (phones fall back to BC Wildfire Service for fires). Then a last job
+   turns the run red, so it's seen.
+
+The feed files go in after the build, so the service worker never precaches
+them, and the app's own files are byte for byte the same from one hourly
+deploy to the next (checked: two builds of one commit), so phones don't
+download the app again each hour. GitHub Pages serves files with a 10-minute
+cache, so the site's copy can be up to ~70 minutes old.
+
+When the bucket exists, set the repository variable `PAGES_FEEDS` to
+`false`: the hourly deploys stop, and the website build reads the bucket
+(`VITE_PACKS_URL`, [hosting-r2.md §8](hosting-r2.md#8-pointing-the-app-at-the-bucket)).
+
+### The bucket's workflow
 
 `.github/workflows/daily-feeds.yml`: hourly and by hand, nothing else; reads
 the repository and nothing more (`permissions: contents: read`); actions
@@ -233,8 +279,9 @@ Deleting in the bucket can only name a feed's dated files
 (`feeds/<feed>/YYYY-MM-DD.json`): nothing else can be deleted from the job.
 
 GitHub turns off scheduled workflows in a public repository after 60 days
-without a commit, and emails to say so. Turn it back on in the Actions tab.
-Meanwhile phones fetch from BC Wildfire Service directly.
+without a commit (both of these), and emails to say so. Turn them back on in
+the Actions tab. Meanwhile phones fetch fires from BC Wildfire Service
+directly.
 
 ---
 
@@ -311,9 +358,12 @@ A made-up fire growing over five days, written by the real job into a
 local stand-in for the bucket; the app filled the four days it had missed
 from it (one request each) when Live fires was switched on.
 
-Days fill in as the phone gets fire data: with the bucket, the days a phone
-missed are fetched when it's back in signal (each once); without it, only
-days the phone itself was online.
+Days fill in as the phone gets fire data. With the bucket (or the test
+site's copy), the days a phone missed are fetched when it's back in signal,
+and so is a kept day that changed there since the phone took it (a day's
+file is rewritten until the day ends, so a copy from noon is replaced by the
+day's last). Each is fetched by its sha256, so an unchanged day never twice.
+Without either, only days the phone itself was online.
 
 ---
 
@@ -361,9 +411,17 @@ whole season:
 | **Phone**: today's copy + 5 days of outlines (IndexedDB) | ~1 MB | ~45 MB |
 | **Data**, bucket, an hour with nothing new | ~1 kB | ~1 kB |
 | **Data**, bucket, a day whose data changed every hour, app open 12 h | ~0.5 MB | ~24 MB |
+| **Data**, bucket, yesterday's last copy fetched the next morning | ~40 kB | ~2 MB |
 | **Data**, straight from BC Wildfire Service, 8 checks a day | ~0.4 MB | ~32 MB |
 
-The job refuses to let `feeds/` pass **500 MB**, and any day file 40 MB.
+The job refuses to let `feeds/` pass **500 MB**, the fires folder 240 MB,
+and any fires day file 40 MB. Each source sets its own day and folder caps.
+
+Heat detections (another tab) keep every detection of each earlier day: by
+its own estimate up to ~4.5 MB a day file, ~20 MB on a phone in a bad week.
+The phone's store takes that in its stride: earlier days are read one at a
+time, and a refresh tells which days changed from a few bytes a day
+(`dayMeta`), without loading them.
 
 ### The bucket against R2's free 10 GB
 
@@ -386,21 +444,35 @@ The heat-detections layer (another tab) plugs in here; any later source
 does the same:
 
 1. Write `src/lib/feeds/<id>.ts` exporting a `FeedSource`
-   (`src/lib/feeds/source.ts` says what it gives): its id, how to fetch it
-   from its publisher (or `keyEnv`, the name of a repository secret, if the
-   publisher wants a key: such a source reaches phones through the bucket
-   only), how to read it without trusting it, what counts as implausible,
-   what the phone keeps per earlier day, and its biggest day file. No DOM, no
-   Node, imports ending in `.ts`: the job and the phone run the same file.
+   (`src/lib/feeds/source.ts` says what each field is). No DOM, no Node,
+   imports ending in `.ts`: the job and the phone run the same file.
+   - `fetchDirect(get, key?)`: how the job fetches it. `get(url, what)`
+     gives JSON, `get.text(url, what)` text (CSV); call either as often as
+     needed (several files, several pages). Each answer is capped at the
+     source's `maxBytes`, and errors name `what`, never the URL.
+   - `phoneFetch`: left out, a phone fetches it the job's way when it must;
+     `false`, job only (a server with no CORS headers, or a key): with no
+     bucket such a source is "not set up" on the phone, said nowhere as a
+     problem; a function, the phone's own way (another publisher).
+   - `keyEnv`: the repository secret a publisher key comes from.
+   - `credit`, or `creditOf(data)` when copies can come from different
+     publishers: the credit travels with each copy.
+   - `parse` (strict, and the same copy read twice comes back the same),
+     `implausible`, `history`/`parseHistory` (what a phone keeps per day).
+   - `maxBytes` (an answer, and a day file), `maxFolderBytes` (its folder,
+     default six day files), `jobEveryMinutes` (a number, or a function of
+     the time: hourly in fire season, say; default 60).
 2. List it in `src/lib/feeds/sources.ts`.
 3. In the app: `useFeed(source, { wanted })` (`src/hooks/useFeed.ts`) gives
-   the copy, its age (`copy.checkedAt`), whether it is refreshing and why it
-   couldn't; `readFeedDay`/`feedDayList` (`src/lib/feeds/client.ts`) the
-   earlier days.
+   the copy (`copy.credit` with it), its age (`copy.checkedAt`), whether it
+   is refreshing, why it couldn't, and whether the phone can get it at all
+   (`available`); `feedDayList`/`readFeedDay` (`src/lib/feeds/client.ts`)
+   the earlier days, one at a time.
 
-The job then runs it every hour into `feeds/<id>/`, under the same caps,
-five days, fail-closed rules and workflow, with no change to the workflow
-unless it needs a key (add one `env:` line for its secret).
+The job then runs it on its schedule into `feeds/<id>/`, on the test site
+and in the bucket, under the same five days, fail-closed rules and
+workflows, with no change to them unless it needs a key (one `env:` line for
+its secret in `daily-feeds.yml`).
 
 ---
 
@@ -410,10 +482,10 @@ Everything here is public data, kept where nobody's own things are:
 
 | | Where | Cleared by |
 |---|---|---|
-| The fires shown, and five days of edges | IndexedDB `carmanah-feeds` (shared by everyone on the phone) | `expireDays`: deletes only from its `days` store, only keys `<feed>/<date>` of the one feed it is given, only days past five |
-| The old copy older versions kept | shared `carmanah-maps` → `kv` → `livefires` | moved into `carmanah-feeds` once, then that one key removed |
+| The fires shown, and five days of edges | IndexedDB `carmanah-feeds` (shared by everyone on the phone; stores `latest`, `days`, `dayMeta`) | `expireDays`: deletes only from `days` and `dayMeta`, only keys `<feed>/<date>` of the one feed it is given, only days past five. Removing a person never touches it (`test/remove-person.test.ts`) |
+| The old copy older versions kept | shared `carmanah-maps` → `kv` → `livefires` | moved into `carmanah-feeds` once when the app starts, on the phone, no signal needed (a phone updated out of signal still shows its fires), then that one key removed |
 | Offline maps | `maps/_packs/` | an update removes only the map of the same fire that the new, complete map names; nothing is removed because a fire is out |
-| Bucket | `feeds/` | the job deletes only `feeds/<feed>/YYYY-MM-DD.json` |
+| Bucket, test site | `feeds/` | the job deletes only `feeds/<feed>/YYYY-MM-DD.json`; on the test site, days past five are simply not deployed again |
 
 A person's pins, tracks, drawn lines and areas, photos, imported maps and
 layers, and settings live in their own database (`carmanah-maps.<ownerId>`),
@@ -441,17 +513,23 @@ the restart exactly one whole map of it, nothing left half-done.
 
 - **On a real phone.** The tests and a browser at phone size cover it; it
   hasn't run on an iPhone or in the crew app yet.
-- **The workflow on GitHub.** It can't run until the bucket exists and the
-  secrets are set. The job itself ran here against BC Wildfire Service and
-  into a local folder; the R2 upload path follows `upload.ts`, whose rclone
-  commands are already in use, but hasn't touched R2.
+- **The workflows on GitHub.** The test site's hourly run starts once this
+  is merged; its first run will show whether GitHub Pages takes an hourly
+  deploy as planned. The bucket's can't run until the bucket exists and the
+  secrets are set. The job itself ran here against BC Wildfire Service, into
+  a local folder and from a local stand-in for the site; the R2 upload path
+  follows `upload.ts`, whose rclone commands are already in use, but hasn't
+  touched R2.
 - **The peak figures** are an estimate (§6): the services only list fires
   burning now. The first summer will tell.
 
 **For Nick:**
 
-1. **Turn it on** once the bucket exists: three secrets and one variable
-   ([hosting-r2.md §9](hosting-r2.md#9-the-daily-fire-data)).
+1. **Nothing to do for the test site**: once merged, it carries the fire
+   data by itself, hourly. When the bucket exists, turn the bucket's job on
+   (three secrets and one variable,
+   [hosting-r2.md §9](hosting-r2.md#9-the-daily-fire-data)) and the test
+   site's off (`PAGES_FEEDS` = `false`).
 2. **Updating fire maps by themselves** on Wi-Fi: wanted? It needs the crew
    app's native network plugin to tell Wi-Fi from mobile data.
 3. **Perimeters within 2 m** of BC Wildfire Service's line (§1): fine, or

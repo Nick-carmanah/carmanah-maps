@@ -69,14 +69,21 @@ export function bytesAfter(listed: Listed[], put: { key: string; size: number }[
   return [...sizes.values()].reduce((s, n) => s + n, 0)
 }
 
-/** Upload one feed's run: its day file, then its index; then delete its old days. */
-export function pushFeed(work: string, result: BuildResult, listed: Listed[], today: string, sizeOf: (path: string) => number, maxBytes: number): void {
-  if (result.status === 'failed') return
+/**
+ * Upload one feed's run: its day file, then its index; then delete its old
+ * days. Refused, before anything is sent, if `feeds/` or the source's own
+ * folder would pass its cap.
+ */
+export function pushFeed(work: string, result: BuildResult, listed: Listed[], today: string, sizeOf: (path: string) => number, maxBytes: number, sourceCap = Infinity): void {
+  if (result.status === 'failed' || result.status === 'skipped') return
   const put = result.put.map((key) => ({ key, size: sizeOf(join(work, ...key.split('/'))) }))
   for (const p of put) if (!objectHeaders(p.key)) throw new Error(`${p.key} isn't a key in the bucket layout`)
   const remove = expiredDays(listed, result.feed, today)
   const after = bytesAfter(listed, put, remove)
   if (after > maxBytes) throw new Error(`feeds/ in the bucket would hold ${after} bytes, over the cap of ${maxBytes}: nothing uploaded for ${result.feed}`)
+  const prefix = `feeds/${result.feed}/`
+  const own = bytesAfter(listed.filter((o) => o.key.startsWith(prefix)), put, remove)
+  if (own > sourceCap) throw new Error(`${prefix} in the bucket would hold ${own} bytes, over this source's cap of ${sourceCap}: nothing uploaded`)
   for (const p of put) uploadOne(join(work, ...p.key.split('/')), p.key)
   for (const key of remove) removeFeedDay(key)
 }

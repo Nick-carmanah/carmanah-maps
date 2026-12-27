@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { FEEDS_URL, readFeed, refreshFeed, type RefreshDeps, type RefreshResult } from '../lib/feeds/client'
+import { FEEDS_URL, feedAvailable, readFeed, refreshFeed, type RefreshDeps, type RefreshResult } from '../lib/feeds/client'
 import type { FeedSource } from '../lib/feeds/source'
 import type { StoredCopy } from '../lib/feeds/store'
 
@@ -38,6 +38,11 @@ export interface FeedState<D> {
   refreshing: boolean
   /** Why the last refresh couldn't update; null after one that did. */
   problem: unknown
+  /**
+   * Can this phone get it at all? False for a job-only source with no bucket
+   * (not set up): nothing is refreshed, and there's no problem to report.
+   */
+  available: boolean
   refresh: (why?: RefreshWhy) => Promise<RefreshResult<D> | null>
 }
 
@@ -83,6 +88,7 @@ export function useFeed<D>(source: FeedSource<D, unknown>, opts: FeedOptions<D>)
       try {
         const r = await refreshFeed(source, optsRef.current.deps)
         if (r.copy) setCopy(r.copy)
+        // Not set up (a job-only source with no bucket) is a state, not a problem.
         setProblem(r.status === 'kept' ? (r.problem ?? null) : null)
         optsRef.current.onResult?.(r, why)
         return r
@@ -98,15 +104,16 @@ export function useFeed<D>(source: FeedSource<D, unknown>, opts: FeedOptions<D>)
   )
 
   const base = opts.deps?.base ?? FEEDS_URL
+  const available = feedAvailable(source as FeedSource<unknown, unknown>, base)
   const maybe = useCallback(
     (olderThan: number, why: RefreshWhy) => {
-      if (!optsRef.current.wanted) return
+      if (!optsRef.current.wanted || !available) return
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return
       const since = Math.max(copyRef.current?.checkedAt ?? -Infinity, lastAttempt.current)
       // Within half a tick counts, so "every hour" is on the hour, not every 61 minutes.
       if (Date.now() - since >= olderThan - TICK_MS / 2) void refresh(why)
     },
-    [refresh],
+    [refresh, available],
   )
 
   // At start, and whenever it becomes wanted (Live fires switched on).
@@ -134,5 +141,5 @@ export function useFeed<D>(source: FeedSource<D, unknown>, opts: FeedOptions<D>)
     }
   }, [loaded, base, maybe])
 
-  return { copy, loaded, refreshing, problem, refresh }
+  return { copy, loaded, refreshing, problem, refresh, available }
 }

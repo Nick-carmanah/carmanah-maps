@@ -23,7 +23,9 @@ import {
   isFeedId,
   isKept,
   isoSecond,
+  KEEP_DAYS,
   parseFeedDoc,
+  parseFeedIndex,
   sha256OfText,
   type FeedDayEntry,
   type FeedDoc,
@@ -52,12 +54,14 @@ export interface BuildOptions {
   acceptDrop?: boolean
   /** The most `<root>/feeds/` may hold after this run. */
   maxBytes?: number
+  /** Fetch even if the source isn't due (a run by hand). */
+  force?: boolean
 }
 
 export interface BuildResult {
   feed: string
-  /** written: today's file changed; unchanged: same data, index checked; failed: nothing changed. */
-  status: 'written' | 'unchanged' | 'failed'
+  /** written: today's file changed; unchanged: same data, index checked; skipped: not due yet, nothing touched; failed: nothing changed. */
+  status: 'written' | 'unchanged' | 'skipped' | 'failed'
   reason?: string
   /** Keys to upload, in order: the day file before the index. */
   put: string[]
@@ -129,6 +133,28 @@ function indexOf(dir: string, feed: string, checkedAt: number): FeedIndex {
 
 const sameData = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
+/** A run may come a few minutes early (GitHub's schedule isn't exact): within this, a source counts as due. */
+const DUE_SLACK_MS = 10 * 60_000
+
+/** Minutes between fetches for a source at `now`. */
+export function everyMinutes(source: FeedSource<unknown, unknown>, now: number): number {
+  const e = source.jobEveryMinutes
+  const m = typeof e === 'function' ? e(now) : e
+  return typeof m === 'number' && Number.isFinite(m) && m > 0 ? m : 60
+}
+
+/** When the folder's index says the source was last checked, or null. */
+function lastChecked(dir: string, feed: string): number | null {
+  try {
+    return Date.parse(parseFeedIndex(JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8')), feed).checkedAt)
+  } catch {
+    return null
+  }
+}
+
+/** The most a source's own folder may hold. */
+export const folderCap = (source: FeedSource<unknown, unknown>) => source.maxFolderBytes ?? (KEEP_DAYS + 1) * source.maxBytes
+
 export async function buildFeed(opts: BuildOptions): Promise<BuildResult> {
   const { source, now } = opts
   const feed = source.id
@@ -136,6 +162,12 @@ export async function buildFeed(opts: BuildOptions): Promise<BuildResult> {
   if (!isFeedId(feed)) return { ...result, reason: `"${feed}" isn't a feed id` }
   const dir = join(opts.root, 'feeds', feed)
   const today = dayOf(now)
+
+  // 0. Due? A source that isn't is left exactly as it is.
+  const checked = lastChecked(dir, feed)
+  if (!opts.force && checked !== null && checked <= now && now - checked < everyMinutes(source, now) * 60_000 - DUE_SLACK_MS) {
+    return { ...result, status: 'skipped' }
+  }
 
   // 1. Fetch, read without trusting, size.
   if (!source.fetchDirect) return { ...result, reason: 'this source has no way to fetch it' }
@@ -152,7 +184,8 @@ export async function buildFeed(opts: BuildOptions): Promise<BuildResult> {
     feed,
     day: today,
     fetchedAt: isoSecond(now),
-    credit: source.credit,
+    // This copy's own credit: a source may have more than one publisher.
+    credit: (source.creditOf?.(data) ?? source.credit).slice(0, 500),
     data,
   }
   const text = feedDocText(doc)
@@ -178,6 +211,12 @@ export async function buildFeed(opts: BuildOptions): Promise<BuildResult> {
     4096 // the index, generously
   const cap = opts.maxBytes ?? FEEDS_MAX_BYTES
   if (after > cap) return { ...result, reason: `feeds/ would hold ${after} bytes, over the cap of ${cap}; nothing was changed` }
+  const own =
+    folderBytes(dir) -
+    (unchanged ? 0 : sizeOf(todayPath) - bytes) -
+    expired.reduce((s, d) => s + sizeOf(join(dir, `${d}.json`)), 0) +
+    4096
+  if (own > folderCap(source)) return { ...result, reason: `feeds/${feed}/ would hold ${own} bytes, over this source's cap of ${folderCap(source)}; nothing was changed` }
 
   // 5. Write: today's file, drop old days, then the index.
   mkdirSync(dir, { recursive: true })

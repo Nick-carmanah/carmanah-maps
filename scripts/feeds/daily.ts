@@ -5,10 +5,12 @@
 //   node scripts/feeds/daily.ts --out samples/bucket      into a folder laid out like the bucket
 //                                                         (no credentials; `npm run packs:serve` serves it)
 //   node scripts/feeds/daily.ts --r2 [--work <dir>]       the R2 bucket, through rclone (upload.ts's remote)
+//   node scripts/feeds/daily.ts --out dist --pull <site>  the test site (deploy.yml): starts from the files
+//                                                         the site serves now, writes into the built site
 //
-// Options: --feed <id> (one source), --accept-drop (write a copy that isn't
-// believable, after a person has looked), --max-bytes <n> (cap on feeds/),
-// --now <ISO time> (tests).
+// Options: --feed <id> (one source), --force (fetch sources that aren't due
+// yet), --accept-drop (write a copy that isn't believable, after a person
+// has looked), --max-bytes <n> (cap on feeds/), --now <ISO time> (tests).
 //
 // Exits 1 if any source failed or the cap was reached: the run shows red,
 // the bucket keeps what it had, and phones carry on from it (or from the
@@ -24,6 +26,7 @@ import { FEED_SOURCES } from '../../src/lib/feeds/sources.ts'
 import type { FeedSource, GetJson } from '../../src/lib/feeds/source.ts'
 import { buildFeed, FEEDS_MAX_BYTES, type BuildResult } from './build.ts'
 import { nodeGetJson } from './get.ts'
+import { pullFeed } from './pull.ts'
 
 /**
  * One line of log, safe to print: fetched text can be in a reason, so no
@@ -40,10 +43,15 @@ export function logSafe(text: string): string {
 export interface RunOptions {
   root: string
   sources: FeedSource<unknown, unknown>[]
-  get: GetJson
+  /** One fetcher for every source (tests). By default each source gets its own, capped at its maxBytes. */
+  get?: GetJson
   now: number
   acceptDrop?: boolean
+  force?: boolean
   maxBytes?: number
+  /** A site to copy each source's current files from first (the test site). */
+  pull?: string
+  fetchImpl?: typeof fetch
   env?: Record<string, string | undefined>
   log?: (line: string) => void
 }
@@ -53,10 +61,24 @@ export async function runFeeds(opts: RunOptions): Promise<BuildResult[]> {
   const log = opts.log ?? ((line: string) => console.log(line))
   const results: BuildResult[] = []
   for (const source of opts.sources) {
+    if (opts.pull) {
+      try {
+        const days = await pullFeed(opts.pull, source, opts.root, opts.fetchImpl)
+        log(`${source.id}: the site's copy: ${days.length ? days.join(', ') : 'none yet'}`)
+      } catch (err) {
+        // Without the site's copy there is nothing to compare with or keep: this source sits this run out.
+        const r: BuildResult = { feed: source.id, status: 'failed', reason: `couldn't read the site's current copy: ${(err as Error).message}`, put: [], removed: [] }
+        results.push(r)
+        log(`${source.id}: FAILED: ${logSafe(r.reason!)}`)
+        continue
+      }
+    }
     const key = source.keyEnv ? opts.env?.[source.keyEnv] || undefined : undefined
-    const r = await buildFeed({ root: opts.root, source, get: opts.get, now: opts.now, key, acceptDrop: opts.acceptDrop, maxBytes: opts.maxBytes })
+    const get = opts.get ?? nodeGetJson({ maxBytes: source.maxBytes, fetchImpl: opts.fetchImpl })
+    const r = await buildFeed({ root: opts.root, source, get, now: opts.now, key, acceptDrop: opts.acceptDrop, force: opts.force, maxBytes: opts.maxBytes })
     results.push(r)
     if (r.status === 'failed') log(`${source.id}: FAILED, nothing changed: ${logSafe(r.reason ?? '')}`)
+    else if (r.status === 'skipped') log(`${source.id}: not due yet, left as it was`)
     else log(`${source.id}: ${r.status === 'written' ? 'new copy' : 'unchanged'} for ${dayOf(opts.now)} (${r.bytes} bytes)${r.removed.length ? `; dropped ${r.removed.join(', ')}` : ''}`)
   }
   return results
@@ -69,6 +91,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       r2: { type: 'boolean' },
       work: { type: 'string' },
       feed: { type: 'string' },
+      pull: { type: 'string' },
+      force: { type: 'boolean' },
       now: { type: 'string' },
       'accept-drop': { type: 'boolean' },
       'max-bytes': { type: 'string' },
@@ -79,7 +103,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     if (process.env.GITHUB_ACTIONS === 'true') console.log(`::error title=Daily feeds::${logSafe(msg).replace(/%/g, '%25')}`)
     process.exit(code)
   }
-  if (!values.out === !values.r2) fail('usage: node scripts/feeds/daily.ts --out <folder> | --r2 [--work <folder>]  [--feed <id>] [--accept-drop]', 2)
+  if (!values.out === !values.r2) fail('usage: node scripts/feeds/daily.ts --out <folder> [--pull <site>] | --r2 [--work <folder>]  [--feed <id>] [--force] [--accept-drop]', 2)
+  if (values.pull && (values.r2 || !/^https:\/\/[^\s]+\/$/.test(values.pull))) fail('--pull takes the site address, https://…/ ending in /, with --out', 2)
   const sources = values.feed ? [FEED_SOURCES[values.feed]].filter(Boolean) : Object.values(FEED_SOURCES)
   if (!sources.length) fail(`No source "${values.feed}". Sources: ${Object.keys(FEED_SOURCES).join(', ')}`, 2)
   const now = values.now ? Date.parse(values.now) : Date.now()
@@ -99,9 +124,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       listed = r2.pullFeeds(root, maxBytes)
       console.log(`Copied the bucket's feeds/ (${listed.length} files) to ${root}`)
     }
-    const results = await runFeeds({ root, sources, get: nodeGetJson(), now, acceptDrop, maxBytes, env: process.env })
+    const results = await runFeeds({ root, sources, now, acceptDrop, force: !!values.force, maxBytes, pull: values.pull, env: process.env })
     if (r2) {
-      for (const r of results) r2.pushFeed(root, r, listed, dayOf(now), (p) => statSync(p).size, maxBytes)
+      const { folderCap } = await import('./build.ts')
+      for (const r of results) r2.pushFeed(root, r, listed, dayOf(now), (p) => statSync(p).size, maxBytes, folderCap(FEED_SOURCES[r.feed]))
     }
     const failed = results.filter((r) => r.status === 'failed')
     if (failed.length) fail(`${failed.map((r) => `${r.feed}: ${r.reason}`).join(' | ')}`)

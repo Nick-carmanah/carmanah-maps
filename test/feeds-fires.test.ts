@@ -23,12 +23,29 @@ import type { LonLat } from '../src/lib/packs/area'
 
 const getVia = (f: ReturnType<typeof fakeBcws>) => nodeGetJson({ fetchImpl: f.fetch as typeof fetch })
 
-describe('a day is a BC day', () => {
-  it('turns over at midnight in Vancouver, summer and winter', () => {
-    expect(dayOf(Date.parse('2026-07-01T06:59:00Z'))).toBe('2026-06-30') // 23:59 PDT
+describe('a feed day: the date at UTC−7, the same on every machine', () => {
+  it('turns over at 07:00 UTC, summer and winter alike', () => {
+    expect(dayOf(Date.parse('2026-07-01T06:59:59.999Z'))).toBe('2026-06-30')
     expect(dayOf(Date.parse('2026-07-01T07:00:00Z'))).toBe('2026-07-01')
-    expect(dayOf(Date.parse('2026-12-27T07:59:00Z'))).toBe('2026-12-26') // 23:59 PST
-    expect(dayOf(Date.parse('2026-12-27T08:00:00Z'))).toBe('2026-12-27')
+    expect(dayOf(Date.parse('2026-12-27T06:59:59.999Z'))).toBe('2026-12-26')
+    expect(dayOf(Date.parse('2026-12-27T07:00:00Z'))).toBe('2026-12-27')
+    expect(dayOf(Date.parse('2027-01-01T06:30:00Z'))).toBe('2026-12-31')
+    expect(dayOf(new Date('2026-03-08T07:00:00Z'))).toBe('2026-03-08') // the night clocks used to change
+  })
+
+  it('doesn’t depend on the machine’s time zone or its time-zone data', async () => {
+    const at = Date.parse('2026-12-27T06:30:00Z')
+    const before = process.env.TZ
+    try {
+      for (const tz of ['America/Vancouver', 'UTC', 'Asia/Tokyo', 'America/St_Johns']) {
+        process.env.TZ = tz
+        expect(dayOf(at), tz).toBe('2026-12-26')
+      }
+    } finally {
+      process.env.TZ = before
+    }
+    const src = (await import('node:fs')).readFileSync(new URL('../src/lib/feeds/format.ts', import.meta.url), 'utf8')
+    expect(src).not.toMatch(/timeZone|Intl\./)
   })
 
   it('five days are kept: today and the four before it', () => {

@@ -8,11 +8,13 @@ import { KEEP_DAYS, daysBetween, isDay, isFeedId } from './format.ts'
  * other sources) and nothing else.
  *
  *   latest   one record per feed: the copy the map shows (key: feed id)
- *   days     one record per feed and BC day, the last KEEP_DAYS: what the
- *            source keeps of that day (fires: the perimeters), for "earlier
- *            days" (key: `<feed>/<YYYY-MM-DD>`)
+ *   days     one record per feed and feed day, the last KEEP_DAYS: what
+ *            the source keeps of that day (fires: the perimeters), for
+ *            "earlier days" (key: `<feed>/<YYYY-MM-DD>`)
+ *   dayMeta  the same keys: each day's sha256 and when it was fetched, small,
+ *            so a refresh can tell which days changed without loading them
  *
- * Clean-up (expireDays) deletes only from `days`, only keys of the one feed
+ * Clean-up (expireDays) deletes only from `days` and `dayMeta`, only keys of the one feed
  * it is given, only days past KEEP_DAYS. It can't name anything else: not
  * the person's database (`carmanah-maps.<ownerId>`), their files
  * (`maps/<ownerId>/`), the shared offline maps (`maps/_packs/`), or another
@@ -33,6 +35,8 @@ export interface StoredCopy<D = unknown> {
   from: 'bucket' | 'direct'
   /** The day file's sha256, for a copy from the bucket. */
   sha256?: string
+  /** The credit its publisher asks for (it travels with the copy). */
+  credit: string
   data: D
 }
 
@@ -40,6 +44,8 @@ export interface StoredDay<H = unknown> {
   feed: string
   day: string
   fetchedAt: number
+  /** The day file's sha256, for a day taken from the bucket: a day that changed there since is fetched again. */
+  sha256?: string
   data: H
 }
 
@@ -51,6 +57,7 @@ export function openFeedsDb(): Promise<IDBPDatabase> {
       upgrade(db) {
         if (!db.objectStoreNames.contains('latest')) db.createObjectStore('latest')
         if (!db.objectStoreNames.contains('days')) db.createObjectStore('days')
+        if (!db.objectStoreNames.contains('dayMeta')) db.createObjectStore('dayMeta')
       },
       blocking() {
         // Another page wants to change or delete it: let go, reopen on next use.
@@ -105,9 +112,24 @@ export async function storedDayKeys(feed: string): Promise<string[]> {
   return ((await db.getAllKeys('days', feedDays(feed))) as string[]).map((k) => k.slice(feed.length + 1))
 }
 
+/** Each stored day's sha256 (undefined for a day the phone fetched itself), without loading the days. */
+export async function readDayShas(feed: string): Promise<Map<string, string | undefined>> {
+  const db = await openFeedsDb()
+  const tx = db.transaction('dayMeta')
+  const keys = (await tx.store.getAllKeys(feedDays(feed))) as string[]
+  const metas = (await tx.store.getAll(feedDays(feed))) as { sha256?: unknown }[]
+  return new Map(keys.map((k, i) => [k.slice(feed.length + 1), typeof metas[i]?.sha256 === 'string' ? (metas[i].sha256 as string) : undefined]))
+}
+
 export async function writeDay(entry: StoredDay): Promise<void> {
   if (!isDay(entry.day)) throw new Error(`"${entry.day}" isn't a day`)
-  await (await openFeedsDb()).put('days', entry, dayKey(entry.feed, entry.day))
+  const key = dayKey(entry.feed, entry.day)
+  const tx = (await openFeedsDb()).transaction(['days', 'dayMeta'], 'readwrite')
+  await Promise.all([
+    tx.objectStore('days').put(entry, key),
+    tx.objectStore('dayMeta').put({ fetchedAt: entry.fetchedAt, ...(entry.sha256 ? { sha256: entry.sha256 } : {}) }, key),
+    tx.done,
+  ])
 }
 
 /**
@@ -117,12 +139,14 @@ export async function writeDay(entry: StoredDay): Promise<void> {
  */
 export async function expireDays(feed: string, today: string): Promise<string[]> {
   const db = await openFeedsDb()
-  const tx = db.transaction('days', 'readwrite')
+  const tx = db.transaction(['days', 'dayMeta'], 'readwrite')
   const gone: string[] = []
-  for (const key of (await tx.store.getAllKeys(feedDays(feed))) as string[]) {
+  const keys = new Set([...((await tx.objectStore('days').getAllKeys(feedDays(feed))) as string[]), ...((await tx.objectStore('dayMeta').getAllKeys(feedDays(feed))) as string[])])
+  for (const key of keys) {
     const day = key.slice(feed.length + 1)
     if (!isDay(day) || daysBetween(day, today) >= KEEP_DAYS) {
-      await tx.store.delete(key)
+      await tx.objectStore('days').delete(key)
+      await tx.objectStore('dayMeta').delete(key)
       gone.push(day)
     }
   }

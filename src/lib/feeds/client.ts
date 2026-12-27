@@ -1,7 +1,7 @@
 import { fetchWithin, serverError } from '../net'
 import { dayOf, feedDayKey, feedIndexKey, isKept, parseFeedDoc, parseFeedIndex, sha256OfText, type FeedIndex } from './format.ts'
 import type { FeedSource, GetJson } from './source.ts'
-import { expireDays, readDay, readDays, readLatest, storedDayKeys, writeDay, writeLatest, type StoredCopy, type StoredDay } from './store.ts'
+import { expireDays, readDay, readDayShas, readDays, readLatest, storedDayKeys, writeDay, writeLatest, type StoredCopy, type StoredDay } from './store.ts'
 
 /**
  * Keeping a daily feed current on the phone (docs/daily-fire-data.md §1).
@@ -14,11 +14,12 @@ import { expireDays, readDay, readDays, readLatest, storedDayKeys, writeDay, wri
  * (the one the offline maps come from), its copies are already checked and
  * trimmed by the daily job, and it has the days a phone missed.
  *
- * The phone goes to the publisher itself (the source's `fetchDirect`) when
- * there is no bucket (the test website today), when the bucket can't be
- * reached, or when the job's last check is over BUCKET_MAX_AGE_MS old: a job
- * that has stopped never leaves crews with an older picture than the
- * publisher's own. What comes straight from the publisher is checked the
+ * The phone goes to the publisher itself (the source's `phoneFetch`, or its
+ * `fetchDirect`) when there is no bucket, when the bucket can't be reached,
+ * or when the job's last check is over BUCKET_MAX_AGE_MS old: a job that has
+ * stopped never leaves crews with an older picture than the publisher's own.
+ * A source the phone can't fetch itself ("job only") with no bucket is not
+ * set up: that is a state, not a problem to report. What comes straight from the publisher is checked the
  * same way the job checks it, and a copy that isn't believable next to the
  * one on the phone is not taken.
  *
@@ -67,45 +68,67 @@ export interface RefreshDeps {
 }
 
 export interface RefreshResult<D> {
-  /** updated: a new copy is saved; current: the one on the phone is still the newest; kept: couldn't update. */
-  status: 'updated' | 'current' | 'kept'
+  /**
+   * updated: a new copy is saved; current: the one on the phone is still the
+   * newest; kept: couldn't update (`problem` says why); not-set-up: a
+   * job-only source with no bucket to read it from.
+   */
+  status: 'updated' | 'current' | 'kept' | 'not-set-up'
   copy: StoredCopy<D> | null
   /** Why it couldn't update (status 'kept'). */
   problem?: unknown
-  /** Earlier days fetched from the bucket this time. */
+  /** Earlier days fetched from the bucket this time: missing ones, and ones that changed there since. */
   filled: string[]
 }
 
-const defaultFetch = (url: string, init?: RequestInit) => fetchWithin(url, init)
+type FetchImpl = NonNullable<RefreshDeps['fetch']>
+const defaultFetch: FetchImpl = (url, init) => fetchWithin(url, init)
 
-/** JSON from a publisher or the bucket, within the app's time limit; `who` names it in errors. */
-export function phoneGetJson(who: string, fetchImpl: NonNullable<RefreshDeps['fetch']> = defaultFetch): GetJson {
-  return jsonGetter(fetchImpl, who)
+/** How a phone fetches a source itself, or null if it can't (job only, or it needs a key). */
+export function phoneFetcher<D>(source: FeedSource<D, unknown>): ((get: GetJson) => Promise<D>) | null {
+  if (source.phoneFetch === false) return null
+  if (typeof source.phoneFetch === 'function') return source.phoneFetch
+  if (source.keyEnv || !source.fetchDirect) return null
+  const direct = source.fetchDirect
+  return (get) => direct(get)
 }
 
-function jsonGetter(fetchImpl: NonNullable<RefreshDeps['fetch']>, who: string): GetJson {
-  return async (url) => {
+/** Can this phone get the source at all: from the bucket, or itself? */
+export function feedAvailable(source: FeedSource<unknown, unknown>, base = FEEDS_URL): boolean {
+  return !!base || !!phoneFetcher(source)
+}
+
+/** Read an answer as text, at most `maxBytes`. */
+async function readCapped(res: Response, maxBytes: number, what: string): Promise<string> {
+  const declared = Number(res.headers.get('content-length') ?? NaN)
+  if (declared > maxBytes) {
+    void res.body?.cancel().catch(() => {})
+    throw new FeedRejected(`${what} is ${declared} bytes, over the ${maxBytes} this app takes`)
+  }
+  const text = await res.text()
+  if (text.length > maxBytes) throw new FeedRejected(`${what} is over the ${maxBytes} bytes this app takes`)
+  return text
+}
+
+/**
+ * JSON or text from a publisher or the bucket, within the app's time limit
+ * and `maxBytes` an answer; `who` names it in errors.
+ */
+export function phoneGetJson(who: string, fetchImpl: FetchImpl = defaultFetch, maxBytes = 40 * 1024 * 1024): GetJson {
+  const text = async (url: string, what = 'an answer') => {
     const res = await fetchImpl(url, { cache: 'no-cache' })
     if (!res.ok) throw serverError(res, who)
+    return readCapped(res, maxBytes, what)
+  }
+  const json = async (url: string, what = 'an answer') => {
+    const body = await text(url, what)
     try {
-      return await res.json()
+      return JSON.parse(body) as unknown
     } catch {
       throw new FeedRejected(`${who} sent something that isn't data`)
     }
   }
-}
-
-async function getText(fetchImpl: NonNullable<RefreshDeps['fetch']>, url: string, maxBytes: number): Promise<string> {
-  const res = await fetchImpl(url)
-  if (!res.ok) throw serverError(res, 'The fire data server')
-  const declared = Number(res.headers.get('content-length') ?? NaN)
-  if (declared > maxBytes) {
-    void res.body?.cancel().catch(() => {})
-    throw new FeedRejected(`a day's file is ${declared} bytes, over the ${maxBytes} this app takes`)
-  }
-  const text = await res.text()
-  if (text.length > maxBytes) throw new FeedRejected(`a day's file is over the ${maxBytes} bytes this app takes`)
-  return text
+  return Object.assign(json, { text })
 }
 
 /** A copy on the phone, read back without trusting it. null if there is none or it doesn't read. */
@@ -113,14 +136,20 @@ export async function readFeed<D>(source: FeedSource<D, unknown>): Promise<Store
   try {
     const stored = await readLatest<unknown>(source.id)
     if (!stored || stored.feed !== source.id || typeof stored.fetchedAt !== 'number') return null
-    return { ...stored, data: source.parse(stored.data), checkedAt: typeof stored.checkedAt === 'number' ? stored.checkedAt : stored.fetchedAt }
+    const data = source.parse(stored.data)
+    return {
+      ...stored,
+      data,
+      checkedAt: typeof stored.checkedAt === 'number' ? stored.checkedAt : stored.fetchedAt,
+      credit: typeof stored.credit === 'string' ? stored.credit : (source.creditOf?.(data) ?? source.credit),
+    }
   } catch (err) {
     console.warn(`Saved ${source.name} unreadable:`, err)
     return null
   }
 }
 
-/** The earlier days on the phone, newest first, each read back without trusting it. */
+/** The earlier days on the phone, newest first, each read back without trusting it. Loads them all: prefer feedDayList and readFeedDay. */
 export async function readFeedDays<H>(source: Pick<FeedSource<unknown, H>, 'id' | 'parseHistory'>): Promise<StoredDay<H>[]> {
   const out: StoredDay<H>[] = []
   for (const d of await readDays<unknown>(source.id).catch(() => [])) {
@@ -151,14 +180,16 @@ export async function readFeedDay<H>(source: Pick<FeedSource<unknown, H>, 'id' |
 /** Save a new copy as the one shown, and as its day's entry. */
 async function save<D>(source: FeedSource<D, unknown>, copy: StoredCopy<D>): Promise<void> {
   await writeLatest(copy as StoredCopy)
-  await writeDay({ feed: source.id, day: copy.day, fetchedAt: copy.fetchedAt, data: source.history(copy.data) })
+  await writeDay({ feed: source.id, day: copy.day, fetchedAt: copy.fetchedAt, data: source.history(copy.data), ...(copy.sha256 ? { sha256: copy.sha256 } : {}) })
 }
 
 /** A day's file from the bucket, checked against the index's size and sha256, then read without trusting it. */
-async function fetchDay<D>(source: FeedSource<D, unknown>, base: string, entry: FeedIndex['days'][number], fetchImpl: NonNullable<RefreshDeps['fetch']>) {
+async function fetchDay<D>(source: FeedSource<D, unknown>, base: string, entry: FeedIndex['days'][number], fetchImpl: FetchImpl) {
   if (entry.bytes > source.maxBytes) throw new FeedRejected(`the ${entry.day} file is ${entry.bytes} bytes, over the ${source.maxBytes} this app takes`)
   // By its sha256, so no cache along the way can hand back an older copy.
-  const text = await getText(fetchImpl, `${base}${feedDayKey(source.id, entry.day)}?v=${entry.sha256.slice(0, 16)}`, source.maxBytes)
+  const res = await fetchImpl(`${base}${feedDayKey(source.id, entry.day)}?v=${entry.sha256.slice(0, 16)}`)
+  if (!res.ok) throw serverError(res, 'The fire data server')
+  const text = await readCapped(res, source.maxBytes, `the ${entry.day} file`)
   if (sha256OfText(text) !== entry.sha256) throw new FeedRejected(`the ${entry.day} file didn't match its checksum`)
   let doc
   try {
@@ -176,15 +207,22 @@ async function fetchDay<D>(source: FeedSource<D, unknown>, base: string, entry: 
   return { doc, data }
 }
 
-/** Earlier days the bucket has and the phone doesn't (it was out of signal): each fetched once. */
-async function fillDays<D>(source: FeedSource<D, unknown>, base: string, index: FeedIndex, today: string, fetchImpl: NonNullable<RefreshDeps['fetch']>): Promise<string[]> {
-  const have = new Set(await storedDayKeys(source.id))
+/**
+ * Earlier days from the bucket: those the phone doesn't have (it was out of
+ * signal), and those that changed there since the phone took them (a day's
+ * file is rewritten until the day ends: yesterday's afternoon). Each by its
+ * sha256, so an unchanged day is never fetched twice. The day of the copy
+ * shown is left to the refresh itself.
+ */
+async function fillDays<D>(source: FeedSource<D, unknown>, base: string, index: FeedIndex, today: string, shown: string | undefined, fetchImpl: FetchImpl): Promise<string[]> {
+  const have = await readDayShas(source.id)
   const filled: string[] = []
   for (const entry of index.days) {
-    if (have.has(entry.day) || !isKept(entry.day, today)) continue
+    if (entry.day === shown || !isKept(entry.day, today)) continue
+    if (have.has(entry.day) && have.get(entry.day) === entry.sha256) continue
     try {
       const { doc, data } = await fetchDay(source, base, entry, fetchImpl)
-      await writeDay({ feed: source.id, day: entry.day, fetchedAt: Date.parse(doc.fetchedAt), data: source.history(data) })
+      await writeDay({ feed: source.id, day: entry.day, fetchedAt: Date.parse(doc.fetchedAt), data: source.history(data), sha256: entry.sha256 })
       filled.push(entry.day)
     } catch (err) {
       // Tried again at the next refresh.
@@ -216,18 +254,19 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
   const now = (deps.now ?? Date.now)()
   const today = dayOf(now)
   const prev = await readFeed(source)
+  const itself = phoneFetcher(source)
+  if (!base && !itself) return { status: 'not-set-up', copy: prev, filled: [] }
   let problem: unknown = null
   let index: FeedIndex | null = null
-  let filled: string[] = []
   const done = async (r: Omit<RefreshResult<D>, 'filled'>): Promise<RefreshResult<D>> => {
-    if (index && base) filled = await fillDays(source, base, index, today, fetchImpl).catch(() => [])
+    const filled = index && base ? await fillDays(source, base, index, today, r.copy?.day, fetchImpl).catch(() => []) : []
     await expireDays(source.id, today).catch(() => [])
     return { ...r, filled }
   }
 
   if (base) {
     try {
-      index = parseFeedIndex(await jsonGetter(fetchImpl, 'The fire data server')(`${base}${feedIndexKey(source.id)}`, 'index'), source.id)
+      index = parseFeedIndex(await phoneGetJson('The fire data server', fetchImpl, 1024 * 1024)(`${base}${feedIndexKey(source.id)}`, 'the index'), source.id)
       const checkedAt = Date.parse(index.checkedAt)
       const newest = index.days[0]
       if (!newest) throw new FeedRejected('the server has no copy yet')
@@ -244,7 +283,16 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
         // The phone fetched from the publisher more recently than the job did: keep its own.
         return done({ status: 'current', copy: prev })
       }
-      const copy: StoredCopy<D> = { feed: source.id, day: doc.day, fetchedAt, checkedAt: Math.max(fetchedAt, Math.min(checkedAt, now)), from: 'bucket', sha256: newest.sha256, data }
+      const copy: StoredCopy<D> = {
+        feed: source.id,
+        day: doc.day,
+        fetchedAt,
+        checkedAt: Math.max(fetchedAt, Math.min(checkedAt, now)),
+        from: 'bucket',
+        sha256: newest.sha256,
+        credit: doc.credit || (source.creditOf?.(data) ?? source.credit),
+        data,
+      }
       await save(source, copy)
       return done({ status: 'updated', copy })
     } catch (err) {
@@ -252,19 +300,19 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
     }
   }
 
-  if (!source.fetchDirect) return done({ status: 'kept', copy: prev, problem })
+  if (!itself) return done({ status: 'kept', copy: prev, problem })
   try {
-    const getJson = jsonGetter(fetchImpl, source.publisher)
+    const getJson = phoneGetJson(source.publisher, fetchImpl, source.maxBytes)
     let data: D
     try {
-      data = await source.fetchDirect(getJson)
+      data = source.parse(await itself(getJson))
     } catch (err) {
       // Broken data from the publisher is a rejection, not a lost signal.
       throw (err as { failure?: unknown })?.failure || isRejected(err) ? err : new FeedRejected(`${source.publisher} sent broken data`, undefined, { cause: err })
     }
     const why = source.implausible(data, prev ? { data: prev.data, fetchedAt: prev.fetchedAt } : null, now)
     if (why) throw new FeedRejected(why, why)
-    const copy: StoredCopy<D> = { feed: source.id, day: today, fetchedAt: now, checkedAt: now, from: 'direct', data }
+    const copy: StoredCopy<D> = { feed: source.id, day: today, fetchedAt: now, checkedAt: now, from: 'direct', credit: source.creditOf?.(data) ?? source.credit, data }
     await save(source, copy)
     return done({ status: 'updated', copy })
   } catch (err) {

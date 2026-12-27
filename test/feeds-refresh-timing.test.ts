@@ -26,7 +26,7 @@ vi.mock('../src/lib/feeds/client', async (original) => ({
   refreshFeed: async (): Promise<RefreshResult<unknown>> => {
     fake.calls.push(Date.now())
     if (fake.fail) return { status: 'kept', copy: fake.saved, problem: new Error('offline'), filled: [] }
-    fake.saved = { feed: 'fires', day: '2026-12-26', fetchedAt: Date.now(), checkedAt: Date.now(), from: 'bucket', data: {} }
+    fake.saved = { feed: 'fires', day: '2026-12-26', fetchedAt: Date.now(), checkedAt: Date.now(), from: 'bucket', credit: '', data: {} }
     return { status: 'updated', copy: fake.saved, filled: [] }
   },
 }))
@@ -94,7 +94,7 @@ describe('by itself, with nobody tapping refresh', () => {
   })
 
   it('a copy 5 minutes old at start isn’t fetched again', async () => {
-    fake.saved = { feed: 'fires', day: '2026-12-26', fetchedAt: Date.now() - 300_000, checkedAt: Date.now() - 300_000, from: 'bucket', data: {} }
+    fake.saved = { feed: 'fires', day: '2026-12-26', fetchedAt: Date.now() - 300_000, checkedAt: Date.now() - 300_000, from: 'bucket', credit: '', data: {} }
     await mount(true)
     expect(fake.calls).toHaveLength(0)
     await advance(56 * 60_000)
@@ -132,6 +132,22 @@ describe('by itself, with nobody tapping refresh', () => {
     online = false
     await advance(5 * HOUR)
     expect(fake.calls).toHaveLength(2)
+  })
+
+  it('a job-only source with no bucket: not set up, never refreshed, nothing to report', async () => {
+    const jobOnly = { ...firesSource, id: 'test-job-only', phoneFetch: false as const }
+    let state!: ReturnType<typeof useFeed>
+    function Harness() {
+      state = useFeed(jobOnly, { wanted: true, deps: { base: '' } })
+      return null
+    }
+    root = createRoot(document.createElement('div'))
+    await act(async () => root.render(createElement(Harness)))
+    await act(async () => void window.dispatchEvent(new Event('online')))
+    await advance(24 * HOUR)
+    expect(fake.calls).toHaveLength(0)
+    expect(state.available).toBe(false)
+    expect(state.problem).toBeNull()
   })
 
   it('only while wanted (Live fires on, or a map saved from a fire): switched on, it refreshes', async () => {

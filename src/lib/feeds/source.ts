@@ -10,12 +10,22 @@
 // Shared by the app and the job: no DOM, no Node, imports carry .ts.
 
 /**
- * Fetch a URL and parse its JSON, within limits set by whoever calls the
- * source: the phone's time limit (src/lib/net.ts) or the job's, and a cap on
- * the bytes read. Throws when it can't, or when the server answered with an
- * error. `what` names the request in messages ("fire perimeters").
+ * Fetch from a publisher, within limits set by whoever calls the source: a
+ * time limit (the phone's, src/lib/net.ts, or the job's) and a cap on the
+ * bytes read from one answer (the source's `maxBytes`). Both throw when they
+ * can't, or when the server answered with an error. `what` names the request
+ * in messages ("fire perimeters"). A source may call them as often as it
+ * needs in one fetch (several files, several pages).
  */
-export type GetJson = (url: string, what: string) => Promise<unknown>
+export interface GetJson {
+  /** The answer's JSON. */
+  (url: string, what: string): Promise<unknown>
+  /** The answer as text (CSV, say). */
+  text: (url: string, what: string) => Promise<string>
+}
+
+/** What the job hands a source: its fetchers, and its publisher key if it has `keyEnv`. */
+export type FetchFor<D> = (get: GetJson, key?: string) => Promise<D>
 
 export interface FeedSource<D = unknown, H = unknown> {
   /** Folder in the bucket and key on the phone: a FEED_ID_RE id, e.g. `fires`. */
@@ -24,27 +34,40 @@ export interface FeedSource<D = unknown, H = unknown> {
   name: string
   /** Who publishes it: "BC Wildfire Service". */
   publisher: string
-  /** The credit its licence asks for, as plain text (the map shows its own HTML credit). */
-  credit: string
   /**
-   * Fetch it from the publisher. Both the job and the phone call this; the
-   * phone does when there is no bucket, or the bucket's copy is old.
-   * Leave it out for a source the phone can't fetch itself (one that needs
-   * a key): the phone then gets it from the bucket only.
+   * The credit its licence asks for, as plain text: what a copy carries
+   * unless `creditOf` says otherwise. The map shows its own HTML credit.
    */
-  fetchDirect?: (get: GetJson, key?: string) => Promise<D>
+  credit: string
+  /** The credit of one copy, for a source whose copies can come from more than one publisher. */
+  creditOf?: (data: D) => string
+  /**
+   * How the daily job fetches it from its publisher. Without it the job
+   * skips the source.
+   */
+  fetchDirect?: FetchFor<D>
+  /**
+   * How a phone fetches it itself, when there is no bucket, the bucket
+   * can't be reached, or its copy is over 3 hours old:
+   *  - left out: as the job does (`fetchDirect`), unless it needs a key;
+   *  - `false`: never ("job only": a publisher whose server sends no CORS
+   *    headers, or that wants a key). With no bucket such a source is "not
+   *    set up" on the phone, which is not a problem to report;
+   *  - a function: the phone's own way, from another publisher, say.
+   */
+  phoneFetch?: false | ((get: GetJson) => Promise<D>)
   /**
    * For a source whose publisher wants a key: the name of the environment
    * variable (a repository secret) the job reads it from and hands to
-   * fetchDirect. The phone never has it, so such a source reaches phones
-   * through the bucket only. The job never prints a URL, so a key in one
-   * stays out of its log.
+   * fetchDirect. The phone never has it. The job never prints a URL, so a
+   * key in one stays out of its log.
    */
   keyEnv?: string
   /**
    * Read data that came from anywhere (the publisher, the bucket, the
    * phone's own store) without trusting it: check its shape, keep only what
-   * the app uses, and return it. Throws with the reason.
+   * the app uses, and return it. Throws with the reason. Reading a copy
+   * again must give it back unchanged.
    */
   parse: (raw: unknown) => D
   /**
@@ -57,6 +80,14 @@ export interface FeedSource<D = unknown, H = unknown> {
   history: (data: D) => H
   /** Read a kept day's data back without trusting it (from the phone's store). Throws with the reason. */
   parseHistory: (raw: unknown) => H
-  /** The biggest day file the job writes or the phone accepts, in bytes. */
+  /** The biggest answer the source reads from one request, and the biggest day file the job writes or a phone takes, in bytes. */
   maxBytes: number
+  /** The most `feeds/<id>/` may hold, every day and the index together. Default: (KEEP_DAYS + 1) × maxBytes. */
+  maxFolderBytes?: number
+  /**
+   * How often the job fetches it, in minutes (the job runs hourly; a source
+   * that isn't due is left as it is). A number, or a function of the time
+   * for a source that wants more in fire season. Default: 60.
+   */
+  jobEveryMinutes?: number | ((now: number) => number)
 }

@@ -1,6 +1,7 @@
-// The daily job's way of fetching JSON from a publisher: a time limit, a cap
-// on the bytes read, and errors that name the request but never its URL (a
-// publisher's key can be in one; docs/daily-fire-data.md §3).
+// The daily job's way of fetching from a publisher: a time limit, a cap on
+// the bytes read from one answer (the source's `maxBytes`), and errors that
+// name the request but never its URL (a publisher's key can be in one;
+// docs/daily-fire-data.md §3). JSON or text (CSV).
 
 import type { GetJson } from '../../src/lib/feeds/source.ts'
 
@@ -13,10 +14,10 @@ export interface GetOptions {
 }
 
 export function nodeGetJson({ timeoutMs = 90_000, maxBytes = 60 * 1024 * 1024, fetchImpl = fetch }: GetOptions = {}): GetJson {
-  return async (url, what) => {
+  const text = async (url: string, what: string): Promise<string> => {
     let res: Response
     try {
-      res = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs), headers: { Accept: 'application/json' } })
+      res = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs), headers: { Accept: 'application/json, text/csv, text/plain' } })
     } catch (err) {
       const name = (err as Error)?.name
       throw new Error(`${what}: ${name === 'TimeoutError' || name === 'AbortError' ? `no answer in ${timeoutMs / 1000} s` : 'no connection'}`)
@@ -49,10 +50,15 @@ export function nodeGetJson({ timeoutMs = 90_000, maxBytes = 60 * 1024 * 1024, f
       }
       chunks.push(step.value)
     }
+    return Buffer.concat(chunks).toString('utf8')
+  }
+  const json = async (url: string, what: string): Promise<unknown> => {
+    const body = await text(url, what)
     try {
-      return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      return JSON.parse(body)
     } catch {
       throw new Error(`${what}: the answer isn't JSON`)
     }
   }
+  return Object.assign(json, { text })
 }

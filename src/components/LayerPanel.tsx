@@ -7,10 +7,9 @@ export function dayLabel(day: string, full = false): string {
   return d.toLocaleDateString('en-CA', { weekday: 'short', day: 'numeric', ...(full ? { month: 'short' } : {}), timeZone: 'UTC' })
 }
 
-/** "18:05": when a copy was taken, in BC time. */
+/** "18:05": when a copy was taken, in the phone's own time. */
 function timeLabel(at: number): string {
-  const opts: Intl.DateTimeFormatOptions = { timeZone: 'America/Vancouver', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
-  return new Date(at).toLocaleTimeString('en-CA', opts)
+  return new Date(at).toLocaleTimeString('en-CA', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 }
 import { ThemeRow } from './ThemeSetting'
 
