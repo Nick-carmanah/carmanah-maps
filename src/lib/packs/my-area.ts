@@ -77,23 +77,44 @@ async function readPack(store: FileStore, id: string): Promise<PackManifest | nu
   }
 }
 
+/** Every map file a pack.json lists is there, at its listed size. */
+async function filesComplete(store: FileStore, id: string, m: PackManifest): Promise<boolean> {
+  for (const file of m.files) if ((await store.size(`${id}/${file.name}`)) !== file.bytes) return false
+  return true
+}
+
 /**
  * The phone's file store writes a file beside the old one, then deletes the
- * old one and renames the new one in (iOS can't rename over a file). A stop
- * between the two leaves `pack.json.writing` and no `pack.json`, and the map
- * would drop off the list with its files still there. Finish the swap, if the
- * waiting copy is a whole pack.json for this folder.
+ * old one and renames the new one in (iOS can't rename over a file). A stop,
+ * or a rename that fails, between the two leaves `pack.json.writing` and no
+ * `pack.json` (the store keeps the copy then), and the map would drop off the
+ * list with its files still there. Finish the swap, if the waiting copy is a
+ * whole pack.json for this folder and every map file it lists is there at its
+ * size; otherwise leave the folder as it is.
  */
 async function finishSwap(store: FileStore, id: string): Promise<PackManifest | null> {
   try {
     const blob = await store.read(`${id}/${MANIFEST}.writing`)
     if (!blob) return null
     const m = parseManifest(JSON.parse(await blob.text()))
-    if (m.id !== id) return null
+    if (m.id !== id || !(await filesComplete(store, id, m))) return null
     await store.rename(`${id}/${MANIFEST}.writing`, `${id}/${MANIFEST}`)
     return m
   } catch {
     return null
+  }
+}
+
+/**
+ * A download writes pack.json, then removes its job.json. A stop between the
+ * two leaves job.json, with the name and outline it was started with, beside
+ * a finished pack for good: remove it once the pack is complete.
+ */
+async function clearFinishedJob(store: FileStore, id: string, m: PackManifest): Promise<void> {
+  try {
+    if ((await store.size(`${id}/${JOB}`)) !== null && (await filesComplete(store, id, m))) await store.remove(`${id}/${JOB}`)
+  } catch {
+    // Left for the next start.
   }
 }
 
@@ -115,10 +136,12 @@ async function jobName(store: FileStore, id: string): Promise<string | null> {
  * the area is ("Area 50.239, -121.583"), the outline dropped. Nothing else
  * changes, so this can never damage a saved map:
  *
- *  - Only pack.json is written, whole, and every store writes a file whole or
- *    not at all (the phone's file store writes a copy, then renames it over;
- *    the browser's commits a file on close; IndexedDB in one transaction).
- *    A map is either still the old one or the new one, never half of each.
+ *  - Only pack.json is written, whole. The browser's store commits a file on
+ *    close and IndexedDB writes in one transaction, so the old one stays until
+ *    the new one is in. The phone's store writes a copy, deletes the old one,
+ *    then renames the copy in; if a stop or an error comes between those, the
+ *    copy is kept as `pack.json.writing` and put back at the next start
+ *    (finishSwap). A map is either the old one or the new one, never half.
  *  - No map file is moved, renamed or deleted, and the folder keeps its name.
  *  - Each pack on its own: one that can't be read or written is left as it
  *    was, and the others carry on. Reading it again just before writing
@@ -128,8 +151,9 @@ async function jobName(store: FileStore, id: string): Promise<string | null> {
  *    keeps the old name and shape until they finish; the pack they become is
  *    converted at the next start.
  *
- * Before that, a pack.json whose rewrite a stop cut short on the phone is put
- * back (finishSwap), whatever wrote it.
+ * Before that, a pack.json whose rewrite was cut short on the phone is put
+ * back (finishSwap), whatever wrote it, and a finished download's leftover
+ * job.json is removed (clearFinishedJob).
  *
  * What stays: the folder's name, which an older version made from the area's
  * name. Renaming the folder means moving the map's files, which can't be made
@@ -155,6 +179,7 @@ export async function tidyOldPersonalPacks(store: FileStore): Promise<{ from: st
       continue // can't be read now: leave it as it is
     }
     if (!m) m = await finishSwap(store, id)
+    if (m) await clearFinishedJob(store, id, m)
     if (m && isOldPersonalPack(m)) old.push({ id, m })
     else if (m) names.push(m.name)
     else {

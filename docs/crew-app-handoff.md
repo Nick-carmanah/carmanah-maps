@@ -274,7 +274,7 @@ Filesystem plugin isn't there, the call removes the database and settings,
 then rejects (`files: the phone's file storage can't be reached …`), so you
 know to try again; it never reports success with the files left behind.
 It knows it is in the store app by the address: `capacitor://localhost` on an
-iPhone (any address that isn't http or https counts) and `https://localhost`
+iPhone (any address that isn't http, https or file counts) and `https://localhost`
 in Android's web view, the app's `server` settings today (§7 item 4). If the
 app were ever served from another https host name and a page called it
 without Capacitor, it couldn't tell it was in the app, and would remove the

@@ -114,7 +114,7 @@ export class PackRegistry {
   private async read(): Promise<void> {
     this.files ??= await this.open()
     // Once per page, before the list: packs made from someone's own area by an
-    // older version become what "My area" saves now (./my-area.ts).
+    // older version are renamed in place, their outline dropped (./my-area.ts).
     if (this.files && !this.tidied) {
       this.tidied = true
       this.renamed = await tidyOldPersonalPacks(this.files).catch((err) => {

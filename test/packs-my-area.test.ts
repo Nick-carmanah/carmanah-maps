@@ -301,11 +301,76 @@ describe('"My area" packs an older version saved', () => {
     const id = 'map-view-50-100-121-500-20261201'
     t.cap.files.set(`LIBRARY_NO_CLOUD/maps/_packs/${id}/pack.json.writing`, new TextEncoder().encode(JSON.stringify(manifest(id, 'Map view 50.100, -121.500', { perimeter: null }))))
     t.cap.files.set(`LIBRARY_NO_CLOUD/maps/_packs/${id}/basemap.pmtiles`, new TextEncoder().encode('BASE3'))
+    t.cap.files.set(`LIBRARY_NO_CLOUD/maps/_packs/${id}/terrain.pmtiles`, new TextEncoder().encode('TERR3'))
     // A stray copy that isn't this folder's pack is left alone.
     t.cap.files.set(`LIBRARY_NO_CLOUD/maps/_packs/stray-20261201/pack.json.writing`, new TextEncoder().encode(JSON.stringify(manifest('other-id', 'Map view 1.000, 2.000'))))
     const registry = await pageLoad()
     expect(registry.packs.map((p) => p.id)).toEqual([id])
-    expect(t.cap.paths().filter((p) => p.includes(id))).toEqual([`maps/_packs/${id}/basemap.pmtiles`, `maps/_packs/${id}/pack.json`])
+    expect(t.cap.paths().filter((p) => p.includes(id))).toEqual([
+      `maps/_packs/${id}/basemap.pmtiles`,
+      `maps/_packs/${id}/pack.json`,
+      `maps/_packs/${id}/terrain.pmtiles`,
+    ])
     expect(t.cap.file('maps/_packs/stray-20261201/pack.json.writing')).toBeDefined()
+  })
+
+  it('doesn’t put a waiting pack.json back when a map file it lists is missing or short', async () => {
+    const t = await setup()
+    const put = (path: string, text: string) => t.cap.files.set(`LIBRARY_NO_CLOUD/maps/_packs/${path}`, new TextEncoder().encode(text))
+    const missing = 'map-view-1-000-2-000-20261201'
+    put(`${missing}/pack.json.writing`, JSON.stringify(manifest(missing, 'Map view 1.000, 2.000', { perimeter: null })))
+    put(`${missing}/basemap.pmtiles`, 'BASE4') // terrain.pmtiles is gone
+    const short = 'map-view-3-000-4-000-20261201'
+    put(`${short}/pack.json.writing`, JSON.stringify(manifest(short, 'Map view 3.000, 4.000', { perimeter: null })))
+    put(`${short}/basemap.pmtiles`, 'BASE5')
+    put(`${short}/terrain.pmtiles`, 'TER') // 3 of 5 bytes
+    const registry = await pageLoad()
+    expect(registry.packs).toEqual([])
+    expect(t.cap.file(`maps/_packs/${missing}/pack.json.writing`)).toBeDefined()
+    expect(t.cap.file(`maps/_packs/${short}/pack.json.writing`)).toBeDefined()
+    expect(t.cap.file(`maps/_packs/${missing}/pack.json`)).toBeUndefined()
+  })
+
+  it('keeps the new pack.json when the phone’s rename fails after the old one was deleted, and puts it back at the next start', async () => {
+    const t = await setup()
+    seedPhone(t.cap)
+    const id = 'k61067-20261201'
+    vi.resetModules()
+    const { openSharedPackFiles } = await import('../src/lib/storage/files')
+    const store = (await openSharedPackFiles())!
+    const next = { ...manifest(id, 'Made-up Fire (K61067)', { fireNumber: 'K61067', perimeter: null }), bufferKm: 5 }
+    t.cap.failNext('rename', () => new Error('rename failed'))
+    await expect(store.write(`${id}/pack.json`, [JSON.stringify(next)])).rejects.toThrow(/rename failed/)
+    t.cap.failNext('rename', () => undefined)
+    // The old pack.json is gone; the new one waits beside it.
+    expect(t.cap.file(`maps/_packs/${id}/pack.json`)).toBeUndefined()
+    expect(JSON.parse(new TextDecoder().decode(t.cap.file(`maps/_packs/${id}/pack.json.writing`)))).toMatchObject({ bufferKm: 5 })
+    // Its map files are listed as 5 bytes each; give it the files it lists, as a real pack has.
+    t.cap.files.set(`LIBRARY_NO_CLOUD/maps/_packs/${id}/basemap.pmtiles`, new TextEncoder().encode('BASE6'))
+    t.cap.files.set(`LIBRARY_NO_CLOUD/maps/_packs/${id}/terrain.pmtiles`, new TextEncoder().encode('TERR6'))
+    const registry = await pageLoad()
+    expect(registry.packs.find((p) => p.id === id)).toMatchObject({ name: 'Made-up Fire (K61067)', bufferKm: 5 })
+    expect(t.cap.file(`maps/_packs/${id}/pack.json.writing`)).toBeUndefined()
+  })
+
+  it('removes a finished download’s leftover job.json, with its old name and outline, once the pack is complete', async () => {
+    const t = await setup()
+    const put = (path: string, text: string) => t.cap.files.set(`LIBRARY_NO_CLOUD/maps/_packs/${path}`, new TextEncoder().encode(text))
+    const job = (id: string) => JSON.stringify({ id, name: PRIVATE_NAME, kind: 'cut', state: 'running', area: { rings: [DRAWN], bufferM: 0 }, files: [] })
+    // Stopped after pack.json was written, before job.json was removed.
+    const done = 'area-50-239-121-583-20261205'
+    put(`${done}/pack.json`, JSON.stringify(manifest(done, BOX_NAME, { perimeter: null })))
+    put(`${done}/basemap.pmtiles`, 'BASE7')
+    put(`${done}/terrain.pmtiles`, 'TERR7')
+    put(`${done}/job.json`, job(done))
+    // The same, but a map file is missing: left as it is.
+    const partial = 'area-1-000-2-000-20261205'
+    put(`${partial}/pack.json`, JSON.stringify(manifest(partial, 'Area 1.000, 2.000', { perimeter: null })))
+    put(`${partial}/basemap.pmtiles`, 'BASE8')
+    put(`${partial}/job.json`, job(partial))
+    await pageLoad()
+    expect(t.cap.file(`maps/_packs/${done}/job.json`)).toBeUndefined()
+    expect(t.cap.file(`maps/_packs/${done}/basemap.pmtiles`)).toBeDefined()
+    expect(t.cap.file(`maps/_packs/${partial}/job.json`)).toBeDefined()
   })
 })
