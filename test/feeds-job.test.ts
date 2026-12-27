@@ -589,7 +589,9 @@ describe('the deploy workflow', () => {
     expect(said({ FEEDS_RESULT: 'success', SITE: 'unreadable', SOURCES: 'failed', DEPLOY: 'skipped' })).toMatch(/couldn't be read \(tried three times\), so nothing was deployed/)
     // Asked to start afresh, and the publisher down too: not told to tick what was just ticked.
     const afresh = said({ FEEDS_RESULT: 'success', SITE: 'unreadable', SOURCES: 'failed', DEPLOY: 'skipped', AFRESH: 'true' })
-    expect(afresh).toMatch(/^::error title=Daily fire data::Started afresh as asked, but today's fire data couldn't be fetched either: BC Wildfire Service couldn't be reached/)
+    expect(afresh).toMatch(
+      /^::error title=Daily fire data::Started afresh as asked, but today's fire data couldn't be fetched either: its publisher \(BC Wildfire Service for fires, NASA FIRMS for heat detections\) couldn't be reached/,
+    )
     expect(afresh).not.toMatch(/tried three times/)
     expect(failed).toContain("AFRESH: ${{ inputs.start_fire_data_afresh == true && 'true' || 'false' }}")
     expect(said({ FEEDS_RESULT: 'success', SITE: 'complete', SOURCES: 'ok', DEPLOY: 'failure' })).toMatch(/the deploy didn't finish/)

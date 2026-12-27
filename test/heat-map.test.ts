@@ -1,13 +1,16 @@
 /**
  * Heat detections on the map: what is shown and how (src/map/heat-layers.ts),
  * what is said about it (src/lib/heat/layer.ts), what a tap opens
- * (src/map/tap-target.ts), the credit, and getting the file (src/lib/heat/load.ts).
+ * (src/map/tap-target.ts), and the credit. Getting the file: the daily feed
+ * (test/heat-daily-feed.test.ts, test/heat-layer-switch.test.ts).
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { convertFiles } from '../src/lib/heat/convert'
-import { decodeHeatFile, encodeHeatFile, MAX_FILE_BYTES, type HeatDetection, type HeatSet } from '../src/lib/heat/format'
+import { whenLabel } from '../src/lib/feeds/age'
+import { FeedRejected } from '../src/lib/feeds/client'
+import { HeatFileError, type HeatDetection, type HeatSet } from '../src/lib/heat/format'
 import {
   AGE_STEPS,
   ageStep,
@@ -17,6 +20,7 @@ import {
   frpText,
   HEAT_CREDIT,
   HEAT_NOTE,
+  heatNotSaved,
   heatPrintCredit,
   heatProblem,
   heatStatus,
@@ -26,7 +30,6 @@ import {
   squareText,
   thinnedText,
 } from '../src/lib/heat/layer'
-import { fetchHeat, readSaved } from '../src/lib/heat/load'
 import { netError } from '../src/lib/net'
 import { attributionLines } from '../src/lib/send-area'
 import { formatDistance } from '../src/lib/units'
@@ -141,9 +144,83 @@ describe('what the layer says', () => {
   })
 
   it('says how old the set on the phone is, and how many are shown', () => {
-    expect(heatStatus(null, NOW)).toEqual({ line: 'Not loaded yet', warn: false, shown: 0 })
+    expect(heatStatus(null, NOW)).toEqual({ line: 'No heat data on this phone yet', warn: false, shown: 0 })
+    expect(heatStatus(null, NOW, { reading: true })).toEqual({ line: 'Reading the heat kept on this phone…', warn: false, shown: 0 })
     expect(heatStatus(SET, NOW + 2 * H)).toEqual({ line: 'Updated 2 h ago · 8 shown', warn: false, shown: 8 })
-    expect(heatStatus(SET, NOW, true).line).toBe('Updating…')
+    expect(heatStatus(SET, NOW, { refreshing: true }).line).toBe('Updating…')
+  })
+
+  it('says "updated" as of the daily job’s last look at NASA’s files, not when the detections were first fetched', () => {
+    // The same detections all afternoon: the day file stays as it was, the job checks hourly.
+    const checked = { ...SET, checkedAt: NOW + 5 * H }
+    expect(heatStatus(checked, NOW + 5 * H + 20 * 60_000).line).toBe('Updated 20 min ago · 8 shown')
+    expect(heatPrintCredit(checked)).toContain('as of 2026-07-20 17:00 UTC.')
+    // Old by the last check, not by the first fetch.
+    expect(heatStatus(checked, NOW + 26 * H).warn).toBe(false)
+    expect(heatStatus(checked, NOW + 30 * H).line).toMatch(/^Old: updated 25 h ago/)
+  })
+
+  it('with the layer off, nothing is on the map: the row says off, and how old the heat is once read; never "shown"', () => {
+    expect(heatStatus(null, NOW, { off: true })).toEqual({ line: 'Off · satellite heat, from NASA', warn: false, shown: 0 })
+    expect(heatStatus(SET, NOW + 5 * 60_000, { off: true })).toEqual({ line: 'Off · updated 5 min ago', warn: false, shown: 0 })
+  })
+
+  it('says only what the phone holds: since when the data run, not "the last 5 days", when it holds less', () => {
+    // One day file: from the start of the day before.
+    const oneDay = { ...SET, hours: 30, covers: { from: NOW - 30 * H, gaps: [] } }
+    expect(heatStatus({ ...oneDay, detections: [] }, NOW + H).line).toBe(`Updated 1 h ago · no heat seen since ${whenLabel(NOW - 30 * H)}`)
+    expect(heatStatus(oneDay, NOW + H).line).toBe(`Updated 1 h ago · 8 shown, data from ${whenLabel(NOW - 30 * H)}`)
+    expect(heatStatus(oneDay, NOW + H).warn).toBe(false)
+    // Five days of it: as before.
+    expect(heatStatus({ ...SET, detections: [], covers: { from: NOW - 120 * H, gaps: [] } }, NOW + H).line).toBe('Updated 1 h ago · no heat seen in the last 5 days')
+  })
+
+  it('says a gap no copy covers, in the warning colour: heat then has no mark', () => {
+    const gap = { from: NOW - 50 * H, to: NOW - 37 * H }
+    const status = heatStatus({ ...SET, covers: { from: NOW - 120 * H, gaps: [gap] } }, NOW + H)
+    expect(status.line).toBe(`Updated 1 h ago · 8 shown · no data ${whenLabel(gap.from)} to ${whenLabel(gap.to)}`)
+    expect(status.warn).toBe(true)
+  })
+
+  it('"in the last 5 days" is never said with a gap: "no heat seen" only since the gap, the gap still said', () => {
+    // Last updated on the 23rd, today's file came, the days between didn't.
+    const gap = { from: NOW - 69 * H, to: NOW - 12 * H }
+    const held = { ...SET, detections: [], covers: { from: NOW - 120 * H, gaps: [gap] } }
+    const status = heatStatus(held, NOW + 13 * 60_000)
+    expect(status.line).not.toContain('in the last 5 days')
+    expect(status.line).toBe(`Updated 13 min ago · no heat seen since ${whenLabel(gap.to)} · no data ${whenLabel(gap.from)} to ${whenLabel(gap.to)}`)
+    expect(status.warn).toBe(true)
+    // Old, with a gap: from the gap's end to the last check.
+    expect(heatStatus(held, NOW + 30 * H).line).toMatch(new RegExp(`^Old: updated 30 h ago · no heat seen ${whenLabel(gap.to)} to ${whenLabel(NOW)} · no data `))
+  })
+
+  it('a copy 4 days old with nothing left: "no heat seen" only over the time it looked at, never "the last 5 days"', () => {
+    const line = heatStatus({ ...SET, detections: [] }, NOW + 4 * 24 * H).line
+    expect(line).toBe(`Old: updated 4 days ago · no heat seen ${whenLabel(NOW - 24 * H)} to ${whenLabel(NOW)}. Tap ↻ with signal.`)
+  })
+
+  it('a printed map says what it holds too', () => {
+    const gap = { from: NOW - 50 * H, to: NOW - 37 * H }
+    const held = { ...SET, covers: { from: NOW - 72 * H, gaps: [gap] } }
+    expect(heatPrintCredit(held, {}, NOW + H)).toBe(
+      'Heat detections: NASA FIRMS, as of 2026-07-20 12:00 UTC (data from 07-17 12:00, no data 07-18 10:00 to 07-18 23:00). Each square is the satellite pixel that saw heat. Not for tactical decisions.',
+    )
+    // The full 5 days: as before.
+    expect(heatPrintCredit(SET, {}, NOW + H)).toBe(heatPrintCredit(SET))
+  })
+
+  it('with the phone’s clock set back: copies dated after it aren’t shown and it says to check the date; a check "later" than the clock is given as a time, not "just now"', () => {
+    expect(heatStatus(null, NOW, { clockBehind: true })).toEqual({
+      line: "Some are dated after this phone's clock and aren't shown: check its date and time.",
+      warn: true,
+      shown: 0,
+    })
+    expect(heatStatus(SET, NOW + 3 * H, { clockBehind: true }).line).toBe(
+      "Some are dated after this phone's clock and aren't shown: check its date and time · 8 older shown, updated 3 h ago.",
+    )
+    const ahead = heatStatus({ ...SET, checkedAt: NOW + 5 * H }, NOW)
+    expect(ahead.line).not.toMatch(/just now/)
+    expect(ahead.line).toBe(`Updated on ${whenLabel(NOW + 5 * H)} · 8 shown`)
   })
 
   it('says when it is old, and when it is too old to show anything', () => {
@@ -182,9 +259,28 @@ describe('what the layer says', () => {
     )
     expect(heatProblem(netError('no-answer', 'x'), null, NOW)).toMatch(/^Couldn't load heat detections: the signal is too weak.*None are saved on this phone yet/)
     expect(heatProblem(netError('server', 'x', 503), null, NOW)).toMatch(/the server isn't working right now/)
-    expect(heatProblem(new Error('The heat detections file is from a newer version of the app.'), null, NOW)).toMatch(
+    expect(heatProblem(new HeatFileError('The heat detections file is from a newer version of the app.'), null, NOW)).toMatch(
       /^Couldn't load heat detections: the heat detections file is from a newer version of the app\. None/,
     )
+  })
+
+  it('a server with no heat detections yet: says so, not "isn’t working", and not to wait for signal', () => {
+    expect(heatProblem(netError('server', 'The fire data server answered 404', 404), null, NOW)).toBe(
+      "Couldn't load heat detections: the server doesn't have them yet. None are saved on this phone yet.",
+    )
+  })
+
+  it('a copy that wasn’t taken: plain words, never the console’s (sizes, checksums)', () => {
+    const big = new FeedRejected('the 2026-07-21 file is over the 16777216 bytes this app takes')
+    expect(heatProblem(big, NOW - H, NOW)).toBe("Couldn't update heat detections: what came from the server couldn't be used. Showing the ones saved 1 h ago.")
+    const newer = new FeedRejected("the 2026-07-21 file's data is broken", undefined, { cause: new HeatFileError('The heat detections file is from a newer version of the app. Update the app to read it.') })
+    expect(heatProblem(newer, NOW - H, NOW)).toMatch(/: the heat detections file is from a newer version of the app\. Update the app to read it\. Showing/)
+    expect(heatProblem(new FeedRejected('x', 'NASA was down.'), NOW - H, NOW)).toMatch(/: NASA was down\. Showing/)
+  })
+
+  it('a saved copy dated after the phone’s clock: given as its time, not "just now"; one the phone couldn’t keep: said', () => {
+    expect(heatProblem(netError('offline', 'x'), NOW + 5 * H, NOW)).toBe(`Couldn't update heat detections: there is no signal. Showing the ones saved on ${whenLabel(NOW + 5 * H)}.`)
+    expect(heatNotSaved()).toBe("Heat detections updated, but this phone couldn't save them: it may be full. They're shown until the app closes.")
   })
 })
 
@@ -506,65 +602,13 @@ describe('a tap', () => {
   })
 })
 
-describe('getting the file', () => {
-  const text = encodeHeatFile(SET)
-  const answer = (body: string, init: ResponseInit = {}) => (async () => new Response(body, init)) as unknown as typeof fetch
-
-  it('downloads and reads it', async () => {
-    const { set, text: kept } = await fetchHeat('https://example.test/heat.json', answer(text))
-    expect(set.detections).toHaveLength(8)
-    expect(kept).toBe(text)
-  })
-
-  it('says when the server fails', async () => {
-    await expect(fetchHeat('https://example.test/heat.json', answer('nope', { status: 503 }))).rejects.toMatchObject({ failure: 'server', status: 503 })
-  })
-
-  it('doesn’t read a file that says it is too big', async () => {
-    const big = answer(text, { headers: { 'content-length': String(MAX_FILE_BYTES + 1) } })
-    await expect(fetchHeat('https://example.test/heat.json', big)).rejects.toThrow(/too big/)
-  })
-
-  it('refuses something that isn’t a heat detections file', async () => {
-    await expect(fetchHeat('https://example.test/heat.json', answer('<html>Sign in</html>'))).rejects.toThrow(/isn't readable/)
-  })
-
-  it('refuses a file dated more than a day after the phone’s clock, says to check the date and time, and keeps the heat already shown', async () => {
-    const ahead = encodeHeatFile({ ...SET, madeAt: Date.now() + 30 * H, detections: [] })
-    const err = await fetchHeat('https://example.test/heat.json', answer(ahead)).catch((e: unknown) => e)
-    expect(heatProblem(err, NOW - 3 * H, NOW)).toBe(
-      "Couldn't update heat detections: the heat detections file is dated in the future. Check the phone's date and time. Showing the ones saved 3 h ago.",
-    )
-    // With none saved yet: no advice to wait for signal, which isn't the trouble.
-    expect(heatProblem(err, null, NOW)).toBe(
-      "Couldn't load heat detections: the heat detections file is dated in the future. Check the phone's date and time. None are saved on this phone yet.",
-    )
-  })
-
-  it('keeps heat already saved on the phone when the phone’s clock has since been set back', () => {
-    // Saved when the phone's clock said two days from now; the clock since set back to today.
-    const shift = Date.now() + 48 * H - SET.madeAt
-    const later = { ...SET, madeAt: SET.madeAt + shift, detections: SET.detections.map((d) => ({ ...d, t: d.t + shift })) }
-    const saved = { text: encodeHeatFile(later), savedAt: later.madeAt + H }
-    expect(() => decodeHeatFile(saved.text)).toThrow(/dated in the future/)
-    expect(readSaved(saved)?.detections).toHaveLength(SET.detections.length)
-    // A copy that was already wrong when it was saved isn't read.
-    expect(readSaved({ text: encodeHeatFile({ ...SET, madeAt: Date.now() + 30 * H }), savedAt: Date.now() })).toBeNull()
-  })
-
-  it('reads the saved copy back, and nothing from one it can’t read', () => {
-    expect(readSaved({ text, savedAt: NOW })?.detections).toHaveLength(8)
-    expect(readSaved({ text: '{"format":"carmanah-heat-detections","version":9}', savedAt: NOW })).toBeNull()
-    expect(readSaved(undefined)).toBeNull()
-    expect(readSaved({ savedAt: NOW } as never)).toBeNull()
-  })
-})
-
 describe('with nowhere to get them from', () => {
   it('isn’t offered at all: no row in Layers, nothing on the map', () => {
     const app = readFileSync(join(import.meta.dirname, '../src/App.tsx'), 'utf8')
     expect(app).toMatch(/heat=\{\s*heat\.configured && \(/)
     const hook = readFileSync(join(import.meta.dirname, '../src/hooks/useHeatDetections.ts'), 'utf8')
+    // Configured = the feeds' bucket (or the test site's own copy) is set: a phone can't fetch NASA's files itself.
+    expect(hook).toContain('const configured = feedAvailable(heatSource as FeedSource<unknown, unknown>)')
     expect(hook).toContain("const [enabled, setEnabled] = useState(() => configured && localStorage.getItem(ENABLED_KEY) === '1')")
   })
 })

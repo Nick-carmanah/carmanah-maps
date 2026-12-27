@@ -18,7 +18,19 @@ not every heat detection is a wildfire.
 
 - **Layers → Heat detections.** A switch, "Updated 2 h ago · 258 shown", and
   ↻ to get a new set with signal. While it is on: a key to the marks, and a
-  note on what they are and aren't.
+  note on what they are and aren't. While it is off the row says "Off" and,
+  once read, when the heat was updated ("Off · updated 5 min ago"; before
+  that "Off · satellite heat, from NASA"), and nothing is downloaded for it
+  by itself.
+- **It says only what the phone holds.** When the phone has less than the 5
+  days (the first days after the feed started, earlier days that didn't
+  download, a day the job was down), the row says since when ("13 shown,
+  data from Dec 26, 00:00"; "no heat seen since Dec 26, 00:00") and any gap
+  in the warning colour ("no data Dec 22, 10:17 to Dec 23, 00:00"); the key
+  shows only the steps the data reach, with the same words under it; a
+  printed map's credit says it too ("as of … UTC (data from 12-26 07:00)").
+  While the days kept on the phone are read it says "Reading the heat kept
+  on this phone…", nothing about "no heat".
 - **Zoomed out**, each detection is a round mark. Its age shows in four
   steps, by colour **and** by size, and the newest have a white middle:
 
@@ -58,12 +70,18 @@ not every heat detection is a wildfire.
   square"; "only the newest 20,000 squares drawn here"). The notes beside the
   scale bar get smaller (from 5.6 pt down to 4.4 pt) only when they wouldn't
   otherwise all fit: a letter page standing up with the grid, live fires and
-  heat on needs it.
+  heat on needs it. "As of" is when the set was last confirmed current
+  against NASA's files (the daily job's last look, the row's "updated"), not
+  when a satellite last passed: the newest detection can be hours older,
+  since passes are a few a day and NASA posts about 3 hours after one.
 
   | Page, with the UTM grid and live fires on | No heat | NASA heat | NRCan heat, cut, squares capped |
   |---|---|---|---|
   | Letter or Legal, standing up | 5.6 pt | 4.8 pt | 4.4 pt |
   | Letter or Legal on its side; Tabloid either way | 5.6 pt | 5.6 pt | 5.6 pt |
+
+  `test/pdf-credits.test.ts` holds this table, and that every credit line is
+  on the page whole, on each page size both ways.
 
   The smallest, rendered at 232 dpi (a made-up page: a plain grey map):
 
@@ -104,22 +122,55 @@ no mark doesn't mean no fire."
   informing about conditions at a local scale are not advised." That is why
   the note says to use it to know where to look.
 
-## Offline
+## Offline, and keeping it current
 
-The last set downloaded stays on the phone (the shared cache, beside Live
-fires) and is shown with its age. After a day the row says "Old: updated
-36 h ago … Tap ↻ with signal." in the warning colour; after 5 days nothing
-is left to show and it says so. A file dated more than a day after the
-phone's clock isn't read ("Couldn't update heat detections: the heat
-detections file is dated in the future. Check the phone's date and time.
-Showing the ones saved 3 h ago."): its heat would all show as new. The heat
-already on the phone stays, and so does a saved copy if the phone's clock is
-later set back: it is checked against when it was saved. The marks re-age every few minutes as the
-clock moves, with no download. The download uses the app's time limit
-(docs/no-signal.md): one weak bar gives up after about 8 s of silence and
-says so ("Couldn't update heat detections: the signal is too weak…
-Showing the ones saved 3 h ago."); a slow download that keeps coming is
-never cut off.
+Heat detections are the daily feed `heat`
+([daily-fire-data.md](daily-fire-data.md)): the hourly job reads NASA's
+files, and a phone keeps the newest copy and one copy a day for the last
+five days, in the same shared store as the fire data (`carmanah-feeds`).
+The map puts those days together, so what the phone holds of the last five
+days stays on it without signal, shown with its age. Each day's file reaches
+back to the start of the day before, so a phone holds the full five days
+only once it has five days' files: not in the first days after the feed
+starts, nor when an earlier day didn't download (the row then says so).
+
+- **While the layer is on** it keeps itself current as Live fires does: on
+  opening, when the app comes back to the front, and when the phone gets
+  signal back, if the copy is over 15 minutes old; and every hour while the
+  app stays open. ↻ asks at once. An hour with nothing new costs one small
+  file (the index: about 1 kB with five days in it).
+- **While it is off** nothing is read or downloaded by itself: the copy on
+  the phone can be a few MB, and isn't read at every start for a layer
+  nobody looks at. Switched off part way through an update, no earlier day
+  starts downloading (one already coming finishes) and nothing is said.
+  Switched on, it is read and, if it is over 15 minutes old, refreshed; with
+  nothing on the phone, or earlier days left when it was switched off, it is
+  asked for at once.
+- **"Updated"** is when the job last looked at NASA's files, not when the
+  detections were first fetched: NASA's files often don't change for hours
+  between passes, and the day's file is then left as it is.
+- **Old:** after a day the row says "Old: updated 36 h ago … Tap ↻ with
+  signal." in the warning colour; after 5 days nothing is left to show and it
+  says so.
+- **Our copy at any age.** A phone can't fetch NASA's files itself (NASA's
+  server doesn't let a web page read them), so it takes our copy however old
+  it is: if the job stops, the phone still gets the newest copy there is,
+  with its age. (Live fires, which a phone can fetch from BC Wildfire Service
+  itself, goes there instead once our copy is 3 hours old.)
+- **The phone's clock.** A copy made more than a day after the phone's
+  clock isn't shown, as before: its heat would all show as new. The row says
+  "Some are dated after this phone's clock and aren't shown: check its date
+  and time." Nothing is deleted: with the clock set right they show again. A
+  check "later" than the clock is given as a time ("Updated Jul 20, 14:17"),
+  not "just now", and the automatic checks carry on.
+- **One weak bar.** Downloads use the app's time limit
+  ([no-signal.md](no-signal.md)): a weak bar gives up after about 8 s of
+  silence and says so ("Couldn't update heat detections: the signal is too
+  weak… Showing the ones saved 3 h ago."); a slow download that keeps coming
+  is never cut off. A day file is refused past 16 MiB, counted as it
+  arrives, whatever the server says its size is.
+
+The marks re-age every few minutes as the clock moves, with no download.
 
 ## The source, and why
 
@@ -160,10 +211,10 @@ has been empty since 12 Nov) and Terra (NASA: observations ceased 1 Dec).
 
 ### What it means for freshness
 
-A detection reaches NASA's files about 3 hours after the pass. The layer is
-then as fresh as the job's schedule: hourly in fire season gives 3 to 4 hours
-behind the satellite; once a day gives up to about 27 hours. On the phone it
-is as old as its last download, and it says so.
+A detection reaches NASA's files about 3 hours after the pass. The job reads
+them every hour, so the layer is 3 to 4 hours behind the satellite, and a
+phone with the layer on and signal is within the hour after that. On the
+phone it is as old as its last check, and it says so.
 
 ## How big it gets
 
@@ -179,7 +230,20 @@ then the row itself says so in the warning colour ("… · only the newest
 there is no mark there may still have been heat earlier. A cut file never
 reads as "no heat here". The worst 2023 week came out at **63,795**
 detections, **2.9 MB** (476 KB compressed): repeats left out, nothing cut.
-The usual December day: 258 detections, 12 KB.
+The usual December day: 258 detections, 12 KB. On the daily feed each
+day's file holds that day and the day before: 13 detections, 990 bytes, at
+08:28 UTC on 27 December 2026 (the job's first run against NASA's own
+files).
+
+A phone reads a day file whole before keeping the newest 100,000: the
+JSON is parsed first, up to the 16 MiB a phone takes at all, then cut. The
+job's own files stay at most about 4.5 MB; a file near 16 MiB would take an
+old phone a second or more to read.
+
+In a busy season NASA's files change with each pass, a few times a day, so
+a phone with the layer on downloads that day's file a few times a day (at
+most about 4.5 MB, about 0.7 MB compressed), plus the day before's last copy
+once. Between passes an hourly check costs about 1 kB (the index).
 
 Measured on a Mac, not yet on a phone: reading a file of 100,000 detections
 takes 0.08 s; handing them to the map makes one pause of about 0.4 s, from
@@ -210,10 +274,10 @@ Shown in the map's corner while the layer is on, the way the others are
 | `src/lib/heat/format.ts` | The file the phone reads: its shape, writing it, and reading it as untrusted (a size cap, the shape checked, rows that make no sense skipped, at most 100,000). |
 | `src/lib/heat/convert.ts` | The converter: FIRMS VIIRS and MODIS CSVs and CWFIS daily and yearly CSVs in; BC plus the margin (47.5–61.5°N, 141–112°W) and the last 5 days kept; the same detection in two files once; too many thinned. Pure functions. |
 | `scripts/heat/convert.ts` | The converter by hand: `node scripts/heat/convert.ts J1_VIIRS_C2_Canada_7d.csv J2_VIIRS_C2_Canada_7d.csv MODIS_C6_1_Canada_7d.csv` writes `samples/heat-detections/heat.json` and says what it kept and left out. `--now`, `--hours`, `--bbox=`, `--max`, `--out`. |
-| `src/lib/heat/feed.ts` | Heat detections as a daily feed: BC days, a fetch's day file (from the start of yesterday in BC), reading one back, putting the kept days together on the phone, and what makes a fresh copy unbelievable (NASA's files empty an hour after a busy copy). Shared by the phone and the job. |
+| `src/lib/feeds/heat.ts` | The daily feed `heat`: NASA's three files read by the job (each judged on its own, all three or nothing, one retry each), job only, no key; its caps, schedule and credit. Listed in `src/lib/feeds/sources.ts`. |
+| `src/lib/heat/feed.ts` | The heat side of it: feed days (UTC−7), a fetch's day file (from the start of yesterday), reading one back, "the same detections as before", what makes a fresh copy unbelievable (NASA's files empty while the last copy's heat should still be in them), and what the phone shows of the days it keeps (`heatOnPhone`). Shared by the phone and the job. |
 | `src/lib/heat/layer.ts` | What is shown and said: the four age steps, the card's lines, the row's status, the note, the credit, the printed line. |
-| `src/lib/heat/load.ts` | Getting the file (with the app's time limit and the size cap) and reading back the saved copy. |
-| `src/hooks/useHeatDetections.ts` | The switch, the saved copy, ↻, re-ageing as the clock moves. |
+| `src/hooks/useHeatDetections.ts` | The switch, the feed (`useFeed`, read only while the layer is on), the kept days put together, ↻, re-ageing as the clock moves. |
 | `src/map/heat-layers.ts` | The map's layers: marks, squares made only for what is in view, the credit on the sources. |
 | `src/map/tap-target.ts` | What a tap opens. Heat comes after the person's own pins, built-in pins and a fire's point, and before the person's own lines and areas, so a detection inside a drawn area opens. A fire's point now also wins over a drawn area, as a built-in pin does. A tap a finger's width off a heat mark opens it unless a line, an area's edge, a pin or a fire's point is under the finger (`pickTap`). |
 | `src/components/HeatLayerRow.tsx`, `HeatSheet.tsx`, `HeatDetections.css` | The row and key in Layers, and the card. |
@@ -237,89 +301,119 @@ satellite (index into `sats`, or -1), confidence (0 low, 1 nominal, 2 high,
 or -1), fire radiative power in MW, pixel width and height in km (or null).
 `source` says which credit to show; a source the app doesn't know is refused.
 
-## Setting it up, and what is not built here
+## Setting it up
 
-The app reads the file from one address, set when the app is built:
-`VITE_HEAT_DETECTIONS_URL`. It is public data, not a secret. **Unset, the
-layer isn't offered at all**: no row in Layers, nothing on the map. That is
-how the test site and the crew app ship today.
+Nothing to set up, and no key. Heat detections come with the daily fire
+data ([daily-fire-data.md](daily-fire-data.md)): the same job, the same
+five days, the same fail-closed rules and workflows.
 
-Not built here, on purpose: the job that downloads FIRMS's files and runs the
-converter on a schedule, the place it puts the file, and the phone-side store
-for fire data. The "Daily fire updates" work is building those as **daily
-feeds** (its `src/lib/feeds/`): one file per British Columbia day in the
-bucket, the newest copy fetched that day, five days kept, the job running
-every source hourly, and a phone keeping one copy a day. Heat detections are
-shaped to be one of those feeds, `heat`, through a thin source file added once
-the feeds are on `main` (`src/lib/heat/feed.ts` has what it needs).
+- **The test site** carries them from the merge on: its hourly run
+  (`deploy.yml`) fetches NASA's files with the fire data and publishes
+  `feeds/heat/`, and the site reads its own copy
+  (`VITE_FEEDS_URL=/carmanah-maps/`). The row is in Layers there.
+- **The crew app** gets them once its build reads a bucket (`VITE_FEEDS_URL`,
+  or `VITE_PACKS_URL`) and the bucket's job is on (`daily-feeds.yml`,
+  [hosting-r2.md §9](hosting-r2.md#9-the-daily-fire-data)). Until then the
+  layer isn't offered: no row in Layers, nothing on the map, since a phone
+  can't fetch NASA's files itself.
+- **No key.** NASA's regional files need none. A free FIRMS MAP_KEY would
+  only matter for the area API (detections 5 to 30 minutes after a pass over
+  parts of the US and southern Canada, and Landsat): this code doesn't use
+  it. If that is ever wanted, the job would read it from a repository secret
+  named `FIRMS_MAP_KEY`, set by the repository's owner, never in the app or
+  this repository.
 
 ### The daily feed
 
-- **Each fetch keeps the detections from the start of the BC day before it**
-  up to the fetch (`feedWindowStart`): a day's file overlaps the day before.
-  A phone that fetched a day at noon gets the rest of that day (the
-  afternoon's passes, NASA's late postings) in the next day's file, which it
-  gets as the newest, or as a day it missed. So nothing is lost whether or not
-  a phone fetches a kept day again after it changed, and a phone and the job
-  disagreeing by an hour about where a BC day starts (their time zone rules
-  differ for BC in late 2026) can't drop anything either.
-- **On the phone the kept days are put together** (`mergeHeatDays`): each
-  detection once, the last 5 days by the newest copy's time, at most 100,000,
-  only copies from the newest one's source (the map credits one).
-- **The fallback** is the rolling 5-day set the converter makes by default:
-  one file with everything, if a feed can only hold "the latest".
-- A day file is about 45 bytes a detection: 5.3 KB for 26 December 2026's
-  116 detections; at most 100,000 detections (about 4.5 MB).
-
-The source file is to be about this much (`src/lib/feeds/heat.ts`, not
-written yet):
-
-```ts
-export const heatSource: FeedSource<HeatFileJson, HeatFileJson> = {
-  id: HEAT_FEED_ID, // 'heat'
-  name: 'heat detections',
-  publisher: 'NASA FIRMS',
-  credit: 'Heat detections: NASA FIRMS. Not for tactical decisions (LANCE disclaimer).',
-  // No fetchDirect for phones: FIRMS sends no CORS header. The job fetches
-  // FIRMS_CANADA_7D as text (each up to FIRMS_FILE_MAX_BYTES) and calls
-  // heatFeedData(texts, Date.now()).data.
-  parse: parseHeatFeedData,
-  implausible: (next, prev, now) =>
-    heatImplausible(decodeHeatFile(next).set, prev && { data: decodeHeatFile(prev.data).set, fetchedAt: prev.fetchedAt }, now),
-  history: (data) => data, // earlier days keep every detection
-  parseHistory: parseHeatFeedData,
-  maxBytes: HEAT_FEED_MAX_BYTES,
-}
-```
-
-On the phone, `useHeatDetections` then takes the feed's newest copy and its
-kept days, `mergeHeatDays([latest, ...days].map((d) => decodeHeatFile(d).set))`,
-shows the feed's `checkedAt` as "updated", and gives up its own fetch, saved
-copy (`heatdetections` in the shared cache) and ↻ to the feed's. Until then
-it reads the one file at `VITE_HEAT_DETECTIONS_URL`.
-
-What the feeds have to allow for this (raised with that work): fetching
-CSV text, three files a fetch, each with its own byte cap; a source with no
-key that phones still can't fetch ("job only"); a credit that can differ by
-copy (a CWFIS fallback copy credits NRCan); and a phone keeping every
-detection of earlier days, not a summary.
+- **The job** (`src/lib/feeds/heat.ts`) reads NASA's three Canada 7-day
+  files, keeps BC plus the margin from the start of yesterday, and writes
+  today's file. Hourly. Each of NASA's answers is capped at 128 MB, a day
+  file at 16 MiB. A file that fails is asked for once more after 20 s, then
+  the run fails, naming the file in the job's log ("NASA FIRMS's NOAA-21
+  file: the server answered 503"), never by its address.
+- **Each file judged on its own**, so a satellite missing can't pass for less
+  heat. The run fails, heat stays as it was, and the log names the file,
+  when one of them:
+  - isn't one of NASA's hotspot files (a web page in its place);
+  - has no rows at all. NASA's Canada 7-day files are never empty while
+    their satellite flies: on 26 December 2026, deep winter, NOAA-20's had
+    571 rows, NOAA-21's 584 and MODIS's 38 (gas flares and plants burn all
+    year). The one that was empty, Suomi NPP's, was a satellite that had
+    stopped. So an empty file is a gap at NASA, or a satellite that has
+    stopped: then it is taken off the list (`FIRMS_CANADA_7D` in
+    `src/lib/heat/feed.ts`) by a change to the code. Until then every run
+    stays red and says so, and accept_drop can't override it: meanwhile no
+    new heat goes out at all, from the other satellites either, so whoever
+    gets the emails should make that change the same day;
+  - has mostly rows that can't be read (NASA changed the layout);
+  - gives none of 20 or more detections the last copy had from its satellite
+    that should still be in it (NASA's 7-day files keep a detection for 7
+    days). Fewer gone is believable: NASA reprocesses a pass now and then and
+    withdraws a detection or a few, and one withdrawn must not hold the heat
+    back for two days of red runs. Not when either copy was thinned (a busy
+    week), since thinning keeps the newest of a spot whichever satellite saw
+    it.
+- **Nothing at all in BC** where the last copy had 20 or more that should
+  still be in NASA's files is not believable either, thinned or not.
+- **Refused as not believable**, the log line says how to take it anyway,
+  after looking at NASA FIRMS's own map: run the workflow by hand with
+  **accept_drop** ticked. The next run compares with the copy taken.
+- **Feed days** are the date at UTC−7: day N runs from 07:00 UTC on N to
+  07:00 UTC on N+1, worked out the same on the job and every phone.
+- **Each day's file overlaps the day before**: it keeps the detections from
+  the start of yesterday. NASA posts a detection about 3 hours after the
+  pass, sometimes later. One seen at 15:00 on day N and posted at 01:00 on
+  day N+1 isn't in day N's file (finished before it was posted) but is in
+  day N+1's, and reaches phones from there.
+- **The limit:** the job writes only today's file, and today's reaches back
+  only to the start of yesterday. A detection posted after day N+1 has ended
+  (24 to 48 hours after a pass on day N) is in no file, and never reaches a
+  phone. NASA's near-real-time data normally arrive within about 3 hours.
+  `test/heat-daily-feed.test.ts` holds both cases.
+- **Nothing new, nothing written.** When NASA's files hold the same
+  detections as an hour ago, today's file is left as it is and only the
+  index's check time moves (the feed's `sameData`): phones download only the
+  index.
+- **Not believable** either, so the run fails, nothing changes and phones
+  keep what they have: a copy dated in the future, or older than the last.
+- **On the phone** the kept days are put together (`heatOnPhone`): each
+  detection once, the last 5 days by the newest copy's time, at most
+  100,000, only copies from the newest one's source (the map credits one).
+  What they cover together, and any gap between them, goes with the set
+  (`covers`): the row, the key and a printed map say no more than that.
+- **The credit** travels with each copy: NASA FIRMS (a CWFIS fallback copy
+  would carry NRCan's citation).
+- **The fallback** source, NRCan CWFIS, is read by the converter and
+  credited by the app, but the feed doesn't fetch it yet.
 
 ### Trying it on this Mac
 
-1. Download the three FIRMS Canada 7-day files into their own empty folder
-   under the gitignored `samples/`, for example
-   `samples/heat-detections/firms-7d/` (from
-   `https://firms.modaps.eosdis.nasa.gov/data/active_fire/noaa-20-viirs-c2/csv/J1_VIIRS_C2_Canada_7d.csv`,
-   `…/noaa-21-viirs-c2/csv/J2_VIIRS_C2_Canada_7d.csv` and
-   `…/modis-c6.1/csv/MODIS_C6_1_Canada_7d.csv`).
-2. `node scripts/heat/convert.ts samples/heat-detections/firms-7d/*.csv`
-3. `VITE_HEAT_DETECTIONS_URL=/samples/heat-detections/heat.json npm run dev`
-   (the dev server serves `samples/`), open the base map, Layers → Heat
-   detections.
+```bash
+node scripts/feeds/daily.ts --out samples/bucket --feed heat
+```
+
+```bash
+VITE_FEEDS_URL=/samples/bucket/ npm run dev
+```
+
+The first fetches NASA's three files once and writes
+`samples/bucket/feeds/heat/` (git ignores `samples/`); the second serves the
+app with that folder as its bucket. Open the base map, Layers → Heat
+detections. The converter by hand is still there for files you already
+have: `node scripts/heat/convert.ts <csv files>`.
 
 ## Follow-ups
 
-- The daily job and the phone-side store (above).
+- On a first run, or after the job was down, write the earlier days too:
+  NASA's 7-day files hold them, and phones would have the full five days at
+  once (today the job writes only today's file, and the row says what is
+  missing).
+- A saved copy that can't be read looks like none on the phone: the toast
+  then says none are saved.
+- A detection NASA withdraws stays on phones until its day is past (up to
+  five days).
+- Fetch NRCan CWFIS when NASA's files stay unreachable (the converter reads
+  them already).
 - If Nick creates a free FIRMS MAP_KEY for the job (in its secrets, never in
   the app or this repository), the job can use the area API instead and get
   detections 5 to 30 minutes after a pass over parts of the US and southern

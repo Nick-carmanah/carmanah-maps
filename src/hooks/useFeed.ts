@@ -63,6 +63,13 @@ export interface FeedOptions<D> {
   direct?: boolean
   /** A copy an older version of the app kept elsewhere, moved into the feed's store once when there is none yet. */
   legacy?: () => Promise<StoredCopy<D> | null>
+  /**
+   * Read the copy on the phone only once this is true (default true): for a
+   * big copy shown only while its layer is on (heat detections), so a phone
+   * with the layer off doesn't read it at every start. Read once, it stays.
+   * Nothing refreshes by itself until it has been read.
+   */
+  read?: boolean
   onResult?: (result: RefreshResult<D>, why: RefreshWhy) => void
   deps?: RefreshDeps
 }
@@ -82,8 +89,10 @@ export function useFeed<D>(source: FeedSource<D, unknown>, opts: FeedOptions<D>)
   const optsRef = useRef(opts)
   optsRef.current = opts
 
-  // The copy on the phone, offline or not.
+  // The copy on the phone, offline or not: once it may be read.
+  const read = opts.read !== false
   useEffect(() => {
+    if (!read || loaded) return
     let live = true
     void (async () => {
       let c = await readFeed(source)
@@ -95,7 +104,7 @@ export function useFeed<D>(source: FeedSource<D, unknown>, opts: FeedOptions<D>)
     return () => {
       live = false
     }
-  }, [source])
+  }, [source, read, loaded])
 
   const refresh = useCallback(
     async (why: RefreshWhy = 'manual') => {

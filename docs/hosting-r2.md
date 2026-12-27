@@ -472,16 +472,30 @@ stops carrying its own copy and redeploying hourly), and give its build
 ### 9.5 A run in red
 
 GitHub emails when a run fails. Open it: the last lines say why, in words.
-Nothing in the bucket changed, and phones use BC Wildfire Service directly
-once the bucket's copy is three hours old, so crews aren't left behind.
+Nothing in the bucket changed. For fires, phones use BC Wildfire Service
+directly once the bucket's copy is three hours old, so crews aren't left
+behind. Heat detections (which a phone can't fetch from NASA itself) stay as
+they were, shown with their age.
+
+- **"couldn't fetch from NASA FIRMS"**: one of NASA's three files didn't come,
+  came back with no rows at all, or with rows that couldn't be read; the
+  line names which. A gap at NASA usually passes within the hour. If NASA
+  says that satellite has stopped, it has to be taken off the list in the
+  code (`FIRMS_CANADA_7D` in `src/lib/heat/feed.ts`). Until then every run
+  stays red, and accept_drop can't override it: meanwhile no new heat goes
+  out at all, from the other satellites either, so whoever gets the emails
+  should make that change the same day.
 
 - **"couldn't fetch from BC Wildfire Service"**: their service was down or
   slow. The next hour usually works.
 - **"not believable, so nothing was changed"**: far fewer fires than an hour
-  before (for example, none where there were 40). Look at BC Wildfire
-  Service's own map. If it's right (many fires declared out at once), run
-  it by hand with **accept_drop** ticked: **Actions → Daily fire data → Run
-  workflow**, tick it, **Run workflow**.
+  before (for example, none where there were 40), or heat detections where
+  NASA's files lost 20 or more the last copy had (none at all in BC, or none
+  from one satellite). Look at BC Wildfire Service's own map for fires, NASA
+  FIRMS's for heat (the line says which source). If it's right (many fires
+  declared out at once; NASA really withdrew them), run it by hand with
+  **accept_drop** ticked: **Actions → Daily fire data → Run workflow**, tick
+  it, **Run workflow**. It takes every refused source on that run.
 - **"over the cap"**: the fire data would pass 500 MB. Tell us.
 - **GitHub turned the schedule off**: it does that after 60 days without a
   change to the repository, and emails to say so. **Actions → Daily fire

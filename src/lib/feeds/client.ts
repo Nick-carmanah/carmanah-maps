@@ -19,6 +19,7 @@ import { expireDays, readDay, readDayShas, readDays, readLatest, storedDayKeys, 
  * `fetchDirect`) when there is no bucket, when the bucket can't be reached,
  * or when the job's last check is over BUCKET_MAX_AGE_MS old: a job that has
  * stopped never leaves crews with an older picture than the publisher's own.
+ * A source the phone can't fetch itself takes the bucket's copy at any age.
  * A source the phone can't fetch itself ("job only") with no bucket is not
  * set up: that is a state, not a problem to report. What comes straight from the publisher is checked the
  * same way the job checks it, and a copy that isn't believable next to the
@@ -77,6 +78,13 @@ export interface RefreshDeps {
    * refused): compared with, and kept, as the saved one would be.
    */
   current?: StoredCopy<unknown> | null
+  /**
+   * Still fetch earlier days? Asked right before each one would start
+   * (default yes), so a no means one was left: a layer switched off
+   * meanwhile (heat detections) starts no more of them. One already coming
+   * finishes.
+   */
+  fillEarlierDays?: () => boolean
 }
 
 /** The newer of two copies (by when they were fetched, then last checked); either may be missing. */
@@ -271,12 +279,22 @@ async function fetchDay<D>(source: FeedSource<D, unknown>, base: string, entry: 
  * sha256, so an unchanged day is never fetched twice. The day of the copy
  * shown is left to the refresh itself.
  */
-async function fillDays<D>(source: FeedSource<D, unknown>, base: string, index: FeedIndex, today: string, shown: string | undefined, fetchImpl: FetchImpl): Promise<string[]> {
+async function fillDays<D>(
+  source: FeedSource<D, unknown>,
+  base: string,
+  index: FeedIndex,
+  today: string,
+  shown: string | undefined,
+  fetchImpl: FetchImpl,
+  more: () => boolean = () => true,
+): Promise<string[]> {
   const have = await readDayShas(source.id)
   const filled: string[] = []
   for (const entry of index.days) {
     if (entry.day === shown || !isKept(entry.day, today)) continue
     if (have.has(entry.day) && have.get(entry.day) === entry.sha256) continue
+    // Asked only when a day would be fetched: an answer of no means one was left.
+    if (!more()) break
     try {
       const { doc, data } = await fetchDay(source, base, entry, fetchImpl)
       await writeDay({ feed: source.id, day: entry.day, fetchedAt: Date.parse(doc.fetchedAt), data: source.history(data), sha256: entry.sha256 })
@@ -333,7 +351,7 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
     const ix = index
     const before = filling.get(source.id) ?? Promise.resolve()
     const earlierDays = before.then(async () => {
-      const filled = ix && base ? await fillDays(source, base, ix, today, r.copy?.day, fetchImpl).catch(() => []) : []
+      const filled = ix && base ? await fillDays(source, base, ix, today, r.copy?.day, fetchImpl, deps.fillEarlierDays).catch(() => []) : []
       await expireDays(source.id, today).catch(() => [])
       return filled
     })
@@ -356,7 +374,12 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
       const checkedAt = Date.parse(index.checkedAt)
       const newest = index.days[0]
       if (!newest) throw new FeedRejected('the server has no copy yet')
-      if (now - checkedAt > BUCKET_MAX_AGE_MS) throw new FeedRejected(`the server's copy was last checked ${Math.round((now - checkedAt) / 3600_000)} h ago`)
+      // Past three hours the publisher is asked instead, when this phone can ask it at all. A source it
+      // can't (job only: heat detections) takes our copy however old: it is still the newest there is,
+      // and it is shown with its age (the job's last check).
+      if (now - checkedAt > BUCKET_MAX_AGE_MS && phoneFetcher(source)) {
+        throw new FeedRejected(`the server's copy was last checked ${Math.round((now - checkedAt) / 3600_000)} h ago`)
+      }
       // The phone's copy's check time, unless it is ahead of the phone's clock now (stamped while
       // the clock was fast): such a time says nothing about which is later.
       const mine = prev && prev.checkedAt <= now ? prev.checkedAt : null

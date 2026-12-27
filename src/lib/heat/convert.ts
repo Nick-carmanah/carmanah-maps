@@ -325,13 +325,16 @@ export function thin(sorted: HeatDetection[], max: number): { kept: HeatDetectio
  * NOAA-20, NOAA-21 and Aqua files, say). Throws when the files are from two
  * sources: the map credits one.
  */
-export function convertFiles(texts: string[], opts: ConvertOptions): { set: HeatSet; counts: ConvertCounts } {
+export function convertFiles(texts: string[], opts: ConvertOptions): { set: HeatSet; counts: ConvertCounts; perFile: ConvertCounts[] } {
   const counts = emptyCounts()
+  const perFile: ConvertCounts[] = []
   let source: HeatSourceId | null = null
   const all: HeatDetection[] = []
   const seen = new Set<string>()
   for (const text of texts) {
-    const file = readSourceFile(text, opts, counts)
+    const file = readSourceFile(text, opts)
+    perFile.push(file.counts)
+    for (const k of Object.keys(counts) as (keyof ConvertCounts)[]) counts[k] += file.counts[k]
     if (source && file.source !== source) throw new Error('These files are from two different sources. Convert each on its own.')
     source = file.source
     for (const d of file.detections) {
@@ -344,6 +347,7 @@ export function convertFiles(texts: string[], opts: ConvertOptions): { set: Heat
       all.push(d)
     }
   }
+  // Each file's own rows (`repeated` counts in the totals only: a repeat is the later file's).
   if (!source) throw new Error('No files to convert.')
   all.sort(newestFirst)
   const { kept, thinned } = thin(all, opts.max ?? MAX_DETECTIONS)
@@ -358,5 +362,6 @@ export function convertFiles(texts: string[], opts: ConvertOptions): { set: Heat
       detections: kept,
     },
     counts,
+    perFile,
   }
 }

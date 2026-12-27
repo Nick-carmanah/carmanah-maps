@@ -1,6 +1,6 @@
 // What a daily data source is (docs/daily-fire-data.md §7, "Adding a source").
 //
-// One file per source in this folder (fires.ts, and later heat detections)
+// One file per source in this folder (fires.ts, heat.ts)
 // holds everything about it that both ends need: how to fetch it from its
 // publisher, how to read what came back without trusting it, what counts as
 // implausible, and what the phone keeps for earlier days. The daily job
@@ -24,8 +24,13 @@ export interface GetJson {
   text: (url: string, what: string) => Promise<string>
 }
 
-/** What the job hands a source: its fetchers, and its publisher key if it has `keyEnv`. */
-export type FetchFor<D> = (get: GetJson, key?: string) => Promise<D>
+/**
+ * What the job hands a source: its fetchers, its publisher key if it has
+ * `keyEnv`, and the run's time (the time its day file is dated by), for a
+ * source whose data is dated itself (heat detections keep "since the start
+ * of yesterday"). A source that isn't dated ignores it.
+ */
+export type FetchFor<D> = (get: GetJson, key?: string, now?: number) => Promise<D>
 
 export interface FeedSource<D = unknown, H = unknown> {
   /** Folder in the bucket and key on the phone: a FEED_ID_RE id, e.g. `fires`. */
@@ -76,6 +81,13 @@ export interface FeedSource<D = unknown, H = unknown> {
    * earlier files and fails the run) and the phone (which keeps its copy).
    */
   implausible: (next: D, prev: { data: D; fetchedAt: number } | null, now: number) => string | null
+  /**
+   * Is a fresh copy the same data as today's file? Then the job leaves the
+   * file as it is and only the index says it was checked, so phones fetch
+   * nothing new. Default: the same JSON. For a source whose data carries
+   * the time it was fetched (heat detections), the same data apart from that.
+   */
+  sameData?: (next: D, prev: D) => boolean
   /** What the phone keeps for each earlier day (fires: the perimeters only). */
   history: (data: D) => H
   /** Read a kept day's data back without trusting it (from the phone's store). Throws with the reason. */

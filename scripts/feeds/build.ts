@@ -36,7 +36,8 @@ import type { FeedSource, GetJson } from '../../src/lib/feeds/source.ts'
 /**
  * The most `feeds/` may hold in the bucket, every source together. Fires at
  * their very worst (2023's every perimeter at once) are ~8 MB a day, ~50 MB
- * for five days and the index; heat detections are to come. 500 MB keeps
+ * for five days and the index; heat detections at most ~4.5 MB a day
+ * (a 2023-like week), ~25 MB for five days. 500 MB keeps
  * the bucket inside R2's free 10 GB with the map archives (~5.4 GB with
  * satellite) and a second basemap build during a refresh.
  */
@@ -176,7 +177,7 @@ export async function buildFeed(opts: BuildOptions): Promise<BuildResult> {
   if (source.keyEnv && !opts.key) return { ...result, reason: `the publisher's key isn't set (${source.keyEnv})` }
   let data: unknown
   try {
-    data = source.parse(await source.fetchDirect(opts.get, opts.key))
+    data = source.parse(await source.fetchDirect(opts.get, opts.key, now))
   } catch (err) {
     return { ...result, reason: `couldn't fetch from ${source.publisher}: ${(err as Error).message}` }
   }
@@ -201,7 +202,7 @@ export async function buildFeed(opts: BuildOptions): Promise<BuildResult> {
 
   // 3. Unchanged since today's file? Then only the index says it was checked.
   const todayPath = join(dir, `${today}.json`)
-  const unchanged = prev?.day === today && sameData(prev.doc.data, data)
+  const unchanged = prev?.day === today && (source.sameData ?? sameData)(data, prev.doc.data)
 
   // 4. Within the size cap, counted before anything is written.
   const expired = dayFiles(dir).filter((d) => !isKept(d, today))

@@ -97,7 +97,10 @@ The phone goes straight to BC Wildfire Service when there is no bucket,
 when the bucket doesn't answer, or when the job's last
 check is **over 3 hours old**: a job that has stopped never leaves crews
 with an older picture than the Province's own. What comes straight from BC
-Wildfire Service is checked the same way the job checks it (§3).
+Wildfire Service is checked the same way the job checks it (§3). A source a
+phone can't fetch itself (heat detections: NASA's server doesn't let a web
+page read its files) takes our copy at any age instead: it is still the
+newest there is, and it is shown with its age.
 
 A copy on the phone is only ever replaced by one checked later. An index
 checked before the phone's own copy was (the phone fetched straight from
@@ -188,9 +191,11 @@ the phone fetches fires straight from BC Wildfire Service.
 
 `scripts/feeds/daily.ts`, every hour at :17, by `.github/workflows/deploy.yml`
 for the test site and by `.github/workflows/daily-feeds.yml` for the bucket,
-or by hand on the Mac. For each source (fires today) that is due (a source
-says how often it wants fetching, `jobEveryMinutes`: fires every hour; one
-that isn't due is left exactly as it is):
+or by hand on the Mac. For each source (fires, and heat detections) that is
+due (a source says how often it wants fetching, `jobEveryMinutes`: both
+every hour; one that isn't due is left exactly as it is). For fires (heat
+detections: NASA FIRMS's three files, each judged on its own,
+[heat-detections.md](heat-detections.md#the-daily-feed)):
 
 1. **Fetch** from BC Wildfire Service: the count, then every page, within a
    time limit (90 s a request) and a size cap (60 MB an answer).
@@ -210,8 +215,9 @@ that isn't due is left exactly as it is):
 **Fails closed.** A fetch that fails, an answer that's broken, too big or
 not believable changes nothing: the earlier files stay, and the run fails in
 red with the reason. Phones carry on from the bucket's copy, and go to BC
-Wildfire Service themselves once it is 3 hours old (§1). One source failing
-doesn't stop another.
+Wildfire Service themselves once it is 3 hours old (§1); heat detections,
+which a phone can't fetch from NASA itself, stay as they were, shown with
+their age. One source failing doesn't stop another.
 
 ### "No fires in January" or "nothing by mistake"?
 
@@ -240,7 +246,10 @@ one"). After 36 hours the copy before says nothing about the next one, and
 the drop is taken. To take it sooner, check BC Wildfire Service's own map,
 then run the workflow by hand with **accept_drop** ticked: Actions → Daily
 fire data → Run workflow (the bucket's), or Actions → Deploy to GitHub
-Pages → Run workflow (the test site's).
+Pages → Run workflow (the test site's). It applies to every source refused
+on that run: if heat detections were refused too (the log says), check
+NASA FIRMS's map for them first, or wait for a run where only the fires are
+refused.
 
 ### On the Mac (no credentials)
 
@@ -295,8 +304,11 @@ hand, and now every hour at :17:
    copy still can't be read, or the feeds job didn't finish, nothing is
    deployed: a scheduled run does nothing; a push run fails red before
    deploying, and its changes go live with the next run that can read the
-   site (within the hour, if the fault passes). A source that couldn't be updated (BC Wildfire
-   Service down, or a drop refused) keeps the site's copy and the site
+   site (within the hour, if the fault passes). This holds for every
+   source: a heat detections copy on the site that can't be read stops the
+   fires and the app's own changes from deploying too, as a fires copy
+   would. A source that couldn't be updated (BC Wildfire Service or NASA
+   down, or a drop refused) keeps the site's copy and the site
    deploys. Either way a last job turns the run red and says which.
 4. **An hourly run never cancels a deploy in progress**, and with
    `PAGES_FEEDS` = `false` it does nothing at all and cancels nothing.
@@ -550,11 +562,12 @@ limit (40 MB a day file) would be ~240 MB; the 2023-like estimate is
 The job refuses to let `feeds/` pass **500 MB**, the fires folder 240 MB,
 and any fires day file 40 MB. Each source sets its own day and folder caps.
 
-Heat detections (another tab) keep every detection of each earlier day: by
-its own estimate up to ~4.5 MB a day file, ~20 MB on a phone in a bad week.
-The phone's store takes that in its stride: earlier days are read one at a
-time, and a refresh tells which days changed from a few bytes a day
-(`dayMeta`), without loading them.
+Heat detections keep every detection of each earlier day: 990 bytes for
+the first real day file (27 December 2026), up to ~4.5 MB a day file and
+~20 MB on a phone in a bad week ([heat-detections.md](heat-detections.md#how-big-it-gets)).
+The phone's store takes that in its stride: a refresh tells which days
+changed from a few bytes a day (`dayMeta`), without loading them, and a
+phone with the heat layer off doesn't read them at all.
 
 ### The bucket against R2's free 10 GB
 
@@ -573,30 +586,41 @@ free million.
 
 ## 7. Adding a source
 
-The heat-detections layer (another tab) plugs in here; any later source
+Heat detections plug in here (`src/lib/feeds/heat.ts`,
+[heat-detections.md](heat-detections.md#the-daily-feed)); any later source
 does the same:
 
 1. Write `src/lib/feeds/<id>.ts` exporting a `FeedSource`
    (`src/lib/feeds/source.ts` says what each field is). No DOM, no Node,
    imports ending in `.ts`: the job and the phone run the same file.
-   - `fetchDirect(get, key?)`: how the job fetches it. `get(url, what)`
+   - `fetchDirect(get, key?, now?)`: how the job fetches it. `get(url, what)`
      gives JSON, `get.text(url, what)` text (CSV); call either as often as
      needed (several files, several pages). Each answer is capped at the
-     source's `maxBytes`, and errors name `what`, never the URL.
+     source's `maxFetchBytes` (else `maxBytes`), and errors name `what`,
+     never the URL. `now` is the run's time, the one its day file is dated
+     by, for data dated itself (heat detections keep "since the start of
+     yesterday").
    - `phoneFetch`: left out, a phone fetches it the job's way when it must;
      `false`, job only (a server with no CORS headers, or a key): with no
      bucket such a source is "not set up" on the phone, said nowhere as a
-     problem; a function, the phone's own way (another publisher).
+     problem, and with one its copy is taken at any age (§1); a function, the
+     phone's own way (another publisher).
    - `keyEnv`: the repository secret a publisher key comes from.
    - `credit`, or `creditOf(data)` when copies can come from different
      publishers: the credit travels with each copy.
    - `parse` (strict, and the same copy read twice comes back the same),
      `implausible`, `history`/`parseHistory` (what a phone keeps per day).
+   - `sameData(next, prev)`: is a fresh copy the same data as today's file?
+     Then the file is left as it is and only the index's check time moves.
+     Default: the same JSON. Heat detections say yes when only the time they
+     were fetched differs.
    - `maxBytes` (an answer, and a day file), `maxFolderBytes` (its folder,
      default six day files), `jobEveryMinutes` (a number, or a function of
      the time: hourly in fire season, say; default 60).
 2. List it in `src/lib/feeds/sources.ts`.
-3. In the app: `useFeed(source, { wanted })` (`src/hooks/useFeed.ts`) gives
+3. In the app: `useFeed(source, { wanted })` (`src/hooks/useFeed.ts`; with
+   `read: false` the phone's copy isn't read until it is wanted, for a big
+   copy shown only while its layer is on) gives
    the copy (`copy.credit` with it), its age (`copy.checkedAt`), whether it
    is refreshing, why it couldn't, and whether the phone can get it at all
    (`available`); `feedDayList`/`readFeedDay` (`src/lib/feeds/client.ts`)
