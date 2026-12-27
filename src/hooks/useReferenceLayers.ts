@@ -16,6 +16,7 @@ import {
   type ReferencePack,
 } from '../lib/reference-layers'
 import { drawReferenceWhenReady, removeReference } from '../map/reference-layers'
+import { lowerFirst, plainError } from '../lib/plain-errors'
 
 /** One pack's row in the Layers panel. */
 export interface ReferencePackRow {
@@ -207,7 +208,7 @@ export function useReferenceLayers(map: MlMap | null, notify: (message: string, 
         const how = await shareOrDownload(p.file, KML_MIME, await library.fetchFile(p))
         if (how !== 'cancelled') notify(how === 'shared' ? `Shared ${p.title}` : `Downloaded ${p.file}`)
       } catch (err) {
-        notify(`Could not share ${p.title}: ${(err as Error).message}`, true)
+        notify(`Could not share ${p.title}: ${lowerFirst(plainError(err))}`, true)
       }
     },
     [library, notify],

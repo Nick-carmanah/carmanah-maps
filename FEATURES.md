@@ -10,7 +10,7 @@ Legend: ✅ done · 🟡 partial · ⬜ todo · ➕ ours (no Avenza equivalent)
 
 | Feature | Avenza tier | Status | Notes |
 |---|---|---|---|
-| Offline maps | Free | ✅ | Save-offline view packs (z6–14 vector basemap + terrain, sharp at any zoom) + SW tile cache |
+| Offline maps | Free | ✅ | Save-offline view packs (z6–14 vector basemap + terrain, sharp at any zoom) + SW tile cache. Where nothing is saved and there's no signal the map says "No map saved here", with the nearest saved area and Offline maps; with signal a quiet line says the view isn't saved yet (docs/no-signal.md) |
 | My Maps: pick a map, then view it | Free | ✅ | Avenza's model (2026-11-18): the app opens on My Maps (or back in the last map, per person). First row is the base map (Streets/Satellite), then imported maps by fire folder with thumbnail, name, date and size; "You are here" on maps containing the GPS position, distance to the others, sort by fire or nearest. "+" imports from Files, a QR code or a link. Tapping a map shows only that map, fitted to its extent, with plain grey outside its edge (Layers → "Show base map around this map", remembered per person) and its opacity; layers, GPS, readout and tools work on every map. Top bar: ‹ Maps and the map's name (plus ‹ Home in the crew app) |
 | Basemap layers (satellite) | Plus | ✅ | OSM-style OpenFreeMap vector basemap ↔ Esri World Imagery toggle; hillshade stays on top; cached offline by SW |
 | 3D terrain / hillshade | — | ➕ ✅ | Beyond Avenza — terrain toggle + hillshade |
@@ -90,6 +90,9 @@ Legend: ✅ done · 🟡 partial · ⬜ todo · ➕ ours (no Avenza equivalent)
 | NASA FIRMS hotspots | ⬜ | v1.5 |
 | FWI / fire danger layers | ⬜ | v1.5 |
 | Radio repeater overlay from Carmanah app | ⬜ | v1.5 |
+| One weak bar: a request gives up once its server has sent nothing for about 8 s, and says so (satellite falls back to streets, live fires say whether saved fires are shown, fire links say "still waiting" and wait 30 s, Send this area); a slow connection that works isn't cut off | ➕ ✅ | 2026-12-26, docs/no-signal.md. Pins and tracks draw at once even when the map's servers never answer; Try again restarts a map that never started |
+| Messages in plain words: a full phone, a failed import, no signal vs. a weak one; switched-off buttons look it | ➕ ✅ | 2026-12-26, `src/lib/plain-errors.ts` |
+| Safety screen (Reload, ‹ Home in the crew app) instead of a blank page; the build's version in Profile and settings | ➕ ✅ | 2026-12-26 |
 | Photos/placemarks into Carmanah forms | ⬜ | v1.5 |
 
 ## From the Avenza workshop materials (2026-07-11)

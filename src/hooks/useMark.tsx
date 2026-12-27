@@ -35,6 +35,7 @@ import { formatDistance } from '../lib/units'
 import { closeLayers, useBackLayer, useLayerOpens } from './useBackLayer'
 import { useNow } from './useGpsFix'
 import { useUnitSettings } from './useUnitSettings'
+import { lowerFirst, plainError } from '../lib/plain-errors'
 
 export interface MarkDeps {
   map: MlMap | null
@@ -356,7 +357,7 @@ export function useMark(deps: MarkDeps): {
         const drop = emptyLayersToDrop([layerId], d.getLayers(), depsRef.current.features)
         if (drop.length) d.removeLayers(drop)
       }
-      d.notify(`Could not save the pin: ${(err as Error).message}`, true)
+      d.notify(`Could not save the pin: ${lowerFirst(plainError(err))}`, true)
     } finally {
       busyRef.current = false
     }
@@ -403,7 +404,7 @@ export function useMark(deps: MarkDeps): {
       await d.removeFeature(m.id)
       d.notify('Undone: that pin is gone.')
     } catch (err) {
-      d.notify(`Could not undo: ${(err as Error).message}`, true)
+      d.notify(`Could not undo: ${lowerFirst(plainError(err))}`, true)
     }
   }, [setMarking])
 
@@ -415,7 +416,7 @@ export function useMark(deps: MarkDeps): {
       try {
         await savePhoto(photo)
       } catch (err) {
-        depsRef.current.notify(`Could not save the photo: ${(err as Error).message}`, true)
+        depsRef.current.notify(`Could not save the photo: ${lowerFirst(plainError(err))}`, true)
         continue
       }
       // Undone while the photo was being saved: it goes with its pin.

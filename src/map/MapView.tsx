@@ -40,10 +40,15 @@ import {
 import { registerSatelliteProtocol } from './satellite-protocol'
 import { fillInMapWorkers } from '../lib/old-safari'
 import { opensFeature, pickTapTarget } from './tap-target'
-import { packTransformRequest, registerPackProtocol } from '../lib/packs/protocol'
+import { registerPackProtocol } from '../lib/packs/protocol'
+import { mapTransformRequest, registerNetProtocol } from '../lib/outside-tiles'
+import { netFailure } from '../lib/net'
+import { packRegistry } from '../lib/packs/registry'
+import { mapNotice, unsavedHint, type SavedArea } from '../lib/no-map'
+import { useBasemapStatus, useShownAfter, type StatusMap } from '../hooks/useBasemapStatus'
+import { NoMapCard, UnsavedHint } from '../components/MapNotice'
 import { packDownloads, type SmallSources } from '../lib/packs/manager'
 import { renamedMessage } from '../lib/packs/my-area'
-import { packRegistry } from '../lib/packs/registry'
 import OfflineMapsSheet from '../components/OfflineMapsSheet'
 import CoordSheet from '../components/CoordSheet'
 import LocationHelp from '../components/LocationHelp'
@@ -126,6 +131,10 @@ interface MapViewProps {
   onCancelPin: () => void
   /** Start navigating to a position typed in "Go to a position". */
   onNavigateTo: (name: string, position: Position) => void
+  /** Something is open over the map (framing an area to send, the Mark sheet): hold the map's own notes. */
+  quiet?: boolean
+  /** The track banner is over the top of the map: keep the map's notes to one line. */
+  bannerUp?: boolean
 }
 
 export default function MapView({
@@ -157,6 +166,8 @@ export default function MapView({
   onLayers,
   onCancelPin,
   onNavigateTo,
+  quiet = false,
+  bannerUp = false,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MlMap | null>(null)
@@ -210,6 +221,25 @@ export default function MapView({
   const [locationHelp, setLocationHelp] = useState(false)
   // Offline maps (fire packs): the sheet. (Its progress shows on the tool bar: hooks/useDownloadStatus.ts.)
   const [offlineOpen, setOfflineOpen] = useState(false)
+
+  // "No map saved here" and the quiet "not saved" line (src/lib/no-map.ts):
+  // what the base map's tiles did, and what that means for the view.
+  const basemapStatus = useBasemapStatus()
+  const attachStatusRef = useRef(basemapStatus.attach)
+  const [savedAreas, setSavedAreas] = useState<SavedArea[]>([])
+  const [hintClosed, setHintClosed] = useState(false)
+  // The map's credits opened in full (their "i"), which grow up from the map's foot.
+  const [creditsOpen, setCreditsOpen] = useState(false)
+
+  // The saved areas on this phone, for "Go to the nearest saved area".
+  useEffect(() => {
+    const read = () => setSavedAreas(savedAreasOf(packRegistry.packs))
+    const unsubscribe = packRegistry.subscribe(read)
+    void packRegistry.load().then(read)
+    return () => {
+      unsubscribe()
+    }
+  }, [])
 
   // Which satellite imagery the map uses: our Sentinel-2 file when it's
   // configured and there, else Esri online (src/map/satellite-source.ts).
@@ -354,12 +384,14 @@ export default function MapView({
     // Offline packs first, then the network (src/lib/packs/protocol.ts).
     fillInMapWorkers(maplibregl)
     registerPackProtocol(maplibregl)
+    // Every other outside tile, within the app's time limit (src/lib/outside-tiles.ts).
+    registerNetProtocol(maplibregl)
     // Our Sentinel-2 satellite file, when configured (src/map/satellite-source.ts).
     if (SATELLITE_PMTILES_URL) registerSatelliteProtocol()
     const map = new MlMap({
       container: containerRef.current,
       style: MAP_STYLE,
-      transformRequest: packTransformRequest,
+      transformRequest: mapTransformRequest,
       center: [-123.37, 48.43], // Victoria, BC — replaced by geolocation when granted
       zoom: 6,
       maxPitch: 70,
@@ -370,10 +402,13 @@ export default function MapView({
     // Dev console access (harmless in prod, handy for debugging in the field too)
     ;(window as unknown as Record<string, unknown>).__map = map
     map.on('error', (e) => {
-      if ((e as { sourceId?: string }).sourceId === 'satellite') {
+      const sourceId = (e as { sourceId?: string }).sourceId
+      // Why it failed, when it was the network (src/lib/net.ts).
+      const failure = netFailure(e.error)
+      if (sourceId === 'satellite') {
         // A satellite tile that didn't load: several in a row mean no
         // signal, and the map shows streets instead of blank tiles.
-        if ('tile' in e && e.tile) satelliteSignal.tileFailed()
+        if ('tile' in e && e.tile) satelliteSignal.tileFailed(failure)
         else void satelliteSourceFailed()
         return
       }
@@ -398,6 +433,9 @@ export default function MapView({
     map.on('sourcedata', (e) => {
       if (e.sourceId === 'satellite' && e.tile) satelliteSignal.tileLoaded()
     })
+    // What the base map's tiles do, for "No map saved here"; it also asks the
+    // map to draw again after a tile fails (hooks/useBasemapStatus.ts).
+    const detachStatus = attachStatusRef.current(map as unknown as StatusMap)
 
     // Pin symbols are drawn the first time a pin on the map needs one.
     serveSymbolImages(map)
@@ -437,6 +475,11 @@ export default function MapView({
     footSlotRef.current?.append(scale.onAdd(map), creditsBox)
     // Credits are shown in full at first, then fold into their "i".
     const foldCredits = setTimeout(() => creditsBox.classList.remove('maplibregl-compact-show'), 6000)
+    // Whether they are open in full, for the "No map" note to step aside (below).
+    const creditsShown = () => setCreditsOpen(creditsBox.classList.contains('maplibregl-compact-show'))
+    const creditsWatch = new MutationObserver(creditsShown)
+    creditsWatch.observe(creditsBox, { attributes: true, attributeFilter: ['class'] })
+    creditsShown()
     setReadyMap(map)
 
     // Center readout for the coordinate bar: throttled while moving, then
@@ -458,7 +501,10 @@ export default function MapView({
     // UTM grid follows the view.
     map.on('moveend', () => updateGrid(map, showGridRef.current))
 
-    map.on('load', () => {
+    // Our layers go on as soon as the style is read, not at 'load': that
+    // waits for every outside tile in view to answer, and on one weak bar
+    // pins, tracks and live fires stayed off the map until they did.
+    map.on('style.load', () => {
       loadedRef.current = true
       syncMapLayers(map, mapLayersRef.current)
       addGridLayers(map)
@@ -514,9 +560,11 @@ export default function MapView({
 
     return () => {
       loadedRef.current = false
+      detachStatus()
       onMapReadyRef.current?.(null)
       setReadyMap(null)
       clearTimeout(foldCredits)
+      creditsWatch.disconnect()
       for (const control of [credits, scale, compass, geolocate]) control.onRemove()
       geolocateRef.current = null
       map.remove()
@@ -648,6 +696,23 @@ export default function MapView({
     else if (!measureModeRef.current) map.getCanvas().style.cursor = ''
   }, [pinMode])
 
+  // What the map says about its base map: "No map saved here", or, with
+  // signal, the quiet line that this view isn't saved (src/lib/no-map.ts).
+  const { cover, look, online, why, down } = basemapStatus
+  const importedCovers = mapLayers.some((m) => m.visible && cornersHold(m.corners, look.center))
+  const busy = quiet || pinMode || measureMode || offlineOpen
+  const notice = busy
+    ? null
+    : mapNotice({ basemap, cover, center: look.center, zoom: look.zoom, importedCovers, saved: savedAreas, why })
+  const hintWanted =
+    !busy &&
+    !notice &&
+    unsavedHint({ basemap, cover, center: look.center, zoom: look.zoom, importedCovers, saved: savedAreas, online: online && !down, dismissed: hintClosed })
+  // It waits for the map to stay on a place a while, then stays while it applies.
+  const hintShown = useShownAfter(hintWanted, look, HINT_AFTER_MS)
+  // Try again helps a weak signal, a server that failed, or a map that never started.
+  const canRetry = down || why === 'no-answer' || why === 'server'
+
   const distanceM = pathLengthMeters(measurePoints)
   const areaM2 = ringAreaSqMeters(measurePoints)
   // Two points: also the bearing from the first to the second.
@@ -685,6 +750,27 @@ export default function MapView({
             compassSlot={compassSlotRef}
             footSlot={footSlotRef}
           />
+          {/* With the track banner up on a small phone, the note leaves the map's
+              buttons less room and the credits less width, so credits opened in
+              full would reach up under the banner: the note steps aside until
+              they fold. */}
+          {notice && !(bannerUp && creditsOpen) && (
+            <NoMapCard
+              notice={notice}
+              onShowArea={([w, s, e, n]) => mapRef.current?.fitBounds([[w, s], [e, n]], { padding: 40, duration: 800 })}
+              onZoomIn={(z) => mapRef.current?.easeTo({ zoom: z + 0.5, duration: 600 })}
+              onOffline={() => setOfflineOpen(true)}
+              onRetry={canRetry ? basemapStatus.retry : undefined}
+              retrying={basemapStatus.retrying}
+              short={bannerUp}
+            />
+          )}
+          {hintShown && (
+            <UnsavedHint
+              onSave={() => setOfflineOpen(true)}
+              onClose={() => setHintClosed(true)}
+            />
+          )}
           {pinMode && (
             <div className="map-dock pin-chip">
               <span className="readout">Tap the map where the pin goes</span>
@@ -1238,4 +1324,24 @@ function escapeHtml(s: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
+}
+
+/** The quiet "not saved" line waits for the map to stay still this long. */
+const HINT_AFTER_MS = 4000
+
+/** The phone's saved areas, as "No map saved here" needs them: those with a base map. */
+function savedAreasOf(packs: typeof packRegistry.packs): SavedArea[] {
+  return packs.flatMap((pack) => {
+    const basemap = pack.files.find((f) => f.source === 'basemap')
+    return basemap
+      ? [{ id: pack.id, name: pack.name, bbox: pack.bbox, minzoom: basemap.minzoom, maxzoom: basemap.maxzoom }]
+      : []
+  })
+}
+
+/** Is a point inside an imported map's corners (their bounding box)? */
+function cornersHold(corners: MapLayer['corners'], [lng, lat]: [number, number]): boolean {
+  const lngs = corners.map((c) => c[0])
+  const lats = corners.map((c) => c[1])
+  return lng >= Math.min(...lngs) && lng <= Math.max(...lngs) && lat >= Math.min(...lats) && lat <= Math.max(...lats)
 }

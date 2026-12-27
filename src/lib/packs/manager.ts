@@ -14,6 +14,7 @@ import {
   type PlannedDownload,
   type Progress,
 } from './download'
+import { plainError } from '../plain-errors'
 
 /**
  * Downloads in progress, for the offline-maps sheet. A download keeps going
@@ -98,10 +99,11 @@ export class PackDownloads {
       if (store && saved) {
         saved.state = paused ? 'paused' : 'failed'
         saved.wasRunning = false
-        if (!paused) saved.error = (err as Error).message
+        if (!paused) saved.error = plainError(err)
         await saveJob(store, saved).catch(() => {})
       }
-      if (!paused) this.onFail(name, (err as Error).message)
+      // In plain words: a full phone says so, not "exceed its storage quota".
+      if (!paused) this.onFail(name, plainError(err))
     } finally {
       this.active.delete(id)
       await this.registry.refresh()

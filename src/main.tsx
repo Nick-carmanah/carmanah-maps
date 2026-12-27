@@ -36,6 +36,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import './theme.css' // every colour, in both looks
 import './index.css'
 import App from './App.tsx'
+import SafetyScreen from './components/SafetyScreen'
 import './sunlight.css' // last: what only the Sunlight look draws
 import { installFileReceiver } from './lib/receive-files'
 import { installTheme } from './lib/theme'
@@ -47,8 +48,11 @@ installTheme()
 // window.carmanahMaps: files another app hands over wait here until the app has started.
 installFileReceiver()
 
+// If drawing the app ever fails, a plain screen with Reload, not a blank page.
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <SafetyScreen>
+      <App />
+    </SafetyScreen>
   </StrictMode>,
 )

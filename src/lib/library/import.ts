@@ -11,6 +11,7 @@ import { DEFAULT_OPACITY, type MapsLibrary } from './library'
 import type { TileProgress } from './tiles'
 import type { Corners, LibraryMap, MapRaster } from './types'
 import { newId } from '../compat'
+import { plainError } from '../plain-errors'
 
 /** What the page picker shows when a file holds more than one map. */
 export interface PagePickRequest {
@@ -196,7 +197,8 @@ export async function importGeoPdf(
         stored.drawErrors.forEach((e) => drawErrors.add(e))
       } catch (err) {
         if ((err as DOMException).name === 'AbortError') throw err
-        result.failed.push({ name, error: (err as Error).message })
+        // In plain words: a full phone says so (src/lib/plain-errors.ts).
+        result.failed.push({ name, error: plainError(err) })
       }
     }
     result.drawErrors = [...drawErrors]

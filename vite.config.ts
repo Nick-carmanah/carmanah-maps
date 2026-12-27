@@ -6,6 +6,7 @@ import { EMBEDDED_BASE, EMBEDDED_MODE, EMBEDDED_OUT_DIR, embeddedBuild } from '.
 import { NOTICES_FILE, openSourceNotices } from './build/notices'
 import { referencePacks } from './build/reference'
 import { themeBoot } from './build/theme-boot'
+import { buildInfoPlugin } from './build/build-info'
 
 /** Tile hosts the service worker keeps (cache-first) for offline use. */
 export const TILE_CACHE_PATTERN =
@@ -74,6 +75,8 @@ export default defineConfig(({ mode }) => {
       themeBoot(),
       // A plain message on a browser too old for the app: build/browser-check.ts.
       browserCheck(),
+      // Which build this is, shown in Profile and settings: build/build-info.ts.
+      buildInfoPlugin(),
       // Built-in layers (build/reference.ts). Before the two below: each lists
       // the build's files, after this one has taken out what this build must
       // not ship (the sample pack; in the website build, private local packs).
@@ -120,7 +123,19 @@ export default defineConfig(({ mode }) => {
               options: {
                 cacheName: 'map-tiles',
                 networkTimeoutSeconds: 4,
-                cacheableResponse: { statuses: [0, 200] }
+                cacheableResponse: { statuses: [0, 200] },
+                plugins: [
+                  {
+                    // The copy from this cache, when the network is slow: marked,
+                    // as for tiles below (FROM_CACHE_HEADER in src/lib/net.ts).
+                    cachedResponseWillBeUsed: async ({ cachedResponse }) => {
+                      if (!cachedResponse || cachedResponse.type === 'opaque') return cachedResponse
+                      const headers = new Headers(cachedResponse.headers)
+                      headers.set('x-carmanah-from-cache', '1')
+                      return new Response(cachedResponse.body, { status: cachedResponse.status, statusText: cachedResponse.statusText, headers })
+                    },
+                  },
+                ],
               }
             },
             {
@@ -150,6 +165,15 @@ export default defineConfig(({ mode }) => {
                         /^(https:\/\/tiles\.openfreemap\.org\/planet)\/[^/]+(\/\d+\/\d+\/\d+\.pbf)$/,
                         '$1$2',
                       ),
+                    // An answer from this cache says nothing about the signal:
+                    // mark it, so the app doesn't count it as hearing from the
+                    // server (FROM_CACHE_HEADER in src/lib/net.ts).
+                    cachedResponseWillBeUsed: async ({ cachedResponse }) => {
+                      if (!cachedResponse || cachedResponse.type === 'opaque') return cachedResponse
+                      const headers = new Headers(cachedResponse.headers)
+                      headers.set('x-carmanah-from-cache', '1')
+                      return new Response(cachedResponse.body, { status: cachedResponse.status, statusText: cachedResponse.statusText, headers })
+                    },
                   },
                 ],
               }

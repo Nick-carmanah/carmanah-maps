@@ -19,7 +19,7 @@ import MyMaps, { CurrentMapSection } from './components/MapsLibrary'
 import { ImportChip, PagePicker } from './components/PagePicker'
 import { buildExport, shareOrDownload, type ExportOptions } from './lib/export'
 import { DEFAULT_LAYERS, featuresToGeoJSON, type UserFeature } from './lib/features'
-import { fetchFileFromUrl, isPdfFile, parseImportedFile, withPdfName } from './lib/importers'
+import { fetchFileFromUrl, isPdfFile, linkSlow, parseImportedFile, withPdfName } from './lib/importers'
 import { importAccept } from './lib/import-accept'
 import {
   childLayers,
@@ -33,7 +33,7 @@ import {
 import { commitImport, deleteLayersAndFeatures, loadMyData } from './lib/mydata'
 import { symbolPng } from './lib/symbols'
 import { boundsOf } from './lib/geo'
-import { fetchLiveFires, type LiveFires } from './lib/livefires'
+import { fetchLiveFires, liveFiresProblem, type LiveFires } from './lib/livefires'
 import { pathLengthMeters, ringAreaSqMeters } from './lib/measure'
 import {
   formatAltitude,
@@ -77,6 +77,10 @@ import { useGeofences } from './hooks/useGeofences'
 import { useMapsLibrary } from './hooks/useMapsLibrary'
 import { useMapViewer } from './hooks/useMapViewer'
 import { useSatelliteSignal } from './hooks/useSatelliteSignal'
+import { satelliteFallbackMessage, satelliteSignal } from './lib/satellite-signal'
+import { netError } from './lib/net'
+import { lowerFirst, plainError } from './lib/plain-errors'
+import { versionLine } from './lib/build-info'
 import { removeSavedSatelliteTiles } from './lib/mappacks'
 import {
   deleteFeature,
@@ -125,6 +129,8 @@ export default function App() {
     () => localStorage.getItem(LIVE_ENABLED_KEY) === '1',
   )
   const [liveData, setLiveData] = useState<LiveFires | null>(null)
+  const liveSavedAt = useRef<number | null>(null)
+  liveSavedAt.current = liveData?.fetchedAt ?? null
   const [liveRefreshing, setLiveRefreshing] = useState(false)
   const [livePerimeters, setLivePerimeters] = useState(
     () => localStorage.getItem('carmanah-live-perims') !== '0',
@@ -242,12 +248,12 @@ export default function App() {
           history.replaceState(history.state, '', location.pathname) // its state is Back's (back-stack.ts)
           if (data.layers.some((l) => l.source?.url === kmlParam)) return
           showToast('Downloading map…')
-          fetchFileFromUrl(kmlParam)
+          fetchFileFromUrl(kmlParam, { onSlow: () => showToast(linkSlow(kmlParam)) })
             .then((file) => importFileRef.current(file, kmlParam))
-            .catch((err) => showToast((err as Error).message, true))
+            .catch((err) => showToast(plainError(err), true))
         }
       })
-      .catch((err) => showToast(`Could not load your saved data: ${(err as Error).message}`, true))
+      .catch((err) => showToast(`Could not load your saved data: ${lowerFirst(plainError(err))}`, true))
       .finally(async () => {
         // Files another app handed over (lib/receive-files.ts) wait for the
         // saved layers (an import that landed first would be overwritten) and
@@ -274,7 +280,7 @@ export default function App() {
   showToastRef.current = showToast
 
   useEffect(() => {
-    if (basemap === 'satellite' && !satelliteOk) showToast('Satellite needs signal. Showing streets.')
+    if (basemap === 'satellite' && !satelliteOk) showToast(satelliteFallbackMessage(satelliteSignal.why()))
   }, [basemap, satelliteOk, showToast])
 
   // Older versions kept satellite tiles offline; Esri's terms don't allow it.
@@ -291,8 +297,9 @@ export default function App() {
       await setCached(LIVE_CACHE_KEY, data)
       const active = data.points.features.length
       showToast(`Live fires updated — ${active} active fires in BC`)
-    } catch {
-      showToast('Could not reach BC Wildfire Service — showing last saved data', true)
+    } catch (err) {
+      // Says whether fires saved earlier are still shown, or there are none.
+      showToast(liveFiresProblem(err, liveSavedAt.current), true)
     } finally {
       setLiveRefreshing(false)
     }
@@ -324,10 +331,13 @@ export default function App() {
     setLiveEnabled((prev) => {
       const next = !prev
       localStorage.setItem(LIVE_ENABLED_KEY, next ? '1' : '0')
-      if (next && !liveData && navigator.onLine) refreshLiveFires()
+      if (next && !liveData) {
+        if (navigator.onLine) refreshLiveFires()
+        else showToast(liveFiresProblem(netError('offline', 'offline'), null), true)
+      }
       return next
     })
-  }, [liveData, refreshLiveFires])
+  }, [liveData, refreshLiveFires, showToast])
 
   const focusOverlay = useCallback((id: string) => {
     setFocusRequest({ id, nonce: Date.now() })
@@ -415,8 +425,9 @@ export default function App() {
         try {
           outcomes.push((await importFile(file, undefined, show)) ? null : "wasn't imported.")
         } catch (err) {
-          const reason = (err as Error).message
-          showToast(`${file.name.trim()}: ${reason}`, true)
+          // Which file, and why in plain words (a full phone, not "exceed its storage quota").
+          const reason = plainError(err)
+          showToast(`${file.name.trim()} wasn't imported. ${reason}`, true)
           outcomes.push(reason)
         }
       }
@@ -436,9 +447,9 @@ export default function App() {
       }
       showToast('Downloading map…')
       try {
-        await importFile(await fetchFileFromUrl(text), text)
+        await importFile(await fetchFileFromUrl(text, { onSlow: () => showToast(linkSlow(text)) }), text)
       } catch (err) {
-        showToast((err as Error).message, true)
+        showToast(plainError(err), true)
       }
     },
     [importFile, showToast],
@@ -960,7 +971,7 @@ export default function App() {
           showToast(how === 'shared' ? `Shared ${opts.docName}` : `Downloaded ${file.filename}`)
         }
       } catch (err) {
-        showToast(`Export failed: ${(err as Error).message}`, true)
+        showToast(`Export failed: ${lowerFirst(plainError(err))}`, true)
       } finally {
         setExporting(false)
       }
@@ -1131,6 +1142,8 @@ export default function App() {
           onLayers={() => setLayersOpen(true)}
           onCancelPin={() => setPinMode(false)}
           onNavigateTo={navTools.goToPoint}
+          quiet={sendAreaOpen || markTools.open}
+          bannerUp={track.phase !== 'idle'}
         />
 
         <ToolBar
@@ -1578,6 +1591,8 @@ export default function App() {
             <UnitsSettings />
             <NavigationSettings />
             <AboutSettings />
+            {/* Which build this phone has, for support (build/build-info.ts). */}
+            <div className="settings-hint settings-version">{versionLine()}</div>
           </div>
         </div>
       )}

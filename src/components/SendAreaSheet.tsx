@@ -18,6 +18,9 @@ import {
 import { checkTiles, type PrintLayers, type TileCheck } from '../map/print-render'
 import {
   areaMapProblems,
+  madeWithoutHills,
+  tileNote,
+  tilesFailedUnwarned,
   createAreaMap,
   defaultTitle,
   downloadMapFile,
@@ -26,6 +29,7 @@ import {
   type AreaMap,
 } from '../lib/send-area'
 import { formatDistance } from '../lib/units'
+import { lowerFirst, plainError } from '../lib/plain-errors'
 
 /**
  * "Send this area as a map": a viewfinder box over the map in the page's
@@ -46,7 +50,7 @@ type Phase =
   | { name: 'frame' }
   | { name: 'working'; message: string }
   /** `problems`: what didn't come out on the map (tiles, pin symbols), said under the file's name. */
-  | { name: 'done'; result: AreaMap; problems: string | null }
+  | { name: 'done'; result: AreaMap; problems: string | null; hills: string | null }
 
 const BOX_MARGIN = 20
 /** Keep the box below the coordinate readout pill at the top of the map. */
@@ -152,18 +156,33 @@ export default function SendAreaSheet({ map, layers, basemap, onClose, onNotify 
     }
   }, [map, updateArea])
 
+  // One check per box: Create uses the one the sheet already made (or is
+  // still making) for the same box, so it doesn't wait for the network twice.
+  const checkRef = useRef<{ key: string; at: number; result: Promise<TileCheck> } | null>(null)
+  const checkFor = useCallback((a: MapArea) => {
+    const key = [a.zoom, a.x0, a.y0, a.w, a.h].join(',')
+    const recent = checkRef.current
+    if (recent && recent.key === key && Date.now() - recent.at < 20_000) return recent.result
+    const result = checkTiles(a)
+    checkRef.current = { key, at: Date.now(), result }
+    result.catch(() => {
+      if (checkRef.current?.result === result) checkRef.current = null
+    })
+    return result
+  }, [])
+
   // Are this area's tiles on the device? Checked once the map settles.
   useEffect(() => {
     if (!area) return
     let stale = false
     const timer = setTimeout(() => {
-      checkTiles(area).then((t) => !stale && setTiles(t), () => !stale && setTiles(null))
+      checkFor(area).then((t) => !stale && setTiles(t), () => !stale && setTiles(null))
     }, 350)
     return () => {
       stale = true
       clearTimeout(timer)
     }
-  }, [area])
+  }, [area, checkFor])
 
   useEffect(() => () => abortRef.current?.abort(), [])
 
@@ -173,9 +192,9 @@ export default function SendAreaSheet({ map, layers, basemap, onClose, onNotify 
     abortRef.current = controller
     setPhase({ name: 'working', message: 'Checking saved map tiles…' })
     try {
-      const fresh = await checkTiles(area)
+      const fresh = await checkFor(area)
       setTiles(fresh)
-      const blocked = tileStatus(fresh)
+      const blocked = tileNote(fresh)
       if (blocked?.block) throw new Error(blocked.text)
       const result = await createAreaMap({
         title,
@@ -192,14 +211,14 @@ export default function SendAreaSheet({ map, layers, basemap, onClose, onNotify 
       // Offline gaps were warned about before; this is for surprises (a
       // network drop mid-way), and for pins whose symbol couldn't be drawn.
       const problems = areaMapProblems({
-        tilesMissing: result.incomplete || (result.failedTiles > 0 && !fresh.offline),
+        tilesMissing: tilesFailedUnwarned(result, fresh),
         symbolsNotDrawn: result.symbolsNotDrawn,
       })
-      setPhase({ name: 'done', result, problems })
+      setPhase({ name: 'done', result, problems, hills: madeWithoutHills(fresh) })
       if (problems) onNotify(problems, true)
     } catch (err) {
       setPhase({ name: 'frame' })
-      if (!controller.signal.aborted) onNotify(`Couldn't make the map: ${(err as Error).message}`, true)
+      if (!controller.signal.aborted) onNotify(`Couldn't make the map: ${lowerFirst(plainError(err))}`, true)
     } finally {
       abortRef.current = null
     }
@@ -213,7 +232,7 @@ export default function SendAreaSheet({ map, layers, basemap, onClose, onNotify 
         onNotify(`Saved ${file.name}`)
       }
     } catch (err) {
-      onNotify(`Couldn't share: ${(err as Error).message}`, true)
+      onNotify(`Couldn't share: ${lowerFirst(plainError(err))}`, true)
     }
   }
 
@@ -244,7 +263,7 @@ export default function SendAreaSheet({ map, layers, basemap, onClose, onNotify 
   const working = phase.name === 'working'
   const ground = area ? groundSizeM(area) : null
   const scale = area ? scaleDenominator(area) : null
-  const tileNote = tileStatus(tiles)
+  const note = tileNote(tiles)
 
   return (
     <>
@@ -278,6 +297,7 @@ export default function SendAreaSheet({ map, layers, basemap, onClose, onNotify 
                 {formatBytes(phase.result.bytes)} · made in {(phase.result.ms / 1000).toFixed(1)} s
               </span>
             </div>
+            {phase.hills && <div className="settings-hint send-area-warn">{phase.hills}</div>}
             {phase.problems && (
               <div className="settings-hint send-area-warn" role="status">
                 {phase.problems}
@@ -343,7 +363,7 @@ export default function SendAreaSheet({ map, layers, basemap, onClose, onNotify 
               {scale && ground
                 ? `1:${roundScale(scale).toLocaleString('en-US')} · ${formatDistance(ground.w)} × ${formatDistance(ground.h)}`
                 : 'Waiting for the map…'}
-              {tileNote && <span className={tileNote.warn ? 'send-area-warn' : undefined}> · {tileNote.text}</span>}
+              {note && <span className={note.warn ? 'send-area-warn' : undefined}> · {note.text}</span>}
             </div>
             <div className="sheet-actions">
               {working ? (
@@ -354,8 +374,8 @@ export default function SendAreaSheet({ map, layers, basemap, onClose, onNotify 
                   </button>
                 </>
               ) : (
-                <button className="btn primary" onClick={create} disabled={!area || tileNote?.block}>
-                  {tileNote?.warn && !tileNote.block ? 'Create map anyway' : 'Create map'}
+                <button className="btn primary" onClick={create} disabled={!area || note?.block}>
+                  {note?.warn && !note.block ? 'Create map anyway' : 'Create map'}
                 </button>
               )}
             </div>
@@ -391,26 +411,6 @@ function Segmented<T extends string | number>({
       ))}
     </span>
   )
-}
-
-/** What to tell the user about tiles; `block` when the map could only come out blank. */
-function tileStatus(t: TileCheck | null): { text: string; warn: boolean; block?: boolean } | null {
-  if (!t) return null
-  if (!t.tilesUrl) {
-    return { text: "the basemap isn't saved on this device yet. Open the map once with signal.", warn: true, block: true }
-  }
-  if (t.notSaved === null) return null
-  if (t.offline) {
-    if (t.basemapBlank !== null && t.basemapBlank >= t.basemapTotal) {
-      return { text: "none of this area is saved offline, so the map would be blank. Save it offline when you have signal.", warn: true, block: true }
-    }
-    if (t.basemapBlank) {
-      const pct = Math.max(1, Math.round((t.basemapBlank / t.basemapTotal) * 100))
-      return { text: `about ${pct}% of this area isn't saved offline and will be blank`, warn: true }
-    }
-    return { text: t.coarser ? 'offline: parts drawn from less detailed saved tiles' : 'offline: this area is saved', warn: false }
-  }
-  return t.notSaved > 0 ? { text: `${t.notSaved} map tiles will download`, warn: false } : null
 }
 
 function formatBytes(n: number): string {

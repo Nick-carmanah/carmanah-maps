@@ -12,6 +12,7 @@ import { myAreaPackRequest, uniqueName } from '../lib/packs/my-area'
 import { packRegistry } from '../lib/packs/registry'
 import { formatMB } from '../lib/packs/format'
 import { formatArea } from '../lib/units'
+import { lowerFirst, plainError } from '../lib/plain-errors'
 
 /**
  * Offline maps: the packs saved on this phone, and "Download this fire":
@@ -181,7 +182,7 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
       // Measured: ~6 kB per vector tile as served, ~40 kB per terrain tile.
       setCheck({ state: 'small', tiles: tiles.basemap.length + tiles.terrain.length, estimate: tiles.basemap.length * 6000 + tiles.terrain.length * 40000 })
     } catch (err) {
-      setCheck({ state: 'error', message: `Couldn't work out the size: ${(err as Error).message}. Check the signal and try again.` })
+      setCheck({ state: 'error', message: `Couldn't work out the size: ${lowerFirst(plainError(err))}` })
     }
   }
 
@@ -198,7 +199,7 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
       setCheck({ state: 'idle' })
       onNotify(`Downloading ${r.name}. It carries on if you close this.`)
     } catch (err) {
-      onNotify((err as Error).message, true)
+      onNotify(plainError(err), true)
     }
   }
 
@@ -212,7 +213,7 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
       void packDownloads.start(planned)
       onNotify(`Downloading ${name}`)
     } catch (err) {
-      onNotify(`Couldn't start ${name}: ${(err as Error).message}`, true)
+      onNotify(`Couldn't start ${name}: ${lowerFirst(plainError(err))}`, true)
     }
   }
 

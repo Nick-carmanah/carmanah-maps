@@ -24,6 +24,7 @@ import {
 import { parseCoordinate } from './coords'
 import { isPdfBytes, PDF_HEADER_WINDOW } from './pdf-sniff'
 import { isOwnCsvHeader, isOwnGpxCreator, symbolFromText, symbolKeyFromName } from './symbols'
+import { ANSWER_WAIT_MS, fetchWithin, netFailure } from './net'
 
 type Ctx = { fileName: string; url?: string }
 
@@ -463,27 +464,99 @@ export async function parseImportedFile(file: File, url?: string): Promise<Impor
   return parseBytes(new Uint8Array(await file.arrayBuffer()), { fileName: file.name, url })
 }
 
-/** Download the file behind a link (a fire's QR code, "From a link", ?kml=). */
-export async function fetchFileFromUrl(url: string): Promise<File> {
+/** How long a website may send nothing before a link's download gives up. */
+export const LINK_WAIT_MS = 30_000
+
+/** "Still waiting": said when a link's website has sent nothing for the app's usual limit. */
+export function linkSlow(url: string): string {
+  return `Still waiting for ${hostName(url)}. The signal may be weak, or the website slow.`
+}
+
+/**
+ * Download the file behind a link (a fire's QR code, "From a link", ?kml=).
+ * A website can take a while to start sending a file, so this waits longer
+ * than the app's usual 8 s (src/lib/net.ts): `onSlow` is told at 8 s, so the
+ * person hears something, and it gives up at LINK_WAIT_MS.
+ */
+export async function fetchFileFromUrl(url: string, opts: { onSlow?: () => void } = {}): Promise<File> {
   let response: Response
   try {
-    response = await fetch(url)
-  } catch {
-    throw new Error(
-      'Could not download from that link — the server may block in-app downloads. ' +
-        'Download the file in your browser and use Import instead.',
-    )
+    response = await fetchWithin(url, {}, { ms: LINK_WAIT_MS, strict: true, slowMs: ANSWER_WAIT_MS, onSlow: opts.onSlow })
+  } catch (err) {
+    throw new Error(await linkProblem(url, err))
   }
-  if (!response.ok) throw new Error(`Download failed (HTTP ${response.status})`)
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => {})
+    throw new Error(linkRefused(response.status))
+  }
   const pathname = new URL(url, location.href).pathname
   const fileName = safeDecode(pathname.split('/').pop() ?? '') || 'Imported map'
-  const blob = await response.blob()
+  let blob: Blob
+  try {
+    blob = await response.blob()
+  } catch (err) {
+    throw new Error(
+      netFailure(err) === 'no-answer'
+        ? `The download stopped part way: nothing more came from ${hostName(url)} for ${LINK_WAIT_MS / 1000} s. Try again with a better signal.`
+        : 'The download stopped part way: the signal dropped. Try again when you have signal.',
+    )
+  }
   return new File([blob], fileName, { type: blob.type })
+}
+
+/** Why a link couldn't be downloaded, in words that say what to do next. */
+export async function linkProblem(
+  url: string,
+  err: unknown,
+  probe: (url: string) => Promise<boolean> = reachesServer,
+): Promise<string> {
+  const failure = netFailure(err)
+  if (failure === 'no-answer') {
+    return `Couldn't download the map: ${hostName(url)} didn't answer in ${LINK_WAIT_MS / 1000} s. The signal may be too weak, or the website busy. Try again later.`
+  }
+  const noSignal = "Couldn't download the map: there is no signal. Try again when you have signal."
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return noSignal
+  // The phone says it's online and the download still failed: either there's
+  // no internet behind the Wi-Fi, or the website doesn't let apps download
+  // its files. Asking it again without reading the answer tells them apart.
+  return (await probe(url))
+    ? "That website doesn't let apps download its files. Open the link in your browser, save the file, then use Import."
+    : noSignal
+}
+
+/** Can the server be reached at all (an answer we may not read)? */
+async function reachesServer(url: string): Promise<boolean> {
+  try {
+    const res = await fetchWithin(url, { mode: 'no-cors', cache: 'no-store' })
+    void res.body?.cancel().catch(() => {})
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** What to say when the website answered a link with an error. */
+export function linkRefused(status: number): string {
+  if (status === 404 || status === 410) return 'Nothing is at that link any more. Ask for a new link or QR code.'
+  if (status === 401 || status === 403) {
+    return 'That link needs a sign-in this app can’t do. Open it in your browser, save the file, then use Import.'
+  }
+  if (status >= 500) return "The website with the map isn't working right now. Try again later."
+  return "The website wouldn't give the map to the app. Open the link in your browser, save the file, then use Import."
 }
 
 /** Fetch a layer file from a link (e.g. decoded from a fire's QR code). */
 export async function fetchImportFromUrl(url: string): Promise<ImportResult> {
   return parseImportedFile(await fetchFileFromUrl(url), url)
+}
+
+/** The website's name, as people read it: "example.org". */
+function hostName(url: string): string {
+  try {
+    return new URL(url, location.href).hostname.replace(/^www\./, '') || 'the website'
+  } catch {
+    return 'the website'
+  }
 }
 
 function safeDecode(s: string): string {

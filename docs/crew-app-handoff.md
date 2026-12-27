@@ -28,6 +28,17 @@ Without it, satellite is Esri World Imagery, online only
 (`src/map/satellite-source.ts`, `scripts/imagery/README.md`). Use the same
 URL as the website's `.github/workflows/deploy.yml`.
 
+**Which build.** More → Profile and settings ends with the version, the
+short commit and that commit's date, so support can tell which one a phone
+has (`build/build-info.ts`). The commit is this repo's, from git, even when
+your own workflow runs the build; the date is the commit's, so building the
+same commit again gives the same files. When building from a copy without
+git, give it:
+
+```bash
+CARMANAH_MAPS_COMMIT=<commit> npm run build:embedded
+```
+
 The output is `dist-embedded/`. It differs from the website build
 (`npm run build`) in these ways only:
 
@@ -75,7 +86,7 @@ otherwise linger.
 | `open-source-notices.txt` | The licences of everything the page ships (§13) | 0.14 MB |
 | `precache-manifest.json` | The list below | |
 
-That's 91 files and 6.7 MB (6,704,211 bytes) in all, as built on
+That's 91 files and 6.7 MB (6,731,982 bytes) in all, as built on
 2026-12-26. The largest are the main script (2.0 MB) and the PDF worker
 (1.2 MB). The manifest's `files` and `bytes` are always the exact numbers.
 

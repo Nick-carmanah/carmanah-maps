@@ -218,8 +218,8 @@ describe('waiting for the app to start', () => {
     })
     const result = await t.receiver.api.importFiles([{ name: 'a.kml', bytes: strToU8(KML) }])
     expect(result.accepted).toEqual([])
-    expect(result.rejected).toEqual([{ name: 'a.kml', reason: "couldn't be read (database is closed). Try sending it again." }])
-    expect(t.errors()).toEqual(['"a.kml" couldn\'t be read (database is closed). Try sending it again.'])
+    expect(result.rejected).toEqual([{ name: 'a.kml', reason: "couldn't be read. Try sending it again." }])
+    expect(t.errors()).toEqual(['"a.kml" couldn\'t be read. Try sending it again.'])
   })
 })
 
@@ -464,7 +464,7 @@ describe('a copy saved on the device', () => {
   it('says so when the copy has gone or cannot be read', async () => {
     const t = setup(IOS_APP, true)
     const missing = await t.give([{ url: `${INBOX}/gone.kml` }])
-    expect(missing.rejected).toEqual([{ name: 'gone.kml', reason: "couldn't be read (HTTP 404). Try sending it again." }])
+    expect(missing.rejected).toEqual([{ name: 'gone.kml', reason: "couldn't be read. Try sending it again." }])
 
     t.env.fetch = async () => {
       throw new TypeError('Load failed')
@@ -649,7 +649,7 @@ describe('which files the page deletes', () => {
       "IMG_2041.jpg: This isn't a map file the app can read.",
       'Broken.kml: Not a valid KML file',
       // ...and the receiver's for what the importer never said anything about.
-      '"Crash.kml" couldn\'t be read (database is closed). Try sending it again. 1 more file was not opened either.',
+      '"Crash.kml" couldn\'t be read. Try sending it again. 1 more file was not opened either.',
     ])
   })
 

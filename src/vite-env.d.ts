@@ -9,6 +9,9 @@ interface ImportMetaEnv {
  * public/reference/, in merge order (build/reference.ts). Not set in the tests. */
 declare const __REFERENCE_INDEXES__: string[] | undefined
 
+/** Which build this is: build/build-info.ts. Not set in the tests. */
+declare const __BUILD_INFO__: { version: string; date: string; commit: string } | undefined
+
 // pdf.js ships no types for its worker bundle (imported by src/lib/pdfjs-worker.ts).
 declare module 'pdfjs-dist/legacy/build/pdf.worker.min.mjs' {
   export const WorkerMessageHandler: unknown

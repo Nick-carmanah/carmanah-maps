@@ -1,6 +1,7 @@
 import { getSharedCache, setSharedCache } from '../storage/shared-db'
 import type { Bbox } from './area.ts'
 import { parseCatalog, type Catalog, type CatalogSource } from './manifest.ts'
+import { fetchWithin } from '../net'
 
 /**
  * The hosted catalog (docs/hosting-r2.md §2): which area-wide archives and
@@ -26,7 +27,11 @@ export interface LoadedCatalog {
 }
 
 /** The catalog from the bucket, or the last copy saved on this phone. null when hosting isn't set up. */
-export async function loadCatalog(base = PACKS_URL, fetchImpl: typeof fetch = (...a) => fetch(...a)): Promise<LoadedCatalog | null> {
+export async function loadCatalog(
+  base = PACKS_URL,
+  // Within the app's time limit (src/lib/net.ts): no answer means the saved copy.
+  fetchImpl: typeof fetch = (input, init) => fetchWithin(String(input), init),
+): Promise<LoadedCatalog | null> {
   if (!base) return null
   const url = `${base}catalog.json`
   try {

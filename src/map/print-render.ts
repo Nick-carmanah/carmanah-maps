@@ -7,7 +7,9 @@ import type {
 import type { FeatureCollection } from 'geojson'
 import { MAP_STYLE, TILEJSON_URL } from './basemap'
 import { tileCacheKey } from '../lib/mappacks'
-import { packTileForUrl, packTransformRequest, registerPackProtocol, savedTileJson } from '../lib/packs/protocol'
+import { packTileForUrl, registerPackProtocol, savedTileJson } from '../lib/packs/protocol'
+import { mapTransformRequest, registerNetProtocol } from '../lib/outside-tiles'
+import { fetchWithin, netFailure, type NetFailure } from '../lib/net'
 import { packRegistry } from '../lib/packs/registry'
 import {
   DEFAULT_FILL_OPACITY,
@@ -24,6 +26,7 @@ import {
   type MapArea,
   type MapImagePiece,
 } from '../lib/geopdf-write'
+import { throwIfAborted } from '../lib/compat'
 
 /**
  * Draws a map area for "Send this area as a map" with a second, hidden
@@ -149,7 +152,13 @@ export interface TileCheck {
    * hillshade just looks a little softer.
    */
   coarser: number
+  /** The streets map can't download here (its tiles that aren't saved stay blank or coarser). */
   offline: boolean
+  /** Why streets can't download: no signal, a connection too weak to answer,
+   * or a server error (src/lib/net.ts). null when they can. */
+  why: NetFailure | null
+  /** Why terrain (hill shading) can't download, or null when it can (or is saved). */
+  terrainWhy: NetFailure | null
 }
 
 const VECTOR_MAX_Z = 14
@@ -164,29 +173,38 @@ const MAX_FALLBACK = 4
 
 let tileJsonMemo: { url: string; at: number } | null = null
 
-async function vectorTilesUrl(): Promise<string | null> {
-  if (tileJsonMemo && Date.now() - tileJsonMemo.at < 10 * 60_000) return tileJsonMemo.url
-  const sources: (() => Promise<Response | undefined>)[] = [() => fetch(TILEJSON_URL)]
-  if (typeof caches !== 'undefined') sources.push(() => caches.match(TILEJSON_URL))
-  for (const get of sources) {
+/**
+ * The basemap's tile URL template: from the network (within the app's time
+ * limit, src/lib/net.ts), else a saved copy. `failure` is why the network
+ * didn't give it, when it didn't.
+ */
+async function vectorTilesUrl(): Promise<{ url: string | null; failure: NetFailure | null }> {
+  if (tileJsonMemo && Date.now() - tileJsonMemo.at < 10 * 60_000) return { url: tileJsonMemo.url, failure: null }
+  let failure: NetFailure | null = null
+  try {
+    const res = await fetchWithin(TILEJSON_URL)
+    const url = res.ok ? ((await res.json()) as { tiles?: string[] }).tiles?.[0] : undefined
+    if (url) {
+      tileJsonMemo = { url, at: Date.now() }
+      return { url, failure: null }
+    }
+    if (!res.ok) failure = 'server'
+  } catch (err) {
+    failure = netFailure(err) ?? 'offline'
+  }
+  // The website's service worker keeps a copy.
+  if (typeof caches !== 'undefined') {
     try {
-      const res = await get()
+      const res = await caches.match(TILEJSON_URL)
       const url = res?.ok ? ((await res.json()) as { tiles?: string[] }).tiles?.[0] : undefined
-      if (url) {
-        tileJsonMemo = { url, at: Date.now() }
-        return url
-      }
+      if (url) return { url, failure }
     } catch {
       // try the next source
     }
   }
   // Offline in the crew app (no service worker): the copy the map saved, or one from the packs.
   const saved = (await savedTileJson().catch(() => null))?.tiles?.[0]
-  if (saved) {
-    tileJsonMemo = { url: saved, at: Date.now() }
-    return saved
-  }
-  return null
+  return { url: saved ?? null, failure }
 }
 
 /**
@@ -255,16 +273,19 @@ async function coverage(area: MapArea, z: number, template: string, key: (u: str
  * Can we actually fetch a tile? A phone on Wi-Fi with no internet behind it
  * (a camp hotspot, a dead satellite link) still says navigator.onLine.
  * Fetching one tile the map needs anyway answers it, and caches that tile.
+ * Null when it came; else why not.
  */
-async function reachable(url: string): Promise<boolean> {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 5000)
+async function unreachable(url: string): Promise<NetFailure | null> {
   try {
-    return (await fetch(url, { signal: controller.signal })).ok
-  } catch {
-    return false
-  } finally {
-    clearTimeout(timer)
+    const res = await fetchWithin(url)
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {})
+      return 'server'
+    }
+    await res.arrayBuffer()
+    return null
+  } catch (err) {
+    return netFailure(err) ?? 'offline'
   }
 }
 
@@ -274,17 +295,34 @@ async function reachable(url: string): Promise<boolean> {
  * round(zoom + 1). Offline, a tile that isn't saved is drawn from a coarser
  * saved one if there is one (saved areas keep terrain only to z12, so close-up
  * maps always use that); only tiles with nothing saved come out blank.
+ *
+ * Streets and terrain come from different servers, so each is asked for one
+ * tile of its own that the page needs and isn't saved: either can be down
+ * while the other works. Takes about the app's time limit at most
+ * (src/lib/net.ts): the terrain tile is asked for while the TileJSON is on its
+ * way, and a TileJSON that got no answer is answer enough for streets.
  */
 export async function checkTiles(area: MapArea): Promise<TileCheck> {
-  const tilesUrl = await vectorTilesUrl()
   const vectorZ = Math.max(0, Math.min(VECTOR_MAX_Z, Math.floor(area.zoom)))
   const terrainZ = Math.max(0, Math.min(TERRAIN_MAX_Z, Math.round(area.zoom + 1)))
-  const vector = tilesUrl ? await coverage(area, vectorZ, tilesUrl, tileCacheKey) : null
+  const tileJson = vectorTilesUrl()
   const terrain = await coverage(area, terrainZ, TERRAIN_URL)
-  const probe = vector?.firstNotSaved ?? terrain.firstNotSaved
-  const offline =
-    (typeof navigator !== 'undefined' && navigator.onLine === false) ||
-    (probe !== undefined && !(await reachable(probe)))
+  const phoneOffline = typeof navigator !== 'undefined' && navigator.onLine === false
+  const terrainProbe = phoneOffline || !terrain.firstNotSaved ? null : unreachable(terrain.firstNotSaved)
+  terrainProbe?.catch(() => {})
+  const { url: tilesUrl, failure } = await tileJson
+  const vector = tilesUrl ? await coverage(area, vectorZ, tilesUrl, tileCacheKey) : null
+
+  // Streets: no signal, or the TileJSON got no answer, says it; else one
+  // street tile that isn't saved does.
+  let why: NetFailure | null = phoneOffline
+    ? 'offline'
+    : failure === 'offline' || failure === 'no-answer' || (failure === 'server' && !tilesUrl)
+      ? failure
+      : null
+  if (!why && vector?.firstNotSaved) why = await unreachable(vector.firstNotSaved)
+  const terrainWhy: NetFailure | null = phoneOffline ? (terrain.firstNotSaved ? 'offline' : null) : terrainProbe ? await terrainProbe : null
+  const offline = why !== null
 
   const both = [vector, terrain].filter((c) => c !== null)
   const notSaved = both.some((c) => c.notSaved === null) ? null : both.reduce((n, c) => n + c.notSaved!, 0)
@@ -298,6 +336,8 @@ export async function checkTiles(area: MapArea): Promise<TileCheck> {
     basemapBlank: !offline ? 0 : vector?.notSaved == null ? null : vector.notSaved - vector.coarser,
     coarser: offline ? (vector?.coarser ?? 0) : 0,
     offline,
+    why,
+    terrainWhy,
   }
 }
 
@@ -309,14 +349,14 @@ export async function checkTiles(area: MapArea): Promise<TileCheck> {
  * listed directly (from the TileJSON already read), so the hidden map doesn't
  * fetch the TileJSON again.
  */
-function printStyle(tilesUrl: string): StyleSpecification {
+function printStyle(tilesUrl: string, hillshade = true): StyleSpecification {
   return {
     ...MAP_STYLE,
     sources: {
       openmaptiles: { type: 'vector', tiles: [tilesUrl], minzoom: 0, maxzoom: VECTOR_MAX_Z },
-      terrain: MAP_STYLE.sources.terrain,
+      ...(hillshade ? { terrain: MAP_STYLE.sources.terrain } : {}),
     },
-    layers: MAP_STYLE.layers.filter((layer) => layer.id !== 'satellite'),
+    layers: MAP_STYLE.layers.filter((layer) => layer.id !== 'satellite' && (hillshade || layer.id !== 'hillshade')),
   }
 }
 
@@ -460,6 +500,8 @@ export interface RenderResult {
   pieces: MapImagePiece[]
   /** Tiles that failed to load (missing offline, or a network error). */
   failedTiles: number
+  /** Of those, how many were streets and how many terrain: one can fail while the other works. */
+  failedBySource: { basemap: number; terrain: number }
   /** A piece timed out and was taken before every tile arrived. */
   incomplete: boolean
   /** Symbol keys whose picture could not be drawn: their pins are plain grey pins on this map. */
@@ -510,10 +552,14 @@ async function renderAreaOnce(options: RenderOptions & { maxCanvas: number }): P
     const centreOf = (p: RenderPiece) =>
       worldToLngLat(area.x0 + p.x + p.w / 2, area.y0 + p.y + p.h / 2, area.zoom) as [number, number]
     registerPackProtocol(maplibregl)
+    registerNetProtocol(maplibregl)
     map = new maplibregl.Map({
       container,
-      style: printStyle(options.tiles.tilesUrl),
-      transformRequest: packTransformRequest,
+      // Terrain's server known not to answer (the check said so, and the sheet
+      // said hill shading won't be on it): leave hill shading out rather than
+      // wait for each tile, and each coarser one, to give up.
+      style: printStyle(options.tiles.tilesUrl, !options.tiles.terrainWhy || options.tiles.offline),
+      transformRequest: mapTransformRequest,
       center: centreOf(plan[0]),
       zoom: area.zoom,
       bearing: 0,
@@ -531,26 +577,37 @@ async function renderAreaOnce(options: RenderOptions & { maxCanvas: number }): P
       const { tile, sourceId } = e as unknown as { tile?: { tileID?: { key?: string } }; sourceId?: string }
       if (tile) failed.add(`${sourceId}/${tile.tileID?.key}`)
       else console.warn('[send area] map error', e.error?.message ?? e)
+      // MapLibre fires 'load' (and settles) only when it draws, and a failed
+      // tile changes nothing on screen: without this, a terrain server that
+      // never answers held the map until the 90 s limit.
+      if (sourceId) map?.triggerRepaint()
     })
     await withTimeout(map.once('load') as Promise<unknown>, PIECE_TIMEOUT_MS, 'the map style never finished loading')
     const symbolsNotDrawn = await addPrintLayers(map, options.layers)
 
     const pieces: MapImagePiece[] = []
     for (let i = 0; i < plan.length; i++) {
-      signal?.throwIfAborted()
+      throwIfAborted(signal)
       const p = plan[i]
       sizeTo(p)
       map.resize()
       map.jumpTo({ center: centreOf(p), zoom: area.zoom, bearing: 0, pitch: 0 })
       const shot = await capture(map, p, pixelRatio, () => failed.size)
       incomplete ||= !shot.complete
-      signal?.throwIfAborted()
+      throwIfAborted(signal)
       pieces.push(await encodePiece(shot, p, options.format))
       options.onProgress?.(i + 1, plan.length)
       // Let the page repaint the progress before the next piece.
       await new Promise((r) => setTimeout(r, 0))
     }
-    return { pieces, failedTiles: failed.size, incomplete, symbolsNotDrawn }
+    const count = (source: string) => [...failed].filter((k) => k.startsWith(`${source}/`)).length
+    return {
+      pieces,
+      failedTiles: failed.size,
+      failedBySource: { basemap: count('openmaptiles'), terrain: count('terrain') },
+      incomplete,
+      symbolsNotDrawn,
+    }
   } finally {
     map?.remove()
     container.remove()

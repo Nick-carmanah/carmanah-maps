@@ -18,8 +18,9 @@ Today the satellite layer is Esri World Imagery, fetched from
 `server.arcgisonline.com` with no account (`src/map/basemap.ts`). It is
 online only: the service worker no longer keeps its tiles (`vite.config.ts`),
 tiles older versions kept are removed at start, and "Save offline" doesn't
-download them. Without signal the map shows streets and the layers sheet says
-satellite needs signal (`src/lib/satellite-signal.ts`). "Send this area as a
+download them. Without signal, or with one too weak to answer within about
+8 s, the map shows streets, says why, and the layers sheet says satellite
+needs signal (`src/lib/satellite-signal.ts`, [no-signal.md](no-signal.md)). "Send this area as a
 map" (#13) leaves satellite out on purpose (`SATELLITE_NOTE` in
 `src/lib/send-area.ts`).
 
