@@ -3,6 +3,7 @@ import { openSharedPackFiles, type FileStore } from '../storage/files'
 import { latToTileY, lonToTileX } from './area.ts'
 import { parseManifest, type PackFile, type PackManifest, type PackSource } from './manifest.ts'
 import { tidyOldPersonalPacks } from './my-area.ts'
+import { finishReplacements, replacedOutcome } from './follow.ts'
 
 /**
  * The offline packs on this phone: `maps/_packs/<packId>/` in the shared
@@ -23,6 +24,8 @@ export interface JobSummary {
   bytesTotal: number
   state: 'running' | 'paused' | 'failed'
   error?: string
+  /** An update of a fire's map: the older map it replaces once complete (./follow.ts). */
+  replaces?: string
 }
 
 class FileStoreSource implements Source {
@@ -55,6 +58,12 @@ export class PackRegistry {
   jobs: JobSummary[] = []
   /** Bytes on disk per pack id (finished and partial). */
   sizes = new Map<string, number>()
+  /**
+   * How each update on the phone ended, by the update's id, as it recorded
+   * it (./follow.ts replaced.json): its old map removed, or kept beside it.
+   * None yet: not finished, or ended without either (both maps left as they were).
+   */
+  outcomes = new Map<string, 'removed' | 'kept'>()
   private files: FileStore | null = null
   private loading: Promise<void> | null = null
   private loadedOnce = false
@@ -121,10 +130,13 @@ export class PackRegistry {
         console.warn('Old "My area" packs not renamed:', err)
         return []
       })
+      // A fire map's update that finished as the app stopped: its old map goes now (./follow.ts).
+      await finishReplacements(this.files).catch((err) => console.warn('Old offline maps not removed yet:', err))
     }
     const packs: PackManifest[] = []
     const jobs: JobSummary[] = []
     const sizes = new Map<string, number>()
+    const outcomes = new Map<string, 'removed' | 'kept'>()
     if (this.files) {
       for (const id of await this.files.list('')) {
         if (id.startsWith('.') || id.startsWith('_')) continue
@@ -135,6 +147,10 @@ export class PackRegistry {
             if (m.id === id) {
               packs.push(m)
               sizes.set(id, m.bytes)
+              if (m.replaces) {
+                const outcome = await replacedOutcome(this.files, id)
+                if (outcome) outcomes.set(id, outcome)
+              }
               continue
             }
           } catch (err) {
@@ -154,6 +170,7 @@ export class PackRegistry {
     this.packs = packs.sort((a, b) => b.created.localeCompare(a.created))
     this.jobs = jobs
     this.sizes = sizes
+    this.outcomes = outcomes
     this.loadedOnce = true
     this.notify()
   }

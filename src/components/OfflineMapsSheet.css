@@ -125,6 +125,18 @@
   margin: 8px 0;
 }
 
+/* Under a fire's map: does it still hold the fire (lib/packs/follow.ts)? */
+.pack-follow {
+  margin-top: 4px;
+  line-height: 1.35;
+  white-space: normal;
+}
+.pack-follow .btn {
+  display: block;
+  margin-top: 6px;
+  min-height: 44px;
+}
+
 .offline-note.warn,
 .pack-meta .warn {
   color: var(--danger-text);

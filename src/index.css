@@ -235,6 +235,18 @@ html, body, #root {
   background: var(--selected-bg);
 }
 
+/* Days to show the fire's edge on: under their label, wrapping on a narrow phone. */
+.layer-panel .layer-row.earlier-row {
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+}
+.layer-panel .layer-row.earlier-row .name {
+  flex-basis: 100%;
+}
+.basemap-choice.earlier-days {
+  flex-wrap: wrap;
+}
+
 /* "needs signal" under Satellite: it's online only. */
 .layer-panel .layer-row .basemap-choice button small {
   display: block;

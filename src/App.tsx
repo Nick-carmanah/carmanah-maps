@@ -39,7 +39,12 @@ import {
 import { commitImport, deleteLayersAndFeatures, loadMyData } from './lib/mydata'
 import { symbolPng } from './lib/symbols'
 import { boundsOf } from './lib/geo'
-import { fetchLiveFires, liveFiresProblem, type LiveFires } from './lib/livefires'
+import { legacyLiveFires, liveFiresNote, liveFiresNotSaved, liveFiresOf, liveFiresProblem } from './lib/livefires'
+import { firesSource, type FiresData } from './lib/feeds/fires'
+import { feedDayList, readFeedDay, type RefreshResult } from './lib/feeds/client'
+import type { FiresHistory } from './lib/feeds/fires'
+import { useFeed, type RefreshWhy } from './hooks/useFeed'
+import { useFireAreaNotices, useHasFirePacks } from './hooks/useFireAreas'
 import { pathLengthMeters, ringAreaSqMeters } from './lib/measure'
 import {
   formatAltitude,
@@ -96,13 +101,11 @@ import {
   deleteFeature,
   deletePhoto,
   deletePhotosForFeature,
-  getCached,
   listPhotos,
   requestPersistentStorage,
   saveFeature,
   saveLayer,
   savePhoto,
-  setCached,
   writeBatch,
 } from './lib/store'
 import { useBackLayer } from './hooks/useBackLayer'
@@ -120,9 +123,7 @@ const KIND_NOUN = { pin: 'pin', line: 'line', area: 'area' } as const
 const couldNotSave = (what: string, keep = '') =>
   `Couldn't save the ${what}. ${keep}The phone may be out of space: free some, then try again.`
 
-const LIVE_CACHE_KEY = 'livefires'
 const LIVE_ENABLED_KEY = 'carmanah-live-enabled'
-const LIVE_STALE_MS = 15 * 60 * 1000
 /** Which files the import picker offers. It differs on iPhone and Android, where
  * the plain extension list greys out map files (src/lib/import-accept.ts). */
 const IMPORT_ACCEPT = importAccept(navigator)
@@ -138,10 +139,6 @@ export default function App() {
   const [liveEnabled, setLiveEnabled] = useState(
     () => localStorage.getItem(LIVE_ENABLED_KEY) === '1',
   )
-  const [liveData, setLiveData] = useState<LiveFires | null>(null)
-  const liveSavedAt = useRef<number | null>(null)
-  liveSavedAt.current = liveData?.fetchedAt ?? null
-  const [liveRefreshing, setLiveRefreshing] = useState(false)
   const [livePerimeters, setLivePerimeters] = useState(
     () => localStorage.getItem('carmanah-live-perims') !== '0',
   )
@@ -168,6 +165,57 @@ export default function App() {
   }, [editingId])
   const track = useTrackRecorder((m, e) => showToastRef.current(m, e))
   const showToastRef = useRef<(m: string, e?: boolean) => void>(() => {})
+  // Live BC fires: the "fires" daily feed (docs/daily-fire-data.md). It keeps
+  // itself current while the layer is on, and while an offline map saved
+  // from a fire needs today's perimeter to say whether the fire has outgrown it.
+  const liveEnabledRef = useRef(liveEnabled)
+  liveEnabledRef.current = liveEnabled
+  const hasFirePacks = useHasFirePacks()
+  const toldNotSaved = useRef(false)
+  const onFiresResult = useCallback((r: RefreshResult<FiresData>, why: RefreshWhy) => {
+    // A phone that won't keep them is said once, whenever: the fires shown go when the app closes.
+    if (r.notSaved && !toldNotSaved.current) {
+      toldNotSaved.current = true
+      showToastRef.current(liveFiresNotSaved(r.copy?.data.points.features.length ?? 0), true)
+      return
+    }
+    // Said out loud when asked for (↻), or on opening with the layer on, as before; otherwise quietly.
+    if (why === 'auto' || (why === 'start' && !liveEnabledRef.current)) return
+    if (r.status === 'kept') showToastRef.current(liveFiresProblem(r.problem, r.copy?.checkedAt ?? null), true)
+    else showToastRef.current(`Live fires updated — ${r.copy?.data.points.features.length ?? 0} active fires in BC`)
+  }, [])
+  const fireFeed = useFeed(firesSource, {
+    wanted: liveEnabled || hasFirePacks,
+    // With the layer off (kept current only for saved fire maps), the automatic checks go to our own copy
+    // only, never to BC Wildfire Service itself (docs/daily-fire-data.md §1, §9: Nick's to widen).
+    direct: liveEnabled,
+    legacy: legacyLiveFires,
+    onResult: onFiresResult,
+  })
+  const liveData = useMemo(() => liveFiresOf(fireFeed.copy), [fireFeed.copy])
+  useFireAreaNotices(liveData, (m) => showToastRef.current(m), fireFeed.refresh)
+  // "Edge on an earlier day": the days kept (one a day, five days), and the one shown.
+  const [fireDays, setFireDays] = useState<string[]>([])
+  const [earlierEdge, setEarlierEdge] = useState<{ day: string; fetchedAt: number; data: FiresHistory } | null>(null)
+  useEffect(() => {
+    let live = true
+    void feedDayList(firesSource).then((days) => {
+      if (live) setFireDays(days.filter((d) => d !== fireFeed.copy?.day))
+    })
+    return () => {
+      live = false
+    }
+  }, [fireFeed.copy, fireFeed.daysVersion])
+  const showEarlierDay = useCallback(async (day: string | null) => {
+    if (!day) return setEarlierEdge(null)
+    const d = await readFeedDay(firesSource, day)
+    if (d) setEarlierEdge(d)
+    else showToastRef.current(`The fire edge for ${day} isn't on this phone any more.`, true)
+  }, [])
+  // A day dropped (past five days) stops being shown.
+  useEffect(() => {
+    if (earlierEdge && !fireDays.includes(earlierEdge.day)) setEarlierEdge(null)
+  }, [fireDays, earlierEdge])
   const maps = useMapsLibrary((m, e) => showToastRef.current(m, e))
   const [photos, setPhotos] = useState<PhotoThumb[]>([])
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -307,36 +355,7 @@ export default function App() {
     return () => clearTimeout(timer)
   }, [])
 
-  const refreshLiveFires = useCallback(async () => {
-    setLiveRefreshing(true)
-    try {
-      const data = await fetchLiveFires()
-      setLiveData(data)
-      await setCached(LIVE_CACHE_KEY, data)
-      const active = data.points.features.length
-      showToast(`Live fires updated — ${active} active fires in BC`)
-    } catch (err) {
-      // Says whether fires saved earlier are still shown, or there are none.
-      showToast(liveFiresProblem(err, liveSavedAt.current), true)
-    } finally {
-      setLiveRefreshing(false)
-    }
-  }, [showToast])
-
-  // Restore cached live-fire data; refresh if the layer is on and data is stale.
-  useEffect(() => {
-    getCached<LiveFires>(LIVE_CACHE_KEY).then((cached) => {
-      if (cached) setLiveData(cached)
-      if (
-        liveEnabled &&
-        navigator.onLine &&
-        (!cached || Date.now() - cached.fetchedAt > LIVE_STALE_MS)
-      ) {
-        refreshLiveFires()
-      }
-    })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  const refreshLiveFires = useCallback(() => void fireFeed.refresh('manual'), [fireFeed])
 
   const toggleLivePerimeters = useCallback(() => {
     setLivePerimeters((prev) => {
@@ -349,13 +368,11 @@ export default function App() {
     setLiveEnabled((prev) => {
       const next = !prev
       localStorage.setItem(LIVE_ENABLED_KEY, next ? '1' : '0')
-      if (next && !liveData) {
-        if (navigator.onLine) refreshLiveFires()
-        else showToast(liveFiresProblem(netError('offline', 'offline'), null), true)
-      }
+      // Switched on, it refreshes by itself (useFeed); with no signal and nothing saved, say so.
+      if (next && !liveData && !navigator.onLine) showToast(liveFiresProblem(netError('offline', 'offline'), null), true)
       return next
     })
-  }, [liveData, refreshLiveFires, showToast])
+  }, [liveData, showToast])
 
   const focusOverlay = useCallback((id: string) => {
     setFocusRequest({ id, nonce: Date.now() })
@@ -1188,6 +1205,7 @@ export default function App() {
           onSaveMeasure={handleSaveMeasure}
           liveFires={liveEnabled ? liveData : null}
           showLivePerimeters={livePerimeters}
+          earlierEdge={liveEnabled && livePerimeters && earlierEdge ? { day: earlierEdge.day, data: earlierEdge.data } : null}
           heat={heat.shown}
           heatNow={heat.now}
           onOpenHeat={(index) => {
@@ -1286,10 +1304,14 @@ export default function App() {
               }
               liveEnabled={liveEnabled}
               liveFetchedAt={liveData?.fetchedAt ?? null}
-              liveRefreshing={liveRefreshing}
+              liveRefreshing={fireFeed.refreshing}
+              liveNote={fireFeed.problem ? liveFiresNote(fireFeed.problem) : null}
               onToggleLive={toggleLive}
               onRefreshLive={refreshLiveFires}
               livePerimetersEnabled={livePerimeters}
+              earlierDays={fireDays}
+              earlierDay={earlierEdge}
+              onEarlierDay={(day) => void showEarlierDay(day)}
               onToggleLivePerimeters={toggleLivePerimeters}
               heat={
                 heat.configured && (

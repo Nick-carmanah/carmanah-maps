@@ -84,7 +84,10 @@ Legend: ✅ done · 🟡 partial · ⬜ todo · ➕ ours (no Avenza equivalent)
 
 | Feature | Status | Notes |
 |---|---|---|
-| Live BCWS fire points + perimeters, status-colored, offline-cached w/ age | ✅ | |
+| Live BCWS fire points + perimeters, status-colored, offline-cached w/ age | ✅ | 2026-12-26: keep themselves current (at start, when signal returns, hourly while open) while the layer is on or a fire's offline map needs them; every fire past the services' 1,000-a-request limit; checked before they replace the copy shown. docs/daily-fire-data.md |
+| Daily fire data: an hourly job keeps one copy a day, five days, older ones deleted; fails closed, size-capped; each source on its own schedule and caps, ready for heat detections | ➕ ✅ | 2026-12-26, `scripts/feeds/`. On the test site now (`deploy.yml`, no secrets); in the bucket once it exists and Nick sets its secrets (`daily-feeds.yml`, docs/hosting-r2.md §9) |
+| Fire's edge on an earlier day (last 5), dashed with its date, against today's | ➕ ✅ | 2026-12-26, Layers → Live BC fires → Fire perimeters → Edge on an earlier day |
+| Offline maps that follow their fire: says when the fire has outgrown a saved map and by how much; Update in one tap, the old map kept until the new one is complete; says when a fire is out and the space its map frees (never deletes by itself) | ➕ ✅ | 2026-12-26, docs/daily-fire-data.md §4. Updating by itself on Wi-Fi: Nick's decision |
 | Grid overlay (1 km / 10 km) with MGRS-style cell refs, toggleable; UTM, or BC Albers when coordinates are set to BC Albers | ➕ ✅ | International standard; BCWS lettered ops-grid labels possible if spec found |
 | Auto-layers by feature type + per-layer sharing | ➕ ✅ | The danger-tree-assessor → faller workflow |
 | QR scan → fire KML in one step | ✅ | Camera needs real-device test |

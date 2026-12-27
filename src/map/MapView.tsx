@@ -92,6 +92,8 @@ interface MapViewProps {
   liveFires: LiveFires | null
   /** Show/hide the BCWS perimeter polygons (points stay visible). */
   showLivePerimeters: boolean
+  /** The fires' edge on an earlier day (YYYY-MM-DD), drawn dashed over today's, or null. */
+  earlierEdge?: { day: string; data: FeatureCollection } | null
   /** Heat detections to draw, or null when the layer is off (src/map/heat-layers.ts). */
   heat?: HeatSet | null
   /** The clock heat detections are aged by. */
@@ -153,6 +155,7 @@ export default function MapView({
   onSaveMeasure,
   liveFires,
   showLivePerimeters,
+  earlierEdge = null,
   heat = null,
   heatNow = 0,
   onOpenHeat,
@@ -190,6 +193,8 @@ export default function MapView({
   const [measurePoints, setMeasurePoints] = useState<Position[]>([])
   const liveFiresRef = useRef<LiveFires | null>(liveFires)
   liveFiresRef.current = liveFires
+  const earlierEdgeRef = useRef(earlierEdge)
+  earlierEdgeRef.current = earlierEdge
   const liveTrackRef = useRef<LiveTrackDraw>({ points: trackPoints, breaks: trackBreaks ?? [], settled: null })
   liveTrackRef.current.points = trackPoints
   liveTrackRef.current.breaks = trackBreaks ?? []
@@ -385,7 +390,11 @@ export default function MapView({
   // pick up any the app was in the middle of when it last closed.
   useEffect(() => {
     packDownloads.setNotifier(
-      (m) => onNotifyRef.current(`Offline map ready: ${m.name} (${formatMB(m.bytes)})`),
+      (m, replaced) =>
+        onNotifyRef.current(
+          `Offline map ready: ${m.name} (${formatMB(m.bytes)})` +
+            (replaced === 'removed' ? '. The map it updates is removed.' : replaced === 'kept' ? '. The map it updates stays too: the new one can’t hold all of it.' : ''),
+        ),
       (name, message) => onNotifyRef.current(`${name}: ${message}`, true),
     )
     void packDownloads.resumeInterrupted(SMALL_SOURCES)
@@ -531,6 +540,8 @@ export default function MapView({
       syncMapLayers(map, mapLayersRef.current)
       addGridLayers(map)
       addLiveFireLayers(map)
+      addEarlierEdgeLayers(map)
+      setEarlierEdge(map, earlierEdgeRef.current)
       addHeatLayers(map)
       addUserFeatureLayers(map)
       addFenceLayers(map)
@@ -668,6 +679,12 @@ export default function MapView({
     setLiveFireData(map, liveFires)
   }, [liveFires])
 
+  // The edge on an earlier day, dashed, with its date along it.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !loadedRef.current) return
+    setEarlierEdge(map, earlierEdge)
+  }, [earlierEdge])
   // Push heat detections to the map, aged as the clock moves.
   useEffect(() => {
     const map = mapRef.current
@@ -974,6 +991,79 @@ function addLiveFireLayers(map: MlMap) {
       'text-halo-width': 1.5,
     },
   })
+}
+
+/**
+ * An earlier day's fire edge: a dashed dark line on a light casing, so it
+ * shows on light streets and dark satellite alike, over today's coloured
+ * edge, with its date ("Dec 24") at the north and south tips of each part.
+ * Map colours, like the fire status colours above, aren't part of the two
+ * looks (src/theme.css).
+ */
+const EARLIER_CASING = '#ffffff'
+const EARLIER_LINE = '#111111'
+
+function addEarlierEdgeLayers(map: MlMap) {
+  map.addSource('earlier-edge', { type: 'geojson', data: EMPTY_FC, attribution: LIVE_FIRES_CREDIT })
+  const hidden = { visibility: 'none' as const }
+  const edges = ['!=', ['geometry-type'], 'Point'] as maplibregl.FilterSpecification
+  map.addLayer({ id: 'earlier-edge-casing', type: 'line', source: 'earlier-edge', filter: edges, layout: hidden, paint: { 'line-color': EARLIER_CASING, 'line-width': 4, 'line-opacity': 0.85 } })
+  map.addLayer({
+    id: 'earlier-edge-line',
+    type: 'line',
+    source: 'earlier-edge',
+    filter: edges,
+    layout: hidden,
+    paint: { 'line-color': EARLIER_LINE, 'line-width': 2, 'line-dasharray': [2, 1.5] },
+  })
+  map.addLayer({
+    id: 'earlier-edge-label',
+    type: 'symbol',
+    source: 'earlier-edge',
+    filter: ['==', ['geometry-type'], 'Point'],
+    layout: {
+      ...hidden,
+      'text-field': ['get', 'label'],
+      'text-font': ['Noto Sans Regular'],
+      'text-size': 13,
+      'text-anchor': ['get', 'anchor'],
+      'text-offset': [0, 0],
+      'text-padding': 0,
+    },
+    paint: { 'text-color': EARLIER_LINE, 'text-halo-color': EARLIER_CASING, 'text-halo-width': 2 },
+  })
+}
+
+/** The edge's lines, and its date at the north and south tips of each part. */
+function earlierEdgeFeatures(edge: { day: string; data: FeatureCollection }): FeatureCollection {
+  const label = new Date(`${edge.day}T12:00:00Z`).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+  const features: FeatureCollection['features'] = []
+  for (const f of edge.data.features) {
+    features.push(f)
+    const g = f.geometry
+    const polygons = g?.type === 'Polygon' ? [g.coordinates] : g?.type === 'MultiPolygon' ? g.coordinates : []
+    for (const polygon of polygons) {
+      const ring = polygon[0]
+      if (!ring?.length) continue
+      let north = ring[0]
+      let south = ring[0]
+      for (const p of ring) {
+        if (p[1] > north[1]) north = p
+        if (p[1] < south[1]) south = p
+      }
+      features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: north }, properties: { label, anchor: 'bottom' } })
+      features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: south }, properties: { label, anchor: 'top' } })
+    }
+  }
+  return { type: 'FeatureCollection', features }
+}
+
+function setEarlierEdge(map: MlMap, edge: { day: string; data: FeatureCollection } | null) {
+  const source = map.getSource('earlier-edge') as maplibregl.GeoJSONSource | undefined
+  source?.setData(edge ? earlierEdgeFeatures(edge) : EMPTY_FC)
+  for (const id of ['earlier-edge-casing', 'earlier-edge-line', 'earlier-edge-label']) {
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', edge ? 'visible' : 'none')
+  }
 }
 
 /**

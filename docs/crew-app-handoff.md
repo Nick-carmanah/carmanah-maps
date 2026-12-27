@@ -329,7 +329,9 @@ It removes, for that one person:
 What it promises:
 
 - **Nothing shared:** never `maps/_packs/` (the offline maps everyone on
-  the phone uses), the shared `carmanah-maps` database (the live-fire cache)
+  the phone uses), the shared `carmanah-maps` database (caches; an older
+  version's live-fire copy), the `carmanah-feeds` database (live fires and
+  five days of their edges, public data: [daily-fire-data.md](daily-fire-data.md))
   or anyone else's data. The offline maps hold nothing of any one person: a
   "My area" map is saved as a box around the area, named by where it is.
   (One an older version saved kept the person's outline and name. The map
@@ -380,6 +382,13 @@ bridge alone.
 In the store app, the person's imported maps and other files go to native
 Filesystem storage (`Library/NoCloud/maps/<ownerId>/` on iOS). Their pins,
 lines, tracks and layers go to IndexedDB `carmanah-maps.<ownerId>`.
+
+What the page keeps for everyone on the phone, nobody's own: offline maps
+in `Library/NoCloud/maps/_packs/`; IndexedDB `carmanah-feeds`, the daily
+fire data (live fires and five days of their edges, public data,
+[daily-fire-data.md](daily-fire-data.md)); and IndexedDB `carmanah-maps`,
+caches. Removing a person never touches them (§5). All the names the page
+uses are in [owner-data.md](owner-data.md#where-things-live).
 
 **How a share works in the store app** (`shareNatively` in
 `src/lib/export.ts`). It's used for KMZ, KML, GPX and CSV exports, layer

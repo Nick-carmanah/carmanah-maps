@@ -105,6 +105,12 @@ export default defineConfig(({ mode }) => {
           file_handlers: [{ action: './', accept: OPEN_WITH_TYPES }]
         },
         workbox: {
+          // The app's main script must be kept offline, or the app can't
+          // start with no signal; it is about 2.1 MB (2,097,296 bytes on
+          // 2026-12-26, just past workbox's 2 MiB default, which fails the
+          // build). 3 MiB leaves room; splitting the map library into a
+          // file of its own would be the lasting fix.
+          maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
           // The pdf.js worker (assets/pdfjs-worker-*.js) must be in here, or
           // GeoPDF import fails offline. mjs: in case a future build emits one.
           // pbf + json: the basemap's label fonts and icon sheets

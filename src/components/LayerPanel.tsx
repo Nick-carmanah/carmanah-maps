@@ -1,5 +1,35 @@
 import type { ReactNode } from 'react'
 import { formatAge } from '../lib/livefires'
+import { isFresh, whenLabel } from '../lib/feeds/age'
+
+/** "Thu 24", or "Thu 24 Dec" in full: a BC date (YYYY-MM-DD) as people say it. */
+export function dayLabel(day: string, full = false): string {
+  const d = new Date(`${day}T12:00:00Z`)
+  return d.toLocaleDateString('en-CA', { weekday: 'short', day: 'numeric', ...(full ? { month: 'short' } : {}), timeZone: 'UTC' })
+}
+
+/**
+ * What the dashed and solid edges are, with dates: the solid one is "now"
+ * only while the fire data is fresh, else the date it is from.
+ */
+export function earlierEdgeMeta(earlier: { day: string; fetchedAt: number }, latestAt: number | null, now: number): string {
+  const solid = latestAt == null ? 'the latest' : isFresh(latestAt, now) ? 'now' : `as of ${whenLabel(latestAt)}`
+  return `Dashed: the edge on ${dayLabel(earlier.day, true)}, as of ${timeLabel(earlier.fetchedAt)}. Solid: ${solid}.`
+}
+
+/** Before a day is chosen: against "now" only while the latest copy is fresh. */
+export function earlierPrompt(latestAt: number | null, now: number): string {
+  return latestAt != null && isFresh(latestAt, now)
+    ? 'Show where the edge was, against now.'
+    : latestAt != null
+      ? `Show where the edge was, against the latest copy (${whenLabel(latestAt)}).`
+      : 'Show where the edge was, against the latest copy.'
+}
+
+/** "18:05": when a copy was taken, in the phone's own time. */
+function timeLabel(at: number): string {
+  return new Date(at).toLocaleTimeString('en-CA', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+}
 import { ThemeRow } from './ThemeSetting'
 
 interface LayerPanelProps {
@@ -8,10 +38,17 @@ interface LayerPanelProps {
   liveEnabled: boolean
   liveFetchedAt: number | null
   liveRefreshing: boolean
+  /** Why the last update didn't happen, in a few words (the fires shown stay). */
+  liveNote?: string | null
   onToggleLive: () => void
   onRefreshLive: () => void
   livePerimetersEnabled: boolean
   onToggleLivePerimeters: () => void
+  /** Earlier days whose fire edge can be shown (YYYY-MM-DD, newest first), not today's. */
+  earlierDays?: string[]
+  /** The earlier day shown, and when its copy was taken; null for none. */
+  earlierDay?: { day: string; fetchedAt: number } | null
+  onEarlierDay?: (day: string | null) => void
   /** Heat detections (HeatLayerRow), under Live fires; left out when there is nowhere to get them from. */
   heat?: ReactNode
   gridOn: boolean
@@ -35,10 +72,14 @@ export default function LayerPanel({
   liveEnabled,
   liveFetchedAt,
   liveRefreshing,
+  liveNote,
   onToggleLive,
   onRefreshLive,
   livePerimetersEnabled,
   onToggleLivePerimeters,
+  earlierDays = [],
+  earlierDay = null,
+  onEarlierDay,
   heat,
   gridOn,
   onToggleGrid,
@@ -98,8 +139,8 @@ export default function LayerPanel({
               {liveRefreshing
                 ? 'updating…'
                 : liveFetchedAt
-                  ? `updated ${formatAge(liveFetchedAt)}`
-                  : 'not loaded yet'}
+                  ? `updated ${formatAge(liveFetchedAt)}${liveNote ? ` · ${liveNote}` : ''}`
+                  : liveNote ?? 'not loaded yet'}
             </div>
           </span>
           <button onClick={onRefreshLive} disabled={liveRefreshing} aria-label="Refresh live fires">
@@ -116,6 +157,38 @@ export default function LayerPanel({
             title="Show/hide fire perimeters"
           />
           <span className="name">Fire perimeters</span>
+        </div>
+      )}
+      {!collapsed && liveEnabled && livePerimetersEnabled && onEarlierDay && (
+        <div className="layer-row sub-row earlier-row">
+          <span className="name">
+            Edge on an earlier day
+            <div className="meta">
+              {earlierDay
+                ? earlierEdgeMeta(earlierDay, liveFetchedAt, Date.now())
+                : earlierDays.length
+                  ? earlierPrompt(liveFetchedAt, Date.now())
+                  : 'Kept here one a day, for 5 days, as fire data comes in.'}
+            </div>
+          </span>
+          {earlierDays.length > 0 && (
+            <span className="basemap-choice earlier-days" role="group" aria-label="Edge on an earlier day">
+              <button className={!earlierDay ? 'selected' : ''} aria-pressed={!earlierDay} onClick={() => onEarlierDay(null)}>
+                Off
+              </button>
+              {earlierDays.map((day) => (
+                <button
+                  key={day}
+                  className={earlierDay?.day === day ? 'selected' : ''}
+                  aria-pressed={earlierDay?.day === day}
+                  aria-label={`Edge on ${dayLabel(day, true)}`}
+                  onClick={() => onEarlierDay(day)}
+                >
+                  {dayLabel(day)}
+                </button>
+              ))}
+            </span>
+          )}
         </div>
       )}
       {!collapsed && heat}

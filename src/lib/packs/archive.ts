@@ -5,7 +5,7 @@
 //
 // No DOM or Node imports; see area.ts.
 
-import { bytesToHeader, findTile, type Entry, type Header } from 'pmtiles'
+import { bytesToHeader, findTile, tileIdToZxy, type Entry, type Header } from 'pmtiles'
 import { gunzipSync } from 'fflate'
 
 /** Reads `length` bytes from `offset`. Must return exactly that many (or fewer only at end of file). */
@@ -154,4 +154,39 @@ export async function locateTiles(
     pending = [...nextLeaves.entries()].map(([off, { ids }]) => ({ dir: index.leaves.get(off)!, ids }))
   }
   return found.sort((a, b) => a.tileId - b.tileId)
+}
+
+/**
+ * Every tile id the archive holds, ascending (run-length entries spread
+ * out). Reads every leaf directory: for a pack on the phone (a few hundred
+ * kB at most), not for an area-wide archive.
+ */
+export async function allTileIds(index: ArchiveIndex): Promise<number[]> {
+  const { header } = index
+  const out: number[] = []
+  const walk = async (dir: Entry[], depth: number): Promise<void> => {
+    for (const e of dir) {
+      if (e.runLength > 0) {
+        for (let i = 0; i < e.runLength; i++) out.push(e.tileId + i)
+      } else if (depth < 4) {
+        let leaf = index.leaves.get(e.offset)
+        if (!leaf) {
+          const bytes = await index.read(header.leafDirectoryOffset + e.offset, e.length)
+          leaf = parseDirectory(decompress(bytes, header.internalCompression))
+          index.leaves.set(e.offset, leaf)
+        }
+        await walk(leaf, depth + 1)
+      }
+    }
+  }
+  await walk(index.root, 0)
+  return [...new Set(out)].sort((a, b) => a - b)
+}
+
+/** The ids among `ids` at zooms z0..z1. */
+export function idsInZooms(ids: readonly number[], z0: number, z1: number): number[] {
+  return ids.filter((id) => {
+    const z = tileIdToZxy(id)[0]
+    return z >= z0 && z <= z1
+  })
 }
