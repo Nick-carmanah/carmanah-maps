@@ -125,11 +125,13 @@ this is: the commit it was built from and that commit's date, e.g.
   events (attached the moment the map is made). What is drawn is what
   MapLibre says it is drawing (its renderable tiles), at most two zooms
   coarser. Once every streets tile in view has answered
-  (`map.isSourceLoaded`, or, when MapLibre is still asking for coarser
-  tiles to draw in place of failed ones, `BasemapWatch.answered()`: the
-  view's own tiles at its zoom; it asks for those at each move, one zoom at
-  a time, each with its own wait, and Locate following moves the map at
-  every fix), `mapNotice()` (`src/lib/no-map.ts`) decides what to
+  (`map.isSourceLoaded`; or, while MapLibre is still asking for coarser
+  tiles to draw in place of failed ones, the view's own tiles at its zoom
+  as MapLibre holds them now, each loaded, holding data, or failed: it asks
+  for those coarser ones at each move, one zoom at a time, each with its
+  own wait, and Locate following moves the map at every fix; a tile it let
+  go of and asks for again hasn't answered, whatever happened to it
+  before), `mapNotice()` (`src/lib/no-map.ts`) decides what to
   say, and `components/MapNotice.tsx` shows it. Try again, and the phone's
   `online`, ask again only for tiles that failed, or call the streets
   source's `setUrl()` when it never started. Each failed tile is fetched
@@ -331,6 +333,20 @@ are those for the tiles in view.
 - A fix that comes during a pinch or the tap's flight is left out; the next
   one catches up, so after a long flight the map can jump a few seconds'
   travel.
+- Turned (course-up) or tilted (3D), the box around the view can take in
+  corner tiles MapLibre never asks for, so the note doesn't come once the
+  view's own tiles have failed there: it waits for MapLibre's own word that
+  every tile it holds has answered, as before.
+- On a slow server the note can show once the view's own tiles have failed
+  and be taken back when a coarser tile then arrives and is drawn.
+- A move the app makes that changes the zoom while Locate follows (Show
+  area, Go to from far out) doesn't end following: it takes the zoom as
+  the person's, so the next fix brings the map back to the person at that
+  zoom, which can be very wide. Before, it came back too, at 15. The app
+  showing something should end following: that is for another change.
+- With a fix's accuracy worse than about 250 m (the map still short of
+  zoom 15), a course-up turn changes the zoom that fits it, so a fix can
+  take the map a step closer.
 - Following at 300 m a fix (about 1,000 km/h), new ground comes into view
   faster than the 8 s limit, so with no answer "No map" is mostly held
   back as still on its way.
