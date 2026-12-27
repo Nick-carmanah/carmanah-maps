@@ -3,6 +3,7 @@ import { DEFAULT_LAYERS, FIRE_SYMBOLS, type UserFeature } from './features'
 import { DEFAULT_LAYER_COLOR, isAutoLayer, type Layer } from './layers'
 import type { GpsFix } from './position'
 import { symbolChoicePatch } from './symbols'
+import { ownerPrefKey } from './storage/prefs'
 import type { LocateState } from '../map/locate'
 
 /**
@@ -620,7 +621,14 @@ export function emptyLayersToDrop(madeHere: string[], layers: Layer[], features:
 
 // ---- The last type, for marking a row of the same thing ----
 
-const LAST_TYPE_KEY = 'carmanah-mark-last'
+/**
+ * Per person (`carmanah-maps.<ownerId>.mark-last`, storage/prefs.ts): it says
+ * what someone last marked and when, so the next person on the phone doesn't
+ * start with it, and removing a person removes it. An older phone-wide
+ * `carmanah-mark-last` is left alone: it is never read, and it runs out
+ * within MARK_REMEMBER_MS anyway.
+ */
+const lastTypeKey = () => ownerPrefKey('mark-last')
 
 /** What is stored: the type and when it was last used. */
 export function lastTypeRecord(key: string, now: number): string {
@@ -642,7 +650,7 @@ export function lastTypeFrom(raw: string | null, now: number, types: MarkType[] 
 
 export function readLastType(now: number): string {
   try {
-    return lastTypeFrom(localStorage.getItem(LAST_TYPE_KEY), now)
+    return lastTypeFrom(localStorage.getItem(lastTypeKey()), now)
   } catch {
     return '' // storage unavailable: every mark starts as a plain pin
   }
@@ -651,7 +659,7 @@ export function readLastType(now: number): string {
 /** What is remembered, as stored, so Undo can put it back (null = nothing). */
 export function lastTypeStored(): string | null {
   try {
-    return localStorage.getItem(LAST_TYPE_KEY)
+    return localStorage.getItem(lastTypeKey())
   } catch {
     return null
   }
@@ -660,8 +668,8 @@ export function lastTypeStored(): string | null {
 /** Undo: the mark that was taken back doesn't choose the next one's type. */
 export function restoreLastType(stored: string | null): void {
   try {
-    if (stored == null) localStorage.removeItem(LAST_TYPE_KEY)
-    else localStorage.setItem(LAST_TYPE_KEY, stored)
+    if (stored == null) localStorage.removeItem(lastTypeKey())
+    else localStorage.setItem(lastTypeKey(), stored)
   } catch {
     // Storage unavailable: nothing was remembered either.
   }
@@ -669,7 +677,7 @@ export function restoreLastType(stored: string | null): void {
 
 export function writeLastType(key: string, now: number): void {
   try {
-    localStorage.setItem(LAST_TYPE_KEY, lastTypeRecord(key, now))
+    localStorage.setItem(lastTypeKey(), lastTypeRecord(key, now))
   } catch {
     // Storage unavailable: nothing to remember it in.
   }

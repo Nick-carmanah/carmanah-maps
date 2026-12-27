@@ -19,7 +19,10 @@ export const SATELLITE_PMTILES_URL: string = (import.meta.env.VITE_SATELLITE_PMT
  * offline doesn't download them (see src/lib/satellite-signal.ts). */
 export const ESRI_IMAGERY_TILE_URL =
   'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-export const ESRI_ATTRIBUTION = 'Imagery: Esri, Vantor, Earthstar Geographics, and the GIS User Community'
+/** Esri's basemap credit: "Powered by Esri" and the layer's own sources
+ * (World Imagery item 10df2279f9684e4a9f6a7f08febac2a9, its accessInformation). */
+export const ESRI_ATTRIBUTION =
+  'Powered by <a href="https://www.esri.com" target="_blank">Esri</a>. Imagery: Esri, Vantor, Earthstar Geographics, and the GIS User Community'
 
 export type SatelliteKind = 'sentinel' | 'esri'
 

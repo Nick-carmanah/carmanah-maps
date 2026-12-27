@@ -22,8 +22,9 @@ function classBody(name: string): string {
 
 describe('the installed MapLibre', () => {
   it('keeps each source’s tiles in style.tileManagers', () => {
-    expect(classBody('Style')).toMatch(/this\.tileManagers\s*=\s*\{\}/)
-    expect(types).toMatch(/\btileManagers: \{\s*\[_: string\]: TileManager;/)
+    // 5.24.0: `{}`; 5.24.2: `Object.create(null)` (read the same way, by source id).
+    expect(classBody('Style')).toMatch(/this\.tileManagers\s*=\s*(\{\}|Object\.create\(null\))/)
+    expect(types).toMatch(/\btileManagers: (\{\s*\[_: string\]: TileManager;|Record<string, TileManager>;)/)
   })
 
   it('a tile manager lists what it is drawing, every tile it holds, and each tile by its id', () => {

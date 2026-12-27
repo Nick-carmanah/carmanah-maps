@@ -1,0 +1,6 @@
+MurmurHash3 (in pdf.js, src/shared/murmurhash3.js)
+
+Copyright 2014 Opera Software ASA
+
+Licensed under the Apache License, Version 2.0, as pdf.js is (its text is
+under pdfjs-dist).

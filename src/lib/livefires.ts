@@ -4,6 +4,18 @@ import { netFailure, fetchWithin, serverError } from './net'
 // BC Wildfire Service public feature services (CORS-enabled, no key needed).
 const BASE = 'https://services6.arcgis.com/ubm4tcTYICKBpist/ArcGIS/rest/services'
 
+/**
+ * The credit in the map's corner while fires are shown. Both layers ("Fire
+ * Locations - Current" and "Fire Perimeters - Current" in the BC Data
+ * Catalogue) are under the Open Government Licence – British Columbia, which
+ * asks for this statement and, where possible, a link to the licence. The
+ * licence also forbids suggesting the Province endorses the app, so the
+ * credit names the source and nothing more.
+ */
+export const LIVE_FIRES_CREDIT =
+  'Fires: BC Wildfire Service. Contains information licensed under the ' +
+  '<a href="https://www2.gov.bc.ca/gov/content/data/policy-standards/open-data/open-government-licence-bc" target="_blank">Open Government Licence – British Columbia</a>'
+
 export interface LiveFires {
   fetchedAt: number
   points: FeatureCollection

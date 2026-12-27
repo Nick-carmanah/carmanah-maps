@@ -911,7 +911,7 @@ describe('src/sunlight.css', () => {
       .filter((r) => value(r, 'height') === 'env(safe-area-inset-top)')
       .flatMap((r) => selectors(r.selector))
       .map((s) => s.replace(`${SUNLIGHT} `, '').replace('::before', ''))
-    expect(covers.sort()).toEqual(['.photo-viewer', '.qr-send', '.scanner-overlay', '.symbol-picker'])
+    expect(covers.sort()).toEqual(['.notices-sheet', '.photo-viewer', '.qr-send', '.scanner-overlay', '.symbol-picker'])
     expect(covers.filter((s) => !keptDark.includes(s) && !ownStrip.includes(s))).toEqual([])
   })
 

@@ -106,7 +106,7 @@ AWS's PNG. Two builds with the same inputs (`--created`, a pinned
       "attribution": "OpenFreeMap © OpenMapTiles Data from OpenStreetMap" },
     { "name": "terrain.pmtiles", "source": "terrain", "format": "png", "encoding": "terrarium",
       "minzoom": 6, "maxzoom": 12, "tiles": 160, "bytes": 5732315, "sha256": "14dc…",
-      "from": "aws-terrain-tiles", "attribution": "Terrain: Mapzen/AWS Open Data. …" }
+      "from": "aws-terrain-tiles", "attribution": "Terrain: Mapzen terrain tiles on AWS Open Data. …" }
   ],
   "bytes": 9756622,
   "attribution": "…",
@@ -228,7 +228,18 @@ sheet lists the packs on this phone and has **Download an area**:
 - **A fire**: a live BCWS fire perimeter (Layers → Live fires on), nearest
   to the map first.
 - **My area**: any area in My Data, drawn or imported (KML/KMZ/shapefile
-  perimeters land there).
+  perimeters land there). Packs are shared by everyone on the phone and stay
+  when a person is removed, so this one is saved as the box around the area,
+  named by where it is ("Area 50.239, -121.583", with "(2)" after it if
+  that name is taken): never the shape the person drew or the name they
+  gave it (`src/lib/packs/my-area.ts`). A pack an older version saved with
+  the shape and name is renamed in place when the page next starts, its
+  outline dropped, and the page says so once. Only its `pack.json` is
+  rewritten (whole or not at all), so the map can't be damaged: its files
+  aren't moved, its folder keeps the name the older version gave it, and a
+  download of one that hasn't finished is left to finish, then renamed at
+  the next start. Its tiles still cover the drawn shape plus the buffer, not
+  the whole box, so its `perimeter` is null.
 - **This view**: what's on screen.
 
 Each takes a buffer of 0, 2, 5 (the default) or 10 km. **Check size** plans

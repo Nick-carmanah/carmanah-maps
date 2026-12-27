@@ -37,13 +37,14 @@ export const SATELLITE_NOTE =
 /** Data credits printed on every map. */
 export function attributionLines(layers: PrintLayers): string[] {
   const lines = [
-    'Map data © OpenStreetMap contributors (ODbL). Tiles: OpenFreeMap. Map style © OpenMapTiles (CC BY 4.0).',
+    // OpenStreetMap asks for its copyright address on printed maps.
+    'Map data © OpenStreetMap contributors, openstreetmap.org/copyright. Tiles: OpenFreeMap. Map style © OpenMapTiles (CC BY 4.0).',
     'Terrain: Mapzen Terrain Tiles on AWS. SRTM and GMTED2010 courtesy of the U.S. Geological Survey; ETOPO1: U.S. National Oceanic and Atmospheric Administration; Canada terrain data contains information licensed under the Open Government Licence – Canada; and other sources.',
   ]
   if (layers.liveFires) {
     const asOf = new Date(layers.liveFires.fetchedAt)
     lines.push(
-      `Fire locations${layers.liveFires.perimeters ? ' and perimeters' : ''}: BC Wildfire Service, as of ${asOf.toISOString().slice(0, 16).replace('T', ' ')} UTC (Open Government Licence – British Columbia).`,
+      `Fire locations${layers.liveFires.perimeters ? ' and perimeters' : ''}: BC Wildfire Service, as of ${asOf.toISOString().slice(0, 16).replace('T', ' ')} UTC. Contains information licensed under the Open Government Licence – British Columbia.`,
     )
   }
   return lines

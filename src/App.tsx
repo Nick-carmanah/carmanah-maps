@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Map as MlMap } from 'maplibre-gl'
 import MapView from './map/MapView'
 import LayerPanel from './components/LayerPanel'
+import AboutSettings from './components/AboutSettings'
 import DisplaySettings from './components/ThemeSetting'
 import LayerTree from './components/LayerTree'
 import LayerSheet from './components/LayerSheet'
@@ -1589,6 +1590,7 @@ export default function App() {
             <DisplaySettings />
             <UnitsSettings />
             <NavigationSettings />
+            <AboutSettings />
             {/* Which build this phone has, for support (build/build-info.ts). */}
             <div className="settings-hint settings-version">{versionLine()}</div>
           </div>

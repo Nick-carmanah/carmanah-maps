@@ -27,6 +27,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # The same tests as the PR check: a failing test stops the site going live.
+      - run: npm test
       - run: npm run build
         env:
           # Our Sentinel-2 satellite file on R2 (public URL), e.g.

@@ -610,8 +610,8 @@ describe('each of the new types files its pin and can be taken back', () => {
   })
 
   it('Water source remembered by a phone from before it left the sheet: the next mark is a plain pin', async () => {
-    // The key and the record that version wrote, word for word.
-    localStorage.setItem('carmanah-mark-last', JSON.stringify({ key: 'water', at: Date.now() - 60_000 }))
+    // The record that version wrote, word for word, under the person's key (guest here).
+    localStorage.setItem('carmanah-maps.guest.mark-last', JSON.stringify({ key: 'water', at: Date.now() - 60_000 }))
     show()
     await mark()
     expect(state.features[0].name).toBe('Pin 1')

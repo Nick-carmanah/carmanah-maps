@@ -1,0 +1,6 @@
+Equal Earth projection (in proj4, lib/projections/eqearth.js)
+
+Copyright 2018 Bernie Jenny, Monash University, Melbourne, Australia.
+
+Licensed under the Apache License, Version 2.0 (its text is under
+pdfjs-dist).

@@ -8,6 +8,7 @@ import { areaBbox, bboxRing, ringsFromGeoJSON, ringsHectares, type Bbox, type Lo
 import { loadCatalog, resolveUrl, sourceFor, PACKS_URL, type LoadedCatalog } from '../lib/packs/catalog'
 import { OFM_MAX_TILES, planCut, planSmall, planWhole, type PlannedDownload } from '../lib/packs/download'
 import { packDownloads, type SmallSources } from '../lib/packs/manager'
+import { myAreaPackRequest, uniqueName } from '../lib/packs/my-area'
 import { packRegistry } from '../lib/packs/registry'
 import { formatMB } from '../lib/packs/format'
 import { formatArea } from '../lib/units'
@@ -119,6 +120,13 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
   // Any change of area or buffer needs a new size check.
   useEffect(() => setCheck({ state: 'idle' }), [choice, fireNumber, areaId, bufferKm])
 
+  /** Names on the list already, so a new one can be told apart from them. */
+  const takenNames = () => [
+    ...packRegistry.packs.map((p) => p.name),
+    ...packRegistry.jobs.map((j) => j.name),
+    ...[...packDownloads.active.values()].map((a) => a.name),
+  ]
+
   /** The area chosen, as a pack request (without its id). */
   const request = (): { name: string; fireNumber?: string; area: PackArea } | null => {
     const bufferM = bufferKm * 1000
@@ -127,16 +135,18 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
       return f ? { name: f.name, fireNumber: f.fireNumber, area: { rings: f.rings, bufferM } } : null
     }
     if (choice === 'area') {
+      // Offline maps are shared by everyone on the phone: the pack gets the
+      // box around the area and a name by where it is, never the person's
+      // shape or the name they gave it (lib/packs/my-area.ts).
       const f = areas.find((x) => x.id === areaId)
       if (!f) return null
-      const ring = (f.coordinates as Position[]).map(([x, y]) => [x, y] as LonLat)
-      return { name: f.name || 'My area', area: { rings: [ring], bufferM } }
+      return myAreaPackRequest({ name: f.name, coordinates: (f.coordinates as Position[]).map(([x, y]) => [x, y] as LonLat) }, bufferM, takenNames())
     }
     const b = map?.getBounds()
     if (!b) return null
     const bbox: Bbox = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]
     const mid = `${((bbox[1] + bbox[3]) / 2).toFixed(3)}, ${((bbox[0] + bbox[2]) / 2).toFixed(3)}`
-    return { name: `Map view ${mid}`, area: { rings: [bboxRing(bbox)], bufferM } }
+    return { name: uniqueName(`Map view ${mid}`, takenNames()), area: { rings: [bboxRing(bbox)], bufferM } }
   }
 
   const checkSize = async () => {
@@ -346,6 +356,12 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
               ) : (
                 <p className="offline-note">No areas in My Data yet. Draw one, or import a perimeter (KML, KMZ, shapefile).</p>
               ))}
+            {choice === 'area' && areas.length > 0 && (
+              <p className="offline-note">
+                Saved for everyone on this phone as a box around your area, named by where it is. The area’s name and shape
+                stay yours.
+              </p>
+            )}
             {choice === 'view' && <p className="offline-note">Everything on screen now.</p>}
 
             <div className="offline-seg" aria-label="Buffer">

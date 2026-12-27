@@ -17,15 +17,16 @@
 
    Above the top bar, My Maps and every sheet; under the camera scanner and a
    full-screen photo (z-index 100 and 200), which keep their dark look.
-   Send by QR is as high as the scanner and the symbol picker is above both,
-   so each carries a strip of its own.
+   Send by QR is as high as the scanner, and the symbol picker and the
+   open-source notices are above both, so each carries a strip of its own.
 
    While the keyboard is up an iPhone can slide the page up under the clock;
    the app follows the part that shows (--visible-top, src/lib/keyboard-fit.ts)
    and so does the strip. */
 :root[data-theme='sunlight'] body::before,
 :root[data-theme='sunlight'] .qr-send::before,
-:root[data-theme='sunlight'] .symbol-picker::before {
+:root[data-theme='sunlight'] .symbol-picker::before,
+:root[data-theme='sunlight'] .notices-sheet::before {
   content: '';
   position: fixed;
   top: var(--visible-top, 0px);

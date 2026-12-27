@@ -2,6 +2,7 @@ import type { PMTiles, RangeResponse, Source } from 'pmtiles'
 import { openSharedPackFiles, type FileStore } from '../storage/files'
 import { latToTileY, lonToTileX } from './area.ts'
 import { parseManifest, type PackFile, type PackManifest, type PackSource } from './manifest.ts'
+import { tidyOldPersonalPacks } from './my-area.ts'
 
 /**
  * The offline packs on this phone: `maps/_packs/<packId>/` in the shared
@@ -57,6 +58,9 @@ export class PackRegistry {
   private files: FileStore | null = null
   private loading: Promise<void> | null = null
   private loadedOnce = false
+  private tidied = false
+  /** Old "My area" packs renamed when the list was first read (./my-area.ts), for the page to say once. */
+  renamed: { from: string; to: string }[] = []
   private readers = new Map<string, Promise<PMTiles>>()
   private boxes = new Map<string, TileBox>()
   private listeners = new Set<Listener>()
@@ -109,6 +113,15 @@ export class PackRegistry {
 
   private async read(): Promise<void> {
     this.files ??= await this.open()
+    // Once per page, before the list: packs made from someone's own area by an
+    // older version are renamed in place, their outline dropped (./my-area.ts).
+    if (this.files && !this.tidied) {
+      this.tidied = true
+      this.renamed = await tidyOldPersonalPacks(this.files).catch((err) => {
+        console.warn('Old "My area" packs not renamed:', err)
+        return []
+      })
+    }
     const packs: PackManifest[] = []
     const jobs: JobSummary[] = []
     const sizes = new Map<string, number>()
