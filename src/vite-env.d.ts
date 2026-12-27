@@ -3,6 +3,10 @@
 interface ImportMetaEnv {
   /** Our Sentinel-2 satellite PMTiles file (src/map/satellite-source.ts). */
   readonly VITE_SATELLITE_PMTILES_URL?: string
+  /** The tile bucket's public base URL (src/lib/packs/catalog.ts, docs/hosting-r2.md §8). */
+  readonly VITE_PACKS_URL?: string
+  /** Where the daily fire data is read from; unset, VITE_PACKS_URL (src/lib/feeds/client.ts, docs/daily-fire-data.md §2). */
+  readonly VITE_FEEDS_URL?: string
 }
 
 /** Index files of the built-in layers this build has, relative to

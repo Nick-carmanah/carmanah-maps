@@ -73,10 +73,12 @@ export function fireAreaState(pack: PackManifest, fires: FiresNow | null, now: n
     if (!listed && now - fires.checkedAt < OUT_NEEDS_DATA_WITHIN_MS) return { kind: 'out', fireNumber, bytes: pack.bytes }
     return { kind: 'unknown', fireNumber }
   }
+  const outline = ringsFromGeoJSON({ type: 'FeatureCollection', features: perims })
   // Simplified the way pack.json's perimeter was (manifest.ts perimeterOf), so the two compare like for like.
-  const rings = perimeterOf(ringsFromGeoJSON({ type: 'FeatureCollection', features: perims }))?.coordinates.map((p) => p[0]) ?? []
+  const rings = perimeterOf(outline)?.coordinates.map((p) => p[0]) ?? []
   if (!rings.length) return { kind: 'unknown', fireNumber }
-  const haNow = Math.round(ringsHectares(rings))
+  // The size said is the fire's own, as the rest of the app says it.
+  const haNow = Math.round(ringsHectares(outline))
   const saved = tilesOf(savedArea(pack))
   const bufferM = pack.bufferKm * 1000
   const needed = tilesOf({ rings, bufferM: Math.max(0, bufferM - SLACK_M) })

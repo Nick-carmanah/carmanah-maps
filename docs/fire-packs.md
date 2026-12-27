@@ -273,7 +273,11 @@ exact size and tile count before anything downloads. For C40983 that's
   `VITE_PACKS_URL` points at the bucket.
 
 Each pack shows its size and date, with **Show** (fit the map to it) and
-**Delete**.
+**Delete**. A map saved from a fire also says whether it still covers the
+fire as BC Wildfire Service maps it today: when the fire has grown past it,
+by how much, with **Update** (the old map is kept until the new one is
+complete); when the fire is out, how much space deleting it would free
+([daily-fire-data.md §4](daily-fire-data.md#4-offline-maps-that-follow-their-fire)).
 
 **Outside a saved area with no signal**, or zoomed out past one, the map says
 "No map saved here" with a way to the nearest saved area and to this sheet;

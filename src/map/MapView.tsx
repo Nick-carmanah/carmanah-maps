@@ -956,8 +956,9 @@ function addLiveFireLayers(map: MlMap) {
 /**
  * An earlier day's fire edge: a dashed dark line on a light casing, so it
  * shows on light streets and dark satellite alike, over today's coloured
- * edge, with its date written along it ("Dec 24"). Map colours, like the
- * fire status colours above, aren't part of the two looks (src/theme.css).
+ * edge, with its date ("Dec 24") at the north and south tips of each part.
+ * Map colours, like the fire status colours above, aren't part of the two
+ * looks (src/theme.css).
  */
 const EARLIER_CASING = '#ffffff'
 const EARLIER_LINE = '#111111'
@@ -965,11 +966,13 @@ const EARLIER_LINE = '#111111'
 function addEarlierEdgeLayers(map: MlMap) {
   map.addSource('earlier-edge', { type: 'geojson', data: EMPTY_FC, attribution: LIVE_FIRES_CREDIT })
   const hidden = { visibility: 'none' as const }
-  map.addLayer({ id: 'earlier-edge-casing', type: 'line', source: 'earlier-edge', layout: hidden, paint: { 'line-color': EARLIER_CASING, 'line-width': 4, 'line-opacity': 0.85 } })
+  const edges = ['!=', ['geometry-type'], 'Point'] as maplibregl.FilterSpecification
+  map.addLayer({ id: 'earlier-edge-casing', type: 'line', source: 'earlier-edge', filter: edges, layout: hidden, paint: { 'line-color': EARLIER_CASING, 'line-width': 4, 'line-opacity': 0.85 } })
   map.addLayer({
     id: 'earlier-edge-line',
     type: 'line',
     source: 'earlier-edge',
+    filter: edges,
     layout: hidden,
     paint: { 'line-color': EARLIER_LINE, 'line-width': 2, 'line-dasharray': [2, 1.5] },
   })
@@ -977,27 +980,47 @@ function addEarlierEdgeLayers(map: MlMap) {
     id: 'earlier-edge-label',
     type: 'symbol',
     source: 'earlier-edge',
+    filter: ['==', ['geometry-type'], 'Point'],
     layout: {
       ...hidden,
-      'symbol-placement': 'line',
-      'symbol-spacing': 350,
       'text-field': ['get', 'label'],
       'text-font': ['Noto Sans Regular'],
       'text-size': 13,
-      'text-optional': true,
+      'text-anchor': ['get', 'anchor'],
+      'text-offset': [0, 0],
+      'text-padding': 0,
     },
     paint: { 'text-color': EARLIER_LINE, 'text-halo-color': EARLIER_CASING, 'text-halo-width': 2 },
   })
 }
 
+/** The edge's lines, and its date at the north and south tips of each part. */
+function earlierEdgeFeatures(edge: { day: string; data: FeatureCollection }): FeatureCollection {
+  const label = new Date(`${edge.day}T12:00:00Z`).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+  const features: FeatureCollection['features'] = []
+  for (const f of edge.data.features) {
+    features.push(f)
+    const g = f.geometry
+    const polygons = g?.type === 'Polygon' ? [g.coordinates] : g?.type === 'MultiPolygon' ? g.coordinates : []
+    for (const polygon of polygons) {
+      const ring = polygon[0]
+      if (!ring?.length) continue
+      let north = ring[0]
+      let south = ring[0]
+      for (const p of ring) {
+        if (p[1] > north[1]) north = p
+        if (p[1] < south[1]) south = p
+      }
+      features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: north }, properties: { label, anchor: 'bottom' } })
+      features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: south }, properties: { label, anchor: 'top' } })
+    }
+  }
+  return { type: 'FeatureCollection', features }
+}
+
 function setEarlierEdge(map: MlMap, edge: { day: string; data: FeatureCollection } | null) {
   const source = map.getSource('earlier-edge') as maplibregl.GeoJSONSource | undefined
-  const label = edge ? new Date(`${edge.day}T12:00:00Z`).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : ''
-  source?.setData(
-    edge
-      ? { type: 'FeatureCollection', features: edge.data.features.map((f) => ({ ...f, properties: { ...f.properties, label } })) }
-      : EMPTY_FC,
-  )
+  source?.setData(edge ? earlierEdgeFeatures(edge) : EMPTY_FC)
   for (const id of ['earlier-edge-casing', 'earlier-edge-line', 'earlier-edge-label']) {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', edge ? 'visible' : 'none')
   }

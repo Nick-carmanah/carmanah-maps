@@ -46,6 +46,7 @@ Above that: $0.015/GB-month, $4.50 per million writes, $0.36 per million reads.
 | BC terrain archive, z0–12 | ~1.5–2 GB | terrain doesn't change; build once |
 | One fire pack (ready-made) | 20–150 MB | optional |
 | One fire download from a phone | ~50–150 range reads | each read = 1 Class B operation |
+| Daily fire data (`feeds/`) | ~1 MB today, ~42 MB at a 2023-like peak | five days kept; the job refuses past 500 MB ([daily-fire-data.md §6](daily-fire-data.md#6-the-numbers)) |
 
 Basemap and terrain for all of BC fit in the free 10 GB with room to spare.
 Satellite imagery for BC (Sentinel-2 to z13, ~1.5–2 GB a quarter) fits in
@@ -73,6 +74,8 @@ packs/<packId>/terrain.pmtiles
 imagery/<product>/<area>/<period>.pmtiles
                                       satellite imagery (scripts/imagery), e.g.
                                       imagery/s2-quarterly/bc/2026-q3.pmtiles; listed in catalog.json "sources.imagery"
+feeds/<feed>/index.json               daily data (fires): when last checked, which days exist (§9)
+feeds/<feed>/<YYYY-MM-DD>.json        that BC day's copy; five days kept, older ones deleted by the job
 ```
 
 Upload headers (set by `scripts/packs/upload.ts` from `scripts/packs/layout.ts`):
@@ -80,7 +83,8 @@ Upload headers (set by `scripts/packs/upload.ts` from `scripts/packs/layout.ts`)
 | Keys | Content-Type | Cache-Control |
 |---|---|---|
 | `*.pmtiles`, `packs/*/pack.json` | `application/vnd.pmtiles`, `application/json` | `public, max-age=31536000, immutable` |
-| `catalog.json`, `imagery/**/*.json` | `application/json` | `public, max-age=300` |
+| `catalog.json`, `imagery/**/*.json`, `feeds/*/<day>.json` | `application/json` | `public, max-age=300` |
+| `feeds/*/index.json` | `application/json` | `public, max-age=60` |
 | `LICENSE.txt` | `text/plain; charset=utf-8` | `public, max-age=3600` |
 
 **How the app uses it.** "Download this fire" takes the perimeter plus a
@@ -393,3 +397,102 @@ For local testing without R2, `npm run packs:serve` serves a folder laid out
 like the bucket (default `samples/bucket/`, which git ignores) on
 <http://localhost:8787/> with the same ranges, ETags, headers and CORS
 rules. `--throttle-kbps 300` slows it to field-LTE speeds for resume tests.
+
+---
+
+## 9. The daily fire data
+
+Every hour, a job on GitHub fetches BC Wildfire Service's current fires,
+checks them, and keeps one file a day in the bucket under `feeds/`, five
+days of them ([daily-fire-data.md](daily-fire-data.md)). Phones read the
+fires from there first. Until these steps are done it doesn't run, and
+phones fetch the fires from BC Wildfire Service themselves, as they do now.
+
+Allow 15 minutes, after the bucket exists (§3).
+
+### 9.1 A key for GitHub
+
+A key of its own, so it can be cancelled without touching the Mac's.
+
+1. In Cloudflare: **R2 object storage → Overview**. Under **Account
+   Details**, next to **API Tokens**, select **Manage**.
+2. **Create Account API token**.
+3. **Token name:** `carmanah-maps daily fire data (GitHub)`.
+4. **Permissions:** **Object Read & Write**.
+5. **Specify bucket(s):** **Apply to specific buckets only** → `carmanah-maps`.
+6. **TTL:** a year (set a reminder).
+7. **Create Account API Token**. Keep the page open: it shows the **Access
+   Key ID**, the **Secret Access Key** (once only) and the **S3 endpoint**.
+
+The job only ever writes and deletes under `feeds/`, but a key can't be
+limited to a folder: this one could change anything in the bucket. If you'd
+rather the key GitHub holds couldn't reach the map archives at all, give
+the fire data a bucket of its own (§9.6).
+
+### 9.2 Put it in GitHub
+
+1. Open <https://github.com/Nick-carmanah/carmanah-maps> → **Settings** →
+   **Secrets and variables** → **Actions**.
+2. On the **Secrets** tab, **New repository secret**, three times:
+
+   | Name | Secret |
+   |---|---|
+   | `R2_ACCESS_KEY_ID` | the Access Key ID |
+   | `R2_SECRET_ACCESS_KEY` | the Secret Access Key |
+   | `R2_ENDPOINT` | the S3 endpoint, `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` |
+
+3. On the **Variables** tab, **New repository variable**: name
+   `FEEDS_ENABLED`, value `true`.
+4. Close the Cloudflare page.
+
+GitHub hides secrets in its logs, and the job never prints them. Nobody,
+including us, can read a secret back out of GitHub.
+
+### 9.3 Try it once
+
+1. **Actions** → **Daily fire data** → **Run workflow** → **Run workflow**.
+2. In a minute or two it shows a green tick. Open it to see what it did:
+   `fires: new copy for 2026-…`.
+3. In a browser, open `https://<bucket address>/feeds/fires/index.json`. It
+   names today's date.
+
+From then on it runs every hour at 17 minutes past.
+
+### 9.4 Point the app at it
+
+Nothing more, if the app is already built with `VITE_PACKS_URL` (§8): the
+fire data is read from the same address. To read it from somewhere else,
+build with `VITE_FEEDS_URL` set to that address.
+
+### 9.5 A run in red
+
+GitHub emails when a run fails. Open it: the last lines say why, in words.
+Nothing in the bucket changed, and phones use BC Wildfire Service directly
+once the bucket's copy is three hours old, so crews aren't left behind.
+
+- **"couldn't fetch from BC Wildfire Service"**: their service was down or
+  slow. The next hour usually works.
+- **"not believable, so nothing was changed"**: far fewer fires than an hour
+  before (for example, none where there were 40). Look at BC Wildfire
+  Service's own map. If it's right (many fires declared out at once), run
+  it by hand with **accept_drop** ticked: **Actions → Daily fire data → Run
+  workflow**, tick it, **Run workflow**.
+- **"over the cap"**: the fire data would pass 500 MB. Tell us.
+- **GitHub turned the schedule off**: it does that after 60 days without a
+  change to the repository, and emails to say so. **Actions → Daily fire
+  data → Enable workflow**.
+
+### 9.6 Optional: a bucket of its own
+
+So that the key GitHub holds can't reach the map archives: create a second
+bucket (§3.2, e.g. `carmanah-fire-data`), give it a public address (§3.3)
+and the same CORS policy (§3.4), make the §9.1 key for that bucket instead,
+and add a repository variable `FEEDS_BUCKET` with its name. Build the app
+with `VITE_FEEDS_URL` set to its address.
+
+### 9.7 If the GitHub key leaks
+
+As §7: delete the `carmanah-maps daily fire data (GitHub)` token in
+Cloudflare, make a new one (§9.1), and replace the three secrets (§9.2:
+each secret's **Update**).
+

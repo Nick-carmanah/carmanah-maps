@@ -52,7 +52,8 @@ jobs:
         env:
           FEEDS_ACCEPT_DROP: ${{ inputs.accept_drop == true && 'true' || 'false' }}
           R2_REMOTE: carmanah_r2
-          R2_BUCKET: carmanah-maps
+          # A bucket of the fire data's own, if Nick made one (docs/hosting-r2.md §9.6).
+          R2_BUCKET: ${{ vars.FEEDS_BUCKET || 'carmanah-maps' }}
           RCLONE_CONFIG_CARMANAH_R2_TYPE: s3
           RCLONE_CONFIG_CARMANAH_R2_PROVIDER: Cloudflare
           RCLONE_CONFIG_CARMANAH_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

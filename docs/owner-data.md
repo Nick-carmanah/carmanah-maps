@@ -33,7 +33,7 @@ hand-off (the website, or a signed-out phone) the owner is `guest`.
 | Units of measurement, call-sign profile, look, navigation and QR settings, recent positions, built-in layers on/off, Mark's last type | localStorage `carmanah-maps.<ownerId>.<name>` (`units`, `profile`, `theme`, `mark-last`, …) | yes |
 | The last points of a track being recorded, kept as Maps leaves the screen in case the database write doesn't finish | localStorage `carmanah-maps.<ownerId>.track-tail.<id>.<page>` (gone once the database has them) | yes |
 | A recording discarded whose removal failed | localStorage `carmanah-maps.<ownerId>.track-gone.<id>` (gone once it is removed) | yes |
-| Live-fire cache (BC Wildfire Service data) | IndexedDB `carmanah-maps` → `kv` (`livefires`) | no, shared |
+| Live fires (BC Wildfire Service data): the copy shown and five days of edges ([daily-fire-data.md](daily-fire-data.md)) | IndexedDB `carmanah-feeds` (`latest`, `days`). Older versions kept one copy in `carmanah-maps` → `kv` (`livefires`); it is moved over once and that key removed | no, shared |
 | Offline map packs | `maps/_packs/<packId>/` | no, shared: nothing of any one person in them. "My area" is saved as a box around the area, named by where it is (`src/lib/packs/my-area.ts`). One an older version saved (only on the test website) is renamed in place at the next start and its outline dropped; its map files and folder name stay, and an unfinished download of one finishes first |
 | Display toggles: grid, basemap choice, live-fire layer on/off, GPS averaging | localStorage `carmanah-grid`, `carmanah-basemap`, `carmanah-live-*`, `carmanah-gps-average` | no, per phone |
 
