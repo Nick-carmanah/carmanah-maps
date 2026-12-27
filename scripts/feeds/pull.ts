@@ -25,6 +25,7 @@ export async function pullFeed(base: string, source: FeedSource<unknown, unknown
   const indexText = await res.text()
   if (indexText.length > 1024 * 1024) throw new Error(`the site's ${source.id} index is too big`)
   const index = parseFeedIndex(JSON.parse(indexText), source.id)
+  // Day files: the day-file limit, not the publisher's.
   const get = nodeGetJson({ maxBytes: source.maxBytes, fetchImpl })
   // Every file read and checked before any is written: all of the site's copy, or none of it.
   const files: { day: string; text: string }[] = []

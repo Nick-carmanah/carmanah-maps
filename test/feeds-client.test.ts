@@ -255,3 +255,33 @@ describe('a kept day that changed in the bucket', () => {
     expect(b.asked.map((u) => new URL(u).pathname)).toEqual(['/feeds/test-job-only/index.json'])
   })
 })
+
+describe('two size limits: an answer the job reads, and a day file', () => {
+  /** A made-up source a phone may fetch itself: the job may read 50 kB from its publisher; a day file is at most 1 kB. */
+  const big: FeedSource<{ n: number }, { n: number }> = { ...jobOnly, id: 'test-two-limits', phoneFetch: undefined, maxBytes: 1000, maxFetchBytes: 50_000, fetchDirect: async (get) => ({ n: (await get.text('https://publisher.example.test/big.csv', 'the file')).length }) }
+  const publisher = (size: number) => async () => new Response('x'.repeat(size))
+
+  it('a phone fetching the source itself reads at most the day-file limit, never the job’s', async () => {
+    const ok = await refreshFeed(big, { base: '', fetch: publisher(900), now: () => noon(22) })
+    expect(ok).toMatchObject({ status: 'updated', copy: { data: { n: 900 } } })
+    resetRefreshes()
+    const tooBig = await refreshFeed(big, { base: '', fetch: publisher(5000), now: () => noon(22) + 600_000 })
+    expect(tooBig.status).toBe('kept')
+    expect(isRejected(tooBig.problem) && tooBig.problem.message).toBe('the file is over the 1000 bytes this app takes')
+  })
+
+  it('the folder cap follows the day-file limit; a source with only maxBytes is as before', async () => {
+    const { folderCap } = await import('../scripts/feeds/build')
+    expect(folderCap(big as FeedSource<unknown, unknown>)).toBe(6000)
+    expect(folderCap(firesSource as FeedSource<unknown, unknown>)).toBe(6 * firesSource.maxBytes)
+    expect(firesSource.maxFetchBytes).toBeUndefined()
+  })
+
+  it('counted in bytes as they arrive, not characters: a mostly non-ASCII answer with no declared size', async () => {
+    const res = () => new Response(new Blob(['é'.repeat(700)]).stream())
+    expect(res().headers.get('content-length')).toBeNull()
+    const r = await refreshFeed(big, { base: '', fetch: async () => res(), now: () => noon(22) })
+    // 700 characters, 1,400 bytes: over the 1,000.
+    expect(isRejected(r.problem) && r.problem.message).toBe('the file is over the 1000 bytes this app takes')
+  })
+})

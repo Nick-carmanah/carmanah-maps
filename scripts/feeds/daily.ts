@@ -43,7 +43,7 @@ export function logSafe(text: string): string {
 export interface RunOptions {
   root: string
   sources: FeedSource<unknown, unknown>[]
-  /** One fetcher for every source (tests). By default each source gets its own, capped at its maxBytes. */
+  /** One fetcher for every source (tests). By default each source gets its own, capped at its maxFetchBytes (else maxBytes). */
   get?: GetJson
   now: number
   acceptDrop?: boolean

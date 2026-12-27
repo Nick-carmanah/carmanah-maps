@@ -1,5 +1,6 @@
 // The daily job's way of fetching from a publisher: a time limit, a cap on
-// the bytes read from one answer (the source's `maxBytes`), and errors that
+// the bytes read from one answer (the source's `maxFetchBytes`, or its
+// `maxBytes`), and errors that
 // name the request but never its URL (a publisher's key can be in one;
 // docs/daily-fire-data.md §3). JSON or text (CSV).
 

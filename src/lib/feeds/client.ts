@@ -1,5 +1,6 @@
 import { fetchWithin, serverError } from '../net'
-import { dayOf, feedDayKey, feedIndexKey, isKept, parseFeedDoc, parseFeedIndex, sha256OfText, type FeedIndex } from './format.ts'
+import { dayOf, feedDayKey, feedIndexKey, isKept, parseFeedDoc, parseFeedIndex, type FeedIndex } from './format.ts'
+import { sha256Hex } from '../sha256.ts'
 import type { FeedSource, GetJson } from './source.ts'
 import { expireDays, readDay, readDayShas, readDays, readLatest, storedDayKeys, writeDay, writeLatest, type StoredCopy, type StoredDay } from './store.ts'
 
@@ -98,17 +99,45 @@ export function feedAvailable(source: FeedSource<unknown, unknown>, base = FEEDS
   return !!base || !!phoneFetcher(source)
 }
 
-/** Read an answer as text, at most `maxBytes`. */
-async function readCapped(res: Response, maxBytes: number, what: string): Promise<string> {
+/**
+ * Read an answer's bytes, at most `maxBytes`, counted as they arrive: one
+ * that says it's bigger, or turns out bigger, is refused at that point.
+ */
+async function readCapped(res: Response, maxBytes: number, what: string): Promise<Uint8Array> {
   const declared = Number(res.headers.get('content-length') ?? NaN)
   if (declared > maxBytes) {
     void res.body?.cancel().catch(() => {})
     throw new FeedRejected(`${what} is ${declared} bytes, over the ${maxBytes} this app takes`)
   }
-  const text = await res.text()
-  if (text.length > maxBytes) throw new FeedRejected(`${what} is over the ${maxBytes} bytes this app takes`)
-  return text
+  const over = () => new FeedRejected(`${what} is over the ${maxBytes} bytes this app takes`)
+  const reader = res.body?.getReader()
+  if (!reader) {
+    const bytes = new Uint8Array(await res.arrayBuffer())
+    if (bytes.byteLength > maxBytes) throw over()
+    return bytes
+  }
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.byteLength
+    if (total > maxBytes) {
+      void reader.cancel().catch(() => {})
+      throw over()
+    }
+    chunks.push(value)
+  }
+  const out = new Uint8Array(total)
+  let at = 0
+  for (const c of chunks) {
+    out.set(c, at)
+    at += c.byteLength
+  }
+  return out
 }
+
+const utf8 = (bytes: Uint8Array) => new TextDecoder().decode(bytes)
 
 /**
  * JSON or text from a publisher or the bucket, within the app's time limit
@@ -118,7 +147,7 @@ export function phoneGetJson(who: string, fetchImpl: FetchImpl = defaultFetch, m
   const text = async (url: string, what = 'an answer') => {
     const res = await fetchImpl(url, { cache: 'no-cache' })
     if (!res.ok) throw serverError(res, who)
-    return readCapped(res, maxBytes, what)
+    return utf8(await readCapped(res, maxBytes, what))
   }
   const json = async (url: string, what = 'an answer') => {
     const body = await text(url, what)
@@ -189,8 +218,10 @@ async function fetchDay<D>(source: FeedSource<D, unknown>, base: string, entry: 
   // By its sha256, so no cache along the way can hand back an older copy.
   const res = await fetchImpl(`${base}${feedDayKey(source.id, entry.day)}?v=${entry.sha256.slice(0, 16)}`)
   if (!res.ok) throw serverError(res, 'The fire data server')
-  const text = await readCapped(res, source.maxBytes, `the ${entry.day} file`)
-  if (sha256OfText(text) !== entry.sha256) throw new FeedRejected(`the ${entry.day} file didn't match its checksum`)
+  const bytes = await readCapped(res, source.maxBytes, `the ${entry.day} file`)
+  // The checksum of the bytes as they came, before anything reads them.
+  if (sha256Hex(bytes) !== entry.sha256) throw new FeedRejected(`the ${entry.day} file didn't match its checksum`)
+  const text = utf8(bytes)
   let doc
   try {
     doc = parseFeedDoc(JSON.parse(text), source.id)
@@ -302,7 +333,8 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
 
   if (!itself) return done({ status: 'kept', copy: prev, problem })
   try {
-    const getJson = phoneGetJson(source.publisher, fetchImpl, source.maxFetchBytes ?? source.maxBytes)
+    // A phone never reads more than a day file's worth from one answer, whatever the job may (maxFetchBytes).
+    const getJson = phoneGetJson(source.publisher, fetchImpl, source.maxBytes)
     let data: D
     try {
       data = source.parse(await itself(getJson))
