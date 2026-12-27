@@ -14,6 +14,12 @@ import { printableLayers } from './map/print-render'
 import FeatureSheet, { type PhotoThumb } from './components/FeatureSheet'
 import ReferenceLayers from './components/ReferenceLayers'
 import ReferencePinSheet from './components/ReferencePinSheet'
+import HeatSheet from './components/HeatSheet'
+import HeatLayerRow from './components/HeatLayerRow'
+import { useHeatDetections } from './hooks/useHeatDetections'
+import { detectionNotes } from './lib/heat/layer'
+import type { HeatDetection, HeatSourceId } from './lib/heat/format'
+import { markedPin, markTypes, PLAIN_PIN } from './lib/mark'
 import UnitsSettings from './components/UnitsSettings'
 import MyMaps, { CurrentMapSection } from './components/MapsLibrary'
 import { ImportChip, PagePicker } from './components/PagePicker'
@@ -186,6 +192,12 @@ export default function App() {
   const [offlineNonce, setOfflineNonce] = useState(0)
   useGeofences(userFeatures, (m) => showToastRef.current(`⚠️ ${m}`, true))
   const [toast, setToast] = useState<Toast | null>(null)
+  // Satellite heat detections (src/lib/heat): a layer under Live fires.
+  const heat = useHeatDetections((m, e) => showToastRef.current(m, e))
+  /** The heat detection whose details are open: its place in the set. */
+  const [heatOpen, setHeatOpen] = useState<number | null>(null)
+  // A new set, or the layer switched off: what was open is gone.
+  useEffect(() => setHeatOpen(null), [heat.shown])
   const sendAreaLayers = useMemo(
     () =>
       sendAreaOpen
@@ -194,9 +206,11 @@ export default function App() {
             features: userFeatures,
             liveFires: liveEnabled ? liveData : null,
             showLivePerimeters: livePerimeters,
+            heat: heat.shown,
+            now: Date.now(),
           })
         : null,
-    [sendAreaOpen, layers, userFeatures, liveEnabled, liveData, livePerimeters],
+    [sendAreaOpen, layers, userFeatures, liveEnabled, liveData, livePerimeters, heat.shown],
   )
   const [focusRequest, setFocusRequest] = useState<{
     id: string
@@ -751,6 +765,38 @@ export default function App() {
     },
     [referencePack, ensureLayer, showToast],
   )
+  /** "Mark as a hotspot": a pin of the person's own at the middle of a heat detection's square. */
+  const markHeat = useCallback(
+    async (d: HeatDetection, source: HeatSourceId) => {
+      const type = markTypes().find((t) => t.key === 'hotspot') ?? PLAIN_PIN
+      const layerId = ensureLayer(type.layer)
+      const pin = markedPin({
+        id: newId(),
+        position: [d.lon, d.lat],
+        type,
+        layer: layersRef.current.find((l) => l.id === layerId),
+        layerId,
+        taken: userFeaturesRef.current.map((f) => f.name),
+        convention: conventionActive() ? buildConventionName : undefined,
+        now: Date.now(),
+      })
+      pin.notes = detectionNotes(d, source, (m) => formatDistance(m))
+      try {
+        await saveFeature(pin)
+      } catch {
+        showToast(couldNotSave('pin'), true)
+        return
+      }
+      setUserFeatures((prev) => [...prev, pin])
+      setHeatOpen(null)
+      // Like any pin just made, it opens in the form: there to be changed.
+      openInEditId.current = pin.id
+      setEditingId(pin.id)
+      showToast(`Saved "${pin.name}" in "${type.layer}", at the middle of the square.`)
+    },
+    [ensureLayer, showToast],
+  )
+
   /** A built-in pin's sheet closes when its layer is switched off. */
   const closeReferencePin = () => setEditingId((cur) => (isReferenceId(cur) ? null : cur))
 
@@ -851,6 +897,7 @@ export default function App() {
   const closeOtherSheets = useCallback(() => {
     setEditingId(null)
     setEditingLayerId(null)
+    setHeatOpen(null)
     setSendAreaOpen(false)
   }, [])
 
@@ -1020,6 +1067,7 @@ export default function App() {
   useBackLayer(layersOpen, () => setLayersOpen(false))
   useBackLayer(sendAreaOpen, () => setSendAreaOpen(false))
   useBackLayer(editingId != null, () => setEditingId(null))
+  useBackLayer(heatOpen != null, () => setHeatOpen(null))
   useBackLayer(editingLayerId != null, () => setEditingLayerId(null))
   useBackLayer(exportLayerIds != null, () => setExportLayerIds(null))
   useBackLayer(qrSendFile != null, () => setQrSendFile(null))
@@ -1115,6 +1163,14 @@ export default function App() {
           onSaveMeasure={handleSaveMeasure}
           liveFires={liveEnabled ? liveData : null}
           showLivePerimeters={livePerimeters}
+          heat={heat.shown}
+          heatNow={heat.now}
+          onOpenHeat={(index) => {
+            if (navTools.ownsMapTaps) return
+            setEditingId(null)
+            setEditingLayerId(null)
+            setHeatOpen(index)
+          }}
           userFeatures={userFeatures}
           hiddenLayerIds={hiddenLayers}
           showGrid={gridOn}
@@ -1127,6 +1183,7 @@ export default function App() {
           onEditFeature={(id) => {
             if (navTools.onFeatureTap(id)) return
             setEditingLayerId(null)
+            setHeatOpen(null)
             setEditingId(id)
           }}
           onNotify={showToast}
@@ -1209,6 +1266,18 @@ export default function App() {
               onRefreshLive={refreshLiveFires}
               livePerimetersEnabled={livePerimeters}
               onToggleLivePerimeters={toggleLivePerimeters}
+              heat={
+                heat.configured && (
+                  <HeatLayerRow
+                    enabled={heat.enabled}
+                    set={heat.set}
+                    refreshing={heat.refreshing}
+                    now={Date.now()}
+                    onToggle={heat.toggle}
+                    onRefresh={heat.refresh}
+                  />
+                )
+              }
               gridOn={gridOn}
               onToggleGrid={handleToggleGrid}
               basemap={basemap}
@@ -1469,6 +1538,29 @@ export default function App() {
                 </div>
               )}
             </div>
+          )
+        })()}
+
+      {heatOpen != null &&
+        heat.shown?.detections[heatOpen] &&
+        (() => {
+          const set = heat.shown!
+          const d = set.detections[heatOpen]
+          const position = [d.lon, d.lat]
+          return (
+            <HeatSheet
+              detection={d}
+              index={heatOpen}
+              source={set.source}
+              now={heat.now}
+              navigation={navTools.pointActions('Heat detection', position)}
+              onNavigate={() => {
+                setHeatOpen(null)
+                navTools.goToPoint('Heat detection', position)
+              }}
+              onMark={() => void markHeat(d, set.source)}
+              onClose={() => setHeatOpen(null)}
+            />
           )
         })()}
 
