@@ -191,9 +191,11 @@ the phone fetches fires straight from BC Wildfire Service.
 
 `scripts/feeds/daily.ts`, every hour at :17, by `.github/workflows/deploy.yml`
 for the test site and by `.github/workflows/daily-feeds.yml` for the bucket,
-or by hand on the Mac. For each source (fires today) that is due (a source
-says how often it wants fetching, `jobEveryMinutes`: fires every hour; one
-that isn't due is left exactly as it is):
+or by hand on the Mac. For each source (fires, and heat detections) that is
+due (a source says how often it wants fetching, `jobEveryMinutes`: both
+every hour; one that isn't due is left exactly as it is). For fires (heat
+detections: NASA FIRMS's three files, each judged on its own,
+[heat-detections.md](heat-detections.md#the-daily-feed)):
 
 1. **Fetch** from BC Wildfire Service: the count, then every page, within a
    time limit (90 s a request) and a size cap (60 MB an answer).
@@ -213,8 +215,9 @@ that isn't due is left exactly as it is):
 **Fails closed.** A fetch that fails, an answer that's broken, too big or
 not believable changes nothing: the earlier files stay, and the run fails in
 red with the reason. Phones carry on from the bucket's copy, and go to BC
-Wildfire Service themselves once it is 3 hours old (§1). One source failing
-doesn't stop another.
+Wildfire Service themselves once it is 3 hours old (§1); heat detections,
+which a phone can't fetch from NASA itself, stay as they were, shown with
+their age. One source failing doesn't stop another.
 
 ### "No fires in January" or "nothing by mistake"?
 
@@ -243,7 +246,10 @@ one"). After 36 hours the copy before says nothing about the next one, and
 the drop is taken. To take it sooner, check BC Wildfire Service's own map,
 then run the workflow by hand with **accept_drop** ticked: Actions → Daily
 fire data → Run workflow (the bucket's), or Actions → Deploy to GitHub
-Pages → Run workflow (the test site's).
+Pages → Run workflow (the test site's). It applies to every source refused
+on that run: if heat detections were refused too (the log says), check
+NASA FIRMS's map for them first, or wait for a run where only the fires are
+refused.
 
 ### On the Mac (no credentials)
 
@@ -298,8 +304,11 @@ hand, and now every hour at :17:
    copy still can't be read, or the feeds job didn't finish, nothing is
    deployed: a scheduled run does nothing; a push run fails red before
    deploying, and its changes go live with the next run that can read the
-   site (within the hour, if the fault passes). A source that couldn't be updated (BC Wildfire
-   Service down, or a drop refused) keeps the site's copy and the site
+   site (within the hour, if the fault passes). This holds for every
+   source: a heat detections copy on the site that can't be read stops the
+   fires and the app's own changes from deploying too, as a fires copy
+   would. A source that couldn't be updated (BC Wildfire Service or NASA
+   down, or a drop refused) keeps the site's copy and the site
    deploys. Either way a last job turns the run red and says which.
 4. **An hourly run never cancels a deploy in progress**, and with
    `PAGES_FEEDS` = `false` it does nothing at all and cancels nothing.
