@@ -18,6 +18,7 @@ import {
 import { checkTiles, type PrintLayers, type TileCheck } from '../map/print-render'
 import {
   areaMapProblems,
+  madeWithoutHills,
   tileNote,
   tilesFailedUnwarned,
   createAreaMap,
@@ -49,7 +50,7 @@ type Phase =
   | { name: 'frame' }
   | { name: 'working'; message: string }
   /** `problems`: what didn't come out on the map (tiles, pin symbols), said under the file's name. */
-  | { name: 'done'; result: AreaMap; problems: string | null }
+  | { name: 'done'; result: AreaMap; problems: string | null; hills: string | null }
 
 const BOX_MARGIN = 20
 /** Keep the box below the coordinate readout pill at the top of the map. */
@@ -213,7 +214,7 @@ export default function SendAreaSheet({ map, layers, basemap, onClose, onNotify 
         tilesMissing: tilesFailedUnwarned(result, fresh),
         symbolsNotDrawn: result.symbolsNotDrawn,
       })
-      setPhase({ name: 'done', result, problems })
+      setPhase({ name: 'done', result, problems, hills: madeWithoutHills(fresh) })
       if (problems) onNotify(problems, true)
     } catch (err) {
       setPhase({ name: 'frame' })
@@ -296,6 +297,7 @@ export default function SendAreaSheet({ map, layers, basemap, onClose, onNotify 
                 {formatBytes(phase.result.bytes)} · made in {(phase.result.ms / 1000).toFixed(1)} s
               </span>
             </div>
+            {phase.hills && <div className="settings-hint send-area-warn">{phase.hills}</div>}
             {phase.problems && (
               <div className="settings-hint send-area-warn" role="status">
                 {phase.problems}

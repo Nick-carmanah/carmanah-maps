@@ -26,9 +26,13 @@ describe('the installed MapLibre', () => {
     expect(types).toMatch(/\btileManagers: \{\s*\[_: string\]: TileManager;/)
   })
 
-  it('a tile manager lists what it is drawing, and each tile by its id', () => {
+  it('a tile manager lists what it is drawing, every tile it holds, and each tile by its id', () => {
     const tm = classBody('TileManager')
     expect(tm).toMatch(/\n {4}getRenderableIds\(/)
+    expect(tm).toMatch(/\n {4}getIds\(\) \{/)
+    expect(types).toMatch(/getIds\(\): string\[\];/)
+    // A failed tile is held as 'errored', and stays so: MapLibre doesn't ask for it again by itself.
+    expect(js).toMatch(/tile\.state = 'errored';/)
     expect(tm).toMatch(/\n {4}getTileByID\(id\)/)
     expect(types).toMatch(/getRenderableIds\(symbolLayer\?: boolean\): string\[\];/)
     expect(types).toMatch(/getTileByID\(id: string\): Tile \| undefined;/)

@@ -292,6 +292,13 @@ describe('Send this area as a map, after making it', () => {
     expect(tilesFailedUnwarned({ incomplete: false, failedBySource: { basemap: 9, terrain: 9 } }, { offline: true, terrainWhy: 'offline' })).toBe(false)
   })
 
+  it('the finished map says it has no hill shading when terrain’s server wasn’t answering', async () => {
+    const { madeWithoutHills } = await import('../src/lib/send-area-problems')
+    expect(madeWithoutHills({ offline: false, terrainWhy: 'no-answer' })).toBe("This map has no hill shading: its server isn't answering.")
+    expect(madeWithoutHills({ offline: false, terrainWhy: null })).toBeNull()
+    expect(madeWithoutHills({ offline: true, terrainWhy: 'offline' })).toBeNull() // offline: saved terrain is drawn
+  })
+
   it('the map server answering with an error, nothing saved: says so, not "no signal"', async () => {
     vi.resetModules()
     vi.stubGlobal('caches', undefined)

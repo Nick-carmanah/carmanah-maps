@@ -14,7 +14,7 @@ import {
 import { renderArea, type PrintLayers, type TileCheck } from '../map/print-render'
 import { throwIfAborted } from './compat'
 
-export { areaMapProblems, tileNote, tilesFailedUnwarned } from './send-area-problems'
+export { areaMapProblems, madeWithoutHills, tileNote, tilesFailedUnwarned } from './send-area-problems'
 
 /**
  * "Send this area as a map": the glue between the sheet (SendAreaSheet), the

@@ -76,7 +76,7 @@ const HEARD_RETRY_GAP_MS = 10_000
 const RETRY_MAX_TILES = 12
 /** Of those, fetched at the same time: one bar carries only a few at once. */
 const RETRY_AT_ONCE = 4
-/** Rounds of asking again on their own, while each brings some tiles but not all. */
+/** Times one tile is asked for again on its own (Try again and signal back always ask). */
 const RETRY_ROUNDS = 5
 
 type TileEvent = { sourceId?: string; tile?: { tileID?: { canonical?: Tile } }; error?: unknown }
@@ -109,6 +109,28 @@ const hostOf = (url: string) => {
     return new URL(url).host
   } catch {
     return ''
+  }
+}
+
+type TileManagerHeld = { getIds(): string[]; getTileByID(id: string): { state?: string; tileID?: { canonical?: Tile } } | undefined }
+
+/** The failed tiles MapLibre holds for a source (it holds only what the view needs), or null where it can't say. */
+export function heldFailedTiles(map: unknown, source: string): Tile[] | null {
+  const tm = (map as { style?: { tileManagers?: Record<string, TileManagerHeld> } }).style?.tileManagers?.[source]
+  if (!tm || typeof tm.getIds !== 'function' || typeof tm.getTileByID !== 'function') return null
+  try {
+    const seen = new Set<string>()
+    return tm.getIds().flatMap((id) => {
+      const t = tm.getTileByID(id)
+      const c = t?.tileID?.canonical
+      if (t?.state !== 'errored' || !c) return []
+      const k = `${c.z}/${c.x}/${c.y}`
+      if (seen.has(k)) return []
+      seen.add(k)
+      return [{ z: c.z, x: c.x, y: c.y }]
+    })
+  } catch {
+    return null
   }
 }
 
@@ -187,24 +209,45 @@ export function useBasemapStatus(): BasemapStatus {
 
     /**
      * Ask again for what failed: the streets map from the start if it never
-     * started, else only tiles that failed and are in view, each fetched first,
+     * started, else the failed tiles MapLibre holds in view, each fetched first,
      * away from the map (src/lib/tile-prefetch.ts). MapLibre hides what it
      * draws in a failed tile's place (a coarser tile) while it waits for it
      * again, so only a tile that came is handed to it, from memory: a retry
-     * that fails takes nothing off the screen. One batch at a time, a few
-     * tiles at once (one bar carries only so much), dropped when the map moves
-     * (MapLibre asks for the new view itself). If a batch brings some tiles
-     * but not all, another follows 10 s later, a few rounds at most.
+     * that fails takes nothing off the screen. MapLibre never asks again for
+     * a failed tile it still holds, however the map moves, so moving doesn't
+     * stop a retry: each tile is checked just before it is fetched, and one
+     * MapLibre has let go of is skipped.
+     *
+     * One batch at a time, 12 tiles per source at most, 4 at once (one bar
+     * carries only so much), the least tried first. On their own (a tile
+     * arriving from a server, signal back) each tile is tried 5 times at
+     * most; Try again always tries. A batch that brings some but not all is
+     * followed by another 10 s later, while tiles have tries left.
      */
     let asking: Promise<boolean> | null = null
     let batch: AbortController | null = null
-    let rounds = 0
+    let followUp = false
+    /** Tries per tile, `${source}/${z}/${x}/${y}`; a tile that loads is forgotten. */
+    const tries = new Map<string, number>()
+    const triesOf = (source: string, t: Tile) => tries.get(`${source}/${tileKey(t)}`) ?? 0
+    /** The failed tiles to ask for, for a source: those MapLibre holds (it holds only what the view needs). */
     const failedIn = (source: string): Tile[] => {
+      const held = heldFailedTiles(map, source)
+      if (held) {
+        // What MapLibre no longer holds is out of the view: forget it.
+        if (source !== BASEMAP) {
+          const keep = new Set(held.map(tileKey))
+          for (const k of [...failedBy[source].keys()]) if (!keep.has(k)) failedBy[source].delete(k)
+        }
+        return held
+      }
+      // MapLibre can't say: the failed tiles at the zoom it asks for now, in view.
       const all = source === BASEMAP ? watch.failedTiles() : [...failedBy[source].values()]
       const [offset, maxZoom] = TILE_ZOOMS[source]
-      return inView(all, offset, maxZoom)
+      const view = viewNowAt(offset, maxZoom)
+      return all.filter((t) => t.z === view.z && tileInView(t, view))
     }
-    const askAgain = (): Promise<boolean> => {
+    const askAgain = (manual = false): Promise<boolean> => {
       if (asking) return asking
       if (watch.isDown()) {
         const source = map.getSource(BASEMAP) as { setUrl?: (url: string) => unknown } | undefined
@@ -212,14 +255,17 @@ export function useBasemapStatus(): BasemapStatus {
       }
       const controller = (batch = new AbortController())
       const sources = [watch.isDown() ? null : BASEMAP, TERRAIN, satelliteShowing() ? SATELLITE : null].filter((x): x is string => !!x)
-      asking = Promise.all(sources.map((source) => fetchFirst(source, failedIn(source), controller.signal)))
+      asking = Promise.all(sources.map((source) => fetchFirst(source, manual, controller.signal)))
         .then((results) => {
           const came = results.reduce((n, r) => n + r.came, 0)
           const left = results.reduce((n, r) => n + r.left, 0)
           // Some came, some not: the server answers, but slowly. Again in a while.
-          if (came > 0 && left > 0 && rounds < RETRY_ROUNDS && !controller.signal.aborted) {
-            rounds++
-            later(() => void askAgain(), HEARD_RETRY_GAP_MS)
+          if (came > 0 && left > 0 && !followUp && !detached) {
+            followUp = true
+            later(() => {
+              followUp = false
+              void askAgain()
+            }, HEARD_RETRY_GAP_MS)
           }
           return came > 0
         })
@@ -236,16 +282,26 @@ export function useBasemapStatus(): BasemapStatus {
         return false
       }
     }
-    /** Fetch these tiles first, a few at a time; hand the map each one that came, as it comes. */
-    const fetchFirst = async (source: string, tiles: Tile[], signal: AbortSignal) => {
+    /** The failed tiles a batch may ask for: on its own, only those with tries left; the least tried first. */
+    const toAsk = (source: string, manual: boolean) =>
+      failedIn(source)
+        .filter((t) => manual || triesOf(source, t) < RETRY_ROUNDS)
+        .sort((a, b) => triesOf(source, a) - triesOf(source, b))
+    /** Fetch failed tiles first, a few at a time; hand the map each one that came, as it comes. */
+    const fetchFirst = async (source: string, manual: boolean, signal: AbortSignal) => {
       const template = tileTemplate(map, source)
-      if (!template || !tiles.length) return { came: 0, left: 0 }
-      const todo = tiles.slice(0, RETRY_MAX_TILES)
+      const all = template ? toAsk(source, manual) : []
+      if (!template || !all.length) return { came: 0, left: 0 }
+      const todo = all.slice(0, RETRY_MAX_TILES)
       let came = 0
       let next = 0
       const worker = async () => {
-        while (next < todo.length && !signal.aborted) {
+        while (next < todo.length && !signal.aborted && !detached) {
           const t = todo[next++]
+          // Still one MapLibre holds as failed (the map may have moved on)?
+          if (!failedIn(source).some((f) => f.z === t.z && f.x === t.x && f.y === t.y)) continue
+          const key = `${source}/${tileKey(t)}`
+          tries.set(key, (tries.get(key) ?? 0) + 1)
           if ((await prefetchTile(tileUrl(template, t), undefined, signal)) && !detached && !signal.aborted) {
             came++
             refresh(source, [t])
@@ -253,18 +309,18 @@ export function useBasemapStatus(): BasemapStatus {
         }
       }
       await Promise.all(Array.from({ length: RETRY_AT_ONCE }, worker))
-      return { came, left: todo.length - came }
+      // Left: every failed tile still with tries, the ones past the first 12 included.
+      return { came, left: toAsk(source, false).length }
     }
-    /** Those of these tiles under the view (MapLibre would skip the rest anyway). */
-    const inView = (tiles: Tile[], zoomOffset = 0, maxZoom?: number) => {
+    /** The view's tiles at a source's zoom. */
+    const viewNowAt = (zoomOffset = 0, maxZoom?: number) => {
       const b = map.getBounds()
       const c = map.getCenter()
-      const view = viewTiles(
+      return viewTiles(
         { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth(), center: [c.lng, c.lat] },
         map.getZoom() + zoomOffset,
         maxZoom,
       )
-      return tiles.filter((t) => tileInView(t, view))
     }
     const refresh = (source: string, tiles: Tile[]) => {
       if (!tiles.length) return
@@ -279,25 +335,22 @@ export function useBasemapStatus(): BasemapStatus {
       setRetrying(true)
       clearTimeout(retryShown)
       retryShown = later(() => setRetrying(false), RETRY_SHOWN_MS)
-      rounds = 0
       // Done when the batch is: nothing came, or what came is on its way to the map.
-      void askAgain().then(() => !watch.isDown() && !detached && tryDone())
+      void askAgain(true).then(() => !watch.isDown() && !detached && tryDone())
     }
-    // The map moves: what was being asked for is another view's.
-    const onMoveStart = () => batch?.abort()
 
     // A tile came from a server whose other tiles had failed: it answers
     // again, so ask for those once the batch has come in. (Not for a tile
-    // from a saved area or the website's cache: that says nothing about the server.)
+    // from a saved area or the website's cache: that says nothing about the
+    // server.) A tile a retry brought doesn't start more than its batch does.
     let lastHeardRetry = -Infinity
     const heardAgain = (source: string, pending: () => boolean) => {
       const template = tileTemplate(map, source)
       const host = template ? hostOf(template) : ''
-      if (!pending() || !host || !heardFromLately(host, HEARD_RETRY_MS)) return
+      if (!pending() || !host || !heardFromLately(host, HEARD_RETRY_MS) || asking || followUp) return
       const now = performance.now()
       if (now - lastHeardRetry < HEARD_RETRY_GAP_MS) return
       lastHeardRetry = now
-      rounds = 0
       later(() => void askAgain(), HEARD_RETRY_MS)
     }
 
@@ -320,6 +373,7 @@ export function useBasemapStatus(): BasemapStatus {
     const onData = (e: TileEvent) => {
       const tile = at(e)
       if (!tile) return
+      tries.delete(`${e.sourceId}/${tileKey(tile)}`)
       if (e.sourceId === BASEMAP) {
         const hadFailures = watch.failedTiles().length > 0
         watch.tileLoaded(tile.z, tile.x, tile.y)
@@ -335,7 +389,8 @@ export function useBasemapStatus(): BasemapStatus {
     const onIdle = () => settle()
     const onOnline = () => {
       setOnline(true)
-      void askAgain()
+      // Signal back: everything failed is worth asking for again.
+      void askAgain(true)
     }
     const onOffline = () => setOnline(false)
 
@@ -343,7 +398,6 @@ export function useBasemapStatus(): BasemapStatus {
     map.on('sourcedata', onData)
     map.on('idle', onIdle)
     map.on('moveend', settleMoved)
-    map.on('movestart', onMoveStart)
     window.addEventListener('online', onOnline)
     window.addEventListener('offline', onOffline)
     return () => {
@@ -351,7 +405,6 @@ export function useBasemapStatus(): BasemapStatus {
       map.off('sourcedata', onData)
       map.off('idle', onIdle)
       map.off('moveend', settleMoved)
-      map.off('movestart', onMoveStart)
       window.removeEventListener('online', onOnline)
       window.removeEventListener('offline', onOffline)
       detached = true

@@ -119,13 +119,18 @@ this is: the commit it was built from and that commit's date, e.g.
   tile it is asked to load again as drawable while it waits, which hides the
   coarser tile drawn in its place and lets it go, so only tiles that came are
   handed to it as each comes, and the tile protocols give it them from
-  memory. Streets, terrain and (while it shows) satellite tiles in view are
-  asked for, at most 12 per source, 4 at a time; the batch is dropped when
-  the map moves (MapLibre asks for the new view itself). Tiles that failed
-  are also asked for again once a tile arrives over the network from their
-  server (not from a saved area or the website's cache), at most every 10 s,
-  and again 10 s after a batch that brought some but not all, five rounds
-  at most. Where the map is looking follows the map whenever it settles, but
+  memory. Only tiles MapLibre still holds as failed are asked for, so only
+  the zoom it is drawing now: streets, terrain and (while it shows)
+  satellite, at most 12 per source a round, 4 at a time, the least tried
+  first. A move doesn't drop them (Locate following moves the map at every
+  fix): each tile is looked at again just before it is fetched, one the map
+  has let go of is skipped, and those still held finish and are drawn.
+  Tiles that failed are also asked for again once a tile arrives over the
+  network from their server (not from a saved area or the website's cache),
+  at most every 10 s, and again 10 s after a round that brought some but not
+  all. On its own the app asks for each tile five times at most (a tile
+  that comes in is done with); Try again and the phone's `online` always
+  ask. Where the map is looking follows the map whenever it settles, but
   changes only on a move of 32 px or more, so redraws (a track point, the
   blue dot) don't restart the "not saved" line's 4 s wait.
 - **Two MapLibre habits that hid the map on a weak bar.** The map's own
@@ -137,8 +142,10 @@ this is: the commit it was built from and that commit's date, e.g.
 - **Send this area** counts failed tiles per source after making the map
   (`tilesFailedUnwarned()`), so a terrain outage it warned about doesn't hide
   streets that dropped part way. Its hidden map leaves hill shading out when
-  terrain's server was found not answering, and draws again after a failed
-  tile, so it never waits out its 90 s limit for terrain.
+  terrain's server was found not answering (the whole page, even where some
+  terrain is saved: when terrain's server isn't answering, the page has no
+  hill shading), says so on the finished map's screen too, and draws again
+  after a failed tile, so it never waits out its 90 s limit for terrain.
 - **Plain words** are `plainError()` in `src/lib/plain-errors.ts`. The app's
   own messages pass through; the browser's are put into words.
 - **The safety screen** is `components/SafetyScreen.tsx`, around `<App />` in
@@ -218,6 +225,16 @@ that counted only an answer's own bytes once it had started.
 | 12 kB/s | all 20 in 64.5 s | switched to streets at 8.6 s | all 20 in 64.5 s, none failed |
 | Send this area, Create with terrain's server not answering | — | failed after 98 s ("the map style never finished loading") | map made in 8.7 s, without hill shading |
 
+Asking again while the map moves: the streets tiles in view failed while the
+server was silent; it answers again, each answer starting 2.5 s after its
+request, and the map is nudged 3 px every second. "Fourth try" dropped the
+retry whenever the map moved.
+
+| | Fourth try | After |
+|---|---|---|
+| Nothing else drawn, the note up, Try again tapped | the failed tile still failed 40 s later | drawn 4 s after the tap |
+| A coarser tile drawn, no note (asked again once a tile arrived) | all 4 failed tiles still failed 40 s later | all 4 drawn within 10 s of the server answering |
+
 ## Not yet
 
 - Our own Sentinel-2 satellite file (`pmtiles://`, not set up yet) is read
@@ -227,5 +244,16 @@ that counted only an answer's own bytes once it had started.
   sending to others gives up; on a connection slower than about 6 kB/s with
   many tiles in view that can be an honest wait. Failed tiles in view are
   asked for again when the server answers.
-- Coming back to the front renews a request's wait twice at most; a third
-  return doesn't extend it.
+- Coming back to the front renews a request's wait twice at most, counted
+  per request, not per silence: a third lock during one long download fails
+  it.
+- The late-timer rule also applies to the TileJSON's strict 4 s wait: a page
+  too busy to run its timers for several seconds at start can delay the
+  saved copy by another 4 s, twice at most.
+- The failed terrain and satellite tiles the app remembers (to ask again)
+  have no size limit; each is a few bytes, and where MapLibre's list of
+  tiles can be read they are let go of once the map stops holding them.
+- With Locate following, MapLibre drops and sends again its requests for
+  the tiles in view at every fix (on `main` too). The map draws once the
+  signal is back, but on a server that accepts and never answers those tiles
+  stay loading rather than failing, so no note shows while following.

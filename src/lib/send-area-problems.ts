@@ -93,6 +93,15 @@ export function tileNote(t: TileCheck | null): { text: string; warn: boolean; bl
   return download ? { text: download, warn: false } : null
 }
 
+/**
+ * On the finished map: made without hill shading, when terrain's server
+ * wasn't answering. (For the whole page, even where some terrain is saved:
+ * the hidden map then leaves hill shading out rather than wait for it.)
+ */
+export function madeWithoutHills(t: Pick<TileCheck, 'offline' | 'terrainWhy'>): string | null {
+  return t.terrainWhy && !t.offline ? `This map has no hill shading: ${terrainDown(t.terrainWhy)}.` : null
+}
+
 function terrainDown(why: NetFailure): string {
   if (why === 'no-answer') return "its server isn't answering"
   if (why === 'server') return "its server isn't working right now"
