@@ -90,7 +90,7 @@ Legend: ✅ done · 🟡 partial · ⬜ todo · ➕ ours (no Avenza equivalent)
 | Grid overlay (1 km / 10 km) with MGRS-style cell refs, toggleable; UTM, or BC Albers when coordinates are set to BC Albers | ➕ ✅ | International standard; BCWS lettered ops-grid labels possible if spec found |
 | Auto-layers by feature type + per-layer sharing | ➕ ✅ | The danger-tree-assessor → faller workflow |
 | QR scan → fire KML in one step | ✅ | Camera needs real-device test |
-| NASA FIRMS hotspots | ⬜ | v1.5 |
+| Heat detections (NASA FIRMS hotspots): marks zoomed out, the satellite's own square up close, age in four steps by colour, size and a white middle; tap for when, which satellite, confidence, heat and "somewhere inside this square"; Mark as a hotspot; printed on sent maps; offline with its age | ➕ ✅ | 2026-12-26, docs/heat-detections.md. Offered once the daily job publishes the file (VITE_HEAT_DETECTIONS_URL); converter `scripts/heat/convert.ts` |
 | FWI / fire danger layers | ⬜ | v1.5 |
 | Radio repeater overlay from Carmanah app | ⬜ | v1.5 |
 | One weak bar: a request gives up once its server has sent nothing for about 8 s, and says so (satellite falls back to streets, live fires say whether saved fires are shown, fire links say "still waiting" and wait 30 s, Send this area); a slow connection that works isn't cut off | ➕ ✅ | 2026-12-26, docs/no-signal.md. Pins and tracks draw at once even when the map's servers never answer; Try again restarts a map that never started |

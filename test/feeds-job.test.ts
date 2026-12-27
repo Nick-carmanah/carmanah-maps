@@ -321,6 +321,9 @@ describe('each source on its own terms', () => {
     const big = await runFeeds({ root, sources: [csvSource(files)], now: noon(21), fetchImpl: csvServer({ 'a.csv': 3, 'b.csv': 2000, 'c.csv': 1 }), log: () => {} })
     expect(big[0]).toMatchObject({ status: 'failed' })
     expect(big[0].reason).toMatch(/file 1: the answer passed the 10000 bytes/)
+    // A source whose publisher's files are bigger than its day files: its own cap for an answer.
+    const roomy = await runFeeds({ root, sources: [csvSource(files, { maxFetchBytes: 100_000 })], now: noon(21), fetchImpl: csvServer({ 'a.csv': 3, 'b.csv': 2000, 'c.csv': 1 }), log: () => {} })
+    expect(roomy[0].reason).toMatch(/today's file would be \d+ bytes, over this source's 10000/)
   })
 
   it('as often as the source asks; a source not due is left exactly as it was; --force runs it anyway', async () => {

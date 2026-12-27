@@ -1,0 +1,96 @@
+/* ---- Heat detections in the Layers panel (HeatLayerRow.tsx) ----
+   Rows reuse the panel's own classes (index.css); only what differs is here.
+   The key's marks are drawn as the map draws them (src/map/heat-layers.ts):
+   the colour, a dark edge, a white ring, smaller as they get older, and a
+   white middle for the newest. */
+
+.layer-panel .layer-row .meta.heat-warn {
+  color: var(--warn-text);
+}
+
+.layer-panel .layer-row.heat-key {
+  display: block;
+  padding: 6px 12px 10px 40px;
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--text-soft);
+}
+
+.heat-key ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.heat-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 4px 12px;
+}
+
+.heat-steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+
+/* The mark, centred in a box as wide as the newest, so the words line up. */
+.heat-swatch {
+  flex: none;
+  position: relative;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 1.5px solid var(--heat-edge);
+  box-shadow: 0 0 0 2px var(--heat-halo);
+}
+
+.heat-swatch.heat-h12 {
+  width: 12px;
+  height: 12px;
+  margin: 0 2px;
+  background: var(--heat-h12);
+}
+
+.heat-swatch.heat-h24 {
+  width: 10px;
+  height: 10px;
+  margin: 0 3px;
+  background: var(--heat-h24);
+}
+
+.heat-swatch.heat-d2 {
+  width: 8px;
+  height: 8px;
+  margin: 0 4px;
+  background: var(--heat-d2);
+}
+
+.heat-swatch.heat-d5 {
+  width: 6px;
+  height: 6px;
+  margin: 0 5px;
+  background: var(--heat-d5);
+}
+
+/* The newest: a white middle. */
+.heat-swatch.heat-h12::after {
+  content: '';
+  position: absolute;
+  inset: 2.5px;
+  border-radius: 50%;
+  background: var(--heat-halo);
+}
+
+.heat-square-note {
+  margin: 8px 0 0;
+}
+
+.heat-note {
+  margin-top: 8px;
+  color: var(--text-muted);
+}
+
+.heat-note li + li {
+  margin-top: 2px;
+}

@@ -30,6 +30,8 @@ interface LayerPanelProps {
   /** The earlier day shown, and when its copy was taken; null for none. */
   earlierDay?: { day: string; fetchedAt: number } | null
   onEarlierDay?: (day: string | null) => void
+  /** Heat detections (HeatLayerRow), under Live fires; left out when there is nowhere to get them from. */
+  heat?: ReactNode
   gridOn: boolean
   onToggleGrid: () => void
   basemap: 'streets' | 'satellite'
@@ -57,6 +59,7 @@ export default function LayerPanel({
   earlierDays = [],
   earlierDay = null,
   onEarlierDay,
+  heat,
   gridOn,
   onToggleGrid,
   basemap,
@@ -166,6 +169,7 @@ export default function LayerPanel({
           )}
         </div>
       )}
+      {!collapsed && heat}
       {!collapsed && (
         <div className="layer-row">
           <input

@@ -302,7 +302,7 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
 
   if (!itself) return done({ status: 'kept', copy: prev, problem })
   try {
-    const getJson = phoneGetJson(source.publisher, fetchImpl, source.maxBytes)
+    const getJson = phoneGetJson(source.publisher, fetchImpl, source.maxFetchBytes ?? source.maxBytes)
     let data: D
     try {
       data = source.parse(await itself(getJson))

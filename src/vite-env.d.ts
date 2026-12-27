@@ -7,6 +7,8 @@ interface ImportMetaEnv {
   readonly VITE_PACKS_URL?: string
   /** Where the daily fire data is read from; unset, VITE_PACKS_URL (src/lib/feeds/client.ts, docs/daily-fire-data.md §2). */
   readonly VITE_FEEDS_URL?: string
+  /** Where the heat detections file is (docs/heat-detections.md). Unset: the layer isn't offered. */
+  readonly VITE_HEAT_DETECTIONS_URL?: string
 }
 
 /** Index files of the built-in layers this build has, relative to

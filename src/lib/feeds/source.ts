@@ -80,8 +80,14 @@ export interface FeedSource<D = unknown, H = unknown> {
   history: (data: D) => H
   /** Read a kept day's data back without trusting it (from the phone's store). Throws with the reason. */
   parseHistory: (raw: unknown) => H
-  /** The biggest answer the source reads from one request, and the biggest day file the job writes or a phone takes, in bytes. */
+  /** The biggest day file the job writes or a phone takes, in bytes. */
   maxBytes: number
+  /**
+   * The biggest answer one request may bring, when the publisher's files are
+   * bigger than the day file made from them (NASA's 7-day CSVs, say).
+   * Default: maxBytes.
+   */
+  maxFetchBytes?: number
   /** The most `feeds/<id>/` may hold, every day and the index together. Default: (KEEP_DAYS + 1) × maxBytes. */
   maxFolderBytes?: number
   /**

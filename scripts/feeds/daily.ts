@@ -74,7 +74,7 @@ export async function runFeeds(opts: RunOptions): Promise<BuildResult[]> {
       }
     }
     const key = source.keyEnv ? opts.env?.[source.keyEnv] || undefined : undefined
-    const get = opts.get ?? nodeGetJson({ maxBytes: source.maxBytes, fetchImpl: opts.fetchImpl })
+    const get = opts.get ?? nodeGetJson({ maxBytes: source.maxFetchBytes ?? source.maxBytes, fetchImpl: opts.fetchImpl })
     const r = await buildFeed({ root: opts.root, source, get, now: opts.now, key, acceptDrop: opts.acceptDrop, force: opts.force, maxBytes: opts.maxBytes })
     results.push(r)
     if (r.status === 'failed') log(`${source.id}: FAILED, nothing changed: ${logSafe(r.reason ?? '')}`)
