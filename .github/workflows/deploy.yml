@@ -2,7 +2,7 @@ name: Deploy to GitHub Pages
 
 # The test site, from main. Also every hour, for the daily fire data
 # (docs/daily-fire-data.md §3): the site carries feeds/ until the tile
-# bucket exists, so the fire data (and later heat detections) work on the
+# bucket exists, so the fire data and heat detections work on the
 # test site with no secrets. Turn that off with the repository variable
 # PAGES_FEEDS = false.
 on:
@@ -150,7 +150,7 @@ jobs:
           if [ "$FEEDS_RESULT" != success ] || [ -z "$SITE" ]; then
             msg="The fire data job didn't finish, so nothing was deployed: the site keeps its fire data, and its version of the app, until the next run."
           elif [ "$SITE" = unreadable ] && [ "$AFRESH" = true ]; then
-            msg="Started afresh as asked, but today's fire data couldn't be fetched either: BC Wildfire Service couldn't be reached, or what it sent wasn't taken (the feeds job's log says which source, and why). A site with no fire data at all is never published, so nothing was deployed: the site keeps its fire data and its version of the app. Run it again the same way (Run workflow, start_fire_data_afresh ticked) once BC Wildfire Service answers."
+            msg="Started afresh as asked, but today's fire data couldn't be fetched either: its publisher (BC Wildfire Service for fires, NASA FIRMS for heat detections) couldn't be reached, or what it sent wasn't taken (the feeds job's log says which source, and why). A site with no fire data at all is never published, so nothing was deployed: the site keeps its fire data and its version of the app. Run it again the same way (Run workflow, start_fire_data_afresh ticked) once that publisher answers."
           elif [ "$SITE" = unreadable ]; then
             msg="The site's current fire data couldn't be read (tried three times), so nothing was deployed: the site keeps it, and its version of the app, until a run that can read it. If every run stays red this way (a day file that keeps answering 404, say): look at the feeds job's log, then Actions, Deploy to GitHub Pages, Run workflow with start_fire_data_afresh ticked. That publishes without the site's earlier days (they are lost) and fetches today's new."
           elif [ "$DEPLOY" != success ]; then

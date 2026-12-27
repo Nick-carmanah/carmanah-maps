@@ -1,29 +1,30 @@
 /**
- * Heat detections as a daily feed (docs/heat-detections.md, "The daily feed").
+ * Heat detections as a daily feed (docs/heat-detections.md, "The daily
+ * feed"; the feed itself is src/lib/feeds/heat.ts, the feeds' rules
+ * docs/daily-fire-data.md).
  *
- * The daily feeds (the Daily fire updates work, src/lib/feeds/ once it is on
- * main) keep one file per British Columbia day in the bucket, the newest copy
- * fetched that day, and a phone keeps one copy a day for the last 5 days.
+ * The daily job keeps one file per feed day in the bucket (the date at
+ * UTC−7: src/lib/feeds/format.ts), rewritten through the day as NASA's
+ * files change, and a phone keeps one copy a day for the last 5 days.
  * Heat detections fit that like this:
  *
- *   - Each fetch keeps the detections from the start of the BC day before
- *     the fetch up to the fetch (feedWindowStart): a day's file overlaps the
- *     day before it. So whatever a phone missed of a day it fetched at noon
- *     (that afternoon's passes, NASA's late postings) is in the next day's
- *     file, which it gets as the newest, or as a day it missed. Nothing is
- *     lost whether or not a phone fetches a kept day again when it changes.
+ *   - Each fetch keeps the detections from the start of the feed day before
+ *     its own up to the fetch (feedWindowStart): a day's file overlaps the
+ *     day before. NASA posts a detection about 3 hours after the pass, and
+ *     sometimes much later. One seen in the afternoon of day N and posted
+ *     after day N's last run is in day N+1's file. One posted after the end
+ *     of day N+1 is in no file: the job writes only today's, and today's
+ *     starts at the start of day N+1.
  *   - On the phone the kept days are put together, the same detection once,
- *     and cut to the last 5 days (mergeHeatDays).
- *   - The rolling 5-day set (convertFiles' default window) stays the
- *     fallback: one file with everything, if a feed can only hold "the latest".
+ *     and cut to the last 5 days (mergeHeatDays, heatOnPhone).
  *
- * The feed source file itself (src/lib/feeds/heat.ts) is to be a thin layer
- * over this, added once the feeds are on main. Like that code, this file is
- * shared by the phone and the job: no DOM, no Node, imports carry .ts.
+ * Like the feeds' code, this file is shared by the phone and the job: no
+ * DOM, no Node, imports carry .ts.
  */
 import { convertFiles, newestFirst, thin, type ConvertCounts } from './convert.ts'
 import {
   decodeHeatFile,
+  FUTURE_SLACK_MS,
   heatFileJson,
   MAX_AGE_HOURS,
   MAX_DETECTIONS,
@@ -33,6 +34,7 @@ import {
   type HeatSet,
   type Thinned,
 } from './format.ts'
+import { dayOf, FEED_DAY_UTC_OFFSET_H } from '../feeds/format.ts'
 
 /** The feed's id: its folder in the bucket and its key on the phone. */
 export const HEAT_FEED_ID = 'heat'
@@ -44,68 +46,44 @@ export const HEAT_FEED_ID = 'heat'
  * its file has been empty since it stopped in November 2026.
  */
 export const FIRMS_CANADA_7D = [
-  'https://firms.modaps.eosdis.nasa.gov/data/active_fire/noaa-20-viirs-c2/csv/J1_VIIRS_C2_Canada_7d.csv',
-  'https://firms.modaps.eosdis.nasa.gov/data/active_fire/noaa-21-viirs-c2/csv/J2_VIIRS_C2_Canada_7d.csv',
-  'https://firms.modaps.eosdis.nasa.gov/data/active_fire/modis-c6.1/csv/MODIS_C6_1_Canada_7d.csv',
+  { url: 'https://firms.modaps.eosdis.nasa.gov/data/active_fire/noaa-20-viirs-c2/csv/J1_VIIRS_C2_Canada_7d.csv', what: "NASA FIRMS's NOAA-20 file" },
+  { url: 'https://firms.modaps.eosdis.nasa.gov/data/active_fire/noaa-21-viirs-c2/csv/J2_VIIRS_C2_Canada_7d.csv', what: "NASA FIRMS's NOAA-21 file" },
+  { url: 'https://firms.modaps.eosdis.nasa.gov/data/active_fire/modis-c6.1/csv/MODIS_C6_1_Canada_7d.csv', what: "NASA FIRMS's MODIS file" },
 ] as const
 
-/** The biggest of those files read (a bad week's 7-day file is tens of MB). */
+/** The biggest of those files the job reads (a bad week's 7-day file is tens of MB): the feed's maxFetchBytes. */
 export const FIRMS_FILE_MAX_BYTES = 128 * 1024 * 1024
 
-/** The biggest day file a feed writes or a phone accepts: one day and the day before, at most MAX_DETECTIONS. */
+/** The biggest day file the job writes or a phone takes: one day and the day before, at most MAX_DETECTIONS. The feed's maxBytes. */
 export const HEAT_FEED_MAX_BYTES = MAX_FILE_BYTES
 
-const BC_TIME_ZONE = 'America/Vancouver'
-const bcParts = new Intl.DateTimeFormat('en-CA', {
-  timeZone: BC_TIME_ZONE,
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-})
+const H = 3_600_000
 
-/** The BC date and time at a moment, as numbers. */
-function bcClock(at: number): { y: number; m: number; d: number; h: number; min: number } {
-  const parts = bcParts.formatToParts(new Date(at))
-  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value)
-  return { y: get('year'), m: get('month'), d: get('day'), h: get('hour'), min: get('minute') }
+/** When a feed day starts, ms: 07:00 UTC on that date (midnight at UTC−7). */
+export function feedDayStart(day: string): number {
+  return Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10))) - FEED_DAY_UTC_OFFSET_H * H
 }
 
-/** The BC date at a moment: "2026-12-26" (the feeds' own days). */
-export function bcDay(at: number): string {
-  const { y, m, d } = bcClock(at)
-  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
-}
-
-/** When a BC date starts (midnight in BC), ms. Follows whatever the phone's time zone rules say BC's offset is. */
-export function bcDayStart(day: string): number {
-  const [y, m, d] = day.split('-').map(Number)
-  // Midnight UTC that date, moved by BC's offset then; once more in case the offset changed in between.
-  let at = Date.UTC(y, m - 1, d)
-  for (let i = 0; i < 2; i++) {
-    const c = bcClock(at)
-    const shownAsUtc = Date.UTC(c.y, c.m - 1, c.d, c.h, c.min)
-    at -= shownAsUtc - Date.UTC(y, m - 1, d)
-  }
-  return at
-}
-
-/** Where a fetch at `madeAt` starts keeping detections: midnight in BC on the day before. */
+/** Where a fetch at `madeAt` starts keeping detections: the start of the feed day before its own. */
 export function feedWindowStart(madeAt: number): number {
-  return bcDayStart(bcDay(bcDayStart(bcDay(madeAt)) - 12 * 3_600_000))
+  return feedDayStart(dayOf(madeAt)) - 24 * H
 }
 
-/** One fetch's day file data from the source's CSV texts: the detections since the start of yesterday in BC. */
+/** One fetch's day file data from the source's CSV texts: the detections since the start of yesterday (feed days). */
 export function heatFeedData(texts: string[], madeAt: number): { data: HeatFileJson; set: HeatSet; counts: ConvertCounts } {
   const { set, counts } = convertFiles(texts, { madeAt, from: feedWindowStart(madeAt) })
   return { data: heatFileJson(set), set, counts }
 }
 
-/** A day file's data read without trusting it, and given back clean: what the feed's parse does. Throws with the reason. */
+/**
+ * A day file's data read without trusting it, and given back clean: what the
+ * feed's parse does. Throws with the reason. Not checked against the clock:
+ * a copy on a phone whose clock was later set back must still read (the job
+ * refuses a copy from the future, heatImplausible; a phone doesn't show one
+ * made more than a day after its clock, heatOnPhone).
+ */
 export function parseHeatFeedData(raw: unknown): HeatFileJson {
-  return heatFileJson(decodeHeatFile(raw).set)
+  return heatFileJson(decodeHeatFile(raw, Infinity).set)
 }
 
 /**
@@ -113,16 +91,30 @@ export function parseHeatFeedData(raw: unknown): HeatFileJson {
  * otherwise why not, in plain words.
  */
 export function heatImplausible(next: HeatSet, prev: { data: HeatSet; fetchedAt: number } | null, now: number): string | null {
-  if (next.madeAt > now + 3_600_000) return 'The heat detections say they were made in the future.'
+  if (next.madeAt > now + H) return 'The heat detections say they were made in the future.'
   if (!prev) return null
   if (next.madeAt + 5 * 60_000 < prev.data.madeAt) return 'These heat detections are older than the ones already kept.'
-  // An outage at NASA gives empty files, not "the fires went out": a busy
-  // copy from a few hours ago and now nothing at all in the same window.
-  const recent = (s: HeatSet) => s.detections.filter((d) => d.t >= prev.data.madeAt - 12 * 3_600_000).length
-  if (next.detections.length === 0 && now - prev.fetchedAt < 6 * 3_600_000 && recent(prev.data) >= 200) {
-    return `NASA's files came back with no heat detections, a few hours after ${recent(prev.data)} in 12 hours: most likely a gap at NASA.`
+  // NASA's 7-day files keep a detection for 7 days. Detections the last copy
+  // had that are still inside this copy's window, and now nothing at all, is
+  // an outage at NASA (an empty file), not "the fires went out".
+  const from = feedWindowStart(next.madeAt)
+  const stillIn = prev.data.detections.filter((d) => d.t >= from).length
+  if (next.detections.length === 0 && stillIn >= 20) {
+    return `NASA's files came back with no heat detections, though the last copy had ${stillIn} that should still be in them: most likely a gap at NASA.`
   }
   return null
+}
+
+/**
+ * The same data as before, apart from when it was fetched: then the job
+ * leaves today's file as it is (FeedSource.sameData), and phones fetch
+ * nothing new. A fetch's time and window length (`madeAt`, `hours`, and `t0`
+ * when there are no rows) change every run; the detections don't, between
+ * passes.
+ */
+export function sameHeatData(next: HeatFileJson, prev: HeatFileJson): boolean {
+  const key = (d: HeatFileJson) => JSON.stringify({ ...d, madeAt: null, hours: null, t0: d.rows.length ? d.t0 : null })
+  return key(next) === key(prev)
 }
 
 const sameKey = (d: HeatDetection) => `${d.sensor}|${d.sat ?? ''}|${d.t}|${d.lon.toFixed(4)}|${d.lat.toFixed(4)}`
@@ -166,5 +158,46 @@ export function mergeHeatDays(copies: (HeatSet | null | undefined)[], max = MAX_
     found: Math.max(all.length, ...sets.filter((s) => s.source === newest.source).map((s) => s.found)),
     thinned: worst,
     detections: cut.kept,
+  }
+}
+
+/**
+ * The copies on the phone read for the map: the newest first (with when it
+ * was last checked), then the earlier days. One that doesn't read is left
+ * out.
+ */
+export function decodeHeatCopies(latest: { data: unknown; checkedAt: number } | null, earlier: unknown[]): HeatSet[] {
+  const read = (raw: unknown) => {
+    try {
+      return decodeHeatFile(raw, Infinity).set
+    } catch {
+      return null
+    }
+  }
+  const out: HeatSet[] = []
+  const newest = latest && read(latest.data)
+  if (newest) out.push({ ...newest, checkedAt: latest.checkedAt })
+  for (const raw of earlier) {
+    const s = read(raw)
+    if (s) out.push(s)
+  }
+  return out
+}
+
+/**
+ * What the map shows of the copies on the phone at `now`: put together
+ * (mergeHeatDays), and "updated" when the newest copy was last checked. A
+ * copy made more than a day after the phone's clock is left out, as a file
+ * from the future always was: its heat would all show as new. `clockBehind`
+ * then says the phone's clock is behind. Nothing is deleted: set right, the
+ * clock shows them all.
+ */
+export function heatOnPhone(copies: HeatSet[], now: number): { set: HeatSet | null; clockBehind: boolean } {
+  const fine = copies.filter((s) => s.madeAt <= now + FUTURE_SLACK_MS)
+  const set = mergeHeatDays(fine)
+  const checked = fine.find((s) => s.checkedAt != null)
+  return {
+    set: set && checked && checked.madeAt === set.madeAt ? { ...set, checkedAt: Math.max(set.madeAt, checked.checkedAt!) } : set,
+    clockBehind: fine.length < copies.length,
   }
 }

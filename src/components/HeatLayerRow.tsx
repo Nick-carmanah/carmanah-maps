@@ -6,6 +6,8 @@ interface HeatLayerRowProps {
   enabled: boolean
   set: HeatSet | null
   refreshing: boolean
+  /** Copies dated after the phone's clock were left out: the row says to check it. */
+  clockBehind?: boolean
   now: number
   onToggle: () => void
   onRefresh: () => void
@@ -16,8 +18,9 @@ interface HeatLayerRowProps {
  * on the phone is, ↻ to get a new one; and while it is on, the key to the
  * marks and the note on what they are and aren't.
  */
-export default function HeatLayerRow({ enabled, set, refreshing, now, onToggle, onRefresh }: HeatLayerRowProps) {
-  const status = heatStatus(set, now, refreshing)
+export default function HeatLayerRow({ enabled, set, refreshing, clockBehind = false, now, onToggle, onRefresh }: HeatLayerRowProps) {
+  // Off, the copy on the phone isn't read (it can be a few MB): the row doesn't say how old it is.
+  const status = heatStatus(set, now, { refreshing, clockBehind, off: !enabled })
   const thinned = set && thinnedText(set)
   return (
     <>

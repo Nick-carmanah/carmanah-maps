@@ -108,6 +108,12 @@ export interface HeatSet {
   thinned: Thinned
   /** Newest first. */
   detections: HeatDetection[]
+  /**
+   * On the phone, the last time the set was confirmed current (the daily
+   * job's last look at NASA's files): what "updated" and a printed map's "as
+   * of" say. Not in the file. Left out, `madeAt`.
+   */
+  checkedAt?: number
 }
 
 /** Nominal pixel size, km, when the source doesn't give one. */

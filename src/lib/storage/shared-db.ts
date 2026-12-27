@@ -20,7 +20,10 @@ export const SHARED_DB = 'carmanah-maps'
  * getCached/setCached keys (store.ts) that are shared caches, not anyone's
  * data. Every other key is personal and goes in the owner's database.
  * 'livefires' is App.tsx's LIVE_CACHE_KEY (BC Wildfire Service data);
- * 'heatdetections' is useHeatDetections's (satellite heat, src/lib/heat).
+ * 'heatdetections' held satellite heat in test builds before the daily
+ * feeds (now in `carmanah-feeds`, src/lib/feeds/store.ts): nothing writes
+ * it, and it stays listed so a copy left on a test phone is never taken
+ * for anyone's data.
  */
 export const SHARED_CACHE_KEYS: ReadonlySet<string> = new Set(['livefires', 'heatdetections'])
 

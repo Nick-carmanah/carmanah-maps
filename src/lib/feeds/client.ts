@@ -19,6 +19,7 @@ import { expireDays, readDay, readDayShas, readDays, readLatest, storedDayKeys, 
  * `fetchDirect`) when there is no bucket, when the bucket can't be reached,
  * or when the job's last check is over BUCKET_MAX_AGE_MS old: a job that has
  * stopped never leaves crews with an older picture than the publisher's own.
+ * A source the phone can't fetch itself takes the bucket's copy at any age.
  * A source the phone can't fetch itself ("job only") with no bucket is not
  * set up: that is a state, not a problem to report. What comes straight from the publisher is checked the
  * same way the job checks it, and a copy that isn't believable next to the
@@ -356,7 +357,12 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
       const checkedAt = Date.parse(index.checkedAt)
       const newest = index.days[0]
       if (!newest) throw new FeedRejected('the server has no copy yet')
-      if (now - checkedAt > BUCKET_MAX_AGE_MS) throw new FeedRejected(`the server's copy was last checked ${Math.round((now - checkedAt) / 3600_000)} h ago`)
+      // Past three hours the publisher is asked instead, when this phone can ask it at all. A source it
+      // can't (job only: heat detections) takes our copy however old: it is still the newest there is,
+      // and it is shown with its age (the job's last check).
+      if (now - checkedAt > BUCKET_MAX_AGE_MS && phoneFetcher(source)) {
+        throw new FeedRejected(`the server's copy was last checked ${Math.round((now - checkedAt) / 3600_000)} h ago`)
+      }
       // The phone's copy's check time, unless it is ahead of the phone's clock now (stamped while
       // the clock was fast): such a time says nothing about which is later.
       const mine = prev && prev.checkedAt <= now ? prev.checkedAt : null

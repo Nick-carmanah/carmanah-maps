@@ -3,6 +3,7 @@
  * (docs/heat-detections.md). No drawing here: src/map/heat-layers.ts draws,
  * components/HeatSheet.tsx and the Layers row say. This is the thinking.
  */
+import { whenLabel } from '../feeds/age'
 import { netFailure } from '../net'
 import { lowerFirst } from '../plain-errors'
 import { NOMINAL_KM, type Confidence, type HeatDetection, type HeatSet, type HeatSourceId } from './format'
@@ -161,7 +162,11 @@ export const HEAT_CREDIT: Record<HeatSourceId, string> = {
 /**
  * The same on a printed map, with the time the set is from, and what was
  * left out: the oldest detections of a file cut to its newest, or squares
- * past the most one map draws (`squaresCapped`).
+ * past the most one map draws (`squaresCapped`). "As of" is when the set was
+ * last confirmed current against NASA's files (the daily job's last look),
+ * the "updated" of the Layers row: not when a satellite last passed, nor
+ * the newest detection, which can be hours older (passes are a few a day,
+ * and NASA posts about 3 hours after one).
  */
 export function heatPrintCredit(set: HeatSet, drawn: { squaresCapped?: boolean } = {}): string {
   const utc = (t: number) => `${new Date(t).toISOString().slice(0, 16).replace('T', ' ')} UTC`
@@ -169,7 +174,7 @@ export function heatPrintCredit(set: HeatSet, drawn: { squaresCapped?: boolean }
     set.thinned === 'oldest' && `only the newest ${count(set.detections.length)} of ${count(set.found)}: there may have been heat where there is no square`,
     drawn.squaresCapped && `only the newest ${count(HEAT_MAX_SQUARES_DRAWN)} squares drawn here`,
   ].filter(Boolean)
-  const asOf = `as of ${utc(set.madeAt)}${left.length ? `, ${left.join('; ')}` : ''}`
+  const asOf = `as of ${utc(updatedAt(set))}${left.length ? `, ${left.join('; ')}` : ''}`
   return set.source === 'nasa-firms'
     ? `Heat detections: NASA FIRMS, ${asOf}. Each square is the satellite pixel that saw heat. Not for tactical decisions.`
     : `Heat detections: Canadian Forest Service. Canadian Wildland Fire Information System (CWFIS), Natural Resources Canada, Canadian Forest Service, Northern Forestry Centre, Edmonton, Alberta; ${asOf}. Contains information licensed under the Open Government Licence – Canada.`
@@ -211,19 +216,36 @@ export interface HeatStatus {
 
 const count = (n: number) => n.toLocaleString('en-CA')
 
+/** When the set was last confirmed current: the daily job's last look on the phone, else when it was made. */
+export const updatedAt = (set: HeatSet) => set.checkedAt ?? set.madeAt
+
+export interface HeatStatusOptions {
+  refreshing?: boolean
+  /** Copies made more than a day after the phone's clock were left out (src/lib/heat/feed.ts, heatOnPhone). */
+  clockBehind?: boolean
+  /** The layer is off and its copy hasn't been read yet (it is read once the layer is on). */
+  off?: boolean
+}
+
 /** What the layer's row says about the set on the phone. */
-export function heatStatus(set: HeatSet | null, now: number, refreshing = false): HeatStatus {
-  if (refreshing) return { line: 'Updating…', warn: false, shown: shownCount(set, now) }
-  if (!set) return { line: 'Not loaded yet', warn: false, shown: 0 }
+export function heatStatus(set: HeatSet | null, now: number, opts: HeatStatusOptions = {}): HeatStatus {
+  if (opts.refreshing) return { line: 'Updating…', warn: false, shown: shownCount(set, now) }
   const shown = shownCount(set, now)
-  const updated = `updated ${agoText(set.madeAt, now)}`
-  if (now - set.madeAt > SHOWN_HOURS * 3_600_000) {
+  if (opts.clockBehind) {
+    const left = set ? ` · ${count(shown)} older shown` : ''
+    return { line: `Some are dated after this phone's clock and aren't shown: check its date and time${left}.`, warn: true, shown }
+  }
+  if (!set) return { line: opts.off ? 'Off · satellite heat, from NASA' : 'Not loaded yet', warn: false, shown: 0 }
+  const at = updatedAt(set)
+  // Checked "later" than the phone's clock (set back since): the time itself, not "just now".
+  const updated = at > now + 10 * 60_000 ? `updated ${whenLabel(at)}` : `updated ${agoText(at, now)}`
+  if (now - at > SHOWN_HOURS * 3_600_000) {
     return { line: `Nothing to show: ${updated}, older than 5 days. Tap ↻ with signal.`, warn: true, shown: 0 }
   }
   const what = shown === 0 ? 'no heat seen in the last 5 days' : `${count(shown)} shown`
   // Cut to the newest: places seen only earlier have no mark, and must not read as "no heat here".
   const cut = set.thinned === 'oldest' ? ` · only the newest ${count(set.detections.length)} of ${count(set.found)}: older heat isn't shown` : ''
-  if (now - set.madeAt > HEAT_OLD_AFTER_MS) return { line: `Old: ${updated} · ${what}${cut}. Tap ↻ with signal.`, warn: true, shown }
+  if (now - at > HEAT_OLD_AFTER_MS) return { line: `Old: ${updated} · ${what}${cut}. Tap ↻ with signal.`, warn: true, shown }
   return { line: `${updated[0].toUpperCase()}${updated.slice(1)} · ${what}${cut}`, warn: cut !== '', shown }
 }
 

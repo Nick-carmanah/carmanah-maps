@@ -240,7 +240,7 @@ export default function App() {
   const [offlineNonce, setOfflineNonce] = useState(0)
   useGeofences(userFeatures, (m) => showToastRef.current(`⚠️ ${m}`, true))
   const [toast, setToast] = useState<Toast | null>(null)
-  // Satellite heat detections (src/lib/heat): a layer under Live fires.
+  // Satellite heat detections (src/lib/heat): a layer under Live fires, the "heat" daily feed.
   const heat = useHeatDetections((m, e) => showToastRef.current(m, e))
   /** The heat detection whose details are open: its place in the set. */
   const [heatOpen, setHeatOpen] = useState<number | null>(null)
@@ -254,11 +254,12 @@ export default function App() {
             features: userFeatures,
             liveFires: liveEnabled ? liveData : null,
             showLivePerimeters: livePerimeters,
-            heat: heat.shown,
+            // With when it was last checked: the credit's "as of".
+            heat: heat.enabled ? heat.set : null,
             now: Date.now(),
           })
         : null,
-    [sendAreaOpen, layers, userFeatures, liveEnabled, liveData, livePerimeters, heat.shown],
+    [sendAreaOpen, layers, userFeatures, liveEnabled, liveData, livePerimeters, heat.enabled, heat.set],
   )
   const [focusRequest, setFocusRequest] = useState<{
     id: string
@@ -1302,6 +1303,7 @@ export default function App() {
                     enabled={heat.enabled}
                     set={heat.set}
                     refreshing={heat.refreshing}
+                    clockBehind={heat.clockBehind}
                     now={Date.now()}
                     onToggle={heat.toggle}
                     onRefresh={heat.refresh}

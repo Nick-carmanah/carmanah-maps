@@ -4,8 +4,8 @@ import { KEEP_DAYS, daysBetween, isDay, isFeedId } from './format.ts'
 /**
  * The daily feeds on this phone: IndexedDB `carmanah-feeds`, a database of
  * their own, shared by everyone who signs in on the phone. Nothing in it is
- * anyone's: copies of public data (BC Wildfire Service's fires, and later
- * other sources) and nothing else.
+ * anyone's: copies of public data (BC Wildfire Service's fires, NASA's
+ * heat detections) and nothing else.
  *
  *   latest   one record per feed: the copy the map shows (key: feed id)
  *   days     one record per feed and feed day, the last KEEP_DAYS: what

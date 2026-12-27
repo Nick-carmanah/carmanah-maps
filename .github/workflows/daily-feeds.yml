@@ -1,7 +1,8 @@
 name: Daily fire data
 
 # Every hour: BC Wildfire Service's current fires, fetched from its public
-# feature services, checked, and kept in the tile bucket as one file per BC
+# feature services, and NASA FIRMS's satellite heat detections (no key),
+# checked, and kept in the tile bucket as one file per
 # day plus an index; days older than five are deleted
 # (scripts/feeds/daily.ts, docs/daily-fire-data.md).
 #

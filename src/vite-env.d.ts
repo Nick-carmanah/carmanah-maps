@@ -5,10 +5,12 @@ interface ImportMetaEnv {
   readonly VITE_SATELLITE_PMTILES_URL?: string
   /** The tile bucket's public base URL (src/lib/packs/catalog.ts, docs/hosting-r2.md §8). */
   readonly VITE_PACKS_URL?: string
-  /** Where the daily fire data is read from; unset, VITE_PACKS_URL (src/lib/feeds/client.ts, docs/daily-fire-data.md §2). */
+  /**
+   * Where the daily fire data and heat detections are read from; unset,
+   * VITE_PACKS_URL (src/lib/feeds/client.ts, docs/daily-fire-data.md §2).
+   * Both unset: no heat detections layer (docs/heat-detections.md).
+   */
   readonly VITE_FEEDS_URL?: string
-  /** Where the heat detections file is (docs/heat-detections.md). Unset: the layer isn't offered. */
-  readonly VITE_HEAT_DETECTIONS_URL?: string
 }
 
 /** Index files of the built-in layers this build has, relative to
