@@ -771,9 +771,15 @@ export default function App() {
     },
     [referencePack, ensureLayer, showToast],
   )
+  /** "Mark as a hotspot" is saving: a second tap (a double tap, a glove) saves no second pin. */
+  const markingHeat = useRef(false)
+  const [heatMarking, setHeatMarking] = useState(false)
   /** "Mark as a hotspot": a pin of the person's own at the middle of a heat detection's square. */
-  const markHeat = useCallback(
-    async (d: HeatDetection, source: HeatSourceId) => {
+  const markHeat = async (d: HeatDetection, source: HeatSourceId) => {
+    if (markingHeat.current) return
+    markingHeat.current = true
+    setHeatMarking(true)
+    try {
       const type = markTypes().find((t) => t.key === 'hotspot') ?? PLAIN_PIN
       const layerId = ensureLayer(type.layer)
       const pin = markedPin({
@@ -799,9 +805,11 @@ export default function App() {
       openInEditId.current = pin.id
       setEditingId(pin.id)
       showToast(`Saved "${pin.name}" in "${type.layer}", at the middle of the square.`)
-    },
-    [ensureLayer, showToast],
-  )
+    } finally {
+      markingHeat.current = false
+      setHeatMarking(false)
+    }
+  }
 
   /** A built-in pin's sheet closes when its layer is switched off. */
   const closeReferencePin = () => setEditingId((cur) => (isReferenceId(cur) ? null : cur))
@@ -1576,6 +1584,7 @@ export default function App() {
                 setHeatOpen(null)
                 navTools.goToPoint('Heat detection', position)
               }}
+              marking={heatMarking}
               onMark={() => void markHeat(d, set.source)}
               onClose={() => setHeatOpen(null)}
             />

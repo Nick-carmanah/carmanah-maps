@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { convertFiles } from '../src/lib/heat/convert'
-import { encodeHeatFile, MAX_FILE_BYTES, type HeatDetection, type HeatSet } from '../src/lib/heat/format'
+import { decodeHeatFile, encodeHeatFile, MAX_FILE_BYTES, type HeatDetection, type HeatSet } from '../src/lib/heat/format'
 import {
   AGE_STEPS,
   ageStep,
@@ -36,6 +36,7 @@ import {
   HEAT_LAYER_IDS,
   HEAT_POINTS_SOURCE,
   HEAT_SQUARES_SOURCE,
+  heatSquares,
   setHeatData,
   HEAT_MAX_SQUARES,
   HEAT_SQUARE_ZOOM,
@@ -46,7 +47,7 @@ import {
   squareRing,
 } from '../src/map/heat-layers'
 import { distanceM as geodesicDistance } from '../src/lib/geodesic'
-import { pickTapTarget, tapKind, tapRank } from '../src/map/tap-target'
+import { pickTap, pickTapTarget, tapKind, tapRank } from '../src/map/tap-target'
 
 const fixture = (name: string) => readFileSync(join(import.meta.dirname, 'fixtures/heat', name), 'utf8')
 const NOW = Date.UTC(2026, 6, 20, 12, 0)
@@ -211,10 +212,11 @@ describe('the credit', () => {
 
   it('is printed on a sent map with the time the set is from', () => {
     expect(heatPrintCredit(SET)).toBe(
-      'Heat detections: NASA FIRMS, as of 2026-07-20 12:00 UTC, newest detection 2026-07-20 11:05 UTC. Each square is the satellite pixel that saw heat. Not for tactical decisions (LANCE disclaimer, earthdata.nasa.gov).',
+      'Heat detections: NASA FIRMS, as of 2026-07-20 12:00 UTC. Each square is the satellite pixel that saw heat. Not for tactical decisions.',
     )
     const lines = attributionLines({ features: { type: 'FeatureCollection', features: [] }, liveFires: null, heat: { set: SET, at: NOW } })
     expect(lines[lines.length - 1]).toBe(heatPrintCredit(SET))
+    expect(heatPrintCredit(SET)).not.toMatch(/only the newest/)
     expect(attributionLines({ features: { type: 'FeatureCollection', features: [] }, liveFires: null }).join(' ')).not.toContain('Heat')
     expect(heatPrintCredit({ ...SET, source: 'nrcan-cwfis' })).toContain('Open Government Licence – Canada')
   })
@@ -297,6 +299,27 @@ describe('on the map', () => {
     expect(HEAT_LAYER_IDS).toEqual(order)
     // The printed map's are its own.
     expect(heatLayerSpecs(HEAT_COLOURS_DEFAULT, NOW, 'print-').every((s) => s.id.startsWith('print-heat-') && 'source' in s && String(s.source).startsWith('print-heat-'))).toBe(true)
+  })
+
+  it('says on a printed map what it left out: a file cut to its newest, or squares past the most one map draws', () => {
+    const cut = { ...SET, thinned: 'oldest' as const, found: 300_000 }
+    expect(heatPrintCredit(cut)).toBe(
+      'Heat detections: NASA FIRMS, as of 2026-07-20 12:00 UTC, only the newest 8 of 300,000: there may have been heat where there is no square. Each square is the satellite pixel that saw heat. Not for tactical decisions.',
+    )
+    expect(heatPrintCredit(SET, { squaresCapped: true })).toContain('as of 2026-07-20 12:00 UTC, only the newest 20,000 squares drawn here.')
+    const lines = attributionLines({ features: { type: 'FeatureCollection', features: [] }, liveFires: null, heat: { set: cut, at: NOW } }, { heatSquaresCapped: true })
+    expect(lines[lines.length - 1]).toMatch(/only the newest 8 of 300,000: .*; only the newest 20,000 squares drawn here\./)
+    // A file cut only of repeats loses no place: nothing to say.
+    expect(heatPrintCredit({ ...SET, thinned: 'repeats', found: 20 })).toBe(heatPrintCredit(SET))
+  })
+
+  it('knows when there were more squares than it draws', () => {
+    const all = [-121.6, 50.4, -121.4, 50.6] as [number, number, number, number]
+    expect(heatSquares(SET, NOW, all).capped).toBe(false)
+    const two = heatSquares(SET, NOW, all, 2)
+    expect(two.capped).toBe(true)
+    expect(two.data.features.map((f) => f.properties!.i)).toEqual([2, 1])
+    expect(heatSquares(SET, NOW, all, 5).capped).toBe(false)
   })
 
   it('takes its colours from src/theme.css', () => {
@@ -409,9 +432,77 @@ describe('a tap', () => {
     expect(opened('heat-pt', 'live-pts')).toBe('live-pts')
   })
 
-  it('is caught a little way off: the map asks for heat marks near the finger too, nearest first', () => {
-    const view = readFileSync(join(import.meta.dirname, '../src/map/MapView.tsx'), 'utf8')
-    expect(view).toContain('pickTapTarget([...map.queryRenderedFeatures(e.point), ...heatNear(map, e.point)])')
+  describe('a finger’s width off a heat mark', () => {
+    /** What opens for a tap with `under` under the finger and a heat mark beside it. */
+    const beside = (...under: string[]) => pickTap(hits(...under), () => hits('heat-pt'))?.layer.id
+    /** The same with no heat mark within the allowance. */
+    const noHeatNear = (...under: string[]) => pickTap(hits(...under), () => [])?.layer.id
+
+    it('nothing that opens under the finger: the heat mark', () => {
+      expect(beside()).toBe('heat-pt')
+    })
+    it('only the base map under the finger: the heat mark', () => {
+      expect(beside('roads', 'water', 'grid-lines')).toBe('heat-pt')
+    })
+    it('one of the person’s own lines under the finger, a saved track included: the line', () => {
+      expect(beside('uf-line')).toBe('uf-line')
+    })
+    it('the drawn edge of one of the person’s areas under the finger: the area', () => {
+      // On the edge the map finds the area's outline (uf-line) above its fill.
+      expect(beside('uf-line', 'uf-fill')).toBe('uf-line')
+    })
+    it('the inside of one of the person’s areas under the finger: the heat mark', () => {
+      expect(beside('uf-fill')).toBe('heat-pt')
+    })
+    it('a live fire’s perimeter under the finger, inside: the heat mark', () => {
+      expect(beside('live-perim-fill')).toBe('heat-pt')
+    })
+    it('a live fire’s perimeter under the finger, on its edge: the heat mark', () => {
+      expect(beside('live-perim-line', 'live-perim-fill')).toBe('heat-pt')
+    })
+    it('the inside of an area within a fire’s perimeter: the heat mark', () => {
+      expect(beside('uf-fill', 'live-perim-fill')).toBe('heat-pt')
+    })
+    it('the person’s own pin under the finger: the pin', () => {
+      expect(beside('uf-sym')).toBe('uf-sym')
+      expect(beside('uf-pts', 'uf-fill')).toBe('uf-pts')
+    })
+    it('a built-in pin under the finger: the built-in pin', () => {
+      expect(beside('ref-sym')).toBe('ref-sym')
+      expect(beside('ref-pts', 'live-perim-fill')).toBe('ref-pts')
+    })
+    it('a live fire’s point under the finger: the fire', () => {
+      expect(beside('live-pts', 'live-perim-fill')).toBe('live-pts')
+    })
+    it('no heat mark within the allowance: whatever is under the finger, by the usual order', () => {
+      expect(noHeatNear('uf-fill')).toBe('uf-fill')
+      expect(noHeatNear('live-perim-fill')).toBe('live-perim-fill')
+      expect(noHeatNear('uf-line', 'uf-fill')).toBe('uf-line')
+      expect(noHeatNear('roads')).toBeUndefined()
+      expect(noHeatNear()).toBeUndefined()
+    })
+    it('a tap right on a heat mark: the usual order', () => {
+      expect(pickTap(hits('heat-pt', 'uf-fill'), () => [])?.layer.id).toBe('heat-pt')
+      expect(pickTap(hits('heat-sq-fill', 'uf-line'), () => [])?.layer.id).toBe('heat-sq-fill')
+      expect(pickTap(hits('heat-pt', 'live-pts'), () => [])?.layer.id).toBe('live-pts')
+      expect(pickTap(hits('heat-pt', 'uf-sym'), () => [])?.layer.id).toBe('uf-sym')
+    })
+    it('asks the map for heat near the finger only when it is needed', () => {
+      let asked = 0
+      const near = () => {
+        asked++
+        return hits('heat-pt')
+      }
+      pickTap(hits('uf-line'), near)
+      pickTap(hits('ref-sym'), near)
+      expect(asked).toBe(0)
+      pickTap(hits('uf-fill'), near)
+      expect(asked).toBe(1)
+    })
+    it('is how the map takes a tap', () => {
+      const view = readFileSync(join(import.meta.dirname, '../src/map/MapView.tsx'), 'utf8')
+      expect(view).toContain('pickTap(map.queryRenderedFeatures(e.point), () => heatNear(map, e.point))')
+    })
   })
 })
 
@@ -436,6 +527,29 @@ describe('getting the file', () => {
 
   it('refuses something that isn’t a heat detections file', async () => {
     await expect(fetchHeat('https://example.test/heat.json', answer('<html>Sign in</html>'))).rejects.toThrow(/isn't readable/)
+  })
+
+  it('refuses a file dated more than a day after the phone’s clock, says to check the date and time, and keeps the heat already shown', async () => {
+    const ahead = encodeHeatFile({ ...SET, madeAt: Date.now() + 30 * H, detections: [] })
+    const err = await fetchHeat('https://example.test/heat.json', answer(ahead)).catch((e: unknown) => e)
+    expect(heatProblem(err, NOW - 3 * H, NOW)).toBe(
+      "Couldn't update heat detections: the heat detections file is dated in the future. Check the phone's date and time. Showing the ones saved 3 h ago.",
+    )
+    // With none saved yet: no advice to wait for signal, which isn't the trouble.
+    expect(heatProblem(err, null, NOW)).toBe(
+      "Couldn't load heat detections: the heat detections file is dated in the future. Check the phone's date and time. None are saved on this phone yet.",
+    )
+  })
+
+  it('keeps heat already saved on the phone when the phone’s clock has since been set back', () => {
+    // Saved when the phone's clock said two days from now; the clock since set back to today.
+    const shift = Date.now() + 48 * H - SET.madeAt
+    const later = { ...SET, madeAt: SET.madeAt + shift, detections: SET.detections.map((d) => ({ ...d, t: d.t + shift })) }
+    const saved = { text: encodeHeatFile(later), savedAt: later.madeAt + H }
+    expect(() => decodeHeatFile(saved.text)).toThrow(/dated in the future/)
+    expect(readSaved(saved)?.detections).toHaveLength(SET.detections.length)
+    // A copy that was already wrong when it was saved isn't read.
+    expect(readSaved({ text: encodeHeatFile({ ...SET, madeAt: Date.now() + 30 * H }), savedAt: Date.now() })).toBeNull()
   })
 
   it('reads the saved copy back, and nothing from one it can’t read', () => {

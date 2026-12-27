@@ -158,15 +158,25 @@ export const HEAT_CREDIT: Record<HeatSourceId, string> = {
     `<a href="${OGL_CANADA_URL}" target="_blank">Open Government Licence – Canada</a>`,
 }
 
-/** The same on a printed map, with the time the set is from. */
-export function heatPrintCredit(set: HeatSet): string {
+/**
+ * The same on a printed map, with the time the set is from, and what was
+ * left out: the oldest detections of a file cut to its newest, or squares
+ * past the most one map draws (`squaresCapped`).
+ */
+export function heatPrintCredit(set: HeatSet, drawn: { squaresCapped?: boolean } = {}): string {
   const utc = (t: number) => `${new Date(t).toISOString().slice(0, 16).replace('T', ' ')} UTC`
-  const newest = set.detections[0]?.t
-  const asOf = `as of ${utc(set.madeAt)}${newest != null ? `, newest detection ${utc(newest)}` : ''}`
+  const left = [
+    set.thinned === 'oldest' && `only the newest ${count(set.detections.length)} of ${count(set.found)}: there may have been heat where there is no square`,
+    drawn.squaresCapped && `only the newest ${count(HEAT_MAX_SQUARES_DRAWN)} squares drawn here`,
+  ].filter(Boolean)
+  const asOf = `as of ${utc(set.madeAt)}${left.length ? `, ${left.join('; ')}` : ''}`
   return set.source === 'nasa-firms'
-    ? `Heat detections: NASA FIRMS, ${asOf}. Each square is the satellite pixel that saw heat. Not for tactical decisions (LANCE disclaimer, earthdata.nasa.gov).`
+    ? `Heat detections: NASA FIRMS, ${asOf}. Each square is the satellite pixel that saw heat. Not for tactical decisions.`
     : `Heat detections: Canadian Forest Service. Canadian Wildland Fire Information System (CWFIS), Natural Resources Canada, Canadian Forest Service, Northern Forestry Centre, Edmonton, Alberta; ${asOf}. Contains information licensed under the Open Government Licence – Canada.`
 }
+
+/** The most squares one map draws (src/map/heat-layers.ts, HEAT_MAX_SQUARES; here so this file needs no map code). */
+export const HEAT_MAX_SQUARES_DRAWN = 20_000
 
 // ---- What the layer says ---------------------------------------------------------------
 
@@ -245,9 +255,12 @@ export function heatProblem(err: unknown, savedAt: number | null, now: number): 
         : failure === 'offline'
           ? 'there is no signal'
           : err instanceof Error && err.message
-            ? lowerFirst(err.message.replace(/\.$/, ''))
+            ? lowerFirst(err.message)
             : 'something went wrong'
+  // A file that came but can't be used: signal isn't what to wait for.
+  const again = failure ? ' Tap ↻ in Layers to try again when you have signal.' : ''
+  const why2 = /[.!?]$/.test(why) ? why : `${why}.`
   return savedAt != null
-    ? `Couldn't update heat detections: ${why}. Showing the ones saved ${agoText(savedAt, now)}.`
-    : `Couldn't load heat detections: ${why}. None are saved on this phone yet. Tap ↻ in Layers to try again when you have signal.`
+    ? `Couldn't update heat detections: ${why2} Showing the ones saved ${agoText(savedAt, now)}.`
+    : `Couldn't load heat detections: ${why2} None are saved on this phone yet.${again}`
 }
