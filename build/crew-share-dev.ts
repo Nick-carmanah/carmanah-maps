@@ -6,8 +6,9 @@
  * plays (no signal, refusals, a new crewKey, hostile answers…).
  *
  * `apply: 'serve'`: none of this exists in a build. And crewStandinGuard()
- * makes a build fail if anything from dev/ ever ends up in it;
- * test/crew-share-build.test.ts checks both builds for the stand-in too.
+ * makes a build fail if anything from dev/ ever ends up in it
+ * (test/crew-share-build.test.ts); test/embedded-build.test.ts and
+ * test/notices.test.ts check both builds for the stand-in too.
  */
 import { readFileSync } from 'node:fs'
 import { resolve, sep } from 'node:path'

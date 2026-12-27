@@ -37,8 +37,14 @@ export const CREW_CHANGE_EVENT = 'carmanahcrewchange'
 /** Refusals the join defines; anything else the app says is `unavailable`. */
 export const REFUSAL_CODES = ['unavailable', 'not-on-a-crew', 'too-big', 'not-allowed', 'gone', 'not-valid', 'full'] as const
 export type RefusalCode = (typeof REFUSAL_CODES)[number]
-/** Why a call came to nothing: the app refused, it didn't answer in time, or its answer made no sense. */
-export type CrewProblem = RefusalCode | 'no-answer' | 'nonsense'
+/**
+ * Why a call came to nothing: the app refused (one of the join's codes), it
+ * didn't answer in time, its answer made no sense, or it failed some other
+ * way ("broken": it threw, or rejected with something that isn't a refusal
+ * of the join). Only a refusal means it was not done; the other three leave
+ * it not known.
+ */
+export type CrewProblem = RefusalCode | 'no-answer' | 'nonsense' | 'broken'
 
 /** Longest wording of the app's we show. */
 export const MESSAGE_MAX = 240
@@ -58,6 +64,7 @@ const OWN_WORDS: Record<CrewProblem, string> = {
   full: 'The crew app has no room for more right now.',
   'no-answer': 'The crew app didn’t answer. Try again in a moment.',
   nonsense: 'The crew app’s answer couldn’t be read.',
+  broken: 'The crew app’s script ran into a problem.',
 }
 
 export class CrewError extends Error {
@@ -73,21 +80,26 @@ export class CrewError extends Error {
 }
 
 export function crewProblem(err: unknown): CrewProblem {
-  return err instanceof CrewError ? err.code : 'unavailable'
+  return err instanceof CrewError ? err.code : 'broken'
+}
+
+/** Not done, for sure: the app refused. Anything else (silence, nonsense, a fault) leaves it not known. */
+export function wasRefused(problem: CrewProblem): problem is RefusalCode {
+  return (REFUSAL_CODES as readonly string[]).includes(problem)
 }
 
 export interface CrewStatus {
   canShare: boolean
   /** The app's wording when canShare is false. */
   why?: string
-  /** The app's wording for who will see a share ("everyone on K61067"). */
+  /** The app's wording for who will see a share ("everyone on K00000"). */
   audience?: string
-  /** Opaque: compared, never stored or read into. Null if the app gave none. */
+  /** Opaque: compared, never read into; kept only in this person's own share notes. Null if the app gave none. */
   crewKey: string | null
   asOf: number | null
   /** Things this person saved in the crew app that haven't been sent yet (every kind). */
   appWaiting: number
-  /** The app's wording when it can't reach the server until the person visits Home. */
+  /** The app's own note on when what waits will be sent, shown beside the list's time. */
   syncNote?: string
 }
 
@@ -158,9 +170,11 @@ const METHODS = ['status', 'share', 'list', 'get', 'remove', 'waiting'] as const
 /** A refusal, read from whatever the call rejected with. */
 export function refusal(reason: unknown): CrewError {
   const code = field(reason, 'code')
-  // Only a refusal of the join's carries the app's wording. Anything else
-  // thrown (a script's own error, "x is undefined") is not for a crew member.
-  if (!(REFUSAL_CODES as readonly unknown[]).includes(code)) return new CrewError('unavailable')
+  // Only a refusal of the join's carries the app's wording, and only it means
+  // "not done". Anything else thrown or rejected (a script's own error,
+  // "x is undefined") is a fault: not for a crew member to read, and not known
+  // to have failed.
+  if (!(REFUSAL_CODES as readonly unknown[]).includes(code)) return new CrewError('broken')
   return new CrewError(code as RefusalCode, cleanText(field(reason, 'message'), MESSAGE_MAX))
 }
 

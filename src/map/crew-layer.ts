@@ -1,6 +1,7 @@
 import type { ExpressionSpecification, GeoJSONSource, LayerSpecification, Map as MlMap } from 'maplibre-gl'
 import type { Feature, FeatureCollection } from 'geojson'
 import { CREW_PATTERNS } from '../lib/crew/styles'
+import { HEAT_SQUARE_ZOOM } from './heat-layers'
 import type { DrawnTrack } from '../lib/crew/session'
 import { CREW_PREFIX } from '../lib/crew/ids'
 
@@ -23,8 +24,8 @@ import { CREW_PREFIX } from '../lib/crew/ids'
  */
 
 export const CREW_SOURCE = 'crew'
-/** The name, and the dot where a track starts, show from this zoom in: further out the dot would pass for a heat mark. */
-export const CREW_LABEL_MIN_ZOOM = 10
+/** The name, and the dot where a track starts, show from this zoom in: further out heat marks are round dots too (src/map/heat-layers.ts). */
+export const CREW_LABEL_MIN_ZOOM = HEAT_SQUARE_ZOOM
 export const CREW_START_MIN_ZOOM = CREW_LABEL_MIN_ZOOM
 /**
  * Bottom to top. `crew-hit` is a wide, unseen line under the rest: a finger in

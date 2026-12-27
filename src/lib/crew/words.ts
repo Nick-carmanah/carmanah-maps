@@ -57,9 +57,20 @@ export function audienceLine(status: CrewStatus | null): string {
 export const WHAT_IS_SENT =
   'What is sent: the line, its start and end time and its length. Not its name, notes or photos.'
 
-/** Said when a track still shared with the crew is deleted from the person's map. */
-export const DELETED_STILL_SHARED =
-  'Deleted from your map. The crew still has this track: to stop sharing it, go to Layers → Crew tracks → Shared by you.'
+/**
+ * What deleting tracks from the person's map leaves with the crew, said only
+ * as far as it is known, in under 20 words; null when none was shared.
+ * The states are those of the deleted tracks' shares.
+ */
+export function deletedShareWords(states: readonly ShareState[]): string | null {
+  if (!states.length) return null
+  const sent = states.filter((s) => s === 'sent').length
+  if (sent > 1) return `Deleted here, but the crew still has ${sent} of these tracks. Stop them: Layers → Crew tracks.`
+  const where = 'Stop it: Layers → Crew tracks.'
+  if (sent === 1) return `Deleted here, but the crew still has it. ${where}`
+  if (states.some((s) => s === 'waiting' || s === 'sending')) return `Deleted here, but still set to go to the crew, or may have gone. ${where}`
+  return `Deleted here. The crew may still have it. ${where}`
+}
 
 export const LONG_WAITS =
   'With no signal it waits in the crew app until it can be sent. That can be until you next open Home with signal.'
@@ -82,7 +93,7 @@ export function shareStateWord(view: Extract<ShareView, { kind: 'shared' }>): st
     case 'removing':
       return 'Stopping'
     case 'stopping':
-      return 'Stopping not confirmed'
+      return view.busy ? 'Stopping…' : 'Stopping not confirmed'
   }
 }
 
@@ -90,8 +101,9 @@ export function shareStateWord(view: Extract<ShareView, { kind: 'shared' }>): st
 export function shareStateLine(view: Extract<ShareView, { kind: 'shared' }>, status: CrewStatus | null): string {
   switch (view.state) {
     case 'sending':
-      return view.busy
-        ? 'Sending to the crew app…'
+      if (view.busy) return 'Sending to the crew app…'
+      return view.changed
+        ? 'Not confirmed: the crew app hasn’t said it has this. Share this version, or stop sharing it.'
         : 'Not confirmed: the crew app hasn’t said it has this. Try again, or stop sharing it.'
     case 'waiting':
       return 'Waiting for signal. The crew app sends it when it has signal; that can be until you next open Home.'
@@ -102,7 +114,9 @@ export function shareStateLine(view: Extract<ShareView, { kind: 'shared' }>, sta
     case 'removing':
       return 'Stopping sharing: waiting for signal. The crew app does it when it has signal.'
     case 'stopping':
-      return 'Stopping isn’t confirmed: the crew app hasn’t said it’s done, so the crew may still have it.'
+      return view.busy
+        ? 'Asking the crew app to stop sharing it…'
+        : 'Stopping isn’t confirmed: the crew app hasn’t said it’s done, so the crew may still have it.'
   }
 }
 
@@ -115,11 +129,11 @@ export function olderLine(view: Extract<ShareView, { kind: 'shared' }>): string 
     : 'The earlier version is coming off when the crew app has signal.'
 }
 
-/** A row of "Shared by you". */
-export function myShareWord(state: ShareState): string {
+/** A row of "Shared by you": its state, and what a call on its way is doing. */
+export function myShareWord(state: ShareState, busy = false): string {
   switch (state) {
     case 'sending':
-      return 'Not confirmed'
+      return busy ? 'Sending' : 'Not confirmed'
     case 'waiting':
       return 'Waiting for signal'
     case 'sent':
@@ -127,6 +141,6 @@ export function myShareWord(state: ShareState): string {
     case 'removing':
       return 'Stopping: waiting for signal'
     case 'stopping':
-      return 'Stopping not confirmed'
+      return busy ? 'Stopping…' : 'Stopping not confirmed'
   }
 }

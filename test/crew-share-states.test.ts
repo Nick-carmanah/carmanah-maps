@@ -14,7 +14,7 @@ import type { Position } from 'geojson'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCrewStandin, type StandinOptions } from '../dev/crew-share-standin'
 import { CREW_CALL_MS, wrapBridge } from '../src/lib/crew/bridge'
-import { CrewSession, LIST_EVERY_MS, MAX_DRAWN, STATUS_EVERY_MS } from '../src/lib/crew/session'
+import { CrewSession, LIST_EVERY_MS, MAX_DRAWN, RETRY_BODY_MS, STATUS_EVERY_MS } from '../src/lib/crew/session'
 import { memoryShareStore, type ShareRecord } from '../src/lib/crew/shares'
 import type { UserFeature } from '../src/lib/features'
 
@@ -102,13 +102,14 @@ describe('1. a Stop that got no answer never reads as "not shared"', () => {
     expect(store.records.has(rec.id)).toBe(true)
   })
 
-  it('closed in the middle of a Stop: the next page says stopping isn’t confirmed while the crew has it, and lets the note go once a fresh list lacks it', async () => {
+  for (const left of ['stopping', 'removing'] as const)
+  it(`closed in the middle of a Stop (note left ${left}): the next page says stopping isn’t confirmed while the crew has it, and lets the note go once a fresh list lacks it`, async () => {
     const before = setup()
     await before.crew.start()
     await before.crew.share(track())
     const [rec] = [...before.store.records.values()]
     // The page closed with the Stop asked and no answer: the note as it was left.
-    const { crew, store, standin } = setup({ items: before.standin.state.items, me: before.standin.state.me }, [{ ...rec, state: 'removing' }])
+    const { crew, store, standin } = setup({ items: before.standin.state.items, me: before.standin.state.me }, [{ ...rec, state: left }])
     await crew.start()
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     expect(held(standin, rec.id)).toBe(true)
@@ -211,9 +212,13 @@ describe('5. a crew-mate’s track that couldn’t be had is asked for again', (
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     expect(crew.state.drawn).toHaveLength(3)
     standin.state.mode = 'signal'
+    const listsBefore = calls('list')
     target.dispatchEvent(new Event('carmanahcrewchange'))
-    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    // The event fetches it, once the 30 s since its last try are up: before the next list could be asked.
+    await vi.advanceTimersByTimeAsync(RETRY_BODY_MS + 1000)
     expect(crew.state.drawn).toHaveLength(4)
+    // No list was asked in between: the event did it.
+    expect(calls('list')).toBe(listsBefore)
     // Ten minutes of asking with nothing to have: gets stay few.
     standin.state.mode = 'bodies-unavailable'
     standin.addCrewTrack('Never comes')
@@ -223,6 +228,8 @@ describe('5. a crew-mate’s track that couldn’t be had is asked for again', (
       await vi.advanceTimersByTimeAsync(10_000)
     }
     expect(calls('get') - before).toBeLessThanOrEqual(12)
+    // …and are made: the track is still asked for, on each newer list.
+    expect(calls('get') - before).toBeGreaterThanOrEqual(3)
   })
 
   it('a list that arrives while a get() is running doesn’t leave its new tracks unfetched', async () => {

@@ -282,10 +282,31 @@ function CrewSwatch({ style }: { style: CrewStyle }) {
 interface LayerProps {
   session: CrewSession
   onOpenTrack: (shareId: string) => void
+  /** The person's own track's name while it is on the phone, for "Shared by you". */
+  trackName?: (featureId: string) => string | undefined
+}
+
+/** A row's name inside a sentence: "your track, 14:02" (a track's own name as it is). */
+const spoken = (name: string) => name.replace(/^Your track/, 'your track')
+
+/** "Your track, 14:02" or the track's name: each row told apart, to the eye and to a screen reader. */
+function rowNames(shares: readonly { id: string; featureId: string; sharedAt: number | null }[], trackName?: (featureId: string) => string | undefined): Map<string, string> {
+  const base = shares.map((s) => {
+    const name = (s.featureId && trackName?.(s.featureId)?.trim()) || 'Your track'
+    return `${name}${s.sharedAt ? `, ${shortWhen(s.sharedAt)}` : ''}`
+  })
+  const seen = new Map<string, number>()
+  const out = new Map<string, string>()
+  shares.forEach((s, i) => {
+    const n = (seen.get(base[i]) ?? 0) + 1
+    seen.set(base[i], n)
+    out.set(s.id, n > 1 ? `${base[i]} (${n})` : base[i])
+  })
+  return out
 }
 
 /** The Crew layer under Layers: crew-mates' tracks, how old the list is, and what this person shared. */
-export function CrewLayerSection({ session, onOpenTrack }: LayerProps) {
+export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps) {
   const [snap, setSnap] = useState(session.state)
   useEffect(() => {
     setSnap(session.state)
@@ -296,12 +317,13 @@ export function CrewLayerSection({ session, onOpenTrack }: LayerProps) {
       session.setPanelOpen(false)
     }
   }, [session])
-  const { list, status, drawn, notDrawn, layerOn, listProblem } = snap
+  const { list, status, drawn, notDrawn, layerOn, listProblem, stopped } = snap
   // snap is read so this redraws with the session; mine() reads the same state.
   const mine = snap && session.mine()
+  const names = rowNames([...mine, ...stopped.filter((g) => !mine.some((m) => m.id === g.id))], trackName)
   const [armedId, setArmedId] = useState<string | null>(null)
-  /** What the last Stop on each row came to, said on the row until its state moves on (or under the list, once the row is gone). */
-  const [stopSaid, setStopSaid] = useState<Record<string, { text: string; state: string; name: string }>>({})
+  /** What the last Stop on each row came to, said on the row until its state moves on. */
+  const [stopSaid, setStopSaid] = useState<Record<string, { text: string; state: string }>>({})
   useEffect(() => {
     if (!armedId) return
     const t = setTimeout(() => setArmedId(null), 4000)
@@ -311,18 +333,16 @@ export function CrewLayerSection({ session, onOpenTrack }: LayerProps) {
     setArmedId(null)
     const out = await session.stopSharing(id)
     const text = !out.ok
-      ? out.code === 'no-answer'
+      ? out.code === 'no-answer' || out.code === 'nonsense' || out.code === 'broken'
         ? 'Stopping is not confirmed: the crew app didn’t answer.'
         : out.message
       : out.removed
         ? 'Stopped.'
         : 'Stopping: the crew app does it when it has signal.'
-    const before = mine.find((m) => m.id === id)
     const now = session.mine().find((m) => m.id === id)
-    const when = before?.sharedAt ? shortWhen(before.sharedAt) : null
-    setStopSaid((prev) => ({ ...prev, [id]: { text, state: now?.state ?? 'gone', name: `your track${when ? `, ${when}` : ''}` } }))
+    setStopSaid((prev) => ({ ...prev, [id]: { text, state: now?.state ?? 'gone' } }))
   }
-  const stoppedGone = Object.entries(stopSaid).filter(([id, said]) => said.state === 'gone' && !mine.some((m) => m.id === id))
+  const stoppedHere = stopped.filter((g) => !mine.some((m) => m.id === g.id))
 
   return (
     <div className="crew-layer" data-crew-layer>
@@ -371,42 +391,47 @@ export function CrewLayerSection({ session, onOpenTrack }: LayerProps) {
       {layerOn && list && drawn.length === 0 && notDrawn.notYet === 0 && notDrawn.overLimit === 0 && (
         <div className="meta crew-more">{emptyListLine(list)}</div>
       )}
-      {(mine.length > 0 || stoppedGone.length > 0) && (
+      {(mine.length > 0 || stoppedHere.length > 0) && (
         <div className="crew-mine">
           <div className="meta">Shared by you:</div>
-          {stoppedGone.map(([id, said]) => (
-            <div className="meta crew-stopped" key={id} role="status">
-              Stopped sharing {said.name}.
+          {stoppedHere.map((g) => (
+            <div className="meta crew-stopped" key={g.id}>
+              Stopped sharing {spoken(names.get(g.id) ?? 'your track')}.
             </div>
           ))}
           {mine.map((share) => {
-            const when = share.sharedAt ? shortWhen(share.sharedAt) : null
-            const name = `your track${when ? `, ${when}` : ''}`
+            const name = names.get(share.id) ?? 'Your track'
             const result = stopSaid[share.id]
             const stopping = share.state === 'removing' || share.state === 'stopping'
+            const where = share.elsewhere
+              ? 'Shared on another deployment than the one shown now.'
+              : share.listed === false && (share.state === 'sent' || stopping)
+                ? 'Not in the crew’s list now.'
+                : null
             return (
               <div className="layer-row" key={share.id}>
                 <span className="name">
-                  Your track{when ? `, ${when}` : ''}
-                  <div className="meta">{myShareWord(share.state)}</div>
-                  {result && result.state === share.state && <div className="meta crew-stop-said">{result.text}</div>}
+                  {name}
+                  <div className="meta">{myShareWord(share.state, share.busy)}</div>
+                  {where && <div className="meta">{where}</div>}
+                  <div className="meta crew-stop-said" role="status">
+                    {result && result.state === share.state ? result.text : ''}
+                  </div>
                 </span>
-                {share.state !== 'removing' && (
-                  <button
-                    className="btn small"
-                    disabled={share.busy}
-                    aria-label={
-                      armedId === share.id
-                        ? `Tap again to stop sharing ${name}`
-                        : stopping
-                          ? `Stop sharing ${name}, again`
-                          : `Stop sharing ${name}`
-                    }
-                    onClick={() => (armedId === share.id ? void stop(share.id) : setArmedId(share.id))}
-                  >
-                    {armedId === share.id ? 'Tap again' : stopping ? 'Stop again' : 'Stop sharing'}
-                  </button>
-                )}
+                <button
+                  className="btn small"
+                  disabled={share.busy}
+                  aria-label={
+                    armedId === share.id
+                      ? `Tap again to stop sharing ${spoken(name)}`
+                      : stopping
+                        ? `Stop sharing ${spoken(name)}, again`
+                        : `Stop sharing ${spoken(name)}`
+                  }
+                  onClick={() => (stopping ? void stop(share.id) : armedId === share.id ? void stop(share.id) : setArmedId(share.id))}
+                >
+                  {armedId === share.id ? 'Tap again' : stopping ? 'Stop again' : 'Stop sharing'}
+                </button>
               </div>
             )
           })}

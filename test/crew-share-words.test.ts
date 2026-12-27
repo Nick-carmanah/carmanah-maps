@@ -233,11 +233,111 @@ describe('follow-ups the person reads', () => {
   })
 })
 
+describe('second review: what a person reads is only what is known', () => {
+  it('2. deleting a track says only what is known, short enough to read', async () => {
+    const { deletedShareWords } = await import('../src/lib/crew/words')
+    const words = (states: Parameters<typeof deletedShareWords>[0]) => deletedShareWords(states) ?? ''
+    expect(words(['sent'])).toMatch(/the crew still has it/i)
+    for (const state of ['waiting', 'sending'] as const) {
+      expect(words([state])).not.toMatch(/still has/i)
+      expect(words([state])).toMatch(/still set to go to the crew, or may have gone/i)
+    }
+    for (const state of ['stopping', 'removing'] as const) expect(words([state])).toMatch(/may still have it/i)
+    for (const states of [['sent'], ['waiting'], ['stopping'], ['sent', 'sent', 'waiting']] as const) {
+      expect(words([...states])).toMatch(/Layers → Crew tracks/)
+      expect(words([...states]).split(/\s+/).length).toBeLessThanOrEqual(20)
+    }
+    expect(words(['sent', 'sent'])).toMatch(/2 of these tracks/)
+    expect(deletedShareWords([])).toBeNull()
+  })
+
+  it('a Stop on its way says "Stopping…", on the sheet and on the row; a share on its way says "Sending" on the row', async () => {
+    const { CrewLayerSection } = await import('../src/components/CrewShare')
+    const { s, raw, store } = await session()
+    await s.share(track())
+    const [rec] = [...store.records.values()]
+    raw.remove = () => new Promise(() => {})
+    void s.stopSharing(rec.id)
+    await flush()
+    const view = s.view(track())
+    if (view.kind !== 'shared') throw new Error('not shared')
+    const { shareStateWord, myShareWord } = await import('../src/lib/crew/words')
+    expect(shareStateWord(view)).toBe('Stopping…')
+    await act(async () => root.render(createElement(CrewLayerSection, { session: s, onOpenTrack: () => {} })))
+    expect(host.querySelector('.crew-mine')?.textContent).toMatch(/Stopping…/)
+    expect(myShareWord('sending', true)).toBe('Sending')
+    expect(myShareWord('sending', false)).toBe('Not confirmed')
+  })
+
+  it('"Shared by you": each row by its track’s name, two alike told apart, out-of-list said, Stop again in every stopping state, its result announced', async () => {
+    const { CrewLayerSection } = await import('../src/components/CrewShare')
+    const records: ShareRecord[] = [
+      { id: '00000000-0000-4000-8000-0000000000a1', featureId: 'trk-a', sharedAt: T0 - 60_000, state: 'sent', fingerprint: 'x', crewKey: 'standin-key-1' },
+      { id: '00000000-0000-4000-8000-0000000000a2', featureId: 'gone-1', sharedAt: T0 - 120_000, state: 'sent', fingerprint: 'x', crewKey: 'standin-key-1' },
+      // Being stopped, shared on another deployment: a list from this one proves nothing about it.
+      { id: '00000000-0000-4000-8000-0000000000a3', featureId: 'gone-2', sharedAt: T0 - 120_000, state: 'removing', fingerprint: 'x', crewKey: 'standin-key-9' },
+    ]
+    const { s } = await session({ items: [] }, records)
+    const names: Record<string, string> = { 'trk-a': 'Edge north' }
+    await act(async () => root.render(createElement(CrewLayerSection, { session: s, onOpenTrack: () => {}, trackName: (id: string) => names[id] })))
+    await wait(LIST_EVERY_MS)
+    const rows = [...host.querySelectorAll('.crew-mine .layer-row')]
+    expect(rows[0].textContent).toMatch(/^Edge north, /)
+    const labels = rows.map((r) => r.querySelector('button')?.getAttribute('aria-label'))
+    expect(new Set(labels).size).toBe(3)
+    // The crew's list for this deployment, whole and fresh, lacks them all.
+    for (const row of rows.slice(0, 2)) expect(row.textContent).toMatch(/Not in the crew’s list now/)
+    expect(rows[2].querySelector('button')?.textContent).toBe('Stop again')
+    expect(rows[2].textContent).toMatch(/Shared on another deployment/)
+    for (const row of rows) expect(row.querySelector('[role=status]')).not.toBeNull()
+  })
+
+  it('"Not confirmed" says what the button says: Share this version when the track has changed', async () => {
+    const { shareStateLine } = await import('../src/lib/crew/words')
+    const record: ShareRecord = { id: 'a1b2c3d4e5', featureId: 'trk-1', sharedAt: T0, state: 'sending', fingerprint: 'x' }
+    const view = { kind: 'shared' as const, record, state: 'sending' as const, changed: true, listed: null, busy: false, older: [] }
+    expect(shareStateLine(view, null)).toMatch(/Share this version/)
+    expect(shareStateLine(view, null)).not.toMatch(/Try again/)
+    expect(shareStateLine({ ...view, changed: false }, null)).toMatch(/Try again/)
+  })
+
+  it('1. after a Stop from the track’s sheet, Layers says it was stopped, and no row says Shared', async () => {
+    const { CrewLayerSection } = await import('../src/components/CrewShare')
+    const { s, store } = await session()
+    s.setPanelOpen(true)
+    await s.share(track())
+    await wait(LIST_EVERY_MS)
+    s.setPanelOpen(false)
+    const [rec] = [...store.records.values()]
+    await act(async () => void (await s.stopSharing(rec.id)))
+    await act(async () => root.render(createElement(CrewLayerSection, { session: s, onOpenTrack: () => {} })))
+    await flush()
+    expect(host.querySelector('.crew-mine')?.textContent ?? '').not.toMatch(/Shared(?! by you)/)
+    expect(host.textContent).toMatch(/Stopped sharing your track, /)
+  })
+
+  it('the map’s start dot and name show from zoom 11, where heat marks stop being round dots', async () => {
+    const { CREW_START_MIN_ZOOM, CREW_LABEL_MIN_ZOOM } = await import('../src/map/crew-layer')
+    expect(CREW_START_MIN_ZOOM).toBe(11)
+    expect(CREW_LABEL_MIN_ZOOM).toBe(11)
+  })
+})
+
 describe('9. public wording: what the page sees, nothing of how the crew app signs in', () => {
-  it('no "signed request" or "an hour" in the hand-over’s §16 or the sharing code', () => {
-    const doc = readFileSync(join(ROOT, 'docs/crew-app-handoff.md'), 'utf8')
-    const section16 = doc.slice(doc.indexOf('## 16.'))
-    const code = readdirSync(join(ROOT, 'src/lib/crew')).map((f) => readFileSync(join(ROOT, 'src/lib/crew', f), 'utf8'))
-    for (const text of [section16, ...code]) expect(text).not.toMatch(/signed request|an hour without|about an hour/i)
+  it('§16, the sharing code and FEATURES.md say nothing of how the crew app signs in (whitespace collapsed)', () => {
+    const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
+    const doc = read('docs/crew-app-handoff.md')
+    const texts: [string, string][] = [
+      ['§16', doc.slice(doc.indexOf('## 16.'))],
+      ['FEATURES.md', read('FEATURES.md')],
+      ...readdirSync(join(ROOT, 'src/lib/crew')).map((f): [string, string] => [f, read(`src/lib/crew/${f}`)]),
+      ...['src/components/CrewShare.tsx', 'src/components/HomeLink.tsx', 'src/hooks/useCrew.ts', 'src/map/crew-layer.ts', 'build/crew-share-dev.ts', 'dev/crew-share-standin.ts'].map(
+        (f): [string, string] => [f, read(f)],
+      ),
+    ]
+    for (const [where, text] of texts) {
+      const flat = text.replace(/\s+/g, ' ')
+      for (const fragment of [/signed req/i, /\ban hour\b/i, /sign-in/i, /\btoken/i, /reach the server until/i]) expect(flat, `${where}: ${fragment}`).not.toMatch(fragment)
+    }
   })
 })

@@ -2,8 +2,8 @@
  * Sharing with the crew while the map page is open: what the crew app last
  * said, this person's shares, and the crew-mates' tracks being drawn.
  * No React and no map here, so every rule is tested on its own
- * (test/crew-share.test.ts, test/crew-share-states.test.ts); useCrew
- * (src/hooks/useCrew.ts) shows it.
+ * (test/crew-share.test.ts, test/crew-share-states.test.ts,
+ * test/crew-share-proof.test.ts); useCrew (src/hooks/useCrew.ts) shows it.
  *
  * The rules of the join (docs/crew-app-handoff.md §16):
  *  - Every call has our 10 s limit (bridge.ts); silence is "not available
@@ -13,9 +13,12 @@
  *    A second ask inside the pace is answered when it is up. So a script
  *    that sends its change event from inside a call, or before every
  *    answer, can't make the page spin.
- *  - get() only for crew-mates' tracks about to be drawn, one at a time.
- *    One that can't be had is asked for again on a newer list, when the
- *    phone finds signal, and on the change event, at most every 30 s.
+ *  - get() only for crew-mates' tracks about to be drawn, one at a time,
+ *    newest first, no more than the map draws. One that can't be had is
+ *    asked for again on a newer list and on the change event no sooner than
+ *    30 s after (an ask inside that wait is kept for when it is up), and at
+ *    once when the phone finds signal. One that never answers is passed over
+ *    for the round, not waited on.
  *  - When crewKey changes (another deployment, another person) everything
  *    drawn is dropped and the list asked for again. A missing crewKey is
  *    not a change.
@@ -24,15 +27,21 @@
  *    event. Nothing else polls.
  *  - Other people's tracks live in this object's memory only.
  *
- * What the screens say about a share is only what is known: "Shared" once
- * share() answered sent or a fresh list from the server has it as sent; a
- * share note goes only when remove() answered or a fresh list from the
- * server lacks it (shares.ts, ShareState).
+ * What the screens say about a share is only what is known (shares.ts,
+ * ShareState): "Shared" once share() answered sent or a fresh list from the
+ * server has it as sent. Only one of the join's refusals means "not done";
+ * silence, nonsense and faults leave it not confirmed. A note being stopped
+ * goes when remove() answered removed or gone, or a list proves it gone:
+ * from the server, whole, asked after the note last changed, for the
+ * deployment it was shared on, with the app's queue known not to hold it.
+ * After a confirmed Stop nothing says "Shared" until a list asked
+ * afterwards does.
  */
 import type { UserFeature } from '../features'
 import {
   CrewError,
   crewProblem,
+  wasRefused,
   type CrewBridge,
   type CrewList,
   type CrewListItem,
@@ -49,6 +58,8 @@ export const LIST_EVERY_MS = 60_000
 export const STATUS_EVERY_MS = 5_000
 /** A crew-mate's track that couldn't be had is asked for again no sooner than this. */
 export const RETRY_BODY_MS = 30_000
+/** get()s that never answer in a row before the round stops: the app has gone quiet. */
+export const SILENT_IN_A_ROW = 3
 /** Crew-mates' tracks drawn at most, newest first. */
 export const MAX_DRAWN = 100
 /** Positions drawn at most, all crew tracks together. */
@@ -61,6 +72,13 @@ export interface DrawnTrack {
   item: CrewListItem
   track: CrewTrackShape
   style: CrewStyle
+}
+
+/** A share this page stopped, confirmed: said in "Shared by you" for the rest of the page's life. */
+export interface StoppedShare {
+  id: string
+  featureId: string
+  sharedAt: number | null
 }
 
 export interface CrewSnapshot {
@@ -85,6 +103,8 @@ export interface CrewSnapshot {
   recordsUnreadable: boolean
   /** Share ids with a call in flight. */
   busy: ReadonlySet<string>
+  /** Shares this page stopped (remove() answered removed or gone). */
+  stopped: StoppedShare[]
 }
 
 /** What a track's sheet says about sharing it. */
@@ -114,6 +134,10 @@ export interface MyShare {
   sharedAt: number | null
   state: ShareState
   busy: boolean
+  /** In a whole, fresh list from the server for this deployment (true), missing from it (false), or not known (null). */
+  listed: boolean | null
+  /** Shared on another deployment than the one shown now. */
+  elsewhere: boolean
 }
 
 export interface CrewSessionOptions {
@@ -234,10 +258,15 @@ export class CrewSession {
   private readonly bodies = new Map<string, CrewTrackShape>()
   /** Crew-mates' tracks that couldn't be had, and when. */
   private readonly unavailable = new Map<string, number>()
+  /** Crew-mates' tracks that don't fit in what the map draws, with their size once known: asked for again only when they would fit. */
+  private readonly tooBig = new Map<string, number | null>()
   private fetching = false
   private fetchAgain = false
-  /** No get() before this: the app went quiet on one. */
-  private bodiesQuietUntil = 0
+  private fetchTriggered = false
+  /** When get() went quiet (several in a row never answered); null: it hasn't. */
+  private bodiesQuietSince: number | null = null
+  /** An ask that came inside a wait, kept for when the wait is up. */
+  private bodiesTimer: ReturnType<typeof setTimeout> | null = null
   private stopped = false
   private panelOpen = false
   private offChange: (() => void) | null = null
@@ -249,6 +278,10 @@ export class CrewSession {
   private listEpoch = -1
   /** Earlier versions already asked to come off, this page. */
   private readonly replacing = new Set<string>()
+  /** Shares whose share() is on its way. */
+  private readonly sharing = new Set<string>()
+  /** Shares this page stopped, confirmed, and the epoch of it: not "Shared" until a list asked after says so. */
+  private readonly removedAt = new Map<string, number>()
 
   constructor(bridge: CrewBridge, opts: CrewSessionOptions) {
     this.bridge = bridge
@@ -271,11 +304,18 @@ export class CrewSession {
       records: [],
       recordsUnreadable: false,
       busy: new Set(),
+      stopped: [],
     }
   }
 
   private now(): number {
     return this.opts.now?.() ?? Date.now()
+  }
+
+  /** At least `ms` since `since`, or the clock went back past it (then the wait is over, not stretched). */
+  private waited(since: number, ms: number): boolean {
+    const now = this.now()
+    return now < since || now - since >= ms
   }
 
   get state(): CrewSnapshot {
@@ -317,6 +357,7 @@ export class CrewSession {
     this.statusPacer.stop()
     this.waitingPacer.stop()
     this.listPacer.stop()
+    if (this.bodiesTimer) clearTimeout(this.bodiesTimer)
     this.listeners.clear()
   }
 
@@ -334,9 +375,9 @@ export class CrewSession {
     if (reason === 'online') {
       // Signal again: whatever couldn't be had may be had now.
       this.unavailable.clear()
-      this.bodiesQuietUntil = 0
+      this.bodiesQuietSince = null
     }
-    if (reason === 'online' || reason === 'change' || reason === 'layer') void this.fetchBodies()
+    if (reason === 'online' || reason === 'change' || reason === 'layer') void this.fetchBodies(true)
   }
 
   /** The list is needed: the layer is on or open, or there are shares to follow. */
@@ -356,7 +397,7 @@ export class CrewSession {
     this.redraw()
     if (on) {
       this.listPacer.ask()
-      void this.fetchBodies()
+      void this.fetchBodies(true)
     }
   }
 
@@ -374,7 +415,7 @@ export class CrewSession {
         this.noteKey(status.crewKey, 'status')
         this.set({ status, statusProblem: null })
       },
-      (err: unknown) => this.set({ statusProblem: err instanceof CrewError ? err : new CrewError('unavailable') }),
+      (err: unknown) => this.set({ statusProblem: err instanceof CrewError ? err : new CrewError('broken') }),
     )
   }
 
@@ -399,6 +440,7 @@ export class CrewSession {
     this.key = key
     this.bodies.clear()
     this.unavailable.clear()
+    this.tooBig.clear()
     if (from === 'status') {
       // The list in hand is for the old key: not shown, and asked again.
       this.set({ list: null, drawn: [], notDrawn: { notYet: 0, overLimit: 0 } })
@@ -420,9 +462,9 @@ export class CrewSession {
         this.set({ list, listProblem: null })
         this.reconcile()
         this.redraw()
-        void this.fetchBodies()
+        void this.fetchBodies(true)
       },
-      (err: unknown) => this.set({ listProblem: err instanceof CrewError ? err : new CrewError('unavailable') }),
+      (err: unknown) => this.set({ listProblem: err instanceof CrewError ? err : new CrewError('broken') }),
     )
   }
 
@@ -448,7 +490,7 @@ export class CrewSession {
 
   // ---- what is drawn ----
 
-  /** Crew-mates' tracks to draw: tracks only, not this person's own, newest first. */
+  /** Crew-mates' tracks to draw: tracks only, not this person's own, newest first, no more than the map draws. */
   private wanted(): CrewListItem[] {
     const items = this.snap.list?.items ?? []
     return items
@@ -456,12 +498,18 @@ export class CrewSession {
       .sort((a, b) => (b.sharedAt ?? b.madeAt ?? 0) - (a.sharedAt ?? a.madeAt ?? 0))
   }
 
+  /**
+   * Newest first, what fits: each track here and inside the positions the map
+   * draws is drawn; one here that doesn't fit, or one known not to, is over the
+   * limit; one not here, with room left, is not here yet.
+   */
   private redraw(): void {
     const wanted = this.wanted()
     const ids = new Set(wanted.map((i) => i.id))
     // Stopped sharing, or gone from the list: no longer kept.
     for (const id of [...this.bodies.keys()]) if (!ids.has(id)) this.bodies.delete(id)
     for (const id of [...this.unavailable.keys()]) if (!ids.has(id)) this.unavailable.delete(id)
+    for (const id of [...this.tooBig.keys()]) if (!ids.has(id)) this.tooBig.delete(id)
     const styles = crewStyles(wanted.map((i) => i.by.key))
     const drawn: DrawnTrack[] = []
     let positions = 0
@@ -470,8 +518,7 @@ export class CrewSession {
     for (const item of wanted.slice(0, MAX_DRAWN)) {
       const track = this.bodies.get(item.id)
       if (!track) {
-        // Not here yet; past the positions the map draws, it never will be.
-        if (positions >= MAX_DRAWN_POSITIONS) overLimit++
+        if (this.tooBig.has(item.id) || positions >= MAX_DRAWN_POSITIONS) overLimit++
         else notYet++
         continue
       }
@@ -485,9 +532,15 @@ export class CrewSession {
     this.set({ drawn: this.snap.layerOn ? drawn : [], notDrawn: { notYet, overLimit } })
   }
 
-  /** get() each track about to be drawn and not here yet, one at a time; once more if the list changed meanwhile. */
-  private async fetchBodies(): Promise<void> {
+  /**
+   * get() each track about to be drawn and not here yet, one at a time; once
+   * more if the list changed meanwhile. `triggered`: asked for by a newer
+   * list, the change event, signal or the layer; one that falls inside a
+   * wait is kept for when the wait is up.
+   */
+  private async fetchBodies(triggered = false): Promise<void> {
     if (!this.snap.layerOn || this.stopped) return
+    if (triggered) this.fetchTriggered = true
     if (this.fetching) {
       this.fetchAgain = true
       return
@@ -496,42 +549,96 @@ export class CrewSession {
     try {
       do {
         this.fetchAgain = false
-        await this.fetchRound()
+        const kept = this.fetchTriggered
+        this.fetchTriggered = false
+        const waitLeft = await this.fetchRound()
+        if (kept && waitLeft !== null) this.keepForLater(waitLeft)
       } while (this.fetchAgain && !this.stopped)
     } finally {
       this.fetching = false
     }
   }
 
-  private async fetchRound(): Promise<void> {
+  /** An ask that fell inside a wait: asked once more when the wait is up. */
+  private keepForLater(ms: number): void {
+    if (this.bodiesTimer || this.stopped) return
+    this.bodiesTimer = setTimeout(() => {
+      this.bodiesTimer = null
+      void this.fetchBodies(false)
+    }, Math.max(0, Math.min(ms, RETRY_BODY_MS)) + 10)
+  }
+
+  /** One round of get()s. Returns how long until something skipped for a wait could be asked again, or null. */
+  private async fetchRound(): Promise<number | null> {
     const key = this.key
+    let waitLeft: number | null = null
+    const skip = (since: number) => {
+      const left = Math.max(0, RETRY_BODY_MS - (this.now() - since))
+      waitLeft = waitLeft === null ? left : Math.min(waitLeft, left)
+    }
+    if (this.bodiesQuietSince !== null) {
+      if (!this.waited(this.bodiesQuietSince, RETRY_BODY_MS)) {
+        skip(this.bodiesQuietSince)
+        return waitLeft
+      }
+      this.bodiesQuietSince = null
+    }
+    let silentInARow = 0
     for (const item of this.wanted().slice(0, MAX_DRAWN)) {
-      if (this.stopped || !this.snap.layerOn || this.key !== key) return
-      if (this.now() < this.bodiesQuietUntil) return
-      if (this.bodies.has(item.id)) continue
-      const failedAt = this.unavailable.get(item.id)
-      if (failedAt !== undefined && this.now() >= failedAt && this.now() - failedAt < RETRY_BODY_MS) continue
-      // No more than can be drawn is ever held.
-      let held = 0
-      for (const t of this.bodies.values()) held += t.positions
-      if (held >= MAX_DRAWN_POSITIONS) return
+      if (this.stopped || !this.snap.layerOn || this.key !== key) return waitLeft
       if (!this.wanted().some((i) => i.id === item.id)) continue
+      // Newest first, what fits: the positions of the newer tracks here decide whether this one can be drawn.
+      let room = MAX_DRAWN_POSITIONS
+      for (const newer of this.wanted().slice(0, MAX_DRAWN)) {
+        if (newer.id === item.id) break
+        const t = this.bodies.get(newer.id)
+        if (t && t.positions <= room) room -= t.positions
+      }
+      const have = this.bodies.get(item.id)
+      if (have) {
+        // Held but now pushed out by newer ones: let it go, so memory holds no more than is drawn.
+        if (have.positions > room) {
+          this.bodies.delete(item.id)
+          this.tooBig.set(item.id, have.positions)
+        }
+        continue
+      }
+      if (room <= 0) {
+        if (!this.tooBig.has(item.id)) this.tooBig.set(item.id, null)
+        continue
+      }
+      // Known not to fit: asked for again only once there is room for it.
+      const size = this.tooBig.get(item.id)
+      if (size !== undefined && size !== null && size > room) continue
+      this.tooBig.delete(item.id)
+      const failedAt = this.unavailable.get(item.id)
+      if (failedAt !== undefined && !this.waited(failedAt, RETRY_BODY_MS)) {
+        skip(failedAt)
+        continue
+      }
       try {
         const body = await this.bridge.get(item.id)
-        if (this.key !== key) return
-        this.bodies.set(item.id, body.track)
+        if (this.key !== key) return waitLeft
+        silentInARow = 0
         this.unavailable.delete(item.id)
+        if (body.track.positions > room) this.tooBig.set(item.id, body.track.positions)
+        else this.bodies.set(item.id, body.track)
       } catch (err) {
-        // Silence: the app is busy or gone quiet; asked again later, not at once.
-        if (crewProblem(err) === 'no-answer') {
-          this.bodiesQuietUntil = this.now() + RETRY_BODY_MS
-          this.redraw()
-          return
-        }
         this.unavailable.set(item.id, this.now())
+        if (crewProblem(err) === 'no-answer') {
+          // Passed over for this round; several in a row: the app has gone quiet, and the round stops.
+          if (++silentInARow >= SILENT_IN_A_ROW) {
+            this.bodiesQuietSince = this.now()
+            this.redraw()
+            skip(this.bodiesQuietSince)
+            return waitLeft
+          }
+        } else silentInARow = 0
       }
       this.redraw()
     }
+    this.redraw()
+    return waitLeft
   }
 
   // ---- this person's shares ----
@@ -540,6 +647,26 @@ export class CrewSession {
   private freshServerList(id: string): CrewList | null {
     const list = this.snap.list
     return list?.fromServer && this.listEpoch >= (this.recEpoch.get(id) ?? 0) ? list : null
+  }
+
+  /**
+   * The list proves this share is gone: from the server, asked after the note
+   * last changed, whole, for the deployment it was shared on, without it; and
+   * the app's queue, read whole, doesn't hold it.
+   */
+  private provenGone(rec: ShareRecord): boolean {
+    const server = this.freshServerList(rec.id)
+    const waiting = this.snap.waiting
+    return (
+      !!server &&
+      server.skipped === 0 &&
+      !!rec.crewKey &&
+      server.crewKey === rec.crewKey &&
+      !server.items.some((i) => i.id === rec.id) &&
+      !!waiting &&
+      waiting.complete &&
+      !waiting.entries.some((e) => e.id === rec.id)
+    )
   }
 
   /** Bring the shares up to date with what the app says it holds and what the server's list has. */
@@ -558,28 +685,28 @@ export class CrewSession {
       const notQueued = !!waiting && waiting.complete && !queued
       const server = this.freshServerList(rec.id)
       const onServer = server?.items.find((i) => i.id === rec.id)
-      let state: ShareState | 'drop' = rec.state
+      let next_: ShareRecord = rec
+      let drop = false
       if (queued) {
-        if (queued.action === 'share' && (rec.state === 'sending' || rec.state === 'waiting')) state = 'waiting'
-        if (queued.action === 'remove' && (rec.state === 'stopping' || rec.state === 'removing')) state = 'removing'
+        if (queued.action === 'share' && (rec.state === 'sending' || rec.state === 'waiting')) next_ = { ...rec, state: 'waiting' }
+        if (queued.action === 'remove' && (rec.state === 'stopping' || rec.state === 'removing')) next_ = { ...rec, state: 'removing' }
       } else if (rec.state === 'sending' || rec.state === 'waiting') {
-        if (onServer?.state === 'sent') state = 'sent'
+        if (onServer?.state === 'sent') next_ = { ...rec, state: 'sent' }
         // Left the app's queue unsent: not confirmed, with Try again.
-        else if (rec.state === 'waiting' && notQueued) state = 'sending'
+        else if (rec.state === 'waiting' && notQueued) next_ = { ...rec, state: 'sending' }
       } else if (rec.state === 'removing' || rec.state === 'stopping') {
-        if (server && !onServer) state = 'drop'
-        // The app doesn't hold the removal any more: stopping isn't confirmed until the server's list says so.
-        else if (rec.state === 'removing' && notQueued) state = 'stopping'
+        if (this.provenGone(rec)) drop = true
+        // The app doesn't hold the removal any more: stopping isn't confirmed until a list proves it.
+        else if (rec.state === 'removing' && notQueued) next_ = { ...rec, state: 'stopping' }
       }
-      if (state === 'drop') {
+      // A note from before notes carried their deployment learns it from the server's list that has it.
+      if (!drop && !next_.crewKey && onServer && server?.crewKey) next_ = { ...next_, crewKey: server.crewKey }
+      if (drop) {
         dropped.push(rec.id)
         continue
       }
-      if (state !== rec.state) {
-        const r = { ...rec, state }
-        changed.push(r)
-        next.push(r)
-      } else next.push(rec)
+      if (next_ !== rec) changed.push(next_)
+      next.push(next_)
     }
     if (changed.length || dropped.length) {
       this.set({ records: next })
@@ -622,6 +749,19 @@ export class CrewSession {
     await this.opts.store.drop(id).catch(() => {})
   }
 
+  /** remove() answered removed or gone: the note goes, and nothing says "Shared" until a list asked after this does. */
+  private async confirmedStopped(id: string, rec: ShareRecord | undefined): Promise<void> {
+    const listItem = this.snap.list?.items.find((i) => i.id === id)
+    await this.dropRecord(id)
+    this.removedAt.set(id, this.epoch)
+    this.set({
+      stopped: [
+        ...this.snap.stopped.filter((s) => s.id !== id),
+        { id, featureId: rec?.featureId ?? '', sharedAt: rec?.sharedAt ?? listItem?.sharedAt ?? listItem?.madeAt ?? null },
+      ],
+    })
+  }
+
   /** The share of this track to show on its sheet: the newest that isn't on its way out, else the newest. */
   view(feature: UserFeature): ShareView {
     if (this.snap.recordsUnreadable) return { kind: 'unknown' }
@@ -647,30 +787,60 @@ export class CrewSession {
     }
   }
 
+  /** The shares in the current deployment's whole, fresh server list: true/false for an id, or null when not known. */
+  private listedNow(id: string, crewKey: string | undefined): boolean | null {
+    const server = this.freshServerList(id)
+    if (!server || server.skipped > 0 || server.crewKey === null || server.crewKey !== this.key) return null
+    if (crewKey && crewKey !== server.crewKey) return null
+    const item = server.items.find((i) => i.id === id)
+    return item ? item.state === 'sent' : false
+  }
+
   /** Everything this person shared that this phone knows of, newest first: their notes, and the crew's list. */
   mine(): MyShare[] {
     const out = new Map<string, MyShare>()
     for (const item of this.snap.list?.items ?? []) {
       if (!item.by.me || item.kind !== 'track') continue
+      // Stopped here, confirmed: the list in hand is older than that.
+      const removed = this.removedAt.get(item.id)
+      if (removed !== undefined && this.listEpoch < removed) continue
       out.set(item.id, {
         id: item.id,
         featureId: '',
         sharedAt: item.sharedAt ?? item.madeAt,
         state: item.state === 'sent' ? 'sent' : 'waiting',
         busy: false,
+        listed: this.snap.list?.fromServer && this.snap.list.crewKey === this.key ? item.state === 'sent' : null,
+        elsewhere: false,
       })
     }
     for (const rec of this.snap.records) {
-      out.set(rec.id, { id: rec.id, featureId: rec.featureId, sharedAt: rec.sharedAt, state: rec.state, busy: this.snap.busy.has(rec.id) })
+      out.set(rec.id, {
+        id: rec.id,
+        featureId: rec.featureId,
+        sharedAt: rec.sharedAt,
+        state: rec.state,
+        busy: this.snap.busy.has(rec.id),
+        listed: this.listedNow(rec.id, rec.crewKey),
+        elsewhere: !!rec.crewKey && this.key !== undefined && rec.crewKey !== this.key,
+      })
     }
     return [...out.values()].sort((a, b) => (b.sharedAt ?? 0) - (a.sharedAt ?? 0))
+  }
+
+  /** The states of the shares of these tracks (for what deleting them leaves with the crew). */
+  sharesOf(featureIds: Iterable<string>): ShareState[] {
+    const ids = new Set(featureIds)
+    return this.snap.records.filter((r) => ids.has(r.featureId)).map((r) => r.state)
   }
 
   /**
    * Share this saved track. The note is kept before the call, so an id is
    * never lost: a share that got no answer is sent again under the same id
-   * (`again`), which the app counts as one item; a Try again that is refused
-   * keeps its note, since the first try may have gone through.
+   * (`again`), which the app counts as one item. Only one of the join's
+   * refusals of a first try drops the note: silence, nonsense or a fault
+   * leave it not confirmed, and a Try again that is refused keeps it, since
+   * an earlier try may have gone through.
    */
   async share(feature: UserFeature, again?: ShareRecord, replaces?: string): Promise<ShareOutcome> {
     if (this.snap.recordsUnreadable)
@@ -679,6 +849,7 @@ export class CrewSession {
     const built = buildTrackItem(feature, id, new Date(this.now()))
     if (!built.ok) return { ok: false, message: built.message, code: built.problem }
     const replacing = again?.replaces ?? replaces
+    const crewKey = again?.crewKey ?? this.key
     const rec: ShareRecord = {
       id,
       featureId: feature.id,
@@ -686,6 +857,7 @@ export class CrewSession {
       state: 'sending',
       fingerprint: again?.fingerprint ?? trackFingerprint(feature),
       ...(replacing ? { replaces: replacing } : {}),
+      ...(crewKey ? { crewKey } : {}),
     }
     try {
       await this.putRecord(rec)
@@ -694,19 +866,23 @@ export class CrewSession {
       return { ok: false, message: 'The phone couldn’t keep a note of this share, so nothing was sent. It may be out of space.' }
     }
     this.setBusy(id, true)
+    this.sharing.add(id)
     try {
       const answer = await this.bridge.share(built.item)
-      await this.putRecord({ ...rec, state: answer.state }).catch(() => {})
+      // The deployment it was taken on: the one shown when the app answered.
+      const key = this.key ?? rec.crewKey
+      await this.putRecord({ ...rec, state: answer.state, ...(key ? { crewKey: key } : {}) }).catch(() => {})
       return { ok: true, state: answer.state }
     } catch (err) {
       const problem = crewProblem(err)
-      // No answer, or one that can't be read: it may have gone. Not confirmed, with Try again under the same id.
-      if (problem === 'no-answer' || problem === 'nonsense') return { ok: true, state: 'sending' }
+      // Not refused: it may have gone. Not confirmed, with Try again under the same id.
+      if (!wasRefused(problem)) return { ok: true, state: 'sending' }
       // Refused. A first try: nothing was shared. Said once, in the app's words; never sent again by itself.
       if (!again) await this.dropRecord(id)
       const message = (err as Error).message
       return { ok: false, message: problem === 'full' ? `${message} ${FULL_WAY_OUT}` : message, code: problem }
     } finally {
+      this.sharing.delete(id)
       this.setBusy(id, false)
       this.takeOffReplaced()
       this.statusPacer.ask()
@@ -729,13 +905,13 @@ export class CrewSession {
     const rec = this.snap.records.find((r) => r.id === id)
     const marked: ShareRecord = rec
       ? { ...rec, state: 'stopping' }
-      : { id, featureId: '', sharedAt: this.now(), state: 'stopping', fingerprint: '' }
+      : { id, featureId: '', sharedAt: this.now(), state: 'stopping', fingerprint: '', ...(this.key ? { crewKey: this.key } : {}) }
     await this.putRecord(marked).catch(() => {})
     this.setBusy(id, true)
     try {
       const answer = await this.bridge.remove(id)
       if (answer.state === 'removed') {
-        await this.dropRecord(id)
+        await this.confirmedStopped(id, rec)
         return { ok: true, removed: true }
       }
       await this.putRecord({ ...marked, state: 'removing' }).catch(() => {})
@@ -743,12 +919,15 @@ export class CrewSession {
     } catch (err) {
       const problem = crewProblem(err)
       if (problem === 'gone') {
+        // Its share is still on its way: "not there" proves nothing yet.
+        if (this.sharing.has(id))
+          return { ok: false, code: 'gone', message: 'The crew app hasn’t got it yet, so stopping isn’t confirmed. Stop again in a moment.' }
         // Not there: nothing is shared under this id.
-        await this.dropRecord(id)
+        await this.confirmedStopped(id, rec)
         return { ok: true, removed: true }
       }
-      // Refused outright: still shared as it was. No answer: not confirmed, and the note stays (Stop again).
-      if (problem !== 'no-answer' && problem !== 'nonsense') {
+      // Refused outright: still shared as it was. Silence, nonsense or a fault: not confirmed, and the note stays (Stop again).
+      if (wasRefused(problem)) {
         if (rec) await this.putRecord(rec).catch(() => {})
         else await this.dropRecord(id)
       }

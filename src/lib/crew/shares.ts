@@ -9,7 +9,7 @@
  * and kept in the page's memory only.
  */
 import { deleteCached, getKvGroup, setCached } from '../store'
-import { cleanId, field, isRecord } from './untrusted'
+import { cleanId, field, isRecord, opaqueKey } from './untrusted'
 
 export const SHARES_KEY = 'crew-share'
 
@@ -40,6 +40,13 @@ export interface ShareRecord {
   fingerprint: string
   /** "Share this version": the share this one replaces, taken off once this one is sent. */
   replaces?: string
+  /**
+   * The crew app's crewKey when it took the share: which deployment it was
+   * shared on. Compared only, never read into; it goes with the person. A
+   * note being stopped is let go for being absent from a list only when that
+   * list is for this key, and never when the note has none.
+   */
+  crewKey?: string
 }
 
 export const shareKey = (id: string) => `${SHARES_KEY}/${id}`
@@ -55,7 +62,16 @@ export function readShareRecord(raw: unknown): ShareRecord | null {
   if (!id || typeof featureId !== 'string' || typeof sharedAt !== 'number' || !Number.isFinite(sharedAt)) return null
   if (!STATES.includes(state as ShareState) || typeof fingerprint !== 'string') return null
   const replaces = cleanId(field(raw, 'replaces'))
-  return { id, featureId, sharedAt, state: state as ShareState, fingerprint, ...(replaces ? { replaces } : {}) }
+  const crewKey = opaqueKey(field(raw, 'crewKey'))
+  return {
+    id,
+    featureId,
+    sharedAt,
+    state: state as ShareState,
+    fingerprint,
+    ...(replaces ? { replaces } : {}),
+    ...(crewKey ? { crewKey } : {}),
+  }
 }
 
 export interface ShareStore {

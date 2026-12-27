@@ -97,18 +97,18 @@ describe('every call: our own 10 s limit, and the answer read as untrusted data'
     expect(CREW_CALL_MS).toBe(10_000)
   })
 
-  it('a call that throws at once, or isn’t a function any more, costs nothing: "unavailable", in our words', async () => {
+  it('a call that throws at once, or isn’t a function any more, costs nothing: "broken" (not a refusal), in our words', async () => {
     const bridge = fake({
       status: () => {
         throw new Error('TypeError: internals of the crew app')
       },
     })
     const err = await bridge.status().catch((e: CrewError) => e)
-    expect(err).toMatchObject({ code: 'unavailable', fromApp: false })
+    expect(err).toMatchObject({ code: 'broken', fromApp: false })
     expect((err as Error).message).not.toMatch(/internals/)
   })
 
-  it('a refusal of the join’s keeps its code and the app’s words, as plain short text; anything else is "unavailable"', async () => {
+  it('a refusal of the join’s keeps its code and the app’s words, as plain short text; anything else is "broken", not a refusal', async () => {
     for (const code of REFUSAL_CODES) {
       const bridge = fake({ share: () => Promise.reject({ code, message: `  App says\n${code}\u202e <b>x</b>  ` }) })
       const err = (await bridge.share({ id: 'a' } as never).catch((e) => e)) as CrewError
@@ -121,7 +121,7 @@ describe('every call: our own 10 s limit, and the answer read as untrusted data'
     for (const reason of [{ code: 'exploded', message: 'shown?' }, 'text', null, undefined, new Error('stack'), { code: { toString: () => 'full' } }]) {
       const bridge = fake({ share: () => Promise.reject(reason) })
       const err = (await bridge.share({ id: 'a' } as never).catch((e) => e)) as CrewError
-      expect(err.code).toBe('unavailable')
+      expect(err.code).toBe('broken')
       expect(err.fromApp).toBe(false)
     }
   })
@@ -201,7 +201,9 @@ describe('sharing a saved track', () => {
     const out = await crew.share(track())
     expect(out).toEqual({ ok: true, state: 'sent' })
     const [rec] = [...store.records.values()]
-    expect(Object.keys(rec).sort()).toEqual(['featureId', 'fingerprint', 'id', 'sharedAt', 'state'])
+    // The deployment it was taken on (crewKey, compared only), so a list from another deployment never stands for it.
+    expect(Object.keys(rec).sort()).toEqual(['crewKey', 'featureId', 'fingerprint', 'id', 'sharedAt', 'state'])
+    expect(rec.crewKey).toBe(standin.state.crewKey)
     expect(rec).toMatchObject({ featureId: 'trk-1', state: 'sent', sharedAt: T0 })
     expect(standin.state.items.some((i) => i.id === rec.id && i.by.key === standin.state.me.key)).toBe(true)
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
@@ -285,13 +287,13 @@ describe('sharing a saved track', () => {
     expect(calls('share')).toBe(3)
   })
 
-  it('a script that throws on every call: a refusal, nothing kept, nothing broken', async () => {
+  it('a script that throws on every call: not a refusal, so a share is "not confirmed" with its note kept; nothing else breaks', async () => {
     const { crew, store } = setup({ mode: 'throws' })
     await crew.start()
     await settle()
-    expect(crew.state.statusProblem?.code).toBe('unavailable')
-    expect(await crew.share(track())).toMatchObject({ ok: false, code: 'unavailable' })
-    expect(store.records.size).toBe(0)
+    expect(crew.state.statusProblem?.code).toBe('broken')
+    expect(await crew.share(track())).toEqual({ ok: true, state: 'sending' })
+    expect([...store.records.values()].map((r) => r.state)).toEqual(['sending'])
   })
 
   it('nonsense answers: the share is "not confirmed", never shown as sent', async () => {

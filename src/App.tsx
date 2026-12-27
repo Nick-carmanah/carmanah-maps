@@ -82,7 +82,10 @@ import {
 } from './lib/toolbar'
 import type { LocateState } from './map/locate'
 import { useReferenceLayers } from './hooks/useReferenceLayers'
-import { useCrew } from './hooks/useCrew'
+import { useCrew, type Crew } from './hooks/useCrew'
+
+/** A note about tracks shared with the crew: up long enough to read. */
+const CREW_TOAST_MS = 8000
 import { HomeLink } from './components/HomeLink'
 import { CREW_PREFIX, crewShareId, isCrewId } from './lib/crew/ids'
 import { boundsOfPositions } from './lib/geo'
@@ -164,7 +167,9 @@ export default function App() {
     if (editingId !== openInEditId.current) openInEditId.current = null
   }, [editingId])
   const track = useTrackRecorder((m, e) => showToastRef.current(m, e))
-  const showToastRef = useRef<(m: string, e?: boolean) => void>(() => {})
+  const showToastRef = useRef<(m: string, e?: boolean, ms?: number) => void>(() => {})
+  /** Share with crew (useCrew below), for callbacks made before it. */
+  const crewRef = useRef<Crew | null>(null)
   // Live BC fires: the "fires" daily feed (docs/daily-fire-data.md). It keeps
   // itself current while the layer is on, and while an offline map saved
   // from a fire needs today's perimeter to say whether the fire has outgrown it.
@@ -338,10 +343,10 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const showToast = useCallback((message: string, isError = false) => {
+  const showToast = useCallback((message: string, isError = false, ms?: number) => {
     clearTimeout(toastTimer.current)
     setToast({ message, isError })
-    toastTimer.current = setTimeout(() => setToast(null), isError ? 6000 : 3500)
+    toastTimer.current = setTimeout(() => setToast(null), ms ?? (isError ? 6000 : 3500))
   }, [])
   showToastRef.current = showToast
 
@@ -582,6 +587,10 @@ export default function App() {
       setUserFeatures((prev) => prev.filter((f) => !gone.has(f.id)))
       setEditingLayerId(null)
       setEditingId((cur) => (cur && gone.has(cur) ? null : cur))
+      // Tracks in it shared with the crew stay with the crew: said as far as it is known.
+      const crewNow = crewRef.current
+      const said = crewNow?.ui && crewNow.session ? crewNow.ui.deletedShareWords(crewNow.session.sharesOf(featureIds)) : null
+      if (said) showToastRef.current(said, false, CREW_TOAST_MS)
     },
     [],
   )
@@ -768,6 +777,7 @@ export default function App() {
   const reference = useReferenceLayers(mainMap, showToast)
   // Share with crew: only where the crew app's script is here (docs/crew-app-handoff.md §16).
   const crew = useCrew(mainMap)
+  crewRef.current = crew
   const referencePack = reference.pack
   /** "Copy to my layers": an ordinary pin of the person's own, in a layer named after the pack's group. */
   const copyReferencePin = useCallback(
@@ -918,19 +928,16 @@ export default function App() {
   /** Delete from the feature's own sheet: a failure is said there, and the sheet stays. */
   const deleteFromSheet = useCallback(
     (id: string) => {
-      // Shared with the crew: deleting it here leaves the crew's copy, so say where to stop sharing it.
-      const feature = userFeatures.find((f) => f.id === id)
-      const share = feature ? crew.viewFor(feature) : null
-      const stillShared = share?.kind === 'shared' && (share.state === 'sending' || share.state === 'waiting' || share.state === 'sent')
-      const said = crew.ui?.DELETED_STILL_SHARED
+      // Shared with the crew: deleting it here leaves the crew's copy. Said as far as it is known, long enough to read.
+      const said = crewRef.current?.ui && crewRef.current.session ? crewRef.current.ui.deletedShareWords(crewRef.current.session.sharesOf([id])) : null
       void handleFeatureDelete(id).then(
         () => {
-          if (stillShared && said) showToastRef.current(said)
+          if (said) showToastRef.current(said, false, CREW_TOAST_MS)
         },
         () => showToastRef.current("Couldn't delete it: the phone didn't take the change. Try again.", true),
       )
     },
-    [handleFeatureDelete, userFeatures, crew.viewFor, crew.ui],
+    [handleFeatureDelete],
   )
 
   // A crew-mate's track whose sheet is open and that leaves the list (they stopped sharing, another deployment): the sheet closes, for good.
@@ -1357,6 +1364,7 @@ export default function App() {
                 crew.ui && (
                   <crew.ui.CrewLayerSection
                     session={crew.session}
+                    trackName={(featureId) => userFeatures.find((f) => f.id === featureId)?.name}
                     onOpenTrack={(id) => {
                       setLayersOpen(false)
                       const shown = crew.snap?.drawn.find((d) => d.item.id === id)
