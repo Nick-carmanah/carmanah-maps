@@ -5,16 +5,21 @@
  *
  * With one weak bar a phone often gets a connection that is accepted and then
  * never answered. A plain fetch() waits for that forever, so the app looked
- * busy, or blank, and said nothing. fetchWithin() gives up when the server
- * has sent nothing for ANSWER_WAIT_MS, to this request or any other: no
- * answer at all, or an answer that stopped part way. A slow answer that keeps
- * arriving is never cut off, so a big file on a weak signal still downloads,
- * and requests waiting their turn behind it aren't given up on either.
+ * busy, or blank, and said nothing. fetchWithin() gives up waiting for an
+ * answer when its server has sent nothing over the network for
+ * ANSWER_WAIT_MS, to this request or any other, and at REQUEST_CAP_MS (30 s)
+ * in all; and reading an answer, when it has sent nothing more for
+ * ANSWER_WAIT_MS. A slow answer that keeps arriving is never cut off, so a
+ * big file on a weak signal still downloads, and requests waiting their turn
+ * behind it aren't given up on early. Time is measured with a clock that only
+ * moves forward; coming back from the background gives a fresh wait.
  *
- * Some waits are longer: a file behind a link (30 s, saying "still waiting"
- * at 8 s: a website can be slow to start sending), and each read of a saved
- * area's download (20 s: a read that never answers counts as a dropped
- * connection there, and the download waits and carries on as it always has).
+ * Some waits are strict, with their own limit whatever the server is doing:
+ * the map's TileJSON (4 s, a saved copy is ready), a file behind a link (30 s,
+ * saying "still waiting" at 8 s: a website can be slow to start sending), and
+ * each read of a saved area's download (20 s: a read that never answers
+ * counts as a dropped connection there, and the download waits and carries
+ * on as it always has).
  *
  * Errors say why, in `failure`, so the screen can say what is going on:
  * no signal, a connection too weak to answer, or a server that answered with

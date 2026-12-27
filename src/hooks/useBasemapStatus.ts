@@ -16,11 +16,13 @@ import { prefetchTile } from '../lib/tile-prefetch'
  * - "No map" is said only once every streets tile in view has answered;
  *   moving to a view whose tiles are still on their way takes it back until
  *   they have; a drawn map takes it back at once.
- * - Try again asks only for the tiles that failed (never one that is drawn:
- *   one that failed again would be lost from the screen), or starts the
- *   streets map again if it never started. Signal coming back (the phone's
- *   `online`) does the same, and so does a tile arriving from a server whose
- *   other tiles had failed: it is answering again.
+ * - Try again asks only for the tiles that failed, each fetched first, away
+ *   from the map, and hands the map only those that came (from memory: see
+ *   src/lib/tile-prefetch.ts), so a retry that fails takes nothing off the
+ *   screen; or it starts the streets map again if it never started. Signal
+ *   coming back (the phone's `online`) does the same, and so does a tile
+ *   arriving over the network from a server whose other tiles had failed
+ *   (at most every 10 s, one batch at a time).
  * - Where the map is looking changes only when it really moves, not each
  *   time it draws.
  *

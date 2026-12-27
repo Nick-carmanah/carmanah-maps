@@ -34,10 +34,13 @@ it away until the app is opened again. It goes by itself on a saved area.
 ![One line under the map's buttons: "This view isn't saved for offline use." with "Save it" and ✕](no-signal/hint-port-dark.jpg)
 
 **One weak bar.** A request to a server outside the phone gives up once that
-server has sent nothing at all for about 8 seconds, to it or to any other
-request, then says so. On a slow connection that still works, requests
-waiting their turn behind others aren't given up on, and tiles that did fail
-while a server was slow are asked for again once it answers.
+server has sent nothing at all over the network for about 8 seconds, to it
+or to any other request, and no request waits more than 30 s in all; then the
+app says so. On a slow connection that still works, requests waiting their
+turn behind others aren't given up on early, and tiles that did fail while a
+server was slow are asked for again once it answers: fetched first, and
+handed to the map only if they came, so a retry never takes the map off the
+screen.
 
 | What | Says, and does |
 |---|---|
@@ -69,16 +72,26 @@ this is: the commit it was built from and that commit's date, e.g.
 
 ## How it's built
 
-- **The time limit** is `fetchWithin()` in `src/lib/net.ts`: it gives up when
-  the server has sent nothing for `ANSWER_WAIT_MS` (8 s), to this request or
-  any other. The browser makes requests to one server wait their turn (about
-  six at a time); on a slow connection the waiting ones hear nothing while
-  the others are arriving, and aren't failed for it. A slow answer that keeps
-  coming is never cut off. The browser giving up by itself after a long
-  silence (30 s for a secure connection that never finishes) counts as no
-  answer. Its errors carry `failure`: `offline`, `no-answer` or `server`.
-  They are plain `Error` objects, as MapLibre only carries plain ones between
-  its threads. Links wait 30 s and say "still waiting" at 8 s (`onSlow`).
+- **The time limit** is `fetchWithin()` in `src/lib/net.ts`. Waiting for an
+  answer, it gives up when the server has sent nothing over the network for
+  `ANSWER_WAIT_MS` (8 s), to this request or any other, and at
+  `REQUEST_CAP_MS` (30 s) in all. The browser makes requests to one server
+  wait their turn (about six at a time); on a slow connection the waiting
+  ones hear nothing while the others are arriving, and aren't failed for it
+  before the cap. Reading an answer, it gives up when that answer has sent
+  nothing more for 8 s; a slow answer that keeps coming is never cut off.
+  Strict waits keep their own limit whatever the server is doing: the map's
+  TileJSON (4 s, so a saved copy is used and saved areas draw), saved-area
+  reads (20 s), and links (30 s, saying "still waiting" at 8 s through
+  `onSlow`). Time comes from `performance.now()`, which only moves forward
+  (the phone's date can be changed); coming back to the front gives requests
+  in flight a fresh wait. An answer the website's service worker took from
+  its own cache is marked (`FROM_CACHE_HEADER`, set in `vite.config.ts`) and
+  never counts as hearing from the server. The browser giving up by itself
+  after a long silence (30 s for a secure connection that never finishes)
+  counts as no answer. Errors carry `failure`: `offline`, `no-answer` or
+  `server`. They are plain `Error` objects, as MapLibre only carries plain
+  ones between its threads.
 - **Map tiles.** MapLibre fetches tiles itself and has no time limit. Every
   outside tile (streets, terrain, Esri satellite) now goes through
   `carmanah-net://` (`src/lib/outside-tiles.ts`), or through the pack
@@ -92,19 +105,26 @@ this is: the commit it was built from and that commit's date, e.g.
   coarser. Once every streets tile in view has answered
   (`map.isSourceLoaded`), `mapNotice()` (`src/lib/no-map.ts`) decides what to
   say, and `components/MapNotice.tsx` shows it. Try again, and the phone's
-  `online`, refresh only the tiles that failed (MapLibre would also reload
-  drawn ones, and a drawn tile that fails again is lost from the screen), or
-  call the streets source's `setUrl()` when it never started. Tiles that
-  failed are asked for again once a tile arrives from their server (not
-  from a saved area). Where the map is looking changes only on a move of
-  32 px or more, so redraws (a track point, the blue dot) don't restart the
-  "not saved" line's 4 s wait.
+  `online`, ask again only for tiles that failed, or call the streets
+  source's `setUrl()` when it never started. Each failed tile is fetched
+  first, away from the map (`src/lib/tile-prefetch.ts`): MapLibre counts a
+  tile it is asked to load again as drawable while it waits, which hides the
+  coarser tile drawn in its place and lets it go, so only tiles that came are
+  handed to it, and the tile protocols give it them from memory. Tiles that
+  failed are also asked for again once a tile arrives over the network from
+  their server (not from a saved area or the website's cache), at most every
+  10 s. Where the map is looking follows the map whenever it settles, but
+  changes only on a move of 32 px or more, so redraws (a track point, the
+  blue dot) don't restart the "not saved" line's 4 s wait.
 - **Two MapLibre habits that hid the map on a weak bar.** The map's own
   layers (pins, tracks, live fires, the grid) were added on `load`, which
   waits for every outside tile in view to answer: with a connection that
   never answered, they never appeared. They are now added on `style.load`.
   And MapLibre draws again (firing `load` and `idle`) only when something
   changed on screen, which a failed tile doesn't: the hook asks it to.
+- **Send this area** counts failed tiles per source after making the map
+  (`tilesFailedUnwarned()`), so a terrain outage it warned about doesn't hide
+  streets that dropped part way.
 - **Plain words** are `plainError()` in `src/lib/plain-errors.ts`. The app's
   own messages pass through; the browser's are put into words.
 - **The safety screen** is `components/SafetyScreen.tsx`, around `<App />` in
@@ -121,7 +141,10 @@ answers, and a slow one), `test/outside-requests.test.ts` (each kind of
 request), `test/no-map.test.ts`, `test/basemap-status.test.ts` (the hook,
 on a stand-in map), `test/mapview-wiring.test.ts` (MapView on a stand-in
 MapLibre: layers at `style.load`, the repaint, Try again),
-`test/plain-words.test.ts`, `test/safety-screen.test.ts`.
+`test/plain-words.test.ts`, `test/safety-screen.test.ts`, and
+`test/maplibre-internals.test.ts`, which checks what the app reads of
+MapLibre's internals (`style.tileManagers`, `getRenderableIds`,
+`getTileByID`) against the installed library.
 
 ## Measured (2026-12-26)
 
@@ -133,12 +156,12 @@ nothing said.
 
 | | No signal, before | No signal, after | Weak bar, before | Weak bar, after |
 |---|---|---|---|---|
-| No map saved here (nothing saved) | never | 0.4 | never | 5.3–5.5 |
-| Pins and tracks drawn | only once the map is moved | 0.4 | never | 0.2–0.4 |
-| Satellite falls back to streets | 0.2 (once the map has loaded) | 0.8 | never | 9.7–9.8 |
-| Live fires | 0 (wrong words) | 0 | 30 (wrong words) | 8.7–8.9 |
-| A fire link | 0.1–0.3 (wrong words) | 0–0.1 | 30 (wrong words) | "still waiting" at 8.1, gives up at 30.1 |
-| Send this area, Create map | 0 (wrong advice) | 0 | 35, or never on the website (wrong advice) | 7.3 |
+| No map saved here (nothing saved) | never | 0.4–0.8 | never | 4.9–5.1 |
+| Pins and tracks drawn | only once the map is moved | 0.4–0.7 | never | 0.2–0.8 |
+| Satellite falls back to streets | 0.2 (once the map has loaded) | 0.8 | never | 9.8 |
+| Live fires | 0 (wrong words) | 0–0.2 | 30 (wrong words) | 8.6–8.8 |
+| A fire link | 0.1–0.3 (wrong words) | 0–0.1 | 30 (wrong words) | "still waiting" at 8.2–8.6, gives up at 30.0–30.2 |
+| Send this area, Create map | 0 (wrong advice) | 0 | 35, or never on the website (wrong advice) | 7.3–7.4 |
 
 A slow connection that works, and the cases around it: a local stand-in for
 every server, sending 40 kB/s in all after 0.8 s, made-up content. "First
@@ -147,7 +170,7 @@ spent waiting its turn.
 
 | | Before | First try | After |
 |---|---|---|---|
-| Satellite, 20 tiles of 32 kB | all in 22.5 s | switched to streets; 2 tiles failed; 91 s | all in 22.5 s, none failed |
+| Satellite, 20 tiles of 32 kB | all in 22.5 s | switched to streets; 2 tiles failed; 91 s | all in 22.6 s, none failed |
 | Live fires (60 kB) | 9.9 s | 9.9 s | 9.9 s |
 | A fire link (70 kB) | 11.4 s | 11.4 s | 11.4 s |
 | A website that starts sending after 12 s | 12.3 s, nothing said meanwhile | failed at 8.4 s, blaming the signal | "still waiting" at 8 s, then 12.4 s |
@@ -156,11 +179,23 @@ spent waiting its turn.
 | Send this area, terrain's server not answering | "13 map tiles will download" (no word about hill shading) | blocked, "no signal" | "13 map tiles will download, but hill shading won't be on it", Create allowed |
 | Send this area, streets' server failing | blocked, "Save it offline when you have signal" | "13 map tiles will download" (a map with no streets) | "the map server isn't working right now", Create switched off |
 
+Asking again for failed tiles, in a real browser with MapLibre (half the
+zoom-12 tiles never answer, zoom 10 drawn in their place, then one tile
+arrives from the server). "Second try" is the version before the tiles were
+fetched first. The colour on screen was read where each failed tile is.
+
+| | Second try | After |
+|---|---|---|
+| No saved area underneath | the map asked to reload 2 tiles; both went from map to plain ground for 7–8 s | the tiles fetched first, got no answer; the map untouched, nothing went blank |
+| A saved area's coarser tile underneath | 1 tile blank for 7.25 s | nothing went blank |
+| The signal is back, so the retry succeeds | no blank frame | no blank frame; tiles handed to the map from memory, no second download |
+| 12 kB/s, 20 satellite tiles | (main: all in 67.2 s) | all in 67.2 s; 2 tiles outside the view ended as failed at the 30 s cap |
+
 ## Not yet
 
 - Our own Sentinel-2 satellite file (`pmtiles://`, not set up yet) is read
   by the PMTiles reader, which has no time limit of its own. Its first check
   does (`checkSentinelFile`).
-- A request to a server that keeps sending to other requests can wait for
-  as long as it does: only silence from the whole server ends it. That is
-  the price of not failing requests that are only waiting their turn.
+- A request waiting its turn on a very slow connection can now fail at the
+  30 s cap. Streets and terrain tiles are asked for again once their server
+  answers; satellite tiles outside that are left until the map moves.
