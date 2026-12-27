@@ -86,7 +86,7 @@ otherwise linger.
 | `open-source-notices.txt` | The licences of everything the page ships (§13) | 0.14 MB |
 | `precache-manifest.json` | The list below | |
 
-That's 93 files and 6.8 MB (6,797,958 bytes) in all, as built on
+That's 93 files and 6.8 MB (6,840,589 bytes) in all, as built on
 2026-12-26 with "Share with crew". The largest are the main script (2.0 MB) and the PDF worker
 (1.2 MB). The manifest's `files` and `bytes` are always the exact numbers.
 
@@ -1347,7 +1347,7 @@ page spin.
 
 | Call | Answer | What the page does with it |
 |---|---|---|
-| `status()` | `{ canShare, why?, audience?, crewKey?, asOf, appWaiting, syncNote? }` | `audience` on the confirm sheet; `why` when `canShare` is false; `appWaiting` is the count on ‹ Home; `syncNote` beside the Crew layer's "as of"; `crewKey` compared only. |
+| `status()` | `{ canShare, why?, audience?, crewKey, asOf, appWaiting, syncNote? }` | `audience` on the confirm sheet; `why` when `canShare` is false; `appWaiting` is the count on ‹ Home; `syncNote` beside the Crew layer's "as of"; `crewKey` compared only. |
 | `share(item)` | `{ id, state: "waiting" \| "sent" }` | Shows "Shared" or "Waiting for signal". |
 | `list()` | `{ asOf, fromServer, crewKey, items: [{ id, kind, by: { label, key, me }, sharedAt, madeAt, state }] }` | The Crew layer's list. Never asked more than once a minute, whatever asks for it. |
 | `get(id)` | `{ id, kind, geojson }` | Only for crew-mates' tracks about to be drawn, one at a time. |
@@ -1362,10 +1362,11 @@ page spin.
 - **`carmanahcrewchange`** on `window` (optional): the page asks again. Without
   it, the page asks again when a track's sheet or the Layers panel opens, on
   `online`, and when the page comes back into view. Nothing polls.
-- **`crewKey`** changes when the deployment shown, the person's access or the
-  sign-in changes. When it does, the page drops everything it was drawing and
-  asks for the list again. It is never stored. An answer without one is not a
-  change.
+- **`crewKey`** changes when what this person may see changes (another
+  deployment, another person). When it does, the page drops everything it was
+  drawing and asks for the list again. It is compared, never read into, and
+  kept only in this person's own share notes, to tell which deployment each
+  share was made on. An answer without one is not a change.
 - **The same id twice is one item.** The page keeps the id before it calls
   `share()`, so a share that got no answer is sent again under the same id
   (Try again). An id is used once: after `remove()`, sharing the track again
@@ -1445,12 +1446,20 @@ never retried by itself:
   - **Not confirmed** otherwise (no answer, or it left the app's queue
     without showing up as sent): **Try again** sends the same id, and a Try
     again that is refused keeps the note, since the first try may have gone;
-  - **Stopping** while the crew app holds the removal; **Stopping not
-    confirmed** when Stop got no answer or the removal left the app's queue
-    unconfirmed, with **Stop again**. The note goes only when `remove()`
-    answered, or a fresh list from the server lacks the share.
+  - **Stopping…** while `remove()` is on its way; **Stopping** while the crew
+    app holds the removal; **Stopping not confirmed** when Stop got no
+    answer, or the removal left the app's queue unconfirmed, with **Stop
+    again**. The note goes only when `remove()` answered `removed` or `gone`
+    (`gone` counts only once the share itself isn't still on its way), or
+    a list proves the share gone: from the server, asked after the note last
+    changed, whole, for the deployment it was shared on, with the app's
+    queue read whole and not holding it. After a confirmed Stop nothing says
+    "Shared" until a list asked afterwards does.
+  - Only one of the join's refusals means "not done". An answer that never
+    comes, can't be read, or a script that throws, leaves a share "Not
+    confirmed" and a Stop "Stopping not confirmed".
 
-  **Stop sharing** takes two taps. Under each state: when Share was tapped
+  **Stop sharing** takes two taps; **Stop again** one. Under each state: when Share was tapped
   ("Shared <time>" once sent), and that deleting the track keeps it with the
   crew until it is stopped (deleting one says so again, with where to stop
   it). A track changed since it was shared says so, with **Share this
@@ -1465,18 +1474,25 @@ never retried by itself:
   …"), `syncNote` beside it, and each crew-mate's track as "<who>'s track,
   <time>". Read-only. Each person has a colour and a line pattern (solid,
   dashed, dotted), and where each track starts the map shows a dot in their
-  colour with "<name>'s track" beside it (from zoom 10 in, where a dot can't
-  pass for a heat mark), so colour is never the only way to tell people
-  apart; the colours are the same in Dark and Sunlight, on a dark casing,
-  like the map's own track colours. A track that can't be had right now is
-  counted ("2 crew tracks can't be shown right now") and asked for again on a
-  newer list, when the phone finds signal and on the change event, at most
-  every 30 s, one at a time. The newest 100 tracks are drawn, 300,000
-  positions in all at most; older ones are said apart ("3 older crew tracks
-  aren't drawn"). "Shared by you" lists this person's own shares, from their
+  colour with "<name>'s track" beside it (from zoom 11 in, where heat marks
+  are squares, so a dot can't pass for one), so colour is never the only
+  way to tell people apart; the colours are the same in Dark and Sunlight,
+  on a dark casing, like the map's own track colours. A track that can't be
+  had right now is counted ("2 crew tracks can't be shown right now") and
+  asked for again, one at a time: on a newer list and on the change event no
+  sooner than 30 s after it failed (an ask inside that wait is kept for when
+  it is up), and at once when the phone finds signal. One that never answers
+  is passed over for the round, not waited on. The newest 100 tracks are
+  drawn, 300,000 positions in all at most, newest first; older ones are said
+  apart ("3 older crew tracks aren't drawn"), and a newly shared track always
+  gets its place. "Shared by you" lists this person's own shares, from their
   own notes as well as the crew's list, so they can always see and stop what
   they shared: with no list, on another deployment, or after the track was
-  deleted. Each row says how it stands and what its Stop came to. A tap on a
+  deleted. Each row is named by its track while it is on the phone (two
+  alike are numbered), says how it stands, whether it's missing from the
+  crew's list or shared on another deployment, and what its Stop came to;
+  a share stopped here is said as stopped. Deleting a shared track, or a
+  layer holding some, says as far as is known what the crew still has. A tap on a
   crew track on the map opens it read-only; the person's own things,
   built-in pins, a fire's point and heat detections win the tap.
 - **‹ Home** shows a small count when `appWaiting` is above 0, and tells a
@@ -1490,8 +1506,9 @@ never retried by itself:
 - Per person, in their own database (§5, [owner-data.md](owner-data.md)):
   one record per share, `kv` key `crew-share/<share id>`, holding the share
   id, which track, when, how it stands, a short mark of the track's line
-  (to tell that it changed), and for a new version the id it replaces. If
-  the phone can't read them, the sheet says so and offers no new Share. And the Crew layer's switch,
+  (to tell that it changed), for a new version the id it replaces, and the
+  `crewKey` it was shared under (compared only). If the phone can't read
+  them, the sheet says so and offers no new Share. And the Crew layer's switch,
   `carmanah-maps.<ownerId>.crew-layer`. Both go with
   `carmanahMapsRemovePerson` (tested).
 - Nothing of anyone else's: crew-mates' tracks are drawn from `get()` and
@@ -1534,6 +1551,11 @@ half, 2026-12-27; passed to the crew app's master):
   from the server: it says "Not confirmed", and Try again gets the refusal.
   A `state` on the item in `list()`, or a refusal entry in `waiting()`, would
   let it say why at once.
+- `crewKey` in every `status()` (the page takes an answer without one as no
+  change, but can then only guess which deployment a share belongs to).
+- Don't send `carmanahcrewchange` from inside your own calls or just before
+  each answer. The page paces its calls so it can't spin, but every event
+  costs a round of asking.
 
 ### 16.7 Tested
 
@@ -1551,7 +1573,7 @@ half, 2026-12-27; passed to the crew app's master):
   then sent, waiting then sent by itself, not on a crew, Try again under the
   same id, Stop sharing with and without signal, a changed track; the Crew
   layer drawing crew-mates' tracks only, `get()` one at a time and only while
-  the layer is on, bodies that can't be had asked once, `list()` never more
+  the layer is on, bodies that can't be had asked again on each newer list, `list()` never more
   than once a minute over ten minutes of constant asking, a `crewKey` change
   dropping what was drawn, hostile labels and tracks, nothing of anyone else's
   stored; "full" at 100 shared tracks with the way out, and stopping one to
