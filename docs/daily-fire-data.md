@@ -99,6 +99,14 @@ check is **over 3 hours old**: a job that has stopped never leaves crews
 with an older picture than the Province's own. What comes straight from BC
 Wildfire Service is checked the same way the job checks it (§3).
 
+A copy on the phone is only ever replaced by one checked later. An index
+checked before the phone's own copy was (the phone fetched straight from
+BC Wildfire Service since, or the site serves an older run again, or a
+cache's edge) leaves the phone's copy as it is, on screen and in storage.
+A check time ahead of the phone's clock (stamped while the clock was fast)
+counts for nothing, so it can't hold newer copies off once the clock is
+right.
+
 ### Every fire, past 1,000
 
 Both of BC Wildfire Service's services answer at most 1,000 fires a request.
@@ -432,6 +440,18 @@ once, then its folder), and a small file in the new map's folder
 start can remove any map on its account. The new map's `pack.json` is never
 rewritten, so it can't drop off the list. If the app stops at any point,
 the next start finishes the job (`finishReplacements`).
+
+A map is called **kept beside its update** (no Update, no message when
+its fire grows, a row saying why both are there and what deleting it
+frees) only when an update on the phone recorded "kept" for that very map,
+the map is no newer than that update, and that update still follows the
+fire. Ids come back (a fire's maps are named by its number and the day,
+and a ready-made map always has the same name), so being named proves
+nothing; and a new map is never given a name that a map on the phone gives
+as the one it replaced. In every other case (the update removed the old
+map, or ended with neither recorded) a map is compared with its fire like
+any other. Once the update is itself updated, the map it kept is compared
+with its fire again.
 
 One update of a map at a time: while one is planned, downloading, paused
 or interrupted (its job names the map, which survives a restart), Update

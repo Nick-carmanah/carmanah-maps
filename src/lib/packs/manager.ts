@@ -99,10 +99,19 @@ export class PackDownloads {
   }
 
   /** A pack id not already on the phone: `c40983-20261118`, then `-2`, `-3`… */
+  /**
+   * Ids a map, download or update on the phone names as the map it
+   * replaces: never handed out to a new map, which would be taken for the
+   * old one (removed on its account, or called kept beside its update).
+   */
+  private named(): string[] {
+    return [...this.registry.packs, ...this.registry.jobs, ...this.active.values()].map((x) => x.replaces).filter((r): r is string => !!r)
+  }
+
   async freeId(label: string): Promise<string> {
     const store = await this.store()
     const base = packIdFor(label, new Date())
-    const taken = new Set(await store.list(''))
+    const taken = new Set([...(await store.list('')), ...this.named()])
     if (!taken.has(base)) return base
     for (let n = 2; ; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`
   }
@@ -162,7 +171,7 @@ export class PackDownloads {
     this.notify()
     try {
       const store = await this.store()
-      const taken = new Set([...(await store.list('')), ...this.active.keys()])
+      const taken = new Set([...(await store.list('')), ...this.active.keys(), ...this.named()])
       const id = taken.has(plan.req.id) ? await this.freeId(plan.req.fireNumber ?? plan.req.name) : plan.req.id
       // Resolves when the download is on the list (so "Updating…" is said as it starts), not when it ends.
       await new Promise<void>((registered, failed) => {

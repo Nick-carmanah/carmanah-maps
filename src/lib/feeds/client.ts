@@ -357,18 +357,22 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
       const newest = index.days[0]
       if (!newest) throw new FeedRejected('the server has no copy yet')
       if (now - checkedAt > BUCKET_MAX_AGE_MS) throw new FeedRejected(`the server's copy was last checked ${Math.round((now - checkedAt) / 3600_000)} h ago`)
+      // The phone's copy's check time, unless it is ahead of the phone's clock now (stamped while
+      // the clock was fast): such a time says nothing about which is later.
+      const mine = prev && prev.checkedAt <= now ? prev.checkedAt : null
       if (prev && prev.from === 'bucket' && prev.sha256 === newest.sha256) {
         // Nothing new: the copy on the phone was current when the job last checked.
-        const copy = { ...prev, checkedAt: Math.min(now, Math.max(prev.checkedAt, checkedAt)) }
+        const copy = { ...prev, checkedAt: Math.min(now, Math.max(mine ?? 0, checkedAt)) }
         const notSaved = await writeLatest(copy as StoredCopy).then(() => undefined, (err: unknown) => err)
         return done({ status: 'current', copy, ...(notSaved ? { notSaved } : {}) })
       }
-      const { doc, data } = await fetchDay(source, base, newest, fetchImpl)
-      const fetchedAt = Date.parse(doc.fetchedAt)
-      if (prev && prev.from === 'direct' && prev.checkedAt > checkedAt && now - prev.checkedAt < BUCKET_MAX_AGE_MS) {
-        // The phone checked the publisher itself more recently than the job did: keep its own.
+      if (prev && mine !== null && mine > checkedAt) {
+        // The phone's copy was checked after this index was (by the phone itself, or an index the
+        // server served before this one: a re-run of an old job, a cache's edge): keep its own.
         return done({ status: 'current', copy: prev })
       }
+      const { doc, data } = await fetchDay(source, base, newest, fetchImpl)
+      const fetchedAt = Date.parse(doc.fetchedAt)
       // Otherwise the job's check is the latest (even of data it first fetched earlier): take its copy.
       const copy: StoredCopy<D> = {
         feed: source.id,

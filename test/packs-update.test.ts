@@ -355,6 +355,132 @@ describe('what is said about an update, and when', () => {
   })
 })
 
+describe('a map is called kept only when its update kept it', () => {
+  const NAME = 'Madeup Creek (K10000)'
+  type P = Awaited<ReturnType<typeof page>>
+  /** A map of the fire, saved through downloads of its own (the edge plus `bufferM`); `replaces` makes it an update. */
+  const save = async (p: P, id: string, bufferM: number, replaces?: string, rings: LonLat[][] = [EDGE.slice(0, -1)]) => {
+    await new p.PackDownloads(p.packRegistry, deps).startSmall({ id, name: NAME, fireNumber: 'K10000', area: { rings, bufferM }, ...(replaces ? { replaces } : {}) }, SMALL)
+    await p.packRegistry.refresh()
+  }
+  const ids = (p: P) => p.packRegistry.packs.map((m) => m.id).sort()
+  /** The fire grown past every map: what the map's own notice says, the watch, and the sheet. */
+  async function grownPastAll(p: P) {
+    const notices: string[] = []
+    const { useFireAreaNotices } = await import('../src/hooks/useFireAreas')
+    const wide = firesNow(squareRing(-121.5, 50.5, 14))
+    const fires = { points: wide.points, perimeters: wide.perimeters, fetchedAt: wide.checkedAt } as never
+    function Watch() {
+      useFireAreaNotices(fires, (m) => void notices.push(m))
+      return null
+    }
+    const hook = createRoot(document.createElement('div'))
+    await act(async () => hook.render(createElement(Watch)))
+    await act(async () => void (await new Promise((ok) => setTimeout(ok, 30))))
+    const el = await openSheet(p)
+    await act(async () => hook.unmount())
+    return { notices, el }
+  }
+  /** Every map on the phone compared with its fire like any other: grown, Update offered, its notice, no "Kept beside". */
+  async function noneKept(p: P) {
+    const seen = await grownPastAll(p)
+    for (const id of ids(p)) expect([id, p.fireAreaWatch.states.get(id)?.kind]).toEqual([id, 'grown'])
+    expect(seen.el.textContent).not.toMatch(/Kept beside/)
+    expect([...seen.el.querySelectorAll('button')].filter((b) => /^Update: see the size first$/.test(b.textContent ?? ''))).toHaveLength(ids(p).length)
+    expect(seen.notices).toHaveLength(ids(p).length)
+    for (const n of seen.notices) expect(n).toMatch(/^Fire K10000 has grown past the offline map/)
+  }
+
+  it('a: saved, updated (the old map removed), saved again the same day: the new map is not called kept', async () => {
+    const p = await page()
+    const x = await p.packDownloads.freeId('K10000')
+    await save(p, x, 1000)
+    const u = await p.packDownloads.freeId('K10000')
+    await save(p, u, 3000, x)
+    expect(ids(p)).toEqual([u])
+    // Saved again, wider: not under the name the update on the phone gives as the map it replaced.
+    const again = await p.packDownloads.freeId('K10000')
+    expect([x, u]).not.toContain(again)
+    await save(p, again, 5000)
+    await noneKept(p)
+  })
+
+  it('b: saved, updated, updated again, saved again: the new map is not called kept', async () => {
+    const p = await page()
+    const x = await p.packDownloads.freeId('K10000')
+    await save(p, x, 1000)
+    const u1 = await p.packDownloads.freeId('K10000')
+    await save(p, u1, 3000, x)
+    const u2 = await p.packDownloads.freeId('K10000')
+    await save(p, u2, 4000, u1)
+    expect(ids(p)).toEqual([u2])
+    // Not under a name a map on the phone gives as the map it replaced (u2 names u1; x is named by none now).
+    const again = await p.packDownloads.freeId('K10000')
+    expect([u1, u2]).not.toContain(again)
+    await save(p, again, 5000)
+    await noneKept(p)
+  })
+
+  it('c: a ready-made map (one name) downloaded again after its update, whether that update removed it or kept it and it was deleted', async () => {
+    const p = await page()
+    await save(p, 'k10000-ready', 1000)
+    await save(p, 'k10000-update', 3000, 'k10000-ready')
+    expect(ids(p)).toEqual(['k10000-update'])
+    await save(p, 'k10000-ready', 1000)
+    await noneKept(p)
+
+    const q = p
+    for (const id of ids(q)) await q.packDownloads.remove(id)
+    expect(ids(q)).toEqual([])
+    await save(q, 'k10000-ready', 1000)
+    // An update cut around new ground alone, which can't hold the old map: kept beside it.
+    await save(q, 'k10000-update', 1000, 'k10000-ready', [squareRing(-121.44, 50.5, 2).slice(0, -1)])
+    await act(async () => void (await new Promise((ok) => setTimeout(ok, 30))))
+    expect(q.fireAreaWatch.states.get('k10000-ready')?.kind).toBe('kept')
+    // The person deletes the kept map, then (a minute on: maps are dated to the second) downloads it
+    // again: newer than the update, so not the map it kept.
+    await q.packDownloads.remove('k10000-ready')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 60_000)
+      await save(q, 'k10000-ready', 1000)
+      await noneKept(q)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('d: an update that ended with neither outcome recorded (removing the old map failed): the old map is not called kept', async () => {
+    const p = await page()
+    const x = await p.packDownloads.freeId('K10000')
+    await save(p, x, 1000)
+    const u = await p.packDownloads.freeId('K10000')
+    // The old map's pack.json can't be removed: both stay, and the update records neither outcome.
+    cap.failNext('deleteFile', () => (String(cap.calls.at(-1)?.options.path).endsWith(`${x}/pack.json`) ? new Error('busy') : undefined))
+    await save(p, u, 3000, x)
+    cap.failNext('deleteFile', () => undefined)
+    expect(ids(p)).toEqual([u, x].sort())
+    await noneKept(p)
+  })
+
+  it('a kept map offers Update again once its update is itself updated (and kept beside the newer one)', async () => {
+    const p = await page()
+    await save(p, 'k10000-a', 1000)
+    await save(p, 'k10000-b', 1000, 'k10000-a', [squareRing(-121.44, 50.5, 2).slice(0, -1)])
+    await act(async () => void (await new Promise((ok) => setTimeout(ok, 30))))
+    expect(p.fireAreaWatch.states.get('k10000-a')?.kind).toBe('kept')
+    await save(p, 'k10000-c', 1000, 'k10000-b', [squareRing(-121.38, 50.5, 2).slice(0, -1)])
+    expect(ids(p)).toEqual(['k10000-a', 'k10000-b', 'k10000-c'])
+    const seen = await grownPastAll(p)
+    // b now kept beside c, which follows the fire; a, kept beside b, is compared with its fire again.
+    expect(p.fireAreaWatch.states.get('k10000-b')?.kind).toBe('kept')
+    expect(p.fireAreaWatch.states.get('k10000-a')?.kind).toBe('grown')
+    expect(p.fireAreaWatch.states.get('k10000-c')?.kind).toBe('grown')
+    expect([...seen.el.querySelectorAll('button')].filter((b) => /^Update: see the size first$/.test(b.textContent ?? ''))).toHaveLength(2)
+    expect(seen.el.textContent?.match(/Kept beside its update/g)).toHaveLength(1)
+  })
+})
+
 describe('an old map kept beside its update', () => {
   it('offers no Update and says why both are there; a later growth offers Update on the newer map only', async () => {
     const p = await page()

@@ -72,7 +72,7 @@ export interface FiresNow {
 /** Fire data older than this can't say a fire is out. */
 const OUT_NEEDS_DATA_WITHIN_MS = 48 * 3600_000
 
-const sameFire = (a: unknown, b: string) => typeof a === 'string' && a.trim().toUpperCase() === b.trim().toUpperCase()
+export const sameFire = (a: unknown, b: string) => typeof a === 'string' && a.trim().toUpperCase() === b.trim().toUpperCase()
 
 function tilesOf(area: PackArea): Set<number> {
   return new Set(coverZoom(simplifyArea(area, Z), Z).keys)

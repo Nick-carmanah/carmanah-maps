@@ -587,6 +587,11 @@ describe('the deploy workflow', () => {
     }
     expect(said({ FEEDS_RESULT: 'failure', SITE: '', SOURCES: '', DEPLOY: 'skipped' })).toMatch(/didn't finish, so nothing was deployed/)
     expect(said({ FEEDS_RESULT: 'success', SITE: 'unreadable', SOURCES: 'failed', DEPLOY: 'skipped' })).toMatch(/couldn't be read \(tried three times\), so nothing was deployed/)
+    // Asked to start afresh, and the publisher down too: not told to tick what was just ticked.
+    const afresh = said({ FEEDS_RESULT: 'success', SITE: 'unreadable', SOURCES: 'failed', DEPLOY: 'skipped', AFRESH: 'true' })
+    expect(afresh).toMatch(/^::error title=Daily fire data::Started afresh as asked, but today's fire data couldn't be fetched either: BC Wildfire Service couldn't be reached/)
+    expect(afresh).not.toMatch(/tried three times/)
+    expect(failed).toContain("AFRESH: ${{ inputs.start_fire_data_afresh == true && 'true' || 'false' }}")
     expect(said({ FEEDS_RESULT: 'success', SITE: 'complete', SOURCES: 'ok', DEPLOY: 'failure' })).toMatch(/the deploy didn't finish/)
     expect(said({ FEEDS_RESULT: 'success', SITE: 'complete', SOURCES: 'failed', DEPLOY: 'success' })).toMatch(/deployed with what it already had of that source \(nothing, if it had none yet\)/)
     expect(failed).toContain("needs.feeds.outputs.sources != 'ok'")

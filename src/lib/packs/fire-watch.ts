@@ -1,4 +1,4 @@
-import { fireAreaState, type FireAreaState, type FiresNow } from './follow.ts'
+import { fireAreaState, sameFire, type FireAreaState, type FiresNow } from './follow.ts'
 import { packRegistry, type PackRegistry } from './registry'
 import type { PackManifest } from './manifest'
 
@@ -21,7 +21,7 @@ export class FireAreaWatch {
   private timer: ReturnType<typeof setTimeout> | undefined
 
   constructor(
-    private registry: Pick<PackRegistry, 'packs' | 'subscribe'> = packRegistry,
+    private registry: Pick<PackRegistry, 'packs' | 'subscribe'> & Partial<Pick<PackRegistry, 'outcomes'>> = packRegistry,
     private now: () => number = Date.now,
   ) {
     registry.subscribe(() => this.later())
@@ -71,13 +71,11 @@ export class FireAreaWatch {
   update(): void {
     const next = new Map<string, FireAreaState>()
     const now = this.now()
-    // A map an update of the same fire names, kept beside it (the update couldn't hold all of it).
-    const keptBy = new Map<string, PackManifest>()
-    for (const p of this.registry.packs) if (p.replaces && p.fireNumber) keptBy.set(p.replaces, p)
+    const keeper = keepers(this.registry.packs, this.registry.outcomes ?? new Map())
     for (const pack of this.registry.packs) {
       try {
-        const by = keptBy.get(pack.id)
-        if (by && pack.fireNumber && by.fireNumber?.trim().toUpperCase() === pack.fireNumber.trim().toUpperCase()) {
+        const by = keeper(pack)
+        if (by && pack.fireNumber) {
           next.set(pack.id, { kind: 'kept', fireNumber: pack.fireNumber, bytes: pack.bytes, byName: by.name, byCreated: by.created, asOf: this.fires?.checkedAt ?? null })
           continue
         }
@@ -97,6 +95,36 @@ export class FireAreaWatch {
   }
 
   snapshot = (): number => this.version
+}
+
+/**
+ * The update a map is kept beside, or null. Only when an update on the phone
+ * recorded that it kept this very map (follow.ts replaced.json), of the same
+ * fire, and the map is not newer than that update: ids come back (a name
+ * handed out again after the map it named went, a ready-made pack downloaded
+ * again), so being named proves nothing. And only while that update still
+ * follows the fire: once it is itself kept beside an update of its own (or
+ * gone), the map is compared with its fire like any other again.
+ */
+export function keepers(packs: PackManifest[], outcomes: ReadonlyMap<string, 'removed' | 'kept'>): (pack: PackManifest) => PackManifest | null {
+  const naming = new Map<string, PackManifest[]>()
+  for (const p of packs) if (p.replaces) naming.set(p.replaces, [...(naming.get(p.replaces) ?? []), p])
+  const found = new Map<string, PackManifest | null>()
+  const keeper = (pack: PackManifest, seen: Set<string>): PackManifest | null => {
+    if (found.has(pack.id)) return found.get(pack.id)!
+    if (seen.has(pack.id) || !pack.fireNumber) return null
+    seen.add(pack.id)
+    let by: PackManifest | null = null
+    for (const u of naming.get(pack.id) ?? []) {
+      if (u.id === pack.id || !sameFire(u.fireNumber, pack.fireNumber) || outcomes.get(u.id) !== 'kept' || pack.created > u.created) continue
+      if (keeper(u, seen)) continue
+      by = u
+      break
+    }
+    found.set(pack.id, by)
+    return by
+  }
+  return (pack) => keeper(pack, new Set())
 }
 
 export const fireAreaWatch = new FireAreaWatch()

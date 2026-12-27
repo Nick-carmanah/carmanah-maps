@@ -386,3 +386,45 @@ describe('"Check now" during an automatic check', () => {
     expect(asked.some((u) => u.includes('arcgis'))).toBe(true)
   })
 })
+
+describe('a copy is replaced only by one checked later', () => {
+  const job = (b: Awaited<ReturnType<typeof jobBucket>>, at: number) =>
+    buildFeed({ root: b.root, source: firesSource as FeedSource<unknown, unknown>, get: nodeGetJson({ fetchImpl: b.bcws.fetch as typeof fetch }), now: at })
+
+  it('an index checked earlier than the phone’s copy (an old run again, a cache’s edge) never replaces it, whatever the copy came from', async () => {
+    const fires = fakeFires(20, { perimeters: 5 })
+    const b = await jobBucket([], fires)
+    await job(b, noon(22))
+    const files = ['feeds/fires/index.json', 'feeds/fires/2026-12-22.json']
+    const before = files.map((f) => readFileSync(join(b.root, f)))
+    // An hour on, the fire has grown; the phone takes that copy from the site.
+    fires[0].ha = 555
+    await job(b, noon(22) + 3600_000)
+    const mine = await refreshAll(firesSource, deps(b, noon(22) + 3600_000 + 120_000))
+    expect(mine.copy).toMatchObject({ from: 'bucket', checkedAt: noon(22) + 3600_000 })
+    // Then the site serves the noon copy again.
+    files.forEach((f, i) => writeFileSync(join(b.root, f), before[i]))
+    resetRefreshes()
+    b.asked.length = 0
+    const r = await refreshAll(firesSource, deps(b, noon(22) + 3600_000 + 600_000))
+    expect(r.status).toBe('current')
+    expect(r.copy!.sha256).toBe(mine.copy!.sha256)
+    expect((await readFeed(firesSource))!.sha256).toBe(mine.copy!.sha256)
+    expect(b.asked).toEqual([`${BASE}feeds/fires/index.json`])
+  })
+
+  it('a copy stamped while the phone’s clock was a day fast doesn’t hold off newer copies once the clock is right', async () => {
+    const fires = fakeFires(20, { perimeters: 5 })
+    const b = await jobBucket([22], fires)
+    // A day fast: our copy looks a day old, so the phone asks BC Wildfire Service itself and stamps the copy a day ahead.
+    const fast = await refreshAll(firesSource, deps(b, noon(23) + 3600_000))
+    expect(fast.copy).toMatchObject({ from: 'direct', checkedAt: noon(23) + 3600_000 })
+    // The clock put right; the job has run again since, with the fire grown.
+    fires[0].ha = 555
+    await job(b, noon(22) + 3600_000)
+    resetRefreshes()
+    const r = await refreshAll(firesSource, deps(b, noon(22) + 3600_000 + 120_000))
+    expect(r).toMatchObject({ status: 'updated', copy: { from: 'bucket', checkedAt: noon(22) + 3600_000 } })
+    expect((await readFeed(firesSource))!.checkedAt).toBe(noon(22) + 3600_000)
+  })
+})
