@@ -203,3 +203,24 @@
     padding: 0;
   }
 }
+
+/* A change the phone didn't store (read view and edit form): first in the
+   sheet, with Try again beside it. */
+.sheet-unsaved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1.5px solid var(--warn-line);
+  border-radius: 10px;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.sheet-unsaved > span {
+  flex: 1 1 12em;
+}

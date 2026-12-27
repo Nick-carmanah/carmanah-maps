@@ -12,7 +12,11 @@ import { removeOwnerPrefs } from './prefs'
  *     originals, tiles.
  *  2. Their settings: localStorage keys `carmanah-maps.<ownerId>.*`.
  *  3. Their database `carmanah-maps.<ownerId>`: layers, features, tracks,
- *     photos, icons, maps library records.
+ *     photos, icons, maps library records. Then their settings once more.
+ *
+ * A map page open as that person is told to let go when its database is
+ * dropped, and from then on writes nothing of theirs (owner.ts
+ * releaseOwner), not even a track it was recording.
  *
  * Never touches the shared basemap packs (`maps/_packs/`), the shared
  * `carmanah-maps` database (live-fire cache, and the pre-owner backup, which
@@ -36,5 +40,8 @@ export async function deleteOwnerData(ownerId: string): Promise<void> {
   await step('files', () => removeOwnerFiles(ownerId))
   await step('settings', () => removeOwnerPrefs(ownerId))
   await step('database', () => dropOwnerDb(ownerId))
+  // Again: a map page open as this person, closing as the database went,
+  // may have written a setting in between (it writes nothing after it lets go).
+  await step('settings', () => removeOwnerPrefs(ownerId))
   if (failed.length) throw new Error(`couldn't remove all of ${ownerId}'s map data (${failed.join('; ')})`)
 }

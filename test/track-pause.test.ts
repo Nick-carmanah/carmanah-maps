@@ -17,6 +17,7 @@ import {
   clockStarted,
   recordingMs,
   finishTrack,
+  keepLoneFixes,
   markPause,
   segmentedDurationMs,
   segmentedLengthM,
@@ -100,21 +101,51 @@ describe('recording', () => {
     expect(markPause([])).toEqual([])
   })
 
-  it('on stop, a segment of a single fix is dropped so the saved track is valid lines', () => {
+  it('on stop, a lone fix after a Pause is kept as a part of no length: no fix lost, no leg drawn across the pause', () => {
     let pts = recordWithPause()
     pts = markPause(pts)
-    pts = appendFix(pts, at(2000, 0), T0 + 3_600_000) // resumed, one fix, stopped
+    // Resumed after a 30 km drive, stood still, stopped: one fix.
+    pts = appendFix(pts, at(30_000, 0), T0 + 3_600_000)
     expect(trackSegmentStarts(pts)).toEqual([11, 22])
-    const done = finishTrack(pts)
-    expect(done).toHaveLength(22)
-    expect(trackSegmentStarts(done)).toEqual([11])
+    // Stop adds nothing (no point moves); the lone fix stays a part of its own.
+    expect(finishTrack(pts)).toHaveLength(23)
+    expect(trackSegmentStarts(finishTrack(pts))).toEqual([11, 22])
+    // Saved as a line, it is a part of no length.
+    const done = keepLoneFixes(finishTrack(pts))
+    expect(done).toHaveLength(24)
+    expect(trackSegmentStarts(done)).toEqual([11, 22])
+    expect(done[22].position).toEqual(at(30_000, 0))
+    expect(done[23].position).toEqual(at(30_000, 0))
+    // Not one metre or second more than before: the pause stays a gap.
+    expect(trackStats(done).distanceM).toBeCloseTo(trackStats(recordWithPause()).distanceM, 6)
+    expect(trackStats(done).durationMs).toBe(trackStats(recordWithPause()).durationMs)
     expect(done[done.length - 1].pausedAfter).toBeUndefined()
-    // A lone first fix goes too.
-    const lone = finishTrack(markPause([{ position: at(0, 0), time: T0, altitude: null }]).concat(
-      appendFix([], at(0, 50), T0 + 1000), appendFix([], at(0, 60), T0 + 2000),
-    ))
-    expect(lone).toHaveLength(2)
-    expect(trackSegmentStarts(lone)).toEqual([])
+    // A lone first fix, then a Pause: the same.
+    const lone = keepLoneFixes(
+      finishTrack(
+        markPause([{ position: at(0, 0), time: T0, altitude: null }]).concat(
+          appendFix([], at(0, 50), T0 + 1000),
+          appendFix([], at(0, 60), T0 + 2000),
+        ),
+      ),
+    )
+    expect(lone).toHaveLength(4)
+    expect(trackSegmentStarts(lone)).toEqual([2])
+  })
+
+  it('on stop, lone fixes across gaps in the fixes (looks at the phone between locks) are joined, if the leg could be real', () => {
+    const look = (i: number, east: number): TrackPoint => ({ position: at(east, 0), time: T0 + i * 300_000, altitude: null, pausedAfter: i < 9, gapAfter: i < 9 })
+    const all = finishTrack(Array.from({ length: 10 }, (_, i) => look(i, i * 400)))
+    expect(all).toHaveLength(10)
+    expect(trackSegmentStarts(all)).toEqual([])
+    // A leg no one could travel (200 km in 5 minutes) is never joined: each fix stays on its own, of no length.
+    const wild = Array.from({ length: 3 }, (_, i) => look(i, i === 1 ? 200_000 : i * 400))
+    wild[2].pausedAfter = false
+    expect(finishTrack(wild)).toHaveLength(3)
+    const kept = keepLoneFixes(finishTrack(wild))
+    expect(kept).toHaveLength(6)
+    expect(trackSegmentStarts(kept)).toEqual([2, 4])
+    expect(trackStats(kept).distanceM).toBeCloseTo(0, 6)
   })
 })
 
@@ -224,6 +255,32 @@ describe('export and import keep the gap', () => {
     const gpx = featuresToGpx(input(), opts('gpx', true))
     expect(gpx.match(/<trkseg>/g)).toHaveLength(2)
     expect(gpx).not.toContain('<time>')
+  })
+
+  it('a lone fix after a Pause (a part of no length) goes out and comes back in KML and GPX', () => {
+    let pts = markPause(recordWithPause())
+    pts = appendFix(pts, at(30_000, 0), T0 + 3_600_000)
+    const done = keepLoneFixes(finishTrack(pts))
+    const f: UserFeature = {
+      ...savedTrack(),
+      layerId: layer.id,
+      coordinates: done.map((p) => p.position),
+      times: done.map((p) => p.time),
+      segmentStarts: trackSegmentStarts(done),
+    }
+    const withLone = (): ExportInput => ({ ...input(), features: [f] })
+    for (const back of [
+      parseKmlBytes(strToU8(featuresToKml(withLone(), opts('kml'))), { fileName: 'rt.kml', format: 'kml' }).features[0],
+      parseGpxBytes(strToU8(featuresToGpx(withLone(), opts('gpx'))), { fileName: 'rt.gpx' }).features[0],
+    ]) {
+      expect(back.segmentStarts).toEqual([11, 22])
+      const coords = back.coordinates as Position[]
+      expect(coords).toHaveLength(24)
+      expect(haversineMeters(coords[22], at(30_000, 0))).toBeLessThan(0.01)
+      expect(haversineMeters(coords[23], at(30_000, 0))).toBeLessThan(0.01)
+      // Drawn and measured as before: no leg across the pause.
+      expect(segmentedLengthM(coords, back.segmentStarts)).toBeCloseTo(200, 0)
+    }
   })
 
   it('an unpaused track exports exactly as before (one gx:Track, one trkseg)', () => {

@@ -31,7 +31,9 @@ from the map. `src/lib/toolbar.ts` holds this table (`TOOL_HOMES`) and
 **Track never pauses or stops on one tap.** With no track running, a tap
 starts one. While one is running, paused or waiting to be saved, a tap opens
 its choices (Pause or Resume, Stop; then Save track, Save as area, Discard).
-A stray thumb on the bar can't lose part of a track.
+A stray thumb on the bar can't lose part of a track, and Discard asks for a
+second tap. A track brought back after Maps closed offers Carry on recording,
+Save track and Discard ([recording a track](navigation.md#recording-a-track)).
 
 **No tap on the bar throws away a drawing.** While a line or an area being
 measured has points, a tap on Measure keeps it and says "Still drawing. Save
@@ -44,7 +46,7 @@ point, a pin at a place).
 
 | | Shows as |
 |---|---|
-| A track recording | Track turns into a red pulsing dot with the time it has been recording ("12:34"), counted from the tap, pauses left out. The banner at the top of the map shows the same time |
+| A track recording | Track turns into a red pulsing dot with the time it has been recording ("12:34"), counted from the tap, pauses and time off the screen left out. The banner at the top of the map shows the same time |
 | A track paused | Track reads "Paused", in yellow |
 | A track stopped, not saved yet | Track reads "Save?" |
 | A track that never started (location refused before its first point) | Track is as it was. If its sheet was open it goes with the track, and with it its step in Android's Back (`barSheetShown` in `src/lib/toolbar.ts`) |

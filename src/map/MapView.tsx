@@ -23,7 +23,7 @@ import {
 } from '../lib/features'
 import { PIN_LABEL_OFFSET, serveSymbolImages } from './symbol-images'
 import { fenceShapes } from '../lib/fences'
-import { splitSegments } from '../lib/track'
+import { liveLineParts, liveSettledEnd } from '../lib/track'
 import { buildGrid, gridSystemFor } from '../lib/grid'
 import { COORD_FORMATS, FORMAT_LABELS, formatCoord } from '../lib/coords'
 import { BASEMAP_LAYER_IDS, MAP_STYLE, TILEJSON_URL } from './basemap'
@@ -90,11 +90,15 @@ interface MapViewProps {
   hiddenLayerIds: Set<string>
   /** UTM grid overlay on/off. */
   showGrid: boolean
-  /** Live GPS track being recorded (empty when not recording). */
-  trackPoints: Position[]
-  /** Where the live track resumed after a pause (indexes into trackPoints):
-   * a gap is left there, not a straight line. */
-  trackBreaks?: number[]
+  /** Live GPS track being recorded (empty when not recording). The recorder
+   * adds to it in place, so `trackVersion` says when to look again. */
+  trackPoints: readonly { position: Position }[]
+  /** Where the live track starts a new segment (indexes into trackPoints:
+   * after a pause or a break in the fixes): a gap is left there, not a
+   * straight line. */
+  trackBreaks?: readonly number[]
+  /** Changes whenever the live track does. */
+  trackVersion?: number
   /** Guidance line from current position to nav target, or null. */
   navLine: [Position, Position] | null
   /** When true, the next map tap drops a pin. */
@@ -137,6 +141,7 @@ export default function MapView({
   showGrid,
   trackPoints,
   trackBreaks,
+  trackVersion,
   navLine,
   pinMode,
   onDropPin,
@@ -163,6 +168,9 @@ export default function MapView({
   const [measurePoints, setMeasurePoints] = useState<Position[]>([])
   const liveFiresRef = useRef<LiveFires | null>(liveFires)
   liveFiresRef.current = liveFires
+  const liveTrackRef = useRef<LiveTrackDraw>({ points: trackPoints, breaks: trackBreaks ?? [], settled: null })
+  liveTrackRef.current.points = trackPoints
+  liveTrackRef.current.breaks = trackBreaks ?? []
   const showLivePerimetersRef = useRef(showLivePerimeters)
   showLivePerimetersRef.current = showLivePerimeters
   const scaleRef = useRef<UnitScaleControl | null>(null)
@@ -458,6 +466,7 @@ export default function MapView({
       addUserFeatureLayers(map)
       addFenceLayers(map)
       addTrackLayers(map)
+      drawLiveTrack(map, liveTrackRef.current)
       addNavLayers(map)
       addCoordMarkerLayer(map)
       addMeasureLayers(map)
@@ -608,22 +617,12 @@ export default function MapView({
     updateGrid(map, showGrid)
   }, [showGrid, coordFmt])
 
-  // Push the in-progress GPS track to the map.
+  // Push the in-progress GPS track to the map: the same cost at any length.
   useEffect(() => {
     const map = mapRef.current
     if (!map || !loadedRef.current) return
-    const source = map.getSource('track') as maplibregl.GeoJSONSource | undefined
-    const parts = splitSegments(trackPoints, trackBreaks).filter((p) => p.length >= 2)
-    source?.setData(
-      parts.length
-        ? {
-            type: 'Feature',
-            properties: {},
-            geometry: { type: 'MultiLineString', coordinates: parts },
-          }
-        : EMPTY_FC,
-    )
-  }, [trackPoints, trackBreaks])
+    drawLiveTrack(map, liveTrackRef.current)
+  }, [trackPoints, trackBreaks, trackVersion])
 
   // Push the navigation guidance line to the map.
   useEffect(() => {
@@ -1115,20 +1114,60 @@ function addFenceLayers(map: MlMap) {
   })
 }
 
+/**
+ * The live track as the map last had it. It is drawn from two sources: one
+ * for the settled part (everything up to a multiple of LIVE_CHUNK points,
+ * lib/track.ts), sent again only when that grows or the track starts over,
+ * and one for the rest, sent with every fix. So a fix never sends more than
+ * LIVE_CHUNK points to the map, however long the track.
+ */
+interface LiveTrackDraw {
+  points: readonly { position: Position }[]
+  breaks: readonly number[]
+  /** What the settled source holds: which track, up to which point, with which breaks. */
+  settled: { points: readonly unknown[]; end: number; breaks: string } | null
+}
+
+function setLines(map: MlMap, sourceId: string, parts: Position[][]) {
+  const source = map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined
+  source?.setData(
+    parts.length ? { type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: parts } } : EMPTY_FC,
+  )
+}
+
+function drawLiveTrack(map: MlMap, draw: LiveTrackDraw) {
+  const { points, breaks } = draw
+  const end = liveSettledEnd(points.length)
+  // A lone fix joining the line before it takes back the last break (lib/track.ts):
+  // that can be inside the settled part, so it is drawn again then too.
+  const breakKey = `${breaks.length}:${breaks[breaks.length - 1] ?? -1}`
+  if (draw.settled?.points !== points || draw.settled.end !== end || draw.settled.breaks !== breakKey) {
+    draw.settled = { points, end, breaks: breakKey }
+    setLines(map, 'track', liveLineParts(points, breaks, 0, end))
+  }
+  setLines(map, 'track-tail', liveLineParts(points, breaks, end, points.length - 1))
+}
+
 function addTrackLayers(map: MlMap) {
   map.addSource('track', { type: 'geojson', data: EMPTY_FC })
-  map.addLayer({
-    id: 'track-casing',
-    type: 'line',
-    source: 'track',
-    paint: { 'line-color': '#0c4a6e', 'line-width': 6, 'line-opacity': 0.7 },
-  })
-  map.addLayer({
-    id: 'track-line',
-    type: 'line',
-    source: 'track',
-    paint: { 'line-color': '#38bdf8', 'line-width': 3 },
-  })
+  map.addSource('track-tail', { type: 'geojson', data: EMPTY_FC })
+  // Both casings under both lines, so the join between the parts doesn't show.
+  for (const source of ['track', 'track-tail']) {
+    map.addLayer({
+      id: source === 'track' ? 'track-casing' : 'track-tail-casing',
+      type: 'line',
+      source,
+      paint: { 'line-color': '#0c4a6e', 'line-width': 6, 'line-opacity': 0.7 },
+    })
+  }
+  for (const source of ['track', 'track-tail']) {
+    map.addLayer({
+      id: source === 'track' ? 'track-line' : 'track-tail-line',
+      type: 'line',
+      source,
+      paint: { 'line-color': '#38bdf8', 'line-width': 3 },
+    })
+  }
 }
 
 function addNavLayers(map: MlMap) {
