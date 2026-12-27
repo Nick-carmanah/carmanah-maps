@@ -23,8 +23,13 @@ import { CREW_PREFIX } from '../lib/crew/ids'
  */
 
 export const CREW_SOURCE = 'crew'
-/** Bottom to top. `crew-hit` is a wide, unseen line: a finger in a glove can still land on a track. */
-export const CREW_LAYERS = ['crew-casing', 'crew-line-0', 'crew-line-1', 'crew-line-2', 'crew-hit', 'crew-start', 'crew-label'] as const
+/**
+ * Bottom to top. `crew-hit` is a wide, unseen line under the rest: a finger in
+ * a glove near a track still opens it, while a finger on the drawn line finds
+ * the line first, and a heat mark beside the finger wins over the band alone
+ * (tap-target.ts).
+ */
+export const CREW_LAYERS = ['crew-hit', 'crew-casing', 'crew-line-0', 'crew-line-1', 'crew-line-2', 'crew-start', 'crew-label'] as const
 /** The lowest layer of the person's own data (MapView): the Crew layer goes just under it. */
 export const CREW_BEFORE = 'uf-fill'
 export { CREW_PREFIX, crewShareId, isCrewId } from '../lib/crew/ids'
@@ -48,6 +53,13 @@ const lineLayer = (pattern: 0 | 1 | 2): LayerSpecification => ({
 
 const LAYER_SPECS: LayerSpecification[] = [
   {
+    id: 'crew-hit',
+    type: 'line',
+    source: CREW_SOURCE,
+    filter: LINES(),
+    paint: { 'line-color': '#000000', 'line-width': 22, 'line-opacity': 0 },
+  },
+  {
     id: 'crew-casing',
     type: 'line',
     source: CREW_SOURCE,
@@ -58,13 +70,6 @@ const LAYER_SPECS: LayerSpecification[] = [
   lineLayer(0),
   lineLayer(1),
   lineLayer(2),
-  {
-    id: 'crew-hit',
-    type: 'line',
-    source: CREW_SOURCE,
-    filter: LINES(),
-    paint: { 'line-color': '#000000', 'line-width': 22, 'line-opacity': 0 },
-  },
   // Where each track starts: a dot in the person's colour…
   {
     id: 'crew-start',

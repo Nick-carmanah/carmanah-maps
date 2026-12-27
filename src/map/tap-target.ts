@@ -64,10 +64,15 @@ export function opensFeature(layerId: string): boolean {
 
 /**
  * Under the finger, these give way to a heat mark beside it: the inside of
- * one of the person's own areas, and a fire's perimeter (inside or edge). A
- * tap on an area's drawn edge finds its line (`uf-line`) first, which doesn't.
+ * one of the person's own areas, a fire's perimeter (inside or edge), and
+ * the wide unseen band around a crew-mate's track (`crew-hit`, under the
+ * track's own lines, so a finger on the line itself finds the line). A tap
+ * on an area's drawn edge finds its line (`uf-line`) first, which doesn't.
  */
-const GIVES_WAY_TO_NEAR_HEAT = (layerId: string) => layerId === 'uf-fill' || layerId.startsWith('live-perim')
+const CREW_NEAR_LAYER = 'crew-hit'
+
+const GIVES_WAY_TO_NEAR_HEAT = (layerId: string) =>
+  layerId === 'uf-fill' || layerId.startsWith('live-perim') || layerId === CREW_NEAR_LAYER
 
 /**
  * The hit a tap opens: what the map found right under the finger, by the

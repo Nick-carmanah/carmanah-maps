@@ -10,7 +10,7 @@ import type { Map as MlMap } from 'maplibre-gl'
 import type { DrawnTrack } from '../src/lib/crew/session'
 import { crewStyles, CREW_COLORS, CREW_PATTERNS } from '../src/lib/crew/styles'
 import { CREW_BEFORE, CREW_LAYERS, CREW_PREFIX, CREW_SOURCE, crewGeoJSON, crewShareId, drawCrew, isCrewId, removeCrew } from '../src/map/crew-layer'
-import { opensFeature, pickTapTarget, tapKind, tapRank } from '../src/map/tap-target'
+import { opensFeature, pickTap, pickTapTarget, tapKind, tapRank } from '../src/map/tap-target'
 
 /** MapView's layers that matter, bottom to top. */
 const MAPVIEW = ['background', 'raster-x', 'grid-lines', 'live-perim-fill', 'live-pts', 'uf-fill', 'uf-line', 'uf-pts', 'uf-sym', 'uf-label', 'track-line']
@@ -123,6 +123,21 @@ describe('the Crew layer on the map', () => {
     }
     expect(tapKind('live-perim-fill')).toBe('live')
     expect(opensFeature('live-pts')).toBe(false)
+  })
+
+  it('a heat mark beside the finger wins over the band around a crew track, not over the track’s drawn line', () => {
+    const hits = (...ids: string[]) => ids.map((id) => ({ layer: { id } }))
+    const nearHeat = () => hits('heat-pt')
+    // Top-most first, as the map lists them: the band is under the track's own lines.
+    const map = new FakeMap()
+    map.layers = [...MAPVIEW]
+    drawCrew(map as unknown as MlMap, [drawn('a', 'k1', 'x')])
+    expect(map.layers.indexOf('crew-hit')).toBeLessThan(map.layers.indexOf('crew-casing'))
+    expect(pickTap(hits('crew-hit'), nearHeat)?.layer.id).toBe('heat-pt')
+    expect(pickTap(hits('crew-line-1', 'crew-casing', 'crew-hit'), nearHeat)?.layer.id).toBe('crew-line-1')
+    expect(pickTap(hits('crew-start', 'crew-hit'), nearHeat)?.layer.id).toBe('crew-start')
+    // With no heat near, the band still opens the track: a gloved finger beside the line.
+    expect(pickTap(hits('crew-hit'), () => [])?.layer.id).toBe('crew-hit')
   })
 })
 
