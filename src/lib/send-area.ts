@@ -35,8 +35,8 @@ export { areaMapProblems, madeWithoutHills, tileNote, tilesFailedUnwarned } from
 export const SATELLITE_NOTE =
   "Satellite isn't available for shared maps: Esri's terms only allow its imagery offline inside Esri's own apps, and don't allow passing it on. This map uses the streets basemap with hillshade."
 
-/** Data credits printed on every map. */
-export function attributionLines(layers: PrintLayers): string[] {
+/** Data credits printed on every map. `drawn` says what the drawing had to leave out. */
+export function attributionLines(layers: PrintLayers, drawn: { heatSquaresCapped?: boolean } = {}): string[] {
   const lines = [
     // OpenStreetMap asks for its copyright address on printed maps.
     'Map data © OpenStreetMap contributors, openstreetmap.org/copyright. Tiles: OpenFreeMap. Map style © OpenMapTiles (CC BY 4.0).',
@@ -48,7 +48,7 @@ export function attributionLines(layers: PrintLayers): string[] {
       `Fire locations${layers.liveFires.perimeters ? ' and perimeters' : ''}: BC Wildfire Service, as of ${asOf.toISOString().slice(0, 16).replace('T', ' ')} UTC. Contains information licensed under the Open Government Licence – British Columbia.`,
     )
   }
-  if (layers.heat) lines.push(heatPrintCredit(layers.heat.set))
+  if (layers.heat) lines.push(heatPrintCredit(layers.heat.set, { squaresCapped: drawn.heatSquaresCapped }))
   return lines
 }
 
@@ -133,7 +133,7 @@ export async function createAreaMap(options: AreaMapOptions): Promise<AreaMap> {
     area: options.area,
     pieces: rendered.pieces,
     grid: options.grid,
-    attribution: attributionLines(options.layers),
+    attribution: attributionLines(options.layers, rendered),
     generatedAt,
     units: { distance: getUnitSettings().distance, coords: getUnitSettings().coords },
     checkpoints: options.checkpoints,
