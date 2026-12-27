@@ -16,11 +16,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { runFeeds } from '../scripts/feeds/daily'
 import { feedAvailable, feedDayList, isRejected, readFeed, readFeedDay, refreshFeed, resetRefreshes, type RefreshDeps } from '../src/lib/feeds/client'
 import { parseFeedDoc, parseFeedIndex } from '../src/lib/feeds/format'
-import { HEAT_FEED_CREDIT, heatSource } from '../src/lib/feeds/heat'
+import { HEAT_FEED_CREDIT, heatFeedSource, heatSource } from '../src/lib/feeds/heat'
 import type { FeedSource } from '../src/lib/feeds/source'
 import { FEED_SOURCES } from '../src/lib/feeds/sources'
 import { FEEDS_DB } from '../src/lib/feeds/store'
+import { whenLabel } from '../src/lib/feeds/age'
 import { decodeHeatCopies, FIRMS_CANADA_7D, FIRMS_FILE_MAX_BYTES, heatOnPhone } from '../src/lib/heat/feed'
+import { heatPrintCredit, heatStatus } from '../src/lib/heat/layer'
 import { decodeHeatFile, MAX_FILE_BYTES, type HeatFileJson, type HeatSet } from '../src/lib/heat/format'
 
 const H = 3_600_000
@@ -47,28 +49,55 @@ interface Seen {
   lat: number
   seen: number
   posted: number
-  sat?: 'N20' | 'N21'
+  sat?: 'N20' | 'N21' | 'A'
 }
 
 const VIIRS_HEAD = 'latitude,longitude,bright_ti4,scan,track,acq_date,acq_time,satellite,confidence,version,bright_ti5,frp,daynight'
 const MODIS_HEAD = 'latitude,longitude,brightness,scan,track,acq_date,acq_time,satellite,confidence,version,bright_t31,frp,daynight'
 
-/** NASA FIRMS's three Canada 7-day files as they are at `state.now`: what was posted by then, seen in the last 7 days. */
+/**
+ * NASA FIRMS's three Canada 7-day files as they are at `state.now`: what was
+ * posted by then, seen in the last 7 days. Like the real ones, never empty:
+ * each also has a gas flare in Saskatchewan, outside BC and its margin.
+ * Each file can misbehave on its own (by its place in FIRMS_CANADA_7D).
+ */
 function fakeNasa(seen: Seen[]) {
-  const state = { now: 0, down: -1, empty: false, asked: [] as string[] }
-  const row = (s: Seen) => {
-    const iso = new Date(s.seen).toISOString()
-    return [s.lat.toFixed(5), s.lon.toFixed(5), '340.0', '0.40', '0.40', iso.slice(0, 10), iso.slice(11, 16).replace(':', ''), s.sat ?? 'N20', 'nominal', '2.0NRT', '290.0', '12.5', 'D'].join(',')
+  const state = {
+    now: 0,
+    /** Answers 503. */
+    down: -1,
+    /** Answers 503 once, then as usual. */
+    failOnce: new Set<number>(),
+    /** A header and no rows. */
+    headerOnly: new Set<number>(),
+    /** Its BC rows gone, the rest as usual. */
+    lostBc: new Set<number>(),
+    /** Every row's date written another way. */
+    badDates: new Set<number>(),
+    /** A web page in its place. */
+    html: new Set<number>(),
+    asked: [] as string[],
+  }
+  const row = (lat: number, lon: number, seenAt: number, sat: string, i: number) => {
+    const iso = new Date(seenAt).toISOString()
+    const date = state.badDates.has(i) ? iso.slice(0, 10).split('-').reverse().join('/') : iso.slice(0, 10)
+    return [lat.toFixed(5), lon.toFixed(5), '340.0', '0.40', '0.40', date, iso.slice(11, 16).replace(':', ''), sat, i === 2 ? '80' : 'nominal', i === 2 ? '6.1NRT' : '2.0NRT', '290.0', '12.5', 'D'].join(',')
   }
   const fetch = async (url: string) => {
     state.asked.push(url)
     const i = FIRMS_CANADA_7D.findIndex((f) => f.url === url)
     if (i < 0) return new Response('not found', { status: 404 })
     if (state.down === i) return new Response('busy', { status: 503 })
-    if (i === 2) return new Response(`${MODIS_HEAD}\n`)
-    const sat = i === 0 ? 'N20' : 'N21'
-    const rows = state.empty ? [] : seen.filter((s) => (s.sat ?? 'N20') === sat && s.posted <= state.now && s.seen >= state.now - 7 * 24 * H).map(row)
-    return new Response(`${[VIIRS_HEAD, ...rows].join('\n')}\n`)
+    if (state.failOnce.delete(i)) return new Response('busy', { status: 503 })
+    if (state.html.has(i)) return new Response('<!DOCTYPE html><html><body>Earthdata Login</body></html>')
+    const head = i === 2 ? MODIS_HEAD : VIIRS_HEAD
+    if (state.headerOnly.has(i)) return new Response(`${head}\n`)
+    const sat = ['N20', 'N21', 'A'][i]
+    const flare = row(55.5, -105.5, state.now - 6 * H, sat, i)
+    const bc = state.lostBc.has(i)
+      ? []
+      : seen.filter((s) => (s.sat ?? 'N20') === sat && s.posted <= state.now && s.seen >= state.now - 7 * 24 * H).map((s) => row(s.lat, s.lon, s.seen, sat, i))
+    return new Response(`${[head, flare, ...bc].join('\n')}\n`)
   }
   return { state, fetch }
 }
@@ -89,10 +118,13 @@ function bucket() {
   return { root, asked, fetch }
 }
 
+/** The feed as the job runs it, without the 20 s wait before asking NASA again. */
+const jobSource = heatFeedSource(Date.now, 0) as FeedSource<unknown, unknown>
+
 /** One run of the daily job for the heat feed, as the workflows run it. */
 async function job(root: string, nasa: ReturnType<typeof fakeNasa>, now: number) {
   nasa.state.now = now
-  const [r] = await runFeeds({ root, sources: [source], now, fetchImpl: nasa.fetch as typeof fetch, log: () => {} })
+  const [r] = await runFeeds({ root, sources: [jobSource], now, fetchImpl: nasa.fetch as typeof fetch, log: () => {} })
   return r
 }
 
@@ -205,7 +237,7 @@ describe('the job and NASA’s files', () => {
     quiet.pop()
   })
 
-  it('reads all three of NASA’s files, or changes nothing: one that fails is named in the log, never by its address', async () => {
+  it('reads all three of NASA’s files, or changes nothing: one that fails twice is named in the log, never by its address', async () => {
     const nasa = fakeNasa(quiet)
     const b = bucket()
     await job(b.root, nasa, bc(20, 12, 17))
@@ -217,19 +249,18 @@ describe('the job and NASA’s files', () => {
     expect(r.reason).toBe("couldn't fetch from NASA FIRMS: NASA FIRMS's NOAA-21 file: the server answered 503")
     expect(r.reason).not.toMatch(/https?:/)
     expect(readdirSync(join(b.root, 'feeds/heat')).map((f) => [f, readFileSync(join(b.root, 'feeds/heat', f), 'utf8')])).toEqual(before)
-    expect(nasa.state.asked).toEqual([FIRMS_CANADA_7D[0].url, FIRMS_CANADA_7D[1].url])
+    // Asked once more before failing.
+    expect(nasa.state.asked).toEqual([FIRMS_CANADA_7D[0].url, FIRMS_CANADA_7D[1].url, FIRMS_CANADA_7D[1].url])
   })
 
-  it('NASA’s files empty while the last copy had heat that should still be in them: not believable, nothing changed', async () => {
-    const busy: Seen[] = Array.from({ length: 30 }, (_, i) => ({ lon: -121 - i * 0.01, lat: 50.5, seen: bc(20, 8), posted: bc(20, 11) }))
-    const nasa = fakeNasa(busy)
+  it('a file that fails once is asked for again, and the run goes through: a passing fault doesn’t turn it red', async () => {
+    const nasa = fakeNasa(quiet)
     const b = bucket()
-    await job(b.root, nasa, bc(20, 12, 17))
-    nasa.state.empty = true
-    const r = await job(b.root, nasa, bc(20, 13, 17))
-    expect(r.status).toBe('failed')
-    expect(r.reason).toMatch(/^not believable, so nothing was changed: NASA's files came back with no heat detections, though the last copy had 30/)
-    expect(dayFile(b.root, '2026-07-20').detections).toHaveLength(30)
+    nasa.state.failOnce.add(1)
+    const r = await job(b.root, nasa, bc(20, 12, 17))
+    expect(r.status).toBe('written')
+    expect(nasa.state.asked.filter((u) => u === FIRMS_CANADA_7D[1].url)).toHaveLength(2)
+    expect(dayFile(b.root, '2026-07-20').detections).toHaveLength(2)
   })
 
   it('each copy carries NASA’s credit; NASA’s answers are capped at 128 MB, a day file at 16 MiB; hourly', async () => {
@@ -248,10 +279,146 @@ describe('the job and NASA’s files', () => {
       const res = await nasa.fetch(url)
       return new Response(res.body, { headers: { 'content-length': String(FIRMS_FILE_MAX_BYTES + 1) } })
     }
-    const [r] = await runFeeds({ root: b.root, sources: [source], now: bc(20, 14, 17), fetchImpl: big as typeof fetch, log: () => {} })
+    const [r] = await runFeeds({ root: b.root, sources: [jobSource], now: bc(20, 14, 17), fetchImpl: big as typeof fetch, log: () => {} })
     expect(r.reason).toBe(`couldn't fetch from NASA FIRMS: NASA FIRMS's NOAA-20 file: the answer is ${FIRMS_FILE_MAX_BYTES + 1} bytes, over the ${FIRMS_FILE_MAX_BYTES} this job reads`)
     // A CWFIS copy (the fallback) would carry NRCan's credit.
     expect(heatSource.creditOf!({ ...(doc.data as HeatFileJson), source: 'nrcan-cwfis' })).toContain('Open Government Licence – Canada')
+  })
+})
+
+describe('each of NASA’s files judged on its own: a satellite missing never passes for less heat', () => {
+  /** Two NOAA-20 detections, one NOAA-21, one MODIS (Aqua) in BC, all inside the window. */
+  const seen: Seen[] = [
+    { lon: -122, lat: 51, seen: bc(20, 3), posted: bc(20, 6) },
+    { lon: -121.9, lat: 51.1, seen: bc(20, 4), posted: bc(20, 7) },
+    { lon: -121.8, lat: 51.2, seen: bc(20, 5), posted: bc(20, 8), sat: 'N21' },
+    { lon: -121.7, lat: 51.3, seen: bc(20, 9), posted: bc(20, 10), sat: 'A' },
+  ]
+  /** The job's first run, then the files on the second as `change` leaves them. */
+  async function secondRun(change: (n: ReturnType<typeof fakeNasa>) => void) {
+    const nasa = fakeNasa(seen)
+    const b = bucket()
+    expect((await job(b.root, nasa, bc(20, 12, 17))).status).toBe('written')
+    const before = readFileSync(join(b.root, 'feeds/heat/2026-07-20.json'), 'utf8')
+    change(nasa)
+    const r = await job(b.root, nasa, bc(20, 13, 17))
+    // Fails closed: today's file as it was.
+    expect(readFileSync(join(b.root, 'feeds/heat/2026-07-20.json'), 'utf8')).toBe(before)
+    return r
+  }
+
+  it('one file with no rows at all while the other two are fine: the run fails and names it; heat stays as it was', async () => {
+    const r = await secondRun((n) => n.state.headerOnly.add(1))
+    expect(r.status).toBe('failed')
+    expect(r.reason).toBe(
+      "couldn't fetch from NASA FIRMS: NASA FIRMS's NOAA-21 file came back with no rows at all: a gap at NASA, or its satellite has stopped (then take it off FIRMS_CANADA_7D in src/lib/heat/feed.ts).",
+    )
+  })
+
+  it('all three with no rows, in a quiet season (4 detections): not published as no heat', async () => {
+    const r = await secondRun((n) => [0, 1, 2].forEach((i) => n.state.headerOnly.add(i)))
+    expect(r.status).toBe('failed')
+    expect(r.reason).toMatch(/NOAA-20 file came back with no rows at all/)
+  })
+
+  it('a satellite that has stopped: every run stays red, saying to take it off the list, until the code does', async () => {
+    const nasa = fakeNasa(seen)
+    const b = bucket()
+    await job(b.root, nasa, bc(20, 12, 17))
+    nasa.state.headerOnly.add(2)
+    // Two days on, its old detections long out of the window: still red, by design.
+    for (const t of [bc(20, 13, 17), bc(21, 13, 17), bc(22, 13, 17)]) {
+      const r = await job(b.root, nasa, t)
+      expect(r.status).toBe('failed')
+      expect(r.reason).toContain("NASA FIRMS's MODIS file came back with no rows at all")
+      expect(r.reason).toContain('take it off FIRMS_CANADA_7D')
+    }
+  })
+
+  it('a file whose rows can’t be read (NASA wrote its dates another way): the run fails and names it', async () => {
+    const r = await secondRun((n) => n.state.badDates.add(0))
+    expect(r.status).toBe('failed')
+    expect(r.reason).toBe("couldn't fetch from NASA FIRMS: NASA FIRMS's NOAA-20 file: 3 of its 3 rows couldn't be read, so NASA may have changed its layout.")
+  })
+
+  it('a file that still has rows but has lost its satellite’s detections that should still be in it: not believable, and named', async () => {
+    const r = await secondRun((n) => n.state.lostBc.add(1))
+    expect(r.status).toBe('failed')
+    expect(r.reason).toBe(
+      "not believable, so nothing was changed: NASA FIRMS's NOAA-21 file gave none of the 1 detections the last copy had from it that should still be in it: most likely a gap at NASA.",
+    )
+  })
+
+  it('a web page in place of a file: names which of the three', async () => {
+    const r = await secondRun((n) => n.state.html.add(2))
+    expect(r.status).toBe('failed')
+    expect(r.reason).toBe("couldn't fetch from NASA FIRMS: NASA FIRMS's MODIS file isn't one of NASA's hotspot files (a web page in its place?)")
+  })
+
+  it('a satellite with nothing in BC, before or now (winter), is fine', async () => {
+    const nasa = fakeNasa(seen.filter((s) => s.sat !== 'A'))
+    const b = bucket()
+    await job(b.root, nasa, bc(20, 12, 17))
+    expect((await job(b.root, nasa, bc(20, 13, 17))).status).toBe('unchanged')
+    // Its old detections past the window: not expected any more.
+    nasa.state.lostBc.add(1)
+    expect((await job(b.root, nasa, bc(22, 13, 17))).status).toBe('written')
+  })
+})
+
+describe('what a phone says it holds: never the 5 days unless it has them', () => {
+  const at = (h: number) => bc(20, 12, 17) + h * H
+
+  it('the first day after the feed starts: since when, on the row and a printed map, not "the last 5 days"', async () => {
+    const nasa = fakeNasa([])
+    const b = bucket()
+    await job(b.root, nasa, bc(20, 12, 17))
+    await refresh(b, bc(20, 12, 30))
+    const { set } = await onPhone(bc(20, 12, 30))
+    const since = whenLabel(bc(19, 0))
+    expect(heatStatus(set, bc(20, 12, 30)).line).toBe(`Updated 13 min ago · no heat seen since ${since}`)
+    expect(heatPrintCredit(set!, {}, bc(20, 12, 30))).toContain('as of 2026-07-20 19:17 UTC (data from 07-19 07:00)')
+    // With heat: how many, and since when.
+    const nasa2 = fakeNasa([{ lon: -122, lat: 51, seen: at(-3), posted: at(-1) }])
+    const b2 = bucket()
+    resetRefreshes()
+    await job(b2.root, nasa2, at(1))
+    await refresh(b2, at(1.2))
+    expect(heatStatus((await onPhone(at(1.2))).set, at(1.2)).line).toBe(`Updated 12 min ago · 1 shown, data from ${since}`)
+  })
+
+  it('the job down for more than a day: the gap is said, in the warning colour', async () => {
+    const nasa = fakeNasa([{ lon: -122, lat: 51, seen: bc(20, 3), posted: bc(20, 6) }])
+    const b = bucket()
+    await job(b.root, nasa, bc(20, 10, 17))
+    // Nothing on the 21st; back on the 22nd, its file reaching back only to the 21st's start.
+    await job(b.root, nasa, bc(22, 12, 17))
+    await refresh(b, bc(22, 12, 30))
+    const status = heatStatus((await onPhone(bc(22, 12, 30))).set, bc(22, 12, 30))
+    expect(status.line).toContain(` · no data ${whenLabel(bc(20, 10, 17))} to ${whenLabel(bc(21, 0))}`)
+    expect(status.warn).toBe(true)
+  })
+
+  it('earlier days that didn’t come (one bar): since when the copy it has reaches', async () => {
+    const nasa = fakeNasa([{ lon: -122, lat: 51, seen: bc(18, 3), posted: bc(18, 6) }])
+    const b = bucket()
+    for (const d of [17, 18, 19, 20]) await job(b.root, nasa, bc(d, 12, 17))
+    const weak = async (url: string) => (url.endsWith('/2026-07-20.json') || url.endsWith('index.json') || url.includes('2026-07-20.json?') ? b.fetch(url) : new Response('busy', { status: 503 }))
+    const r = await refreshFeed(source, { base: BASE, fetch: weak, now: () => bc(20, 12, 30) })
+    expect(await r.earlierDays).toEqual([])
+    const status = heatStatus((await onPhone(bc(20, 12, 30))).set, bc(20, 12, 30))
+    expect(status.line).toBe(`Updated 13 min ago · no heat seen since ${whenLabel(bc(19, 0))}`)
+  })
+
+  it('switched off part way through an update: no earlier day starts downloading', async () => {
+    const nasa = fakeNasa([])
+    const b = bucket()
+    for (const d of [18, 19, 20]) await job(b.root, nasa, bc(d, 12, 17))
+    b.asked.length = 0
+    const r = await refreshFeed(source, { base: BASE, fetch: b.fetch, now: () => bc(20, 12, 30), fillEarlierDays: () => false })
+    expect(r.status).toBe('updated')
+    expect(await r.earlierDays).toEqual([])
+    expect(b.asked.filter((u) => /2026-07-1[89]\.json/.test(u))).toEqual([])
   })
 })
 

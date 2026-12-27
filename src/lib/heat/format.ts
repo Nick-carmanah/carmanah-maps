@@ -114,6 +114,18 @@ export interface HeatSet {
    * of" say. Not in the file. Left out, `madeAt`.
    */
   checkedAt?: number
+  /**
+   * On the phone, what the copies put together cover, ms: from `from` to
+   * `madeAt`, less the `gaps` no copy covers (oldest first). Not in the file.
+   * Left out, the whole window: `madeAt` − `hours` to `madeAt`.
+   */
+  covers?: HeatCover
+}
+
+/** The time a set's copies cover: what the row and a printed map may claim about it. */
+export interface HeatCover {
+  from: number
+  gaps: { from: number; to: number }[]
 }
 
 /** Nominal pixel size, km, when the source doesn't give one. */

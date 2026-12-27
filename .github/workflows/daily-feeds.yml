@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       accept_drop:
-        description: Write today's copy even though it looked implausible (only after checking BC Wildfire Service's own map)
+        description: Write today's copy of every source that looked implausible, fires or heat detections (only after checking BC Wildfire Service's own map, and NASA FIRMS's for heat)
         type: boolean
         default: false
 

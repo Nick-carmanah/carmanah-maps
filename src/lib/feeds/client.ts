@@ -78,6 +78,12 @@ export interface RefreshDeps {
    * refused): compared with, and kept, as the saved one would be.
    */
   current?: StoredCopy<unknown> | null
+  /**
+   * Still fetch earlier days? Asked before each one starts (default yes): a
+   * layer switched off meanwhile (heat detections) starts no more of them.
+   * One already coming finishes.
+   */
+  fillEarlierDays?: () => boolean
 }
 
 /** The newer of two copies (by when they were fetched, then last checked); either may be missing. */
@@ -272,10 +278,19 @@ async function fetchDay<D>(source: FeedSource<D, unknown>, base: string, entry: 
  * sha256, so an unchanged day is never fetched twice. The day of the copy
  * shown is left to the refresh itself.
  */
-async function fillDays<D>(source: FeedSource<D, unknown>, base: string, index: FeedIndex, today: string, shown: string | undefined, fetchImpl: FetchImpl): Promise<string[]> {
+async function fillDays<D>(
+  source: FeedSource<D, unknown>,
+  base: string,
+  index: FeedIndex,
+  today: string,
+  shown: string | undefined,
+  fetchImpl: FetchImpl,
+  more: () => boolean = () => true,
+): Promise<string[]> {
   const have = await readDayShas(source.id)
   const filled: string[] = []
   for (const entry of index.days) {
+    if (!more()) break
     if (entry.day === shown || !isKept(entry.day, today)) continue
     if (have.has(entry.day) && have.get(entry.day) === entry.sha256) continue
     try {
@@ -334,7 +349,7 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
     const ix = index
     const before = filling.get(source.id) ?? Promise.resolve()
     const earlierDays = before.then(async () => {
-      const filled = ix && base ? await fillDays(source, base, ix, today, r.copy?.day, fetchImpl).catch(() => []) : []
+      const filled = ix && base ? await fillDays(source, base, ix, today, r.copy?.day, fetchImpl, deps.fillEarlierDays).catch(() => []) : []
       await expireDays(source.id, today).catch(() => [])
       return filled
     })

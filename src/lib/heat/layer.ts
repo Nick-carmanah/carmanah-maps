@@ -4,9 +4,9 @@
  * components/HeatSheet.tsx and the Layers row say. This is the thinking.
  */
 import { whenLabel } from '../feeds/age'
-import { netFailure } from '../net'
+import { netFailure, netStatus } from '../net'
 import { lowerFirst } from '../plain-errors'
-import { NOMINAL_KM, type Confidence, type HeatDetection, type HeatSet, type HeatSourceId } from './format'
+import { HeatFileError, NOMINAL_KM, type Confidence, type HeatDetection, type HeatSet, type HeatSourceId } from './format'
 
 // ---- Age ---------------------------------------------------------------------------
 
@@ -168,13 +168,20 @@ export const HEAT_CREDIT: Record<HeatSourceId, string> = {
  * the newest detection, which can be hours older (passes are a few a day,
  * and NASA posts about 3 hours after one).
  */
-export function heatPrintCredit(set: HeatSet, drawn: { squaresCapped?: boolean } = {}): string {
+export function heatPrintCredit(set: HeatSet, drawn: { squaresCapped?: boolean } = {}, at: number = updatedAt(set)): string {
   const utc = (t: number) => `${new Date(t).toISOString().slice(0, 16).replace('T', ' ')} UTC`
+  const day = (t: number) => new Date(t).toISOString().slice(5, 16).replace('T', ' ')
+  // What the phone holds, when that is less than the 5 days shown: where it starts, and any gap.
+  const span = heatSpan(set, at)
+  const held = [
+    !span.full && `data from ${day(span.from)}`,
+    ...span.gaps.map((g) => `no data ${day(g.from)} to ${day(g.to)}`),
+  ].filter(Boolean)
   const left = [
     set.thinned === 'oldest' && `only the newest ${count(set.detections.length)} of ${count(set.found)}: there may have been heat where there is no square`,
     drawn.squaresCapped && `only the newest ${count(HEAT_MAX_SQUARES_DRAWN)} squares drawn here`,
   ].filter(Boolean)
-  const asOf = `as of ${utc(updatedAt(set))}${left.length ? `, ${left.join('; ')}` : ''}`
+  const asOf = `as of ${utc(updatedAt(set))}${held.length ? ` (${held.join(', ')})` : ''}${left.length ? `, ${left.join('; ')}` : ''}`
   return set.source === 'nasa-firms'
     ? `Heat detections: NASA FIRMS, ${asOf}. Each square is the satellite pixel that saw heat. Not for tactical decisions.`
     : `Heat detections: Canadian Forest Service. Canadian Wildland Fire Information System (CWFIS), Natural Resources Canada, Canadian Forest Service, Northern Forestry Centre, Edmonton, Alberta; ${asOf}. Contains information licensed under the Open Government Licence – Canada.`
@@ -219,34 +226,92 @@ const count = (n: number) => n.toLocaleString('en-CA')
 /** When the set was last confirmed current: the daily job's last look on the phone, else when it was made. */
 export const updatedAt = (set: HeatSet) => set.checkedAt ?? set.madeAt
 
+/** "3 h ago"; a time "later" than the phone's clock (set back since) as the time itself, not "just now". */
+export function agoOrWhen(t: number, now: number): string {
+  return t > now + 10 * 60_000 ? `on ${whenLabel(t)}` : agoText(t, now)
+}
+
+/** Within this of the full 5 days counts as all of them (an hourly job's copies end on the hour). */
+const FULL_SLACK_MS = 3_600_000
+
+/**
+ * What the set on the phone covers of the 5 days shown at `now`: from when
+ * (`full` if that is all 5 days), and the gaps no copy covers. Never more
+ * than the copies held (HeatSet.covers): a day file reaches back only to the
+ * start of the day before, and earlier days may not be on the phone.
+ */
+export function heatSpan(set: HeatSet, now: number): { from: number; full: boolean; gaps: { from: number; to: number }[] } {
+  const covers = set.covers ?? { from: set.madeAt - set.hours * 3_600_000, gaps: [] }
+  const limit = now - SHOWN_HOURS * 3_600_000
+  const from = Math.max(covers.from, limit)
+  const gaps = covers.gaps.filter((g) => g.to > from).map((g) => ({ from: Math.max(g.from, from), to: g.to }))
+  return { from, full: covers.from <= limit + FULL_SLACK_MS, gaps }
+}
+
+/** The key's steps the data reach: no "2 to 5 days ago" for a day and a half of data. */
+export function heatKeySteps(set: HeatSet | null, now: number): readonly AgeStep[] {
+  if (!set) return AGE_STEPS
+  const { from } = heatSpan(set, now)
+  return AGE_STEPS.filter((_, i) => now - (i ? AGE_STEPS[i - 1].upToH : 0) * 3_600_000 > from)
+}
+
+/** Under the key, when the phone holds less than the 5 days: since when, and any gap. Null when it holds them all. */
+export function heatSpanText(set: HeatSet | null, now: number): string | null {
+  if (!set) return null
+  const span = heatSpan(set, now)
+  const parts = [
+    !span.full && `Data from ${whenLabel(span.from)}: nothing older is on this phone.`,
+    ...span.gaps.map((g) => `No data ${whenLabel(g.from)} to ${whenLabel(g.to)}: there may have been heat then.`),
+  ].filter(Boolean)
+  return parts.length ? parts.join(' ') : null
+}
+
 export interface HeatStatusOptions {
   refreshing?: boolean
   /** Copies made more than a day after the phone's clock were left out (src/lib/heat/feed.ts, heatOnPhone). */
   clockBehind?: boolean
-  /** The layer is off and its copy hasn't been read yet (it is read once the layer is on). */
+  /** The layer is off: nothing is on the map, whatever the phone holds. */
   off?: boolean
+  /** The days kept on the phone are being read: nothing may be said about them yet. */
+  reading?: boolean
 }
 
-/** What the layer's row says about the set on the phone. */
+/**
+ * What the layer's row says about the set on the phone. It says only what
+ * the phone holds: since when ("data from Dec 26, 00:00"), any gap, and "no
+ * heat seen" only over the time it has looked at.
+ */
 export function heatStatus(set: HeatSet | null, now: number, opts: HeatStatusOptions = {}): HeatStatus {
-  if (opts.refreshing) return { line: 'Updating…', warn: false, shown: shownCount(set, now) }
+  if (opts.refreshing) return { line: 'Updating…', warn: false, shown: opts.off ? 0 : shownCount(set, now) }
+  if (opts.off) return { line: set ? `Off · updated ${agoOrWhen(updatedAt(set), now)}` : 'Off · satellite heat, from NASA', warn: false, shown: 0 }
+  if (opts.reading) return { line: 'Reading the heat kept on this phone…', warn: false, shown: 0 }
   const shown = shownCount(set, now)
   if (opts.clockBehind) {
-    const left = set ? ` · ${count(shown)} older shown` : ''
+    const left = set ? ` · ${count(shown)} older shown, updated ${agoOrWhen(updatedAt(set), now)}` : ''
     return { line: `Some are dated after this phone's clock and aren't shown: check its date and time${left}.`, warn: true, shown }
   }
-  if (!set) return { line: opts.off ? 'Off · satellite heat, from NASA' : 'Not loaded yet', warn: false, shown: 0 }
+  if (!set) return { line: 'None on this phone yet', warn: false, shown: 0 }
   const at = updatedAt(set)
-  // Checked "later" than the phone's clock (set back since): the time itself, not "just now".
-  const updated = at > now + 10 * 60_000 ? `updated ${whenLabel(at)}` : `updated ${agoText(at, now)}`
+  const updated = `updated ${agoOrWhen(at, now)}`
   if (now - at > SHOWN_HOURS * 3_600_000) {
     return { line: `Nothing to show: ${updated}, older than 5 days. Tap ↻ with signal.`, warn: true, shown: 0 }
   }
-  const what = shown === 0 ? 'no heat seen in the last 5 days' : `${count(shown)} shown`
+  const old = now - at > HEAT_OLD_AFTER_MS
+  const span = heatSpan(set, now)
+  const what =
+    shown > 0
+      ? `${count(shown)} shown${span.full ? '' : `, data from ${whenLabel(span.from)}`}`
+      : old
+        ? `no heat seen ${whenLabel(span.from)} to ${whenLabel(at)}`
+        : span.full
+          ? 'no heat seen in the last 5 days'
+          : `no heat seen since ${whenLabel(span.from)}`
+  // A gap: heat then has no mark, and must not read as "no heat here".
+  const gaps = span.gaps.length ? ` · no data ${span.gaps.map((g) => `${whenLabel(g.from)} to ${whenLabel(g.to)}`).join(', ')}` : ''
   // Cut to the newest: places seen only earlier have no mark, and must not read as "no heat here".
   const cut = set.thinned === 'oldest' ? ` · only the newest ${count(set.detections.length)} of ${count(set.found)}: older heat isn't shown` : ''
-  if (now - at > HEAT_OLD_AFTER_MS) return { line: `Old: ${updated} · ${what}${cut}. Tap ↻ with signal.`, warn: true, shown }
-  return { line: `${updated[0].toUpperCase()}${updated.slice(1)} · ${what}${cut}`, warn: cut !== '', shown }
+  if (old) return { line: `Old: ${updated} · ${what}${gaps}${cut}. Tap ↻ with signal.`, warn: true, shown }
+  return { line: `${updated[0].toUpperCase()}${updated.slice(1)} · ${what}${gaps}${cut}`, warn: cut !== '' || gaps !== '', shown }
 }
 
 export function shownCount(set: HeatSet | null, now: number): number {
@@ -269,20 +334,32 @@ export function thinnedText(set: HeatSet): string | null {
 /** What to say when heat detections couldn't be updated, and whether a saved set is still shown. */
 export function heatProblem(err: unknown, savedAt: number | null, now: number): string {
   const failure = netFailure(err)
-  const why =
-    failure === 'no-answer'
+  // The server answered "not there" (no heat detections published there yet): signal isn't what to wait for.
+  const notThere = failure === 'server' && netStatus(err) === 404
+  // A copy that came but wasn't taken: its words for people, never the console's (sizes, checksums).
+  const rejected = (err as { rejected?: unknown } | null)?.rejected === true
+  const cause = (err as { cause?: unknown } | null)?.cause
+  const why = notThere
+    ? "the server doesn't have them yet"
+    : failure === 'no-answer'
       ? "the signal is too weak: the server didn't answer"
       : failure === 'server'
         ? "the server isn't working right now"
         : failure === 'offline'
           ? 'there is no signal'
-          : err instanceof Error && err.message
-            ? lowerFirst(err.message)
-            : 'something went wrong'
-  // A file that came but can't be used: signal isn't what to wait for.
-  const again = failure ? ' Tap ↻ in Layers to try again when you have signal.' : ''
+          : rejected
+            ? ((err as { plain?: string }).plain ?? (cause instanceof HeatFileError ? lowerFirst(cause.message) : "what came from the server couldn't be used"))
+            : err instanceof HeatFileError
+              ? lowerFirst(err.message)
+              : 'something went wrong'
+  const again = failure && !notThere ? ' Tap ↻ in Layers to try again when you have signal.' : ''
   const why2 = /[.!?]$/.test(why) ? why : `${why}.`
   return savedAt != null
-    ? `Couldn't update heat detections: ${why2} Showing the ones saved ${agoText(savedAt, now)}.`
+    ? `Couldn't update heat detections: ${why2} Showing the ones saved ${agoOrWhen(savedAt, now)}.`
     : `Couldn't load heat detections: ${why2} None are saved on this phone yet.${again}`
+}
+
+/** The heat came, but the phone wouldn't keep it (full, or private browsing). */
+export function heatNotSaved(): string {
+  return "Heat detections updated, but this phone couldn't save them: it may be full. They're shown until the app closes."
 }

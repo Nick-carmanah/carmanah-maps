@@ -8,7 +8,9 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { convertFiles } from '../src/lib/heat/convert'
-import type { HeatDetection, HeatSet } from '../src/lib/heat/format'
+import { whenLabel } from '../src/lib/feeds/age'
+import { FeedRejected } from '../src/lib/feeds/client'
+import { HeatFileError, type HeatDetection, type HeatSet } from '../src/lib/heat/format'
 import {
   AGE_STEPS,
   ageStep,
@@ -18,6 +20,7 @@ import {
   frpText,
   HEAT_CREDIT,
   HEAT_NOTE,
+  heatNotSaved,
   heatPrintCredit,
   heatProblem,
   heatStatus,
@@ -141,7 +144,8 @@ describe('what the layer says', () => {
   })
 
   it('says how old the set on the phone is, and how many are shown', () => {
-    expect(heatStatus(null, NOW)).toEqual({ line: 'Not loaded yet', warn: false, shown: 0 })
+    expect(heatStatus(null, NOW)).toEqual({ line: 'None on this phone yet', warn: false, shown: 0 })
+    expect(heatStatus(null, NOW, { reading: true })).toEqual({ line: 'Reading the heat kept on this phone…', warn: false, shown: 0 })
     expect(heatStatus(SET, NOW + 2 * H)).toEqual({ line: 'Updated 2 h ago · 8 shown', warn: false, shown: 8 })
     expect(heatStatus(SET, NOW, { refreshing: true }).line).toBe('Updating…')
   })
@@ -156,8 +160,41 @@ describe('what the layer says', () => {
     expect(heatStatus(checked, NOW + 30 * H).line).toMatch(/^Old: updated 25 h ago/)
   })
 
-  it('with the layer off, its copy isn’t read: the row doesn’t pretend nothing is there', () => {
+  it('with the layer off, nothing is on the map: the row says off, and how old the heat is once read; never "shown"', () => {
     expect(heatStatus(null, NOW, { off: true })).toEqual({ line: 'Off · satellite heat, from NASA', warn: false, shown: 0 })
+    expect(heatStatus(SET, NOW + 5 * 60_000, { off: true })).toEqual({ line: 'Off · updated 5 min ago', warn: false, shown: 0 })
+  })
+
+  it('says only what the phone holds: since when the data run, not "the last 5 days", when it holds less', () => {
+    // One day file: from the start of the day before.
+    const oneDay = { ...SET, hours: 30, covers: { from: NOW - 30 * H, gaps: [] } }
+    expect(heatStatus({ ...oneDay, detections: [] }, NOW + H).line).toBe(`Updated 1 h ago · no heat seen since ${whenLabel(NOW - 30 * H)}`)
+    expect(heatStatus(oneDay, NOW + H).line).toBe(`Updated 1 h ago · 8 shown, data from ${whenLabel(NOW - 30 * H)}`)
+    expect(heatStatus(oneDay, NOW + H).warn).toBe(false)
+    // Five days of it: as before.
+    expect(heatStatus({ ...SET, detections: [], covers: { from: NOW - 120 * H, gaps: [] } }, NOW + H).line).toBe('Updated 1 h ago · no heat seen in the last 5 days')
+  })
+
+  it('says a gap no copy covers, in the warning colour: heat then has no mark', () => {
+    const gap = { from: NOW - 50 * H, to: NOW - 37 * H }
+    const status = heatStatus({ ...SET, covers: { from: NOW - 120 * H, gaps: [gap] } }, NOW + H)
+    expect(status.line).toBe(`Updated 1 h ago · 8 shown · no data ${whenLabel(gap.from)} to ${whenLabel(gap.to)}`)
+    expect(status.warn).toBe(true)
+  })
+
+  it('a copy 4 days old with nothing left: "no heat seen" only over the time it looked at, never "the last 5 days"', () => {
+    const line = heatStatus({ ...SET, detections: [] }, NOW + 4 * 24 * H).line
+    expect(line).toBe(`Old: updated 4 days ago · no heat seen ${whenLabel(NOW - 24 * H)} to ${whenLabel(NOW)}. Tap ↻ with signal.`)
+  })
+
+  it('a printed map says what it holds too', () => {
+    const gap = { from: NOW - 50 * H, to: NOW - 37 * H }
+    const held = { ...SET, covers: { from: NOW - 72 * H, gaps: [gap] } }
+    expect(heatPrintCredit(held, {}, NOW + H)).toBe(
+      'Heat detections: NASA FIRMS, as of 2026-07-20 12:00 UTC (data from 07-17 12:00, no data 07-18 10:00 to 07-18 23:00). Each square is the satellite pixel that saw heat. Not for tactical decisions.',
+    )
+    // The full 5 days: as before.
+    expect(heatPrintCredit(SET, {}, NOW + H)).toBe(heatPrintCredit(SET))
   })
 
   it('with the phone’s clock set back: copies dated after it aren’t shown and it says to check the date; a check "later" than the clock is given as a time, not "just now"', () => {
@@ -166,10 +203,12 @@ describe('what the layer says', () => {
       warn: true,
       shown: 0,
     })
-    expect(heatStatus(SET, NOW, { clockBehind: true }).line).toBe("Some are dated after this phone's clock and aren't shown: check its date and time · 8 older shown.")
+    expect(heatStatus(SET, NOW + 3 * H, { clockBehind: true }).line).toBe(
+      "Some are dated after this phone's clock and aren't shown: check its date and time · 8 older shown, updated 3 h ago.",
+    )
     const ahead = heatStatus({ ...SET, checkedAt: NOW + 5 * H }, NOW)
     expect(ahead.line).not.toMatch(/just now/)
-    expect(ahead.line).toMatch(/^Updated [A-Z][a-z]{2} 20, \d\d:\d\d · 8 shown$/)
+    expect(ahead.line).toBe(`Updated on ${whenLabel(NOW + 5 * H)} · 8 shown`)
   })
 
   it('says when it is old, and when it is too old to show anything', () => {
@@ -208,9 +247,28 @@ describe('what the layer says', () => {
     )
     expect(heatProblem(netError('no-answer', 'x'), null, NOW)).toMatch(/^Couldn't load heat detections: the signal is too weak.*None are saved on this phone yet/)
     expect(heatProblem(netError('server', 'x', 503), null, NOW)).toMatch(/the server isn't working right now/)
-    expect(heatProblem(new Error('The heat detections file is from a newer version of the app.'), null, NOW)).toMatch(
+    expect(heatProblem(new HeatFileError('The heat detections file is from a newer version of the app.'), null, NOW)).toMatch(
       /^Couldn't load heat detections: the heat detections file is from a newer version of the app\. None/,
     )
+  })
+
+  it('a server with no heat detections yet: says so, not "isn’t working", and not to wait for signal', () => {
+    expect(heatProblem(netError('server', 'The fire data server answered 404', 404), null, NOW)).toBe(
+      "Couldn't load heat detections: the server doesn't have them yet. None are saved on this phone yet.",
+    )
+  })
+
+  it('a copy that wasn’t taken: plain words, never the console’s (sizes, checksums)', () => {
+    const big = new FeedRejected('the 2026-07-21 file is over the 16777216 bytes this app takes')
+    expect(heatProblem(big, NOW - H, NOW)).toBe("Couldn't update heat detections: what came from the server couldn't be used. Showing the ones saved 1 h ago.")
+    const newer = new FeedRejected("the 2026-07-21 file's data is broken", undefined, { cause: new HeatFileError('The heat detections file is from a newer version of the app. Update the app to read it.') })
+    expect(heatProblem(newer, NOW - H, NOW)).toMatch(/: the heat detections file is from a newer version of the app\. Update the app to read it\. Showing/)
+    expect(heatProblem(new FeedRejected('x', 'NASA was down.'), NOW - H, NOW)).toMatch(/: NASA was down\. Showing/)
+  })
+
+  it('a saved copy dated after the phone’s clock: given as its time, not "just now"; one the phone couldn’t keep: said', () => {
+    expect(heatProblem(netError('offline', 'x'), NOW + 5 * H, NOW)).toBe(`Couldn't update heat detections: there is no signal. Showing the ones saved on ${whenLabel(NOW + 5 * H)}.`)
+    expect(heatNotSaved()).toBe("Heat detections updated, but this phone couldn't save them: it may be full. They're shown until the app closes.")
   })
 })
 

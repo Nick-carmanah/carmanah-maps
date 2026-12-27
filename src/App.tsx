@@ -1304,6 +1304,7 @@ export default function App() {
                     set={heat.set}
                     refreshing={heat.refreshing}
                     clockBehind={heat.clockBehind}
+                    reading={heat.reading}
                     now={Date.now()}
                     onToggle={heat.toggle}
                     onRefresh={heat.refresh}

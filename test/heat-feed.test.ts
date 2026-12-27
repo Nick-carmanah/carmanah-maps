@@ -10,8 +10,10 @@ import { describe, expect, it } from 'vitest'
 import { convertFiles } from '../src/lib/heat/convert'
 import { dayOf } from '../src/lib/feeds/format'
 import {
+  coverOf,
   decodeHeatCopies,
   feedDayStart,
+  firmsFileProblem,
   feedWindowStart,
   FIRMS_CANADA_7D,
   HEAT_FEED_ID,
@@ -183,7 +185,7 @@ describe('is a fresh copy believable?', () => {
   const { set } = convertFiles(TEXTS, { madeAt: NOW })
   const busy: HeatSet = {
     ...set,
-    detections: Array.from({ length: 300 }, (_, i) => ({ ...set.detections[0], lon: -121 - i * 0.01, t: NOW - (i % 10) * H })),
+    detections: Array.from({ length: 300 }, (_, i) => ({ ...set.detections.find((d) => d.sat === 'NOAA-20')!, lon: -121 - i * 0.01, t: NOW - (i % 10) * H })),
   }
   const empty: HeatSet = { ...set, madeAt: NOW + H, detections: [] }
 
@@ -197,15 +199,53 @@ describe('is a fresh copy believable?', () => {
     expect(heatImplausible({ ...set, madeAt: NOW + 5 * H }, null, NOW)).toMatch(/in the future/)
   })
 
-  it('no, if NASA’s files come back empty while the last copy had heat that should still be in them: an outage, not the fires going out', () => {
+  it('no, if a satellite gives none of the detections the last copy had from it that should still be in its file: judged satellite by satellite', () => {
     expect(heatImplausible(empty, { data: busy, fetchedAt: NOW }, NOW + H)).toBe(
-      "NASA's files came back with no heat detections, though the last copy had 300 that should still be in them: most likely a gap at NASA.",
+      "NASA FIRMS's NOAA-20 file gave none of the 300 detections the last copy had from it that should still be in it: most likely a gap at NASA.",
     )
     // However long since that copy was first fetched: NASA's 7-day files keep a detection 7 days.
-    expect(heatImplausible({ ...empty, madeAt: NOW + 8 * H }, { data: busy, fetchedAt: NOW - 20 * H }, NOW + 8 * H)).toMatch(/gap at NASA/)
-    // Empty after a quiet copy is believable (winter), and so is empty once the last copy's heat is past this one's window.
-    expect(heatImplausible(empty, { data: set, fetchedAt: NOW }, NOW + H)).toBeNull()
+    expect(heatImplausible({ ...empty, madeAt: NOW + 8 * H }, { data: busy, fetchedAt: NOW - 20 * H }, NOW + 8 * H)).toMatch(/NOAA-20 file gave none/)
+    // One detection is enough: a quiet season's file can't lose one either.
+    const one = { ...set, detections: set.detections.filter((d) => d.sat === 'NOAA-20').slice(0, 1) }
+    expect(heatImplausible(empty, { data: one, fetchedAt: NOW }, NOW + H)).toMatch(/NOAA-20 file gave none of the 1 detections/)
+    // The other satellites still there don't make up for one missing.
+    const withoutModis = { ...set, madeAt: NOW + H, detections: set.detections.filter((d) => d.sensor !== 'modis') }
+    expect(withoutModis.detections.length).toBeGreaterThan(0)
+    expect(heatImplausible(withoutModis, { data: set, fetchedAt: NOW }, NOW + H)).toMatch(/^NASA FIRMS's MODIS file gave none of the \d+ detections/)
+  })
+
+  it('yes, when the last copy’s detections from a satellite are past this one’s window, or either copy was thinned', () => {
     expect(heatImplausible({ ...empty, madeAt: NOW + 3 * 24 * H }, { data: busy, fetchedAt: NOW }, NOW + 3 * 24 * H)).toBeNull()
+    expect(heatImplausible({ ...empty, thinned: 'repeats' }, { data: busy, fetchedAt: NOW }, NOW + H)).toBeNull()
+    expect(heatImplausible(empty, { data: { ...busy, thinned: 'oldest' }, fetchedAt: NOW }, NOW + H)).toBeNull()
+  })
+})
+
+describe('each of NASA’s files, on its own', () => {
+  const file = FIRMS_CANADA_7D[1]
+  const counts = (rows: number, bad: number) => ({ rows, bad, outside: 0, tooOld: 0, tooNew: 0, repeated: 0, otherSensor: 0 })
+
+  it('no rows at all is a gap at NASA or a stopped satellite (in winter they have hundreds), and says to take a stopped one off the list', () => {
+    expect(firmsFileProblem(file, counts(0, 0))).toBe(
+      "NASA FIRMS's NOAA-21 file came back with no rows at all: a gap at NASA, or its satellite has stopped (then take it off FIRMS_CANADA_7D in src/lib/heat/feed.ts).",
+    )
+  })
+
+  it('mostly rows that can’t be read is a layout NASA changed; a few bad rows are skipped', () => {
+    expect(firmsFileProblem(file, counts(10, 6))).toBe("NASA FIRMS's NOAA-21 file: 6 of its 10 rows couldn't be read, so NASA may have changed its layout.")
+    expect(firmsFileProblem(file, counts(10, 5))).toBeNull()
+    expect(firmsFileProblem(file, counts(584, 0))).toBeNull()
+  })
+
+  it('counts each file’s rows on its own', () => {
+    const { perFile, counts: all } = heatFeedData(TEXTS, NOW)
+    expect(perFile).toHaveLength(2)
+    expect(perFile[0].rows + perFile[1].rows).toBe(all.rows)
+    expect(perFile.every((c) => c.rows > 0)).toBe(true)
+  })
+
+  it('names each file and the satellites in it', () => {
+    expect(FIRMS_CANADA_7D.map((f) => f.sats)).toEqual([['NOAA-20'], ['NOAA-21'], ['Aqua', 'Terra']])
   })
 })
 
@@ -245,6 +285,39 @@ describe('what a phone shows of the days it keeps', () => {
   it('shows nothing with nothing kept', () => {
     expect(heatOnPhone(decodeHeatCopies(null, []), NOW)).toEqual({ set: null, clockBehind: false })
     expect(decodeHeatCopies({ data: encodeHeatFile(at(NOW)), checkedAt: NOW }, [])).toHaveLength(1)
+  })
+})
+
+describe('what the kept days cover together: never more than they hold', () => {
+  /** A day file's set: madeAt, and its window from the start of the feed day before. */
+  const copy = (madeAt: number): HeatSet => ({
+    source: 'nasa-firms',
+    madeAt,
+    hours: Math.ceil((madeAt - feedWindowStart(madeAt)) / H),
+    bbox: [-141, 47.5, -112, 61.5],
+    found: 0,
+    thinned: 'none',
+    detections: [],
+  })
+  const exact = (s: HeatSet) => feedWindowStart(s.madeAt)
+  const day = (d: number, hour: number) => Date.UTC(2026, 6, d, hour + 7) // UTC−7
+
+  it('one day file: from the start of the day before, not 5 days', () => {
+    const merged = heatOnPhone([copy(day(20, 12))], day(20, 12)).set!
+    expect(merged.covers).toEqual({ from: day(19, 0), gaps: [] })
+    expect(merged.hours).toBe(36)
+  })
+
+  it('five days of files: all of the 5 days, no gap', () => {
+    const merged = heatOnPhone([20, 19, 18, 17, 16].map((d) => copy(day(d, 23))), day(20, 23)).set!
+    expect(merged.covers!.gaps).toEqual([])
+    expect(merged.covers!.from).toBe(day(20, 23) - 120 * H)
+  })
+
+  it('the job down for more than a day: the hole between the files', () => {
+    expect(coverOf([copy(day(22, 12)), copy(day(20, 10))], 0, exact)).toEqual({ from: day(19, 0), gaps: [{ from: day(20, 10), to: day(21, 0) }] })
+    // Down less than a day: the next file's day before covers it.
+    expect(coverOf([copy(day(21, 12)), copy(day(20, 10))], 0, exact)!.gaps).toEqual([])
   })
 })
 

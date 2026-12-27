@@ -48,7 +48,7 @@ export function attributionLines(layers: PrintLayers, drawn: { heatSquaresCapped
       `Fire locations${layers.liveFires.perimeters ? ' and perimeters' : ''}: BC Wildfire Service, as of ${asOf.toISOString().slice(0, 16).replace('T', ' ')} UTC. Contains information licensed under the Open Government Licence – British Columbia.`,
     )
   }
-  if (layers.heat) lines.push(heatPrintCredit(layers.heat.set, { squaresCapped: drawn.heatSquaresCapped }))
+  if (layers.heat) lines.push(heatPrintCredit(layers.heat.set, { squaresCapped: drawn.heatSquaresCapped }, layers.heat.at))
   return lines
 }
 

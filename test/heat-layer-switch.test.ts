@@ -19,16 +19,24 @@ import type { HeatFileJson } from '../src/lib/heat/format'
 const fake = vi.hoisted(() => ({
   saved: null as StoredCopy | null,
   fail: null as unknown,
+  notSaved: false,
   reads: 0,
   dayReads: 0,
   refreshes: [] as (boolean | undefined)[],
+  /** What each refresh was handed: whether to go on with earlier days. */
+  deps: [] as { fillEarlierDays?: () => boolean }[],
+  /** Holds each refresh until let go, when set. */
+  hold: null as Promise<void> | null,
+  /** Holds reading the earlier days until let go, when set. */
+  holdDays: null as Promise<void> | null,
+  available: true,
 }))
 
 vi.mock('../src/lib/feeds/client', async (original) => ({
   ...(await original<typeof import('../src/lib/feeds/client')>()),
   // A bucket is set up (the test site's own copy, say): without one the layer isn't offered.
   FEEDS_URL: 'https://tiles.example.test/',
-  feedAvailable: () => true,
+  feedAvailable: () => fake.available,
   readFeed: async () => {
     fake.reads++
     return fake.saved
@@ -36,18 +44,23 @@ vi.mock('../src/lib/feeds/client', async (original) => ({
   feedDayList: async () => (fake.saved ? [fake.saved.day, '2026-07-19'] : []),
   readFeedDay: async () => {
     fake.dayReads++
+    if (fake.holdDays) await fake.holdDays
     return null
   },
-  refreshFeed: async (_source: unknown, deps?: { direct?: boolean }): Promise<RefreshResult<unknown>> => {
+  refreshFeed: async (_source: unknown, deps?: { direct?: boolean; fillEarlierDays?: () => boolean }): Promise<RefreshResult<unknown>> => {
     fake.refreshes.push(deps?.direct)
+    fake.deps.push(deps ?? {})
+    if (fake.hold) await fake.hold
     if (fake.fail) return { status: 'kept', copy: fake.saved, problem: fake.fail, earlierDays: Promise.resolve([]) }
     fake.saved = { ...fake.saved!, checkedAt: Date.now() }
-    return { status: 'current', copy: fake.saved, earlierDays: Promise.resolve([]) }
+    return { status: 'current', copy: fake.saved, ...(fake.notSaved ? { notSaved: new Error('full') } : {}), earlierDays: Promise.resolve([]) }
   },
 }))
 
 const { useHeatDetections } = await import('../src/hooks/useHeatDetections')
-const { heatFeedData } = await import('../src/lib/heat/feed')
+const { heatFeedData, mergeHeatDays, feedWindowStart } = await import('../src/lib/heat/feed')
+const { default: HeatLayerRow } = await import('../src/components/HeatLayerRow')
+const { whenLabel } = await import('../src/lib/feeds/age')
 const { netError } = await import('../src/lib/net')
 
 const H = 3600_000
@@ -70,6 +83,11 @@ beforeEach(() => {
   vi.useFakeTimers({ now: NOW })
   fake.saved = copy(NOW - 2 * H)
   fake.fail = null
+  fake.notSaved = false
+  fake.deps = []
+  fake.hold = null
+  fake.holdDays = null
+  fake.available = true
   fake.reads = 0
   fake.dayReads = 0
   fake.refreshes = []
@@ -180,4 +198,111 @@ describe('the Heat detections switch', () => {
     expect(fake.refreshes).toHaveLength(0)
     expect(said).toEqual([{ message: expect.stringMatching(/^Couldn't load heat detections: there is no signal\. None are saved on this phone yet/), error: true }])
   })
+
+  it('switched off while an update is under way: no earlier day starts downloading, and nothing is said about heat', async () => {
+    fake.fail = netError('no-answer', 'x')
+    let letGo!: () => void
+    fake.hold = new Promise<void>((ok) => (letGo = ok))
+    await mount()
+    await act(async () => state.toggle())
+    await settle()
+    expect(fake.refreshes).toHaveLength(1)
+    // While it is on, the earlier days may come.
+    expect(fake.deps[0].fillEarlierDays?.()).toBe(true)
+    await act(async () => state.toggle())
+    expect(fake.deps[0].fillEarlierDays?.()).toBe(false)
+    await act(async () => letGo())
+    await settle()
+    expect(said).toEqual([])
+  })
+
+  it('switched on again within 15 minutes after a first download that failed: asked for again at once', async () => {
+    fake.saved = null
+    fake.fail = netError('no-answer', 'x')
+    await mount()
+    await act(async () => state.toggle())
+    await settle()
+    expect(fake.refreshes).toHaveLength(1)
+    await act(async () => state.toggle())
+    await act(async () => void (await vi.advanceTimersByTimeAsync(60_000)))
+    fake.fail = null
+    fake.saved = copy(NOW)
+    await act(async () => state.toggle())
+    await settle()
+    expect(fake.refreshes).toHaveLength(2)
+  })
+
+  it('before the earlier days are read, nothing is claimed about what the phone holds', async () => {
+    let letGo!: () => void
+    fake.holdDays = new Promise<void>((ok) => (letGo = ok))
+    fake.saved = copy(NOW - 5 * 60_000)
+    await mount()
+    await act(async () => state.toggle())
+    await settle()
+    expect(fake.reads).toBe(1)
+    expect(state.reading).toBe(true)
+    expect(state.set).toBeNull()
+    expect(state.shown).toBeNull()
+    await act(async () => letGo())
+    await settle()
+    expect(state.reading).toBe(false)
+    expect(state.shown!.detections).toHaveLength(1)
+  })
+
+  it('a phone too full to keep them: says so, once', async () => {
+    fake.notSaved = true
+    await mount()
+    await act(async () => state.toggle())
+    await settle()
+    expect(said).toEqual([{ message: "Heat detections updated, but this phone couldn't save them: it may be full. They're shown until the app closes.", error: true }])
+    await act(async () => void (await vi.advanceTimersByTimeAsync(2 * H)))
+    expect(said).toHaveLength(1)
+  })
+
+  it('with nowhere to get them from: not offered, not on even if left on, and nothing read', async () => {
+    fake.available = false
+    localStorage.setItem('carmanah-heat-enabled', '1')
+    await mount()
+    await act(async () => state.toggle())
+    await settle()
+    expect(state.configured).toBe(false)
+    expect(state.enabled).toBe(false)
+    expect(fake.reads).toBe(0)
+    expect(fake.refreshes).toHaveLength(0)
+  })
 })
+
+describe('the Heat detections row', () => {
+  let rowRoot: Root
+  afterEach(async () => {
+    await act(async () => rowRoot?.unmount())
+  })
+  async function row(props: Partial<Parameters<typeof HeatLayerRow>[0]>) {
+    const el = document.createElement('div')
+    rowRoot = createRoot(el)
+    await act(async () =>
+      rowRoot.render(createElement(HeatLayerRow, { enabled: true, set: null, refreshing: false, now: NOW, onToggle: () => {}, onRefresh: () => {}, ...props })),
+    )
+    return el
+  }
+  const dayAndAHalf = () => {
+    const { set } = heatFeedData([CSV], NOW)
+    return mergeHeatDays([set], undefined, (s) => feedWindowStart(s.madeAt))!
+  }
+
+  it('a day and a half of data: the key stops at "1 to 2 days ago", and says since when', async () => {
+    const el = await row({ set: dayAndAHalf() })
+    const key = el.querySelector('.heat-steps')!.textContent!
+    expect(key).toContain('1 to 2 days ago')
+    expect(key).not.toContain('2 to 5 days ago')
+    expect(el.textContent).toContain(`Data from ${whenLabel(feedWindowStart(NOW))}: nothing older is on this phone.`)
+    expect(el.querySelector('.meta')!.textContent).toBe(`Updated just now · 1 shown, data from ${whenLabel(feedWindowStart(NOW))}`)
+  })
+
+  it('off: nothing on the map, so nothing about what is shown', async () => {
+    const el = await row({ enabled: false, set: dayAndAHalf(), now: NOW + 5 * 60_000 })
+    expect(el.querySelector('.meta')!.textContent).toBe('Off · updated 5 min ago')
+    expect(el.querySelector('.heat-steps')).toBeNull()
+  })
+})
+

@@ -4,7 +4,7 @@ import { heatSource } from '../lib/feeds/heat'
 import type { FeedSource } from '../lib/feeds/source'
 import { decodeHeatCopies, heatOnPhone } from '../lib/heat/feed'
 import { FUTURE_SLACK_MS, type HeatFileJson, type HeatSet } from '../lib/heat/format'
-import { heatProblem } from '../lib/heat/layer'
+import { heatNotSaved, heatProblem } from '../lib/heat/layer'
 import { netError } from '../lib/net'
 import { useFeed, type RefreshWhy } from './useFeed'
 
@@ -31,6 +31,8 @@ export interface HeatDetections {
   shown: HeatSet | null
   /** Copies made more than a day after the phone's clock are left out until it is set right. */
   clockBehind: boolean
+  /** On, and the heat kept on the phone is still being read: nothing may be said about it yet. */
+  reading: boolean
   refreshing: boolean
   /** The clock the marks are aged by; moves every few minutes while the layer is on. */
   now: number
@@ -43,24 +45,40 @@ export interface HeatDetections {
  * docs/heat-detections.md), switched on in Layers. While it is on, the
  * feed keeps itself current from our copy (useFeed: on opening, when the
  * app comes back to the front or gets signal, and hourly), and the days
- * kept on the phone are put together, so the last 5 days stay offline with
- * their age. With the layer off nothing is read or fetched. A phone can't
- * fetch NASA's files itself (no CORS), so with no bucket the layer isn't
- * offered.
+ * kept on the phone are put together, so what it holds of the last 5 days
+ * stays offline with its age. With the layer off nothing is read or fetched
+ * by itself, no earlier day starts downloading, and nothing is said. A phone
+ * can't fetch NASA's files itself (no CORS), so with no bucket the layer
+ * isn't offered.
  */
 export function useHeatDetections(notify: (message: string, isError?: boolean) => void): HeatDetections {
   const configured = feedAvailable(heatSource as FeedSource<unknown, unknown>)
   const [enabled, setEnabled] = useState(() => configured && localStorage.getItem(ENABLED_KEY) === '1')
+  // The switch as it is this moment (a refresh that ends after it is switched off reads it).
+  const enabledRef = useRef(enabled)
   const [now, setNow] = useState(() => Date.now())
   const notifyRef = useRef(notify)
   notifyRef.current = notify
+  const toldNotSaved = useRef(false)
 
   const onResult = useCallback((r: RefreshResult<HeatFileJson>, why: RefreshWhy) => {
-    // Said when asked for (↻) or on switching on / opening with the layer on; the hourly checks are quiet.
-    if (why === 'auto' || r.status !== 'kept') return
-    notifyRef.current(heatProblem(r.problem, r.copy?.checkedAt ?? null, Date.now()), true)
+    // Said when asked for (↻), or on switching on / opening with the layer on, if it is still on;
+    // the hourly checks are quiet.
+    if (why === 'auto' || (why === 'start' && !enabledRef.current)) return
+    if (r.notSaved && !toldNotSaved.current) {
+      toldNotSaved.current = true
+      notifyRef.current(heatNotSaved(), true)
+      return
+    }
+    if (r.status === 'kept') notifyRef.current(heatProblem(r.problem, r.copy?.checkedAt ?? null, Date.now()), true)
   }, [])
-  const feed = useFeed(heatSource, { wanted: enabled, read: enabled, onResult })
+  const feed = useFeed(heatSource, {
+    wanted: enabled,
+    read: enabled,
+    onResult,
+    // Earlier days (up to ~4.5 MB each) only while the layer is on: switched off, no more start.
+    deps: { fillEarlierDays: () => enabledRef.current },
+  })
 
   // Which copy is on the phone: an hourly check that finds nothing new hands back the same copy as a new
   // object (only its check time moves), and the days needn't be read or put together again for that.
@@ -70,7 +88,7 @@ export function useHeatDetections(notify: (message: string, isError?: boolean) =
   copyRef.current = copy
 
   // The earlier days kept on the phone, read while the layer is on, again when the copy's day or the days change.
-  const [earlier, setEarlier] = useState<HeatFileJson[]>([])
+  const [earlier, setEarlier] = useState<{ day: string; data: HeatFileJson[] } | null>(null)
   const shownDay = copy?.day
   useEffect(() => {
     if (!enabled || !shownDay) return
@@ -82,20 +100,28 @@ export function useHeatDetections(notify: (message: string, isError?: boolean) =
         const d = await readFeedDay(heatSource, day)
         if (d) out.push(d.data)
       }
-      if (live) setEarlier(out)
+      if (live) setEarlier({ day: shownDay, data: out })
     })()
     return () => {
       live = false
     }
   }, [enabled, shownDay, feed.daysVersion])
+  // Put together only once the earlier days beside this copy have been read: before that, what is held is
+  // unknown, so nothing is said about it ("no heat since…" would be wrong for a moment at every switch-on).
+  const daysRead = !!copy && earlier?.day === copy.day
 
   // Each read once; put together again only when a copy changes, or which are ahead of the clock does.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const latest = useMemo(() => decodeHeatCopies(copyRef.current && { data: copyRef.current.data, checkedAt: 0 }, [])[0] ?? null, [copyKey])
-  const older = useMemo(() => decodeHeatCopies(null, earlier), [earlier])
+  const older = useMemo(() => decodeHeatCopies(null, earlier?.data ?? []), [earlier])
   const ahead = [latest, ...older].map((s) => !!s && s.madeAt > now + FUTURE_SLACK_MS).join()
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const merged = useMemo(() => heatOnPhone(latest ? [latest, ...older] : older, now), [latest, older, ahead])
+  const complete = useMemo(() => (daysRead ? heatOnPhone(latest ? [latest, ...older] : older, now) : null), [daysRead, latest, older, ahead])
+  // A new day's copy: the last whole picture stays on screen while its days are read (milliseconds).
+  const lastComplete = useRef<typeof complete>(null)
+  if (complete) lastComplete.current = complete
+  const merged = complete ?? lastComplete.current ?? { set: null, clockBehind: false }
+  const reading = enabled && (!feed.loaded || (!!copy && !complete && !lastComplete.current))
   // "Updated" as of the newest copy's last check, when that copy is the one shown.
   const checkedAt = copy?.checkedAt
   const set = useMemo(
@@ -130,21 +156,23 @@ export function useHeatDetections(notify: (message: string, isError?: boolean) =
     if (!feed.copy && !navigator.onLine) notifyRef.current(heatProblem(netError('offline', 'offline'), null, Date.now()), true)
   }, [enabled, feed.loaded, feed.copy])
 
+  const { refresh: feedRefresh, loaded, copy: held } = feed
   const toggle = useCallback(() => {
     if (!configured) return
-    setEnabled((prev) => {
-      const next = !prev
-      localStorage.setItem(ENABLED_KEY, next ? '1' : '0')
-      // Switched on, the copy is read and, if it is old, refreshed (useFeed).
-      if (next) askedOn.current = true
-      return next
-    })
-  }, [configured])
+    const next = !enabledRef.current
+    enabledRef.current = next
+    localStorage.setItem(ENABLED_KEY, next ? '1' : '0')
+    setEnabled(next)
+    if (!next) return
+    // Switched on, the copy is read and, if it is old, refreshed (useFeed). With none on the phone (a first
+    // download that failed), it is asked for at once, not 15 minutes after the last try.
+    askedOn.current = true
+    if (loaded && !held && navigator.onLine) void feedRefresh('start')
+  }, [configured, loaded, held, feedRefresh])
 
-  const { refresh: feedRefresh } = feed
   const refresh = useCallback(async () => {
     await feedRefresh('manual')
   }, [feedRefresh])
 
-  return { configured, enabled, set, shown: enabled ? merged.set : null, clockBehind, refreshing: feed.refreshing, now, toggle, refresh }
+  return { configured, enabled, set, shown: enabled ? merged.set : null, clockBehind, reading, refreshing: feed.refreshing, now, toggle, refresh }
 }

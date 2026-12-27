@@ -6,15 +6,18 @@
 //
 // Shared by the app and the job: no DOM, no Node, imports carry .ts.
 
+import { inputKind, splitCsvLine } from '../heat/convert.ts'
 import {
   FIRMS_CANADA_7D,
   FIRMS_FILE_MAX_BYTES,
+  firmsFileProblem,
   HEAT_FEED_ID,
   HEAT_FEED_MAX_BYTES,
   heatFeedData,
   heatImplausible,
   parseHeatFeedData,
   sameHeatData,
+  type FirmsFile,
 } from '../heat/feed.ts'
 import { decodeHeatFile, type HeatFileJson } from '../heat/format.ts'
 import type { FeedSource, GetJson } from './source.ts'
@@ -26,28 +29,56 @@ export const HEAT_FEED_CREDIT = {
     'Heat detections: Canadian Forest Service. Canadian Wildland Fire Information System (CWFIS), Natural Resources Canada, Canadian Forest Service, Northern Forestry Centre, Edmonton, Alberta. Contains information licensed under the Open Government Licence – Canada.',
 } as const
 
-/** NASA's three files, one after another, then the day file's data as of `now`. */
-async function fetchFirms(get: GetJson, now: number): Promise<HeatFileJson> {
+/** Wait before asking NASA again, once: a passing fault shouldn't turn the run red (GitHub emails each red run). */
+const RETRY_WAIT_MS = 20_000
+
+/** One of NASA's files, asked for again once if it fails. */
+async function getOnce(get: GetJson, f: FirmsFile, retryWaitMs: number): Promise<string> {
+  try {
+    return await get.text(f.url, f.what)
+  } catch {
+    await new Promise((ok) => setTimeout(ok, retryWaitMs))
+    return get.text(f.url, f.what)
+  }
+}
+
+/**
+ * NASA's three files, one after another, each judged on its own (a web page
+ * in its place, no rows at all, mostly rows that can't be read: the run
+ * fails and says which file), then the day file's data as of `now`.
+ */
+async function fetchFirms(get: GetJson, now: number, retryWaitMs: number): Promise<HeatFileJson> {
   const texts: string[] = []
-  for (const f of FIRMS_CANADA_7D) texts.push(await get.text(f.url, f.what))
-  return heatFeedData(texts, now).data
+  for (const f of FIRMS_CANADA_7D) {
+    const text = await getOnce(get, f, retryWaitMs)
+    const kind = inputKind(splitCsvLine(text.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0] ?? ''))
+    const wanted = f.sats.includes('Aqua') ? 'firms-modis' : 'firms-viirs'
+    if (kind !== wanted) throw new Error(`${f.what} isn't one of NASA's hotspot files (a web page in its place?)`)
+    texts.push(text)
+  }
+  const { data, perFile } = heatFeedData(texts, now)
+  FIRMS_CANADA_7D.forEach((f, i) => {
+    const why = firmsFileProblem(f, perFile[i])
+    if (why) throw new Error(why)
+  })
+  return data
 }
 
 const asSet = (data: HeatFileJson) => decodeHeatFile(data, Infinity).set
 
 /**
  * The feed, with the clock it dates a fetch by when the job doesn't hand it
- * the run's time (tests pass their own).
+ * the run's time, and the wait before asking NASA again (tests pass their own).
  */
-export function heatFeedSource(clock: () => number = Date.now): FeedSource<HeatFileJson, HeatFileJson> {
+export function heatFeedSource(clock: () => number = Date.now, retryWaitMs = RETRY_WAIT_MS): FeedSource<HeatFileJson, HeatFileJson> {
   return {
     id: HEAT_FEED_ID,
     name: 'heat detections',
     publisher: 'NASA FIRMS',
     credit: HEAT_FEED_CREDIT['nasa-firms'],
     creditOf: (data) => HEAT_FEED_CREDIT[data.source] ?? HEAT_FEED_CREDIT['nasa-firms'],
-    // All three files or nothing: a copy missing a satellite would look like less heat.
-    fetchDirect: (get, _key, now) => fetchFirms(get, now ?? clock()),
+    // All three files or nothing, each judged on its own: a copy missing a satellite would look like less heat.
+    fetchDirect: (get, _key, now) => fetchFirms(get, now ?? clock(), retryWaitMs),
     // Job only: NASA's server sends no CORS headers. With no bucket the layer isn't offered.
     phoneFetch: false,
     parse: parseHeatFeedData,

@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       accept_drop:
-        description: Publish the fire data even though it looked implausible (only after checking BC Wildfire Service's own map)
+        description: Publish fire data or heat detections even though they looked implausible, every source that did (only after checking BC Wildfire Service's own map, and NASA FIRMS's for heat)
         type: boolean
         default: false
       start_fire_data_afresh:
