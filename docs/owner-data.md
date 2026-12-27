@@ -34,8 +34,9 @@ hand-off (the website, or a signed-out phone) the owner is `guest`.
 | The last points of a track being recorded, kept as Maps leaves the screen in case the database write doesn't finish | localStorage `carmanah-maps.<ownerId>.track-tail.<id>.<page>` (gone once the database has them) | yes |
 | A recording discarded whose removal failed | localStorage `carmanah-maps.<ownerId>.track-gone.<id>` (gone once it is removed) | yes |
 | Daily data: live fires (BC Wildfire Service), and later heat detections: the copy shown and five days of each ([daily-fire-data.md](daily-fire-data.md)) | IndexedDB `carmanah-feeds` (stores `latest`, `days`, `dayMeta`; keys `<feed>` and `<feed>/<YYYY-MM-DD>`). Older versions kept one copy of the fires in `carmanah-maps` → `kv` (`livefires`); the page moves it over once, with no signal needed, and removes that key | no, shared; never touched by removing a person |
+| The last heat detections downloaded (NASA's, [heat-detections.md](heat-detections.md)) | IndexedDB `carmanah-maps` → `kv` (`heatdetections`) | no, shared |
 | Offline map packs | `maps/_packs/<packId>/` | no, shared: nothing of any one person in them. "My area" is saved as a box around the area, named by where it is (`src/lib/packs/my-area.ts`). One an older version saved (only on the test website) is renamed in place at the next start and its outline dropped; its map files and folder name stay, and an unfinished download of one finishes first |
-| Display toggles: grid, basemap choice, live-fire layer on/off, GPS averaging | localStorage `carmanah-grid`, `carmanah-basemap`, `carmanah-live-*`, `carmanah-gps-average` | no, per phone |
+| Display toggles: grid, basemap choice, live-fire layer on/off, heat detections on/off, GPS averaging | localStorage `carmanah-grid`, `carmanah-basemap`, `carmanah-live-*`, `carmanah-heat-enabled`, `carmanah-gps-average` | no, per phone |
 
 `store.ts` and `mydata.ts` keep their exported functions. They now read and
 write the page owner's database. `getCached`/`setCached` are personal, except

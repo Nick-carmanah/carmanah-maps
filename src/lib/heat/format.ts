@@ -206,8 +206,24 @@ const optional = (v: unknown, min: number, max: number): number | null | undefin
 const MAX_PIXEL_KM = 10
 /** Hotter than any wildfire pixel: something is wrong with the row. */
 const MAX_FRP_MW = 100_000
-/** A row this far from the file's own window (minutes) is not trusted. */
+/** A row this much older than the file's own window (minutes) is not trusted… */
 const SLACK_MIN = 24 * 60
+/** …nor one this much later than the file says it was made (the converter keeps none past an hour). */
+const AHEAD_MIN = 60
+/**
+ * A file made more than this after the phone's clock says now is not read:
+ * its heat would all show as new. A phone whose clock is a little slow still
+ * reads a fresh file.
+ */
+export const FUTURE_SLACK_MS = 24 * 3_600_000
+/** The first VIIRS detections are from 2012: a file made before then is not a real one. */
+const EARLIEST_MADE = Date.UTC(2012, 0, 1)
+/**
+ * Rows looked at, at most: every row a file within MAX_FILE_BYTES can hold.
+ * They are all read and sorted before the newest MAX_DETECTIONS are kept, so
+ * a file in any order keeps its newest.
+ */
+const MAX_ROWS_READ = 1_000_000
 
 export interface DecodeResult {
   set: HeatSet
@@ -217,10 +233,11 @@ export interface DecodeResult {
 
 /**
  * Read a heat detections file (text or parsed JSON). Throws HeatFileError when
- * it isn't one, or is from a newer version of the app. Bad rows are skipped,
- * and more than MAX_DETECTIONS are cut to the newest.
+ * it isn't one, is from a newer version of the app, or is dated later than the
+ * phone's clock allows. Bad rows are skipped, and more than MAX_DETECTIONS are
+ * cut to the newest (and the set says so).
  */
-export function decodeHeatFile(input: string | unknown): DecodeResult {
+export function decodeHeatFile(input: string | unknown, now: number = Date.now()): DecodeResult {
   let raw: unknown = input
   if (typeof input === 'string') {
     if (input.length > MAX_FILE_BYTES) throw new HeatFileError('The heat detections file is too big to read.')
@@ -240,8 +257,11 @@ export function decodeHeatFile(input: string | unknown): DecodeResult {
   }
   const source = raw.source as HeatSourceId
   if (!HEAT_SOURCES.includes(source)) throw new HeatFileError("The heat detections file doesn't say where it came from.")
-  const madeAt = typeof raw.madeAt === 'string' ? Date.parse(raw.madeAt) : NaN
-  if (!Number.isFinite(madeAt)) throw new HeatFileError("The heat detections file doesn't say when it was made.")
+  const madeAt = typeof raw.madeAt === 'string' && raw.madeAt.length <= 40 ? Date.parse(raw.madeAt) : NaN
+  if (!Number.isFinite(madeAt) || madeAt < EARLIEST_MADE) throw new HeatFileError("The heat detections file doesn't say when it was made.")
+  if (madeAt > now + FUTURE_SLACK_MS) {
+    throw new HeatFileError("The heat detections file is dated in the future. Check the phone's date and time.")
+  }
   const hours = finite(raw.hours) && raw.hours > 0 && raw.hours <= 24 * 30 ? raw.hours : MAX_AGE_HOURS
   const bb = raw.bbox
   const bbox: Bbox =
@@ -262,24 +282,22 @@ export function decodeHeatFile(input: string | unknown): DecodeResult {
   // Rows older than the window, or far newer than the file, aren't trusted.
   const madeMin = madeAt / 60_000
   const earliest = madeMin - hours * 60 - SLACK_MIN
-  const latest = madeMin + SLACK_MIN
-  const detections: HeatDetection[] = []
+  const latest = madeMin + AHEAD_MIN
+  const all: HeatDetection[] = []
   let skipped = 0
-  for (const row of rows) {
-    if (detections.length >= MAX_DETECTIONS) break
-    const d = readRow(row, t0, sats, earliest, latest)
-    if (d) detections.push(d)
+  const read = Math.min(rows.length, MAX_ROWS_READ)
+  for (let r = 0; r < read; r++) {
+    const d = readRow(rows[r], t0, sats, earliest, latest)
+    if (d) all.push(d)
     else skipped++
   }
-  // Newest first, whatever order the file was in.
-  detections.sort((a, b) => b.t - a.t)
-  const found = finite(raw.found) && raw.found >= detections.length ? Math.round(raw.found) : detections.length
-  const thinned = THINNED.includes(raw.thinned as Thinned) ? (raw.thinned as Thinned) : 'none'
-  const cut = rows.length > MAX_DETECTIONS
-  return {
-    set: { source, madeAt, hours, bbox, found, thinned: cut && thinned === 'none' ? 'oldest' : thinned, detections },
-    skipped,
-  }
+  // Newest first, whatever order the file was in; then the newest MAX_DETECTIONS.
+  all.sort((a, b) => b.t - a.t)
+  const cut = all.length > MAX_DETECTIONS || rows.length > MAX_ROWS_READ
+  const detections = all.length > MAX_DETECTIONS ? all.slice(0, MAX_DETECTIONS) : all
+  const found = Math.max(all.length, finite(raw.found) && raw.found <= 1e9 ? Math.round(raw.found) : 0)
+  const thinned = cut ? 'oldest' : THINNED.includes(raw.thinned as Thinned) ? (raw.thinned as Thinned) : 'none'
+  return { set: { source, madeAt, hours, bbox, found, thinned, detections }, skipped }
 }
 
 function readRow(

@@ -38,16 +38,36 @@ not every heat detection is a wildfire.
   the satellite's sweep (a VIIRS pixel can be 800 m wide there; MODIS up to
   4.8 km). The squares fade as they age and the oldest have a dashed edge.
   From zoom 13 each square says its age ("9 h").
-- **Tap one** (a tap within about 14 px counts, for gloves): when it was seen
+- **Tap one**: when it was seen
   (local time and "x hours ago"), which satellite, how sure it is, how much
   heat, and one plain line: "Heat somewhere inside this square, about 380 m
   by 590 m. The mark is the square's middle, not the fire." Navigate, Add to
   route, and **Mark as a hotspot**, which saves a Hotspot pin of your own at
   the square's middle with all of that in its notes, and opens it to change.
+  A tap within about 14 px of a mark counts, for gloves. It opens the mark
+  unless something under the finger is itself something you aim at: one of
+  your own lines (a saved track included) or an area's drawn edge, one of your
+  pins, a built-in pin, or a fire's point. Inside one of your areas or a
+  fire's perimeter, where most heat lies, the mark beside the finger opens.
 - **Send this area as a map** prints the detections on the map as the screen
   shows them, with a line in the credits: "Heat detections: NASA FIRMS, as of
-  … UTC, newest detection … UTC. Each square is the satellite pixel that saw
-  heat. Not for tactical decisions (LANCE disclaimer, earthdata.nasa.gov)."
+  … UTC. Each square is the satellite pixel that saw heat. Not for tactical
+  decisions." If the file was cut to its newest detections, or the area held
+  more than the 20,000 squares one map draws, the line says so ("only the
+  newest 100,000 of 211,865: there may have been heat where there is no
+  square"; "only the newest 20,000 squares drawn here"). The notes beside the
+  scale bar get smaller (from 5.6 pt down to 4.4 pt) only when they wouldn't
+  otherwise all fit: a letter page standing up with the grid, live fires and
+  heat on needs it.
+
+  | Page, with the UTM grid and live fires on | No heat | NASA heat | NRCan heat, cut, squares capped |
+  |---|---|---|---|
+  | Letter or Legal, standing up | 5.6 pt | 4.8 pt | 4.4 pt |
+  | Letter or Legal on its side; Tabloid either way | 5.6 pt | 5.6 pt | 5.6 pt |
+
+  The smallest, rendered at 232 dpi (a made-up page: a plain grey map):
+
+  ![The footer's notes at 4.4 pt](heat-detections/print-footer-smallest.png)
 
 ### The note, word for word
 
@@ -89,7 +109,12 @@ no mark doesn't mean no fire."
 The last set downloaded stays on the phone (the shared cache, beside Live
 fires) and is shown with its age. After a day the row says "Old: updated
 36 h ago … Tap ↻ with signal." in the warning colour; after 5 days nothing
-is left to show and it says so. The marks re-age every few minutes as the
+is left to show and it says so. A file dated more than a day after the
+phone's clock isn't read ("Couldn't update heat detections: the heat
+detections file is dated in the future. Check the phone's date and time.
+Showing the ones saved 3 h ago."): its heat would all show as new. The heat
+already on the phone stays, and so does a saved copy if the phone's clock is
+later set back: it is checked against when it was saved. The marks re-age every few minutes as the
 clock moves, with no download. The download uses the app's time limit
 (docs/no-signal.md): one weak bar gives up after about 8 s of silence and
 says so ("Couldn't update heat detections: the signal is too weak…
@@ -190,7 +215,7 @@ Shown in the map's corner while the layer is on, the way the others are
 | `src/lib/heat/load.ts` | Getting the file (with the app's time limit and the size cap) and reading back the saved copy. |
 | `src/hooks/useHeatDetections.ts` | The switch, the saved copy, ↻, re-ageing as the clock moves. |
 | `src/map/heat-layers.ts` | The map's layers: marks, squares made only for what is in view, the credit on the sources. |
-| `src/map/tap-target.ts` | What a tap opens. Heat comes after the person's own pins, built-in pins and a fire's point, and before the person's own lines and areas, so a detection inside a drawn area opens. A fire's point now also wins over a drawn area, as a built-in pin does. |
+| `src/map/tap-target.ts` | What a tap opens. Heat comes after the person's own pins, built-in pins and a fire's point, and before the person's own lines and areas, so a detection inside a drawn area opens. A fire's point now also wins over a drawn area, as a built-in pin does. A tap a finger's width off a heat mark opens it unless a line, an area's edge, a pin or a fire's point is under the finger (`pickTap`). |
 | `src/components/HeatLayerRow.tsx`, `HeatSheet.tsx`, `HeatDetections.css` | The row and key in Layers, and the card. |
 | `src/theme.css` | `--heat-h12`, `--heat-h24`, `--heat-d2`, `--heat-d5`, `--heat-edge`, `--heat-halo`: the same in both looks, since the map under them doesn't change. test/theme.test.ts checks each mark shows over satellite, streets, forest and a white GeoPDF. |
 

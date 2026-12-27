@@ -39,7 +39,7 @@ import {
 } from './satellite-source'
 import { registerSatelliteProtocol } from './satellite-protocol'
 import { fillInMapWorkers } from '../lib/old-safari'
-import { pickTapTarget, tapKind } from './tap-target'
+import { pickTap, tapKind } from './tap-target'
 import type { HeatSet } from '../lib/heat/format'
 import { addHeatLayers, HEAT_TAP_LAYERS, HEAT_TAP_SLOP_PX, setHeatData, updateHeatSquares } from './heat-layers'
 import { registerPackProtocol } from '../lib/packs/protocol'
@@ -574,7 +574,7 @@ export default function MapView({
         onDropPinRef.current([e.lngLat.lng, e.lngLat.lat])
         return
       }
-      const rendered = pickTapTarget([...map.queryRenderedFeatures(e.point), ...heatNear(map, e.point)])
+      const rendered = pickTap(map.queryRenderedFeatures(e.point), () => heatNear(map, e.point))
       if (!rendered) return
       const kind = tapKind(rendered.layer.id)
       if (kind === 'feature') {
@@ -1063,8 +1063,9 @@ function setEarlierEdge(map: MlMap, edge: { day: string; data: FeatureCollection
 
 /**
  * Heat detections near a tap, nearest first: their marks are small, and a
- * finger in a glove is not. What is right under the finger comes first anyway
- * (the map's own list goes before these).
+ * finger in a glove is not. Asked for only when nothing a finger aims at is
+ * right under it: nothing, or only the inside of an area or a fire's
+ * perimeter (pickTap in tap-target.ts).
  */
 type Hit = ReturnType<MlMap['queryRenderedFeatures']>[number]
 
