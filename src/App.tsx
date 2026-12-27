@@ -39,7 +39,7 @@ import {
 import { commitImport, deleteLayersAndFeatures, loadMyData } from './lib/mydata'
 import { symbolPng } from './lib/symbols'
 import { boundsOf } from './lib/geo'
-import { legacyLiveFires, liveFiresNote, liveFiresOf, liveFiresProblem } from './lib/livefires'
+import { legacyLiveFires, liveFiresNote, liveFiresNotSaved, liveFiresOf, liveFiresProblem } from './lib/livefires'
 import { firesSource, type FiresData } from './lib/feeds/fires'
 import { feedDayList, readFeedDay, type RefreshResult } from './lib/feeds/client'
 import type { FiresHistory } from './lib/feeds/fires'
@@ -167,7 +167,14 @@ export default function App() {
   const liveEnabledRef = useRef(liveEnabled)
   liveEnabledRef.current = liveEnabled
   const hasFirePacks = useHasFirePacks()
+  const toldNotSaved = useRef(false)
   const onFiresResult = useCallback((r: RefreshResult<FiresData>, why: RefreshWhy) => {
+    // A phone that won't keep them is said once, whenever: the fires shown go when the app closes.
+    if (r.notSaved && !toldNotSaved.current) {
+      toldNotSaved.current = true
+      showToastRef.current(liveFiresNotSaved(r.copy?.data.points.features.length ?? 0), true)
+      return
+    }
     // Said out loud when asked for (↻), or on opening with the layer on, as before; otherwise quietly.
     if (why === 'auto' || (why === 'start' && !liveEnabledRef.current)) return
     if (r.status === 'kept') showToastRef.current(liveFiresProblem(r.problem, r.copy?.checkedAt ?? null), true)
@@ -175,11 +182,14 @@ export default function App() {
   }, [])
   const fireFeed = useFeed(firesSource, {
     wanted: liveEnabled || hasFirePacks,
+    // With the layer off (kept current only for saved fire maps), the automatic checks go to our own copy
+    // only, never to BC Wildfire Service itself (docs/daily-fire-data.md §1, §9: Nick's to widen).
+    direct: liveEnabled,
     legacy: legacyLiveFires,
     onResult: onFiresResult,
   })
   const liveData = useMemo(() => liveFiresOf(fireFeed.copy), [fireFeed.copy])
-  useFireAreaNotices(liveData, (m) => showToastRef.current(m))
+  useFireAreaNotices(liveData, (m) => showToastRef.current(m), fireFeed.refresh)
   // "Edge on an earlier day": the days kept (one a day, five days), and the one shown.
   const [fireDays, setFireDays] = useState<string[]>([])
   const [earlierEdge, setEarlierEdge] = useState<{ day: string; fetchedAt: number; data: FiresHistory } | null>(null)
@@ -191,7 +201,7 @@ export default function App() {
     return () => {
       live = false
     }
-  }, [fireFeed.copy])
+  }, [fireFeed.copy, fireFeed.daysVersion])
   const showEarlierDay = useCallback(async (day: string | null) => {
     if (!day) return setEarlierEdge(null)
     const d = await readFeedDay(firesSource, day)

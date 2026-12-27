@@ -17,7 +17,7 @@ export function useHasFirePacks(): boolean {
  * says once per map, while the app is open, when a fire has outgrown an
  * offline map saved from it.
  */
-export function useFireAreaNotices(fires: LiveFires | null, notify: (message: string) => void): void {
+export function useFireAreaNotices(fires: LiveFires | null, notify: (message: string) => void, check?: (why: 'manual') => Promise<unknown>): void {
   const told = useRef(new Set<string>())
   const notifyRef = useRef(notify)
   notifyRef.current = notify
@@ -25,6 +25,12 @@ export function useFireAreaNotices(fires: LiveFires | null, notify: (message: st
   useEffect(() => {
     fireAreaWatch.setFires(fires ? { points: fires.points, perimeters: fires.perimeters, checkedAt: fires.fetchedAt } : null)
   }, [fires])
+
+  // The Offline maps sheet's "Check now": a refresh asked for, so BC Wildfire Service may be asked too.
+  useEffect(() => {
+    fireAreaWatch.setCheck(check ? () => check('manual').then(() => undefined) : null)
+    return () => fireAreaWatch.setCheck(null)
+  }, [check])
 
   useEffect(
     () =>

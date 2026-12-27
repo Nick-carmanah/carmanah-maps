@@ -6,17 +6,18 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { Feature } from 'geojson'
-import { fireAreaState, type FiresNow } from '../src/lib/packs/follow'
-import { areaBbox, ringsHectares, type LonLat } from '../src/lib/packs/area'
+import { fireAreaState, followText, updateRequest, type FiresNow } from '../src/lib/packs/follow'
+import { areaBbox, coverArea, ringsHectares, simplifyArea, type LonLat, type PackArea } from '../src/lib/packs/area'
+import { earlierEdgeMeta } from '../src/components/LayerPanel'
 import { perimeterOf, type PackManifest } from '../src/lib/packs/manifest'
 import { squareRing } from './helpers/fake-bcws'
 
 const NOW = Date.parse('2026-08-15T18:00:00Z')
 const open = (ring: LonLat[]) => ring.slice(0, -1)
 
-/** A map saved on Aug 10 around a 10 km square fire, plus 5 km, 10 MB. */
-function savedMap(ring: LonLat[], extra: Partial<PackManifest> = {}): PackManifest {
-  const rings = [open(ring)]
+/** A map saved on Aug 10 around a 10 km square fire (or the rings given), plus 5 km, 10 MB. */
+function savedMap(ring: LonLat[] | LonLat[][], extra: Partial<PackManifest> = {}): PackManifest {
+  const rings = Array.isArray(ring[0][0]) ? (ring as LonLat[][]).map(open) : [open(ring as LonLat[])]
   return {
     format: 'carmanah-pack',
     version: 1,
@@ -82,7 +83,7 @@ describe('a map saved from a fire, against the fire today', () => {
   })
 
   it('no longer listed, with fire data from the last two days: out, with the space the map takes', () => {
-    expect(fireAreaState(savedMap(FIRE), today([]), NOW)).toEqual({ kind: 'out', fireNumber: 'K10001', bytes: 10_000_000 })
+    expect(fireAreaState(savedMap(FIRE), today([]), NOW)).toEqual({ kind: 'out', fireNumber: 'K10001', bytes: 10_000_000, asOf: NOW - 3600_000 })
     // Listed without a perimeter, or fire data too old to tell: not known.
     expect(fireAreaState(savedMap(FIRE), today([], { point: true }), NOW)).toMatchObject({ kind: 'unknown' })
     expect(fireAreaState(savedMap(FIRE), today([], { checkedAt: NOW - 72 * 3600_000 }), NOW)).toMatchObject({ kind: 'unknown' })
@@ -98,5 +99,69 @@ describe('a map saved from a fire, against the fire today', () => {
     const spot = squareRing(-121.2, 50.9, 2)
     const s = fireAreaState(savedMap(FIRE), today([FIRE_TODAY, spot]), NOW)
     expect(s).toMatchObject({ kind: 'grown', fireOutside: true })
+  })
+})
+
+/** Every tile, at every zoom, a map cut around `area` holds: what planCut and the small download take. */
+const tilesOf = (area: PackArea) => new Set(coverArea(simplifyArea(area, 14), 6, 14).flatMap((l) => l.keys.map((k) => `${l.z}/${k}`)))
+
+describe('an update never leaves the phone holding less ground', () => {
+  /** A ragged fire, as BCWS draws one: a point every 30 m, wobbling. */
+  const ragged = (lon: number, lat: number, km: number) => {
+    const r = squareRing(lon, lat, km, 30).map(([x, y], i) => [x + Math.sin(i / 3) * 0.002, y + Math.cos(i / 5) * 0.0013] as LonLat)
+    r[r.length - 1] = r[0]
+    return r
+  }
+
+  it('a perimeter redrawn smaller on one side, grown on another: the new map holds every tile the old one did', () => {
+    const was = ragged(-121.5, 50.5, 10)
+    const pack = savedMap(was)
+    const oldTiles = tilesOf({ rings: [open(was)], bufferM: 5000 })
+    // Today: the west edge mapped 2 km further east, the east edge 6 km further out.
+    const dLon = (km: number) => km / (111.32 * Math.cos((50.5 * Math.PI) / 180))
+    const nowRing = was.map(([x, y]) => [x < -121.5 ? x + dLon(2) : x + dLon(6), y] as LonLat)
+    const state = fireAreaState(pack, today([nowRing]), NOW)
+    if (state?.kind !== 'grown') throw new Error(`expected grown, got ${state?.kind}`)
+    const req = updateRequest(pack, state)
+    const newTiles = tilesOf(req.area)
+    const lost = [...oldTiles].filter((t) => !newTiles.has(t))
+    expect(lost).toEqual([])
+    expect(req).toMatchObject({ bufferKm: 5, areaHa: state.haNow, replaces: pack.id, fireNumber: 'K10001' })
+  })
+
+  it('a fire in two parts, today’s data missing one of them: that part’s ground stays too', () => {
+    const a = ragged(-121.5, 50.5, 6)
+    const b = ragged(-121.2, 50.7, 3)
+    const pack = savedMap([a, b])
+    const oldTiles = tilesOf({ rings: [open(a), open(b)], bufferM: 5000 })
+    const grownA = a.map(([x, y]) => [x > -121.5 ? x + 0.12 : x, y] as LonLat)
+    const state = fireAreaState(pack, today([grownA]), NOW)
+    if (state?.kind !== 'grown') throw new Error(`expected grown, got ${state?.kind}`)
+    const newTiles = tilesOf(updateRequest(pack, state).area)
+    expect([...oldTiles].filter((t) => !newTiles.has(t))).toEqual([])
+  })
+})
+
+describe('no "now" about old fire data without its date', () => {
+  const ha = (h: number) => `${Math.round(h)} ha`
+  const fiveDaysAgo = NOW - 5 * 24 * 3600_000
+
+  it('the line under a fire map says the date of the data it was worked out from', () => {
+    for (const fires of [today([FIRE_TODAY], { checkedAt: fiveDaysAgo }), today([grownEast(3)], { checkedAt: fiveDaysAgo })]) {
+      const state = fireAreaState(savedMap(FIRE), fires, NOW)!
+      const said = followText(state, NOW, ha)!
+      expect(said.text, state.kind).not.toMatch(/\bnow\b|today/)
+      expect(said.text, state.kind).toContain(new Date(fiveDaysAgo).toLocaleString('en-CA', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }))
+    }
+    // Fresh data may say "now".
+    expect(followText(fireAreaState(savedMap(FIRE), today([FIRE_TODAY]), NOW)!, NOW, ha)!.text).toMatch(/as it is now/)
+  })
+
+  it('Layers: "Solid" is the latest copy, dated when it is old', () => {
+    const earlier = { day: '2026-08-10', fetchedAt: Date.parse('2026-08-10T21:00:00Z') }
+    expect(earlierEdgeMeta(earlier, NOW - 600_000, NOW)).toMatch(/Solid: now\.$/)
+    const old = earlierEdgeMeta(earlier, fiveDaysAgo, NOW)
+    expect(old).not.toMatch(/today|Solid: now/)
+    expect(old).toMatch(/Solid: as of Aug 10/)
   })
 })

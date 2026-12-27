@@ -16,7 +16,7 @@
 // the bucket keeps what it had, and phones carry on from it (or from the
 // publisher once the bucket's copy is 3 hours old).
 
-import { mkdtempSync, statSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -36,8 +36,23 @@ export function logSafe(text: string): string {
   return text
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/[^\x20-\x7e\u00a0-\u024f\u2013\u2014\u2018\u2019\u201c\u201d]/g, '?')
-    .replace(/::/g, ': :')
+    .replace(/:(?=:)/g, ': ')
+    .replace(/##\[/g, '# #[')
     .slice(0, 300)
+}
+
+/**
+ * For the workflow (deploy.yml), in two words it can act on, never fetched
+ * text: `site` is `complete` when every source's site copy was read whole
+ * or the site positively has none (then the run may publish), `unreadable`
+ * otherwise (then it publishes nothing); `sources` is `ok` when every source
+ * was updated or not due, `failed` otherwise.
+ */
+export function runState(results: BuildResult[]): { site: 'complete' | 'unreadable'; sources: 'ok' | 'failed' } {
+  return {
+    site: results.some((r) => r.site === 'unreadable') ? 'unreadable' : 'complete',
+    sources: results.some((r) => r.status === 'failed') ? 'failed' : 'ok',
+  }
 }
 
 export interface RunOptions {
@@ -51,6 +66,9 @@ export interface RunOptions {
   maxBytes?: number
   /** A site to copy each source's current files from first (the test site). */
   pull?: string
+  /** Tries and waits for reading the site (tests). */
+  pullTries?: number
+  pullWaitMs?: (attempt: number) => number
   fetchImpl?: typeof fetch
   env?: Record<string, string | undefined>
   log?: (line: string) => void
@@ -61,13 +79,15 @@ export async function runFeeds(opts: RunOptions): Promise<BuildResult[]> {
   const log = opts.log ?? ((line: string) => console.log(line))
   const results: BuildResult[] = []
   for (const source of opts.sources) {
+    let site: BuildResult['site']
     if (opts.pull) {
       try {
-        const days = await pullFeed(opts.pull, source, opts.root, opts.fetchImpl)
-        log(`${source.id}: the site's copy: ${days.length ? days.join(', ') : 'none yet'}`)
+        const got = await pullFeed(opts.pull, source, opts.root, { fetchImpl: opts.fetchImpl, now: opts.now, tries: opts.pullTries, waitMs: opts.pullWaitMs })
+        site = got.state
+        log(`${source.id}: the site's copy: ${got.state === 'copied' ? got.days.join(', ') || 'no days' : 'none yet'}`)
       } catch (err) {
-        // Without the site's copy there is nothing to compare with or keep: this source sits this run out.
-        const r: BuildResult = { feed: source.id, status: 'failed', reason: `couldn't read the site's current copy: ${(err as Error).message}`, put: [], removed: [] }
+        // Without the site's copy there is nothing to compare with or keep: this run must not publish.
+        const r: BuildResult = { feed: source.id, status: 'failed', site: 'unreadable', reason: `couldn't read the site's current copy: ${(err as Error).message}`, put: [], removed: [] }
         results.push(r)
         log(`${source.id}: FAILED: ${logSafe(r.reason!)}`)
         continue
@@ -75,7 +95,7 @@ export async function runFeeds(opts: RunOptions): Promise<BuildResult[]> {
     }
     const key = source.keyEnv ? opts.env?.[source.keyEnv] || undefined : undefined
     const get = opts.get ?? nodeGetJson({ maxBytes: source.maxFetchBytes ?? source.maxBytes, fetchImpl: opts.fetchImpl })
-    const r = await buildFeed({ root: opts.root, source, get, now: opts.now, key, acceptDrop: opts.acceptDrop, force: opts.force, maxBytes: opts.maxBytes })
+    const r: BuildResult = { ...(await buildFeed({ root: opts.root, source, get, now: opts.now, key, acceptDrop: opts.acceptDrop, force: opts.force, maxBytes: opts.maxBytes })), ...(site ? { site } : {}) }
     results.push(r)
     if (r.status === 'failed') log(`${source.id}: FAILED, nothing changed: ${logSafe(r.reason ?? '')}`)
     else if (r.status === 'skipped') log(`${source.id}: not due yet, left as it was`)
@@ -115,6 +135,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
 
   try {
     let root = resolve(values.out ?? '')
+    mkdirSync(root, { recursive: true })
     let listed: import('./r2.ts').Listed[] = []
     const r2 = values.r2 ? await import('./r2.ts') : null
     if (r2) {
@@ -125,6 +146,13 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       console.log(`Copied the bucket's feeds/ (${listed.length} files) to ${root}`)
     }
     const results = await runFeeds({ root, sources, now, acceptDrop, force: !!values.force, maxBytes, pull: values.pull, env: process.env })
+    if (values.pull) {
+      // What the workflow acts on: our own two words, in a file beside the feeds and in the step's outputs.
+      const state = runState(results)
+      writeFileSync(join(root, 'state.txt'), `${state.site}\n`)
+      if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `site=${state.site}\nsources=${state.sources}\n`)
+      console.log(`site: ${state.site}; sources: ${state.sources}`)
+    }
     if (r2) {
       const { folderCap } = await import('./build.ts')
       for (const r of results) r2.pushFeed(root, r, listed, dayOf(now), (p) => statSync(p).size, maxBytes, folderCap(FEED_SOURCES[r.feed]))

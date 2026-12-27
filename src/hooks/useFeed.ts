@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { FEEDS_URL, feedAvailable, readFeed, refreshFeed, type RefreshDeps, type RefreshResult } from '../lib/feeds/client'
+import { FEEDS_URL, phoneFetcher, readFeed, refreshFeed, type RefreshDeps, type RefreshResult } from '../lib/feeds/client'
 import type { FeedSource } from '../lib/feeds/source'
 import type { StoredCopy } from '../lib/feeds/store'
 
@@ -39,16 +39,28 @@ export interface FeedState<D> {
   /** Why the last refresh couldn't update; null after one that did. */
   problem: unknown
   /**
-   * Can this phone get it at all? False for a job-only source with no bucket
-   * (not set up): nothing is refreshed, and there's no problem to report.
+   * Will it refresh by itself? False for a job-only source with no bucket
+   * (not set up), or one that may only ask our own copy by itself
+   * (`direct: false`) when there is none: nothing is fetched by itself, and
+   * there's no problem to report.
    */
   available: boolean
+  /** The copy shown couldn't be saved on the phone (full, private browsing): it lasts this session only. */
+  notSaved: boolean
+  /** Changes when earlier days arrive (they come after the copy). */
+  daysVersion: number
   refresh: (why?: RefreshWhy) => Promise<RefreshResult<D> | null>
 }
 
 export interface FeedOptions<D> {
   /** Refresh by itself only while true. */
   wanted: boolean
+  /**
+   * May the automatic refreshes ask the publisher itself when our copy (the
+   * bucket or the site) can't answer, or there is none? Default true. A
+   * refresh asked for (↻) always may.
+   */
+  direct?: boolean
   /** A copy an older version of the app kept elsewhere, moved into the feed's store once when there is none yet. */
   legacy?: () => Promise<StoredCopy<D> | null>
   onResult?: (result: RefreshResult<D>, why: RefreshWhy) => void
@@ -60,6 +72,8 @@ export function useFeed<D>(source: FeedSource<D, unknown>, opts: FeedOptions<D>)
   const [loaded, setLoaded] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [problem, setProblem] = useState<unknown>(null)
+  const [notSaved, setNotSaved] = useState(false)
+  const [daysVersion, setDaysVersion] = useState(0)
   const copyRef = useRef(copy)
   copyRef.current = copy
   const lastAttempt = useRef(-Infinity)
@@ -86,8 +100,14 @@ export function useFeed<D>(source: FeedSource<D, unknown>, opts: FeedOptions<D>)
       lastAttempt.current = Date.now()
       setRefreshing(true)
       try {
-        const r = await refreshFeed(source, optsRef.current.deps)
+        // Asked for: the publisher may be asked too. By itself: only if allowed.
+        const direct = why === 'manual' || optsRef.current.direct !== false
+        const r = await refreshFeed(source, { ...optsRef.current.deps, direct })
         if (r.copy) setCopy(r.copy)
+        if (r.status === 'updated' || r.status === 'current') setNotSaved(!!r.notSaved)
+        void r.earlierDays.then((days) => {
+          if (days.length) setDaysVersion((v) => v + 1)
+        })
         // Not set up (a job-only source with no bucket) is a state, not a problem.
         setProblem(r.status === 'kept' ? (r.problem ?? null) : null)
         optsRef.current.onResult?.(r, why)
@@ -104,12 +124,15 @@ export function useFeed<D>(source: FeedSource<D, unknown>, opts: FeedOptions<D>)
   )
 
   const base = opts.deps?.base ?? FEEDS_URL
-  const available = feedAvailable(source as FeedSource<unknown, unknown>, base)
+  const available = !!base || (opts.direct !== false && !!phoneFetcher(source as FeedSource<unknown, unknown>))
   const maybe = useCallback(
     (olderThan: number, why: RefreshWhy) => {
       if (!optsRef.current.wanted || !available) return
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return
-      const since = Math.max(copyRef.current?.checkedAt ?? -Infinity, lastAttempt.current)
+      // A copy dated ahead of this phone's clock (one that is slow) is of unknown age, not fresh for a day:
+      // it is refreshed, and the copy that comes back is dated by this phone's clock (client.ts).
+      const checked = copyRef.current?.checkedAt ?? -Infinity
+      const since = Math.max(checked > Date.now() + 10 * 60_000 ? -Infinity : checked, lastAttempt.current)
       // Within half a tick counts, so "every hour" is on the hour, not every 61 minutes.
       if (Date.now() - since >= olderThan - TICK_MS / 2) void refresh(why)
     },
@@ -141,5 +164,5 @@ export function useFeed<D>(source: FeedSource<D, unknown>, opts: FeedOptions<D>)
     }
   }, [loaded, base, maybe])
 
-  return { copy, loaded, refreshing, problem, refresh, available }
+  return { copy, loaded, refreshing, problem, refresh, available, notSaved, daysVersion }
 }

@@ -1,10 +1,20 @@
 import type { ReactNode } from 'react'
 import { formatAge } from '../lib/livefires'
+import { isFresh, whenLabel } from '../lib/feeds/age'
 
 /** "Thu 24", or "Thu 24 Dec" in full: a BC date (YYYY-MM-DD) as people say it. */
 export function dayLabel(day: string, full = false): string {
   const d = new Date(`${day}T12:00:00Z`)
   return d.toLocaleDateString('en-CA', { weekday: 'short', day: 'numeric', ...(full ? { month: 'short' } : {}), timeZone: 'UTC' })
+}
+
+/**
+ * What the dashed and solid edges are, with dates: the solid one is "now"
+ * only while the fire data is fresh, else the date it is from.
+ */
+export function earlierEdgeMeta(earlier: { day: string; fetchedAt: number }, latestAt: number | null, now: number): string {
+  const solid = latestAt == null ? 'the latest' : isFresh(latestAt, now) ? 'now' : `as of ${whenLabel(latestAt)}`
+  return `Dashed: the edge on ${dayLabel(earlier.day, true)}, as of ${timeLabel(earlier.fetchedAt)}. Solid: ${solid}.`
 }
 
 /** "18:05": when a copy was taken, in the phone's own time. */
@@ -143,7 +153,7 @@ export default function LayerPanel({
             Edge on an earlier day
             <div className="meta">
               {earlierDay
-                ? `Dashed: the edge on ${dayLabel(earlierDay.day, true)}, as of ${timeLabel(earlierDay.fetchedAt)}. Solid: today.`
+                ? earlierEdgeMeta(earlierDay, liveFetchedAt, Date.now())
                 : earlierDays.length
                   ? 'Show where the edge was, against today’s.'
                   : 'Kept here one a day, for 5 days, as fire data comes in.'}

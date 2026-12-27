@@ -18,16 +18,18 @@ const fake = vi.hoisted(() => ({
   saved: null as StoredCopy | null,
   fail: false,
   calls: [] as number[],
+  direct: [] as (boolean | undefined)[],
 }))
 
 vi.mock('../src/lib/feeds/client', async (original) => ({
   ...(await original<typeof import('../src/lib/feeds/client')>()),
   readFeed: async () => fake.saved,
-  refreshFeed: async (): Promise<RefreshResult<unknown>> => {
+  refreshFeed: async (_source: unknown, deps?: { direct?: boolean }): Promise<RefreshResult<unknown>> => {
     fake.calls.push(Date.now())
-    if (fake.fail) return { status: 'kept', copy: fake.saved, problem: new Error('offline'), filled: [] }
+    fake.direct.push(deps?.direct)
+    if (fake.fail) return { status: 'kept', copy: fake.saved, problem: new Error('offline'), earlierDays: Promise.resolve([]) }
     fake.saved = { feed: 'fires', day: '2026-12-26', fetchedAt: Date.now(), checkedAt: Date.now(), from: 'bucket', credit: '', data: {} }
-    return { status: 'updated', copy: fake.saved, filled: [] }
+    return { status: 'updated', copy: fake.saved, earlierDays: Promise.resolve([]) }
   },
 }))
 
@@ -45,6 +47,7 @@ beforeEach(() => {
   fake.saved = null
   fake.fail = false
   fake.calls = []
+  fake.direct = []
   whys.length = 0
   online = true
   visibility = 'visible'
@@ -148,6 +151,37 @@ describe('by itself, with nobody tapping refresh', () => {
     expect(fake.calls).toHaveLength(0)
     expect(state.available).toBe(false)
     expect(state.problem).toBeNull()
+  })
+
+  it('Live fires off (kept for a saved fire map): by itself only from our copy; ↻ may ask BC Wildfire Service', async () => {
+    let state!: ReturnType<typeof useFeed>
+    let base = 'https://tiles.example.test/'
+    function Harness() {
+      state = useFeed(firesSource, { wanted: true, direct: false, deps: { base } })
+      return null
+    }
+    root = createRoot(document.createElement('div'))
+    await act(async () => root.render(createElement(Harness)))
+    await advance(2 * HOUR)
+    expect(fake.direct.length).toBeGreaterThan(1)
+    expect(fake.direct.every((d) => d === false)).toBe(true)
+    await act(async () => void (await state.refresh('manual')))
+    expect(fake.direct.at(-1)).toBe(true)
+    // No copy of ours set up: nothing by itself at all.
+    base = ''
+    await act(async () => root.render(createElement(Harness)))
+    const before = fake.calls.length
+    await act(async () => void window.dispatchEvent(new Event('online')))
+    await advance(6 * HOUR)
+    expect(fake.calls.length).toBe(before)
+    expect(state.available).toBe(false)
+  })
+
+  it('a copy dated ahead of a slow phone clock doesn’t stop refreshes for a day', async () => {
+    fake.saved = { feed: 'fires', day: '2026-12-27', fetchedAt: Date.now() + 20 * HOUR, checkedAt: Date.now() + 20 * HOUR, from: 'bucket', credit: '', data: {} }
+    await mount(true)
+    await advance(HOUR + 60_000)
+    expect(fake.calls.length).toBeGreaterThan(0)
   })
 
   it('only while wanted (Live fires on, or a map saved from a fire): switched on, it refreshes', async () => {

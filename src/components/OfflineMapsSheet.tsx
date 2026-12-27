@@ -8,7 +8,8 @@ import { areaBbox, bboxRing, ringsFromGeoJSON, ringsHectares, type Bbox, type Lo
 import { loadCatalog, resolveUrl, sourceFor, PACKS_URL, type LoadedCatalog } from '../lib/packs/catalog'
 import { OFM_MAX_TILES, planCut, planSmall, planWhole, type AreaRequest, type PlannedDownload } from '../lib/packs/download'
 import { fireAreaWatch } from '../lib/packs/fire-watch'
-import type { FireAreaState } from '../lib/packs/follow'
+import { followText, updateRequest, type FireAreaState } from '../lib/packs/follow'
+import { isFresh, whenLabel } from '../lib/feeds/age'
 import type { PackManifest } from '../lib/packs/manifest'
 import { packDownloads, type SmallSources } from '../lib/packs/manager'
 import { myAreaPackRequest, uniqueName } from '../lib/packs/my-area'
@@ -84,8 +85,8 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
   const [check, setCheck] = useState<Check>({ state: 'idle' })
   const [catalog, setCatalog] = useState<LoadedCatalog | null | 'error'>(null)
   const [supported, setSupported] = useState<boolean | null>(null)
-  /** Fire maps being updated: old map id → the new map's id, or why it couldn't start. */
-  const [updating, setUpdating] = useState<Record<string, { newId?: string; problem?: string; checking?: boolean }>>({})
+  /** Fire maps whose update is being prepared here: planning, planned (waiting for Download), or why it couldn't. */
+  const [updating, setUpdating] = useState<Record<string, { checking?: boolean; planned?: Check; req?: AreaRequest; problem?: string }>>({})
   // Each fire map against today's fire data (lib/packs/follow.ts).
   const watched = useSyncExternalStore(fireAreaWatch.subscribe, fireAreaWatch.snapshot)
 
@@ -193,63 +194,98 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
   }
 
   /**
-   * One tap: the fire's map again, around today's perimeter with the same
-   * buffer, downloaded beside the old one. The old map stays, and keeps
-   * working offline, until the new one is complete and checked; then it is
-   * removed (lib/packs/follow.ts).
+   * Update, step one: work out what it really downloads. The fire as it is
+   * now with the same buffer, plus everything the old map covers
+   * (lib/packs/follow.ts updateRequest): the whole map again, beside the old
+   * one. Nothing downloads until the person has seen the size.
    */
-  const updateFireMap = async (pack: PackManifest, state: Extract<FireAreaState, { kind: 'grown' }>) => {
+  const planUpdate = async (pack: PackManifest, state: Extract<FireAreaState, { kind: 'grown' }>) => {
+    // One update of a map at a time, whatever was tapped before (closed sheet, restarted app).
+    if (!packDownloads.claimUpdate(pack.id)) return
     setUpdating((u) => ({ ...u, [pack.id]: { checking: true } }))
     try {
       const id = await packDownloads.freeId(state.fireNumber)
-      const req: AreaRequest = { id, name: pack.name, fireNumber: state.fireNumber, area: { rings: state.rings, bufferM: pack.bufferKm * 1000 }, replaces: pack.id }
+      const req: AreaRequest = { id, ...updateRequest(pack, state) }
       const planned = await planFor(req)
-      if (planned.state === 'cut') void packDownloads.start(planned.planned)
-      else if (planned.state === 'small') void packDownloads.startSmall(req, small)
-      else throw new Error(planned.state === 'error' ? planned.message : 'This map can’t be updated now.')
-      setUpdating((u) => ({ ...u, [pack.id]: { newId: id } }))
-      onNotify(`Updating ${pack.name}. The map you have stays until the new one is complete.`)
+      if (planned.state === 'error') throw new Error(planned.message)
+      setUpdating((u) => ({ ...u, [pack.id]: { planned, req } }))
     } catch (err) {
-      setUpdating((u) => ({ ...u, [pack.id]: { problem: `Couldn’t update: ${lowerFirst(plainError(err))}` } }))
+      packDownloads.releaseUpdate(pack.id)
+      setUpdating((u) => ({ ...u, [pack.id]: { problem: `Couldn’t work out the update: ${lowerFirst(plainError(err))}` } }))
     }
   }
 
-  /** The note under a fire's map: does it still hold the fire? */
+  /** Update, step two: the person has seen the size. The old map stays, and works offline, until the new one is complete. */
+  const startUpdate = async (pack: PackManifest) => {
+    const up = updating[pack.id]
+    if (!up?.planned || !up.req) return
+    setUpdating((u) => ({ ...u, [pack.id]: {} }))
+    try {
+      if (up.planned.state === 'cut') void packDownloads.start(up.planned.planned).catch((err) => onNotify(plainError(err), true))
+      else if (up.planned.state === 'small') void packDownloads.startSmall(up.req, small).catch((err) => onNotify(plainError(err), true))
+      onNotify(`Updating ${pack.name}. The map you have stays until the new one is complete.`)
+    } catch (err) {
+      packDownloads.releaseUpdate(pack.id)
+      onNotify(plainError(err), true)
+    }
+  }
+
+  const cancelUpdate = (packId: string) => {
+    packDownloads.releaseUpdate(packId)
+    setUpdating((u) => ({ ...u, [packId]: {} }))
+  }
+
+  /** The note under a fire's map: does it still hold the fire, as of when? */
   const followNote = (packId: string) => {
     void watched
     const pack = packRegistry.packs.find((p) => p.id === packId)
     const state = fireAreaWatch.states.get(packId)
     const up = updating[packId]
-    // Started here, or found on the list after a restart (its job names this map).
-    const running =
-      (up?.newId && (packDownloads.active.has(up.newId) || packRegistry.jobs.some((j) => j.id === up.newId))) ||
-      packRegistry.jobs.some((j) => j.replaces === packId)
     if (!pack || !state) return null
-    if (running) return <div className="pack-follow">Updating: this map stays until the new one is complete.</div>
+    const said = followText(state, Date.now(), (h) => formatArea(h * 10_000), formatMB)
+    // An update downloading, paused or interrupted: its job names this map (lib/packs/manager.ts).
+    if (!up?.planned && !up?.checking && packDownloads.isUpdating(packId)) return <div className="pack-follow">Updating: this map stays until the new one is complete.</div>
     if (state.kind === 'grown') {
+      const planned = up?.planned
+      const size = planned?.state === 'cut' ? planned.planned.job.bytesTotal : planned?.state === 'small' ? planned.estimate : 0
       return (
         <div className="pack-follow">
-          <span className="warn">
-            Fire {state.fireNumber} has grown: {formatArea(state.haSaved * 10_000)} when saved, {formatArea(state.haNow * 10_000)} now.
-            {state.fireOutside ? ' Part of the fire is outside this map.' : ' This map no longer reaches as far around it.'}
-          </span>
+          {said && <span className="warn">{said.text}</span>}
           {up?.problem && <div className="warn">{up.problem}</div>}
-          <button className="btn small primary" disabled={up?.checking} onClick={() => void updateFireMap(pack, state)}>
-            {up?.checking ? 'Working out the size…' : `Update: about ${formatMB(state.extraBytes)} more`}
-          </button>
+          {!planned && (
+            <button className="btn small primary" disabled={up?.checking} onClick={() => void planUpdate(pack, state)}>
+              {up?.checking ? 'Working out the size…' : `Update: about ${formatMB(pack.bytes + state.extraBytes)} to download`}
+            </button>
+          )}
+          {planned && (
+            <div className="offline-confirm">
+              <div>
+                Downloads {planned.state === 'cut' ? '' : 'about '}
+                <strong>{formatMB(size)}</strong>: the whole map again, around the fire as it is now and all this map covers. It needs{' '}
+                {formatMB(size)} free on the {native ? 'phone' : 'browser'} while both are kept; this map ({formatMB(pack.bytes)}) is removed once
+                the new one is complete.
+              </div>
+              {planned.state === 'cut' && planned.partial && <div className="muted">Part of this area is outside the hosted maps; that part will need signal.</div>}
+              {planned.state === 'small' && <div className="muted">{planned.tiles.toLocaleString()} tiles from the map server.</div>}
+              <div className="pack-actions">
+                <button className="btn small primary" onClick={() => void startUpdate(pack)}>
+                  Download
+                </button>
+                <button className="btn small" onClick={() => cancelUpdate(pack.id)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )
     }
-    if (state.kind === 'covered') return <div className="pack-follow">Covers fire {state.fireNumber} as it is now ({formatArea(state.haNow * 10_000)}).</div>
-    if (state.kind === 'out') {
-      return (
-        <div className="pack-follow">
-          Fire {state.fireNumber} is out. You can delete this map to free {formatMB(state.bytes)}; nothing is deleted unless you do.
-        </div>
-      )
-    }
-    return null
+    return said ? <div className="pack-follow">{said.text}</div> : null
   }
+
+  // Fire data the fire maps were compared with: as of when, and a way to check again.
+  const fireMaps = packRegistry.packs.some((p) => !!p.fireNumber)
+  const fireDataOld = fireMaps && !isFresh(fireAreaWatch.asOf, Date.now())
 
   const download = async () => {
     const r = request()
@@ -331,6 +367,18 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
             <h3>
               Saved here <span className="muted">{formatMB(totalBytes)}</span>
             </h3>
+            {fireDataOld && (
+              <div className="offline-note">
+                {fireAreaWatch.asOf != null
+                  ? `Fire maps compared with fire data from ${whenLabel(fireAreaWatch.asOf)}.`
+                  : 'No fire data on this phone yet to compare the fire maps with.'}{' '}
+                {fireAreaWatch.canCheck && (
+                  <button className="btn small" disabled={fireAreaWatch.checking} onClick={() => void fireAreaWatch.check()}>
+                    {fireAreaWatch.checking ? 'Checking…' : 'Check now'}
+                  </button>
+                )}
+              </div>
+            )}
             <ul className="pack-list saved">
               {rows.map((r) => {
                 const active = packDownloads.active.get(r.id)

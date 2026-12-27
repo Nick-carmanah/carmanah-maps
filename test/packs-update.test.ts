@@ -1,0 +1,163 @@
+// @vitest-environment jsdom
+/**
+ * Updating an offline map of a fire that has grown (docs/daily-fire-data.md
+ * §4), in the Offline maps sheet and on the phone's store:
+ *  - the person sees what really downloads (the whole map again) and the
+ *    space it needs before anything downloads;
+ *  - an update can't be started twice for one map: not after closing and
+ *    reopening the sheet, not after the app restarts;
+ *  - once an update is done, no later start removes a map on its account.
+ * The crew app's file store in memory (test/helpers/mock-capacitor.ts),
+ * made-up fires, the network stood in for.
+ */
+import 'fake-indexeddb/auto'
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { LonLat } from '../src/lib/packs/area'
+import { mockCapacitor } from './helpers/mock-capacitor'
+import { squareRing } from './helpers/fake-bcws'
+
+;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
+
+const EDGE: LonLat[] = squareRing(-121.5, 50.5, 2)
+const GROWN: LonLat[] = EDGE.map(([x, y]) => [x > -121.5 ? x + 0.06 : x, y] as LonLat)
+const SMALL = {
+  tileJsonUrl: 'https://tiles.openfreemap.org/planet',
+  terrainUrl: (z: number, x: number, y: number) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`,
+}
+/** Tiles answer at once; `hang` makes them never answer (a download still going). */
+const net = { hang: false }
+const network = async (input: RequestInfo | URL) => {
+  const url = String(input)
+  if (url === SMALL.tileJsonUrl) return Response.json({ tiles: ['https://tiles.openfreemap.org/planet/b1/{z}/{x}/{y}.pbf'] })
+  if (net.hang) return new Promise<Response>(() => {})
+  return new Response(new Uint8Array(url.includes('openfreemap') ? [0x1a, 0x02, 0x78, 0x01] : [0x89, 0x50, 0x4e, 0x47]))
+}
+const deps = () => ({ fetch: network as unknown as typeof fetch, wait: async () => {} })
+
+let root: Root | null = null
+beforeEach(() => {
+  vi.resetModules()
+  net.hang = false
+  mockCapacitor().install()
+})
+afterEach(async () => {
+  if (root) await act(async () => root!.unmount())
+  root = null
+  vi.unstubAllGlobals()
+})
+
+/** A fresh "page": the modules, with the phone's store as it is. */
+async function page() {
+  vi.resetModules()
+  const { packRegistry, PackRegistry } = await import('../src/lib/packs/registry')
+  const { packDownloads, PackDownloads } = await import('../src/lib/packs/manager')
+  const { fireAreaWatch } = await import('../src/lib/packs/fire-watch')
+  const { finishReplacements } = await import('../src/lib/packs/follow')
+  const files = await import('../src/lib/storage/files')
+  return { packRegistry, PackRegistry, packDownloads, PackDownloads, fireAreaWatch, finishReplacements, files }
+}
+
+/** The fire's map as saved on Dec 20 (its edge plus 1 km), through the page's own downloads. */
+async function savedMap(p: Awaited<ReturnType<typeof page>>) {
+  const downloads = new p.PackDownloads(p.packRegistry, deps)
+  await downloads.startSmall({ id: 'k10000-20261220', name: 'Madeup Creek (K10000)', fireNumber: 'K10000', area: { rings: [EDGE.slice(0, -1)], bufferM: 1000 } }, SMALL)
+  await p.packRegistry.refresh()
+  return p.packRegistry.packs[0]
+}
+
+const firesNow = (ring: LonLat[]) => ({
+  points: { type: 'FeatureCollection' as const, features: [] },
+  perimeters: { type: 'FeatureCollection' as const, features: [{ type: 'Feature' as const, geometry: { type: 'Polygon' as const, coordinates: [ring] }, properties: { FIRE_NUMBER: 'K10000' } }] },
+  checkedAt: Date.now() - 600_000,
+})
+
+/** The sheet, as the map opens it, on the current page's modules. */
+async function openSheet(_p: Awaited<ReturnType<typeof page>>) {
+  const { default: OfflineMapsSheet } = await import('../src/components/OfflineMapsSheet')
+  const el = document.createElement('div')
+  document.body.append(el)
+  root = createRoot(el)
+  await act(async () => root!.render(createElement(OfflineMapsSheet, { map: null, liveFires: null, userFeatures: [], native: true, small: SMALL, onClose: () => {}, onNotify: () => {} })))
+  await act(async () => void (await new Promise((ok) => setTimeout(ok, 20))))
+  return el
+}
+const button = (el: HTMLElement, text: RegExp) => [...el.querySelectorAll('button')].find((b) => text.test(b.textContent ?? ''))
+
+describe('what an update downloads, said before it starts', () => {
+  it('the button names the whole map; the next step says the exact download and the space; nothing downloads until Download', async () => {
+    const p = await page()
+    const pack = await savedMap(p)
+    p.fireAreaWatch.setFires(firesNow(GROWN))
+    await act(async () => void (await new Promise((ok) => setTimeout(ok, 20))))
+    const state = p.fireAreaWatch.states.get(pack.id)
+    if (state?.kind !== 'grown') throw new Error(`expected grown, got ${state?.kind}`)
+    const started = vi.spyOn(p.packDownloads, 'startSmall').mockResolvedValue()
+    const el = await openSheet(p)
+    const update = button(el, /^Update: about .* MB to download$/)
+    expect(update?.textContent).toBe(`Update: about ${(Math.max(0.1, (pack.bytes + state.extraBytes) / 1e6)).toFixed(1)} MB to download`)
+    expect(el.textContent).not.toMatch(/MB more/)
+    await act(async () => void update!.click())
+    await act(async () => void (await new Promise((ok) => setTimeout(ok, 50))))
+    const confirm = el.querySelector('.pack-follow .offline-confirm')?.textContent ?? ''
+    expect(confirm).toMatch(/^Downloads about [\d.]+ MB: the whole map again, around the fire as it is now and all this map covers\. It needs [\d.]+ MB free on the phone while both are kept; this map \([\d.]+ MB\) is removed once the new one is complete\./)
+    expect(started).not.toHaveBeenCalled()
+    await act(async () => void button(el, /^Download$/)!.click())
+    expect(started).toHaveBeenCalledTimes(1)
+    const req = started.mock.calls[0][0]
+    expect(req).toMatchObject({ replaces: pack.id, bufferKm: 1, fireNumber: 'K10000' })
+    // The fire as it is now and the old map's outline: never less ground than before.
+    expect(req.area.rings.length).toBe(2)
+  })
+})
+
+describe('one update of a map at a time', () => {
+  it('while one runs: not offered again after the sheet is reopened, and a second can’t start', async () => {
+    const p = await page()
+    const pack = await savedMap(p)
+    net.hang = true
+    void p.packDownloads.startSmall({ id: 'k10000-20261223', name: pack.name, fireNumber: 'K10000', area: { rings: [GROWN.slice(0, -1)], bufferM: 1000 }, replaces: pack.id }, SMALL)
+    await vi.waitFor(() => expect(p.packDownloads.active.size).toBe(1))
+    expect(p.packDownloads.isUpdating(pack.id)).toBe(true)
+    expect(p.packDownloads.claimUpdate(pack.id)).toBe(false)
+    await expect(p.packDownloads.startSmall({ id: 'k10000-20261223-2', name: pack.name, fireNumber: 'K10000', area: { rings: [GROWN.slice(0, -1)], bufferM: 1000 }, replaces: pack.id }, SMALL)).rejects.toThrow(/already being updated/)
+    p.fireAreaWatch.setFires(firesNow(GROWN))
+    await act(async () => void (await new Promise((ok) => setTimeout(ok, 20))))
+    const el = await openSheet(p)
+    expect(button(el, /^Update/)).toBeUndefined()
+    expect(el.textContent).toContain('Updating: this map stays until the new one is complete.')
+  })
+
+  it('after the app restarts mid-update: its job names the map, so it isn’t offered again', async () => {
+    const p = await page()
+    const pack = await savedMap(p)
+    net.hang = true
+    void p.packDownloads.startSmall({ id: 'k10000-20261223', name: pack.name, fireNumber: 'K10000', area: { rings: [GROWN.slice(0, -1)], bufferM: 1000 }, replaces: pack.id }, SMALL)
+    await vi.waitFor(() => expect(p.packDownloads.active.size).toBe(1))
+    // The app is closed; a new page reads the store.
+    const q = await page()
+    await q.packRegistry.load()
+    expect(q.packRegistry.jobs.map((j) => j.replaces)).toEqual([pack.id])
+    expect(q.packDownloads.isUpdating(pack.id)).toBe(true)
+    expect(q.packDownloads.claimUpdate(pack.id)).toBe(false)
+  })
+})
+
+describe('once an update is done', () => {
+  it('no later start removes a map on its account, even one of the same fire under the old name, as old or older', async () => {
+    const p = await page()
+    const pack = await savedMap(p)
+    await new p.PackDownloads(p.packRegistry, deps).startSmall({ id: 'k10000-20261223', name: pack.name, fireNumber: 'K10000', area: { rings: [GROWN.slice(0, -1)], bufferM: 1000 }, replaces: pack.id }, SMALL)
+    const store = (await p.files.openSharedPackFiles())!
+    expect(await store.list('')).toEqual(['k10000-20261223'])
+    expect(JSON.parse(await (await store.read('k10000-20261223/pack.json'))!.text()).replaces).toBeUndefined()
+    // A complete map of the same fire comes back under the old name (downloaded again; a clock set back).
+    for (const name of ['basemap.pmtiles', 'terrain.pmtiles']) await store.write(`${pack.id}/${name}`, [new Uint8Array(pack.files.find((f) => f.name === name)!.bytes)])
+    await store.write(`${pack.id}/pack.json`, [JSON.stringify({ ...pack, created: '2020-01-01T00:00:00Z' })])
+    expect(await p.finishReplacements(store)).toEqual([])
+    const q = await page()
+    await q.packRegistry.load()
+    expect(q.packRegistry.packs.map((m) => m.id).sort()).toEqual([pack.id, 'k10000-20261223'])
+  })
+})

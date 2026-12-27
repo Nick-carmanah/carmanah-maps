@@ -66,13 +66,20 @@ async function jobBucket(days: number[], fires: FakeFire[]) {
 
 const deps = (b: { fetch: (u: string) => Promise<Response> }, now: number, base = BASE): RefreshDeps => ({ base, fetch: b.fetch, now: () => now })
 
+/** A refresh, and the earlier days that follow it: what these tests look at afterwards. */
+async function refreshAll<D>(...args: Parameters<typeof refreshFeed<D>>) {
+  const r = await refreshFeed(...args)
+  await r.earlierDays
+  return r
+}
+
 describe('from the bucket first', () => {
   it('takes the newest day, checked against the index, and fills the days the phone missed', async () => {
     const b = await jobBucket([18, 19, 20, 21, 22], fakeFires(20, { perimeters: 5 }))
-    const r = await refreshFeed(firesSource, deps(b, noon(22) + 600_000))
+    const r = await refreshAll(firesSource, deps(b, noon(22) + 600_000))
     expect(r.status).toBe('updated')
     expect(r.copy).toMatchObject({ from: 'bucket', day: '2026-12-22', fetchedAt: noon(22) })
-    expect(r.filled.sort()).toEqual(['2026-12-18', '2026-12-19', '2026-12-20', '2026-12-21'])
+    expect((await r.earlierDays).sort()).toEqual(['2026-12-18', '2026-12-19', '2026-12-20', '2026-12-21'])
     const days = await readFeedDays(firesSource)
     expect(days.map((d) => d.day)).toEqual(['2026-12-22', '2026-12-21', '2026-12-20', '2026-12-19', '2026-12-18'])
     // Each day is that day's edge: the first fire's size, as it was then.
@@ -82,11 +89,11 @@ describe('from the bucket first', () => {
 
   it('an hour later with nothing new: one request for the index, nothing else', async () => {
     const b = await jobBucket([22], fakeFires(20, { perimeters: 5 }))
-    await refreshFeed(firesSource, deps(b, noon(22) + 600_000))
+    await refreshAll(firesSource, deps(b, noon(22) + 600_000))
     b.asked.length = 0
     // The job checked again at 21:00 and found the same data.
     await buildFeed({ root: b.root, source: firesSource as FeedSource<unknown, unknown>, get: nodeGetJson({ fetchImpl: b.bcws.fetch as typeof fetch }), now: noon(22) + 3600_000 })
-    const r = await refreshFeed(firesSource, deps(b, noon(22) + 3600_000 + 120_000))
+    const r = await refreshAll(firesSource, deps(b, noon(22) + 3600_000 + 120_000))
     expect(r.status).toBe('current')
     expect(b.asked).toEqual([`${BASE}feeds/fires/index.json`])
     // Its age is when the job last confirmed it, not when it was first fetched.
@@ -98,7 +105,7 @@ describe('from the bucket first', () => {
     const b = await jobBucket([22], fakeFires(20, { perimeters: 5 }))
     const file = join(b.root, 'feeds/fires/2026-12-22.json')
     writeFileSync(file, readFileSync(file, 'utf8').replace('Madeup Creek 3', 'Tampered Name 3'))
-    const r = await refreshFeed(firesSource, deps(b, noon(22) + 600_000))
+    const r = await refreshAll(firesSource, deps(b, noon(22) + 600_000))
     expect(r.copy?.from).toBe('direct')
     expect(JSON.stringify(r.copy)).not.toContain('Tampered')
   })
@@ -107,7 +114,7 @@ describe('from the bucket first', () => {
 describe('straight from BC Wildfire Service', () => {
   it('with no bucket (the test website today)', async () => {
     const b = await jobBucket([], fakeFires(7, { perimeters: 2 }))
-    const r = await refreshFeed(firesSource, deps(b, noon(22), ''))
+    const r = await refreshAll(firesSource, deps(b, noon(22), ''))
     expect(r).toMatchObject({ status: 'updated', copy: { from: 'direct', day: '2026-12-22', fetchedAt: noon(22), checkedAt: noon(22) } })
     expect(r.copy!.data.points.features).toHaveLength(7)
     expect((await readFeedDays(firesSource)).map((d) => d.day)).toEqual(['2026-12-22'])
@@ -115,20 +122,20 @@ describe('straight from BC Wildfire Service', () => {
 
   it('when the bucket can’t be reached, or its last check is over 3 hours old (the job stopped)', async () => {
     const b = await jobBucket([22], fakeFires(7, { perimeters: 2 }))
-    const stale = await refreshFeed(firesSource, deps(b, noon(22) + 3.5 * 3600_000))
+    const stale = await refreshAll(firesSource, deps(b, noon(22) + 3.5 * 3600_000))
     expect(stale.copy?.from).toBe('direct')
     resetRefreshes()
     const fetch = async (url: string) => (url.startsWith(BASE) ? Promise.reject(netError('no-answer', 'x')) : b.fetch(url))
-    const down = await refreshFeed(firesSource, { base: BASE, fetch, now: () => noon(22) + 4 * 3600_000 })
+    const down = await refreshAll(firesSource, { base: BASE, fetch, now: () => noon(22) + 4 * 3600_000 })
     expect(down).toMatchObject({ status: 'updated', copy: { from: 'direct' } })
   })
 
   it('a copy that isn’t believable next to the phone’s isn’t taken; the phone’s stays, and the reason is plain', async () => {
     const fires = fakeFires(40, { perimeters: 8 })
     const b = await jobBucket([], fires)
-    await refreshFeed(firesSource, deps(b, noon(22), ''))
+    await refreshAll(firesSource, deps(b, noon(22), ''))
     b.bcws.state.trouble = 'gone'
-    const r = await refreshFeed(firesSource, deps(b, noon(22) + 3600_000, ''))
+    const r = await refreshAll(firesSource, deps(b, noon(22) + 3600_000, ''))
     expect(r.status).toBe('kept')
     expect(r.copy!.data.points.features).toHaveLength(40)
     expect(isRejected(r.problem) && r.problem.plain).toBe('BC Wildfire Service listed no fires, where it listed 40 1 h before')
@@ -137,10 +144,10 @@ describe('straight from BC Wildfire Service', () => {
 
   it('no signal at all: nothing changes, and the copy stays to be shown offline', async () => {
     const b = await jobBucket([22], fakeFires(7, { perimeters: 2 }))
-    await refreshFeed(firesSource, deps(b, noon(22) + 600_000))
+    await refreshAll(firesSource, deps(b, noon(22) + 600_000))
     const before = await readFeed<FiresData>(firesSource)
     b.setDown(true)
-    const r = await refreshFeed(firesSource, deps(b, noon(23)))
+    const r = await refreshAll(firesSource, deps(b, noon(23)))
     expect(r.status).toBe('kept')
     expect((r.problem as { failure?: string }).failure).toBe('offline')
     expect(await readFeed(firesSource)).toEqual(before)
@@ -152,7 +159,7 @@ describe('five days on the phone', () => {
     const b = await jobBucket([22], fakeFires(7, { perimeters: 2 }))
     for (const day of ['2026-12-10', '2026-12-17', '2026-12-18', '2026-12-30']) await writeDay({ feed: 'fires', day, fetchedAt: 1, data: { type: 'FeatureCollection', features: [] } })
     await writeDay({ feed: 'heat', day: '2026-12-01', fetchedAt: 1, data: [] })
-    await refreshFeed(firesSource, deps(b, noon(22) + 600_000))
+    await refreshAll(firesSource, deps(b, noon(22) + 600_000))
     // Kept: 18–22 and the one dated after today (a phone whose clock was behind).
     expect((await readDays('fires')).map((d) => d.day)).toEqual(['2026-12-30', '2026-12-22', '2026-12-18'])
     expect((await readDays('heat')).map((d) => d.day)).toEqual(['2026-12-01'])
@@ -209,17 +216,18 @@ async function bucketOf(src: FeedSource<{ n: number }, { n: number }>, runs: [nu
 describe('a source a phone can’t fetch itself (job only)', () => {
   it('with no bucket: not set up, nothing asked, no problem to report', async () => {
     let asked = 0
-    const r = await refreshFeed(jobOnly, { base: '', fetch: async () => (asked++, new Response('')), now: () => noon(22) })
-    expect(r).toEqual({ status: 'not-set-up', copy: null, filled: [] })
+    const r = await refreshAll(jobOnly, { base: '', fetch: async () => (asked++, new Response('')), now: () => noon(22) })
+    expect(r).toMatchObject({ status: 'not-set-up', copy: null })
+    expect(await r.earlierDays).toEqual([])
     expect(asked).toBe(0)
   })
 
   it('with a bucket: from the bucket only, never from the publisher, even when the bucket is down', async () => {
     const b = await bucketOf(jobOnly, [[22, 19, 5]])
-    const r = await refreshFeed(jobOnly, { base: BASE, fetch: b.fetch, now: () => noon(22) })
+    const r = await refreshAll(jobOnly, { base: BASE, fetch: b.fetch, now: () => noon(22) })
     expect(r).toMatchObject({ status: 'updated', copy: { from: 'bucket', data: { n: 5 }, credit: 'Made-up Agency (5)' } })
     resetRefreshes()
-    const down = await refreshFeed(jobOnly, { base: BASE, fetch: async () => Promise.reject(netError('offline', 'x')), now: () => noon(22) + 600_000 })
+    const down = await refreshAll(jobOnly, { base: BASE, fetch: async () => Promise.reject(netError('offline', 'x')), now: () => noon(22) + 600_000 })
     expect(down.status).toBe('kept')
     expect(down.copy?.data).toEqual({ n: 5 })
     expect(b.asked.every((u) => u.startsWith(BASE))).toBe(true)
@@ -227,7 +235,7 @@ describe('a source a phone can’t fetch itself (job only)', () => {
 
   it('a phone’s own way, from another publisher, is used instead of the job’s', async () => {
     const own = { ...jobOnly, phoneFetch: async () => ({ n: 42 }), fetchDirect: async () => Promise.reject(new Error('the job’s publisher')) }
-    const r = await refreshFeed(own, { base: '', fetch: async () => new Response(''), now: () => noon(22) })
+    const r = await refreshAll(own, { base: '', fetch: async () => new Response(''), now: () => noon(22) })
     expect(r).toMatchObject({ status: 'updated', copy: { from: 'direct', data: { n: 42 }, credit: 'Made-up Agency (42)' } })
   })
 })
@@ -236,22 +244,22 @@ describe('a kept day that changed in the bucket', () => {
   it('is fetched again by its sha256; days that didn’t change aren’t', async () => {
     // Dec 20 and 21 written; the phone refreshes at noon on the 21st.
     const b = await bucketOf(jobOnly, [[20, 22, 1], [21, 19, 2]])
-    await refreshFeed(jobOnly, { base: BASE, fetch: b.fetch, now: () => noon(21) })
+    await refreshAll(jobOnly, { base: BASE, fetch: b.fetch, now: () => noon(21) })
     expect((await readFeedDays(jobOnly)).map((d) => [d.day, d.data.n])).toEqual([['2026-12-21', 2], ['2026-12-20', 1]])
     // The 21st's afternoon (n=3), then the 22nd.
     await b.write(21, 23, 3)
     await b.write(22, 19, 4)
     b.asked.length = 0
     resetRefreshes()
-    const r = await refreshFeed(jobOnly, { base: BASE, fetch: b.fetch, now: () => noon(22) })
-    expect(r.filled).toEqual(['2026-12-21'])
+    const r = await refreshAll(jobOnly, { base: BASE, fetch: b.fetch, now: () => noon(22) })
+    expect(await r.earlierDays).toEqual(['2026-12-21'])
     expect(b.asked.map((u) => new URL(u).pathname)).toEqual(['/feeds/test-job-only/index.json', '/feeds/test-job-only/2026-12-22.json', '/feeds/test-job-only/2026-12-21.json'])
     expect((await readFeedDays(jobOnly)).map((d) => [d.day, d.data.n])).toEqual([['2026-12-22', 4], ['2026-12-21', 3], ['2026-12-20', 1]])
     // Again, with nothing changed: only the index.
     b.asked.length = 0
     resetRefreshes()
-    const again = await refreshFeed(jobOnly, { base: BASE, fetch: b.fetch, now: () => noon(22) + 600_000 })
-    expect(again.filled).toEqual([])
+    const again = await refreshAll(jobOnly, { base: BASE, fetch: b.fetch, now: () => noon(22) + 600_000 })
+    expect(await again.earlierDays).toEqual([])
     expect(b.asked.map((u) => new URL(u).pathname)).toEqual(['/feeds/test-job-only/index.json'])
   })
 })
@@ -262,10 +270,10 @@ describe('two size limits: an answer the job reads, and a day file', () => {
   const publisher = (size: number) => async () => new Response('x'.repeat(size))
 
   it('a phone fetching the source itself reads at most the day-file limit, never the job’s', async () => {
-    const ok = await refreshFeed(big, { base: '', fetch: publisher(900), now: () => noon(22) })
+    const ok = await refreshAll(big, { base: '', fetch: publisher(900), now: () => noon(22) })
     expect(ok).toMatchObject({ status: 'updated', copy: { data: { n: 900 } } })
     resetRefreshes()
-    const tooBig = await refreshFeed(big, { base: '', fetch: publisher(5000), now: () => noon(22) + 600_000 })
+    const tooBig = await refreshAll(big, { base: '', fetch: publisher(5000), now: () => noon(22) + 600_000 })
     expect(tooBig.status).toBe('kept')
     expect(isRejected(tooBig.problem) && tooBig.problem.message).toBe('the file is over the 1000 bytes this app takes')
   })
@@ -280,8 +288,76 @@ describe('two size limits: an answer the job reads, and a day file', () => {
   it('counted in bytes as they arrive, not characters: a mostly non-ASCII answer with no declared size', async () => {
     const res = () => new Response(new Blob(['é'.repeat(700)]).stream())
     expect(res().headers.get('content-length')).toBeNull()
-    const r = await refreshFeed(big, { base: '', fetch: async () => res(), now: () => noon(22) })
+    const r = await refreshAll(big, { base: '', fetch: async () => res(), now: () => noon(22) })
     // 700 characters, 1,400 bytes: over the 1,000.
     expect(isRejected(r.problem) && r.problem.message).toBe('the file is over the 1000 bytes this app takes')
+  })
+})
+
+describe('today’s fires first; earlier days after, unable to hold them up', () => {
+  it('the copy is back while earlier days are still on their way, even if they never come', async () => {
+    const b = await jobBucket([18, 19, 20, 21, 22], fakeFires(20, { perimeters: 5 }))
+    // Every earlier day's file hangs; the index and today's answer.
+    const fetch = (url: string) => (/2026-12-(18|19|20|21)\.json/.test(url) ? new Promise<Response>(() => {}) : b.fetch(url))
+    const r = await Promise.race([refreshFeed(firesSource, { base: BASE, fetch, now: () => noon(22) + 600_000 }), new Promise<'stuck'>((ok) => setTimeout(() => ok('stuck'), 500))])
+    expect(r).not.toBe('stuck')
+    expect((r as Awaited<ReturnType<typeof refreshFeed>>).status).toBe('updated')
+    expect((await readFeed(firesSource))!.day).toBe('2026-12-22')
+  })
+
+  it('earlier days that fail don’t fail the refresh', async () => {
+    const b = await jobBucket([20, 21, 22], fakeFires(20, { perimeters: 5 }))
+    const fetch = (url: string) => (/2026-12-(20|21)\.json/.test(url) ? Promise.reject(netError('no-answer', 'x')) : b.fetch(url))
+    const r = await refreshFeed(firesSource, { base: BASE, fetch, now: () => noon(22) + 600_000 })
+    expect(r.status).toBe('updated')
+    expect(await r.earlierDays).toEqual([])
+  })
+})
+
+describe('a phone that won’t keep them (full, private browsing)', () => {
+  const WRITES = ['put', 'add'] as const
+  const originals = Object.fromEntries(WRITES.map((m) => [m, IDBObjectStore.prototype[m]]))
+  const phoneFull = (full: boolean) => {
+    for (const m of WRITES) {
+      ;(IDBObjectStore.prototype as unknown as Record<string, unknown>)[m] = full
+        ? () => {
+            throw new DOMException('The current transaction exceeded its quota limitations.', 'QuotaExceededError')
+          }
+        : originals[m]
+    }
+  }
+  afterEach(() => phoneFull(false))
+
+  it('the fires just fetched are still shown, and the result says they weren’t saved', async () => {
+    const b = await jobBucket([22], fakeFires(9, { perimeters: 2 }))
+    phoneFull(true)
+    const r = await refreshFeed(firesSource, deps(b, noon(22) + 600_000))
+    expect(r.status).toBe('updated')
+    expect(r.copy!.data.points.features).toHaveLength(9)
+    expect((r.notSaved as DOMException).name).toBe('QuotaExceededError')
+    phoneFull(false)
+    expect(await readFeed(firesSource)).toBeNull()
+  })
+
+  it('the copy an older version kept is shown even when it can’t be moved, and stays where it was', async () => {
+    const { legacyLiveFires } = await import('../src/lib/livefires')
+    const { getSharedCache, setSharedCache } = await import('../src/lib/storage/shared-db')
+    await setSharedCache('livefires', { fetchedAt: noon(20), points: { type: 'FeatureCollection', features: [] }, perimeters: { type: 'FeatureCollection', features: [] } })
+    phoneFull(true)
+    const copy = await legacyLiveFires()
+    phoneFull(false)
+    expect(copy).toMatchObject({ feed: 'fires', fetchedAt: noon(20) })
+    expect(await getSharedCache('livefires')).toMatchObject({ fetchedAt: noon(20) })
+  })
+})
+
+describe('with Live fires off: our copy only, never BC Wildfire Service by itself', () => {
+  it('no copy set up: nothing fetched; our copy down: kept, and BC Wildfire Service not asked', async () => {
+    const asked: string[] = []
+    const r = await refreshFeed(firesSource, { base: '', direct: false, fetch: async (u) => (asked.push(u), new Response('')), now: () => noon(22) })
+    expect(r.status).toBe('not-set-up')
+    const down = await refreshFeed(firesSource, { base: BASE, direct: false, fetch: async (u) => (asked.push(u), Promise.reject(netError('offline', 'x'))), now: () => noon(22) })
+    expect(down.status).toBe('kept')
+    expect(asked).toEqual([`${BASE}feeds/fires/index.json`])
   })
 })

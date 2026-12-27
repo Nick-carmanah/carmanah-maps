@@ -22,7 +22,8 @@ import { KEEP_DAYS, daysBetween, isDay, isFeedId } from './format.ts'
  */
 
 export const FEEDS_DB = 'carmanah-feeds'
-const VERSION = 1
+/** 2 added `dayMeta` (a test build had 1 without it): the upgrade adds whatever store is missing. */
+const VERSION = 2
 
 export interface StoredCopy<D = unknown> {
   feed: string

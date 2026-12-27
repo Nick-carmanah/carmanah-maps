@@ -53,8 +53,13 @@ export async function legacyLiveFires(): Promise<StoredCopy<FiresData> | null> {
     return null
   }
   const copy: StoredCopy<FiresData> = { feed: 'fires', day: dayOf(old.fetchedAt), fetchedAt: old.fetchedAt, checkedAt: old.fetchedAt, from: 'direct', credit: firesSource.credit, data }
-  await writeLatest(copy as StoredCopy)
-  await writeDay({ feed: 'fires', day: copy.day, fetchedAt: copy.fetchedAt, data: firesSource.history(data) })
+  try {
+    await writeLatest(copy as StoredCopy)
+    await writeDay({ feed: 'fires', day: copy.day, fetchedAt: copy.fetchedAt, data: firesSource.history(data) })
+  } catch {
+    // The phone won't take the move (full): the old copy is shown anyway, and stays where it is for next time.
+    return copy
+  }
   await removeSharedCache(LEGACY_KEY).catch(() => {})
   return copy
 }
@@ -78,6 +83,11 @@ export function liveFiresProblem(err: unknown, savedAt: number | null): string {
   return savedAt != null
     ? `Couldn't update live fires: ${why}. Showing the fires saved ${formatAge(savedAt)}.`
     : `Couldn't load live fires: ${why}. None are saved on this phone yet. Tap ↻ in Layers to try again when you have signal.`
+}
+
+/** The fires were fetched, but the phone wouldn't keep them (full, or private browsing). */
+export function liveFiresNotSaved(active: number): string {
+  return `Live fires updated (${active} active fires in BC), but this phone couldn't save them: it may be full. They're shown until the app closes.`
 }
 
 /** A few words for the Layers row, under the age: why the last update didn't happen. */

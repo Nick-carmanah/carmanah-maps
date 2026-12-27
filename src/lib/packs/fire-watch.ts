@@ -10,6 +10,11 @@ import { packRegistry, type PackRegistry } from './registry'
 export class FireAreaWatch {
   private fires: FiresNow | null = null
   states = new Map<string, FireAreaState>()
+  /** When the fire data these states come from was last confirmed current, or null for none. */
+  asOf: number | null = null
+  /** A check is running ("Check now" in Offline maps). */
+  checking = false
+  private checker: (() => Promise<void>) | null = null
   version = 0
   private listeners = new Set<() => void>()
   private timer: ReturnType<typeof setTimeout> | undefined
@@ -24,7 +29,36 @@ export class FireAreaWatch {
   setFires(fires: FiresNow | null): void {
     if (fires === this.fires) return
     this.fires = fires
+    this.asOf = fires?.checkedAt ?? null
     this.later()
+  }
+
+  /** How "Check now" asks for the fire data (set by the app: a refresh asked for, so BC Wildfire Service may be asked). */
+  setCheck(check: (() => Promise<void>) | null): void {
+    this.checker = check
+    this.changed()
+  }
+
+  get canCheck(): boolean {
+    return !!this.checker
+  }
+
+  /** Check the fire data now, asked for by the person. */
+  async check(): Promise<void> {
+    if (!this.checker || this.checking) return
+    this.checking = true
+    this.changed()
+    try {
+      await this.checker()
+    } finally {
+      this.checking = false
+      this.changed()
+    }
+  }
+
+  private changed(): void {
+    this.version++
+    for (const fn of this.listeners) fn()
   }
 
   /** Off the moment's work: a big fire's comparison takes a fraction of a second. */
@@ -45,8 +79,7 @@ export class FireAreaWatch {
       }
     }
     this.states = next
-    this.version++
-    for (const fn of this.listeners) fn()
+    this.changed()
   }
 
   subscribe = (fn: () => void): (() => void) => {

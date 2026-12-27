@@ -69,6 +69,8 @@ export interface BuildResult {
   removed: string[]
   /** Size of today's file. */
   bytes?: number
+  /** With --pull: what the site had (copied whole, or positively none), or that it couldn't be read. */
+  site?: 'copied' | 'none' | 'unreadable'
 }
 
 const DAY_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.json$/
@@ -116,7 +118,7 @@ function previousCopy(dir: string, source: FeedSource<unknown, unknown>): { day:
 }
 
 /** The index, from the day files actually in the folder. */
-function indexOf(dir: string, feed: string, checkedAt: number): FeedIndex {
+export function indexOf(dir: string, feed: string, checkedAt: number): FeedIndex {
   const days: FeedDayEntry[] = []
   for (const day of dayFiles(dir)) {
     const text = readFileSync(join(dir, `${day}.json`), 'utf8')

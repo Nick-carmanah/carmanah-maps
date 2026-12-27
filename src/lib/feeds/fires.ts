@@ -88,6 +88,8 @@ async function countOf(get: GetJson, service: string, what: string): Promise<num
 /** Every page of a layer, in OBJECTID order, each feature once. */
 async function allFeatures(get: GetJson, service: string, fields: readonly string[], what: string): Promise<unknown[]> {
   const out = new Map<number, unknown>()
+  // The next page starts after what came, not after a full page: a server may send fewer than it says it will.
+  let offset = 0
   for (let page = 0; page < MAX_PAGES; page++) {
     const raw = await get(
       queryUrl(service, {
@@ -96,7 +98,7 @@ async function allFeatures(get: GetJson, service: string, fields: readonly strin
         outSR: '4326',
         geometryPrecision: '5',
         orderByFields: 'OBJECTID',
-        resultOffset: String(page * PAGE),
+        resultOffset: String(offset),
         resultRecordCount: String(PAGE),
         f: 'geojson',
       }),
@@ -109,7 +111,10 @@ async function allFeatures(get: GetJson, service: string, fields: readonly strin
       const id = f?.properties?.OBJECTID
       out.set(typeof id === 'number' ? id : -out.size - 1, f)
     }
-    if (fc.features.length < PAGE && fc.properties?.exceededTransferLimit !== true) return [...out.values()]
+    const more = fc.properties?.exceededTransferLimit === true
+    if (!more && fc.features.length < PAGE) return [...out.values()]
+    if (!fc.features.length) throw new BadData(what, 'the server said there were more, then sent none')
+    offset += fc.features.length
   }
   throw new BadData(what, `more than ${MAX_FEATURES} features`)
 }

@@ -66,6 +66,12 @@ export interface RefreshDeps {
   /** Within the app's time limit by default. */
   fetch?: (url: string, init?: RequestInit) => Promise<Response>
   now?: () => number
+  /**
+   * May this refresh ask the publisher itself (BC Wildfire Service) when the
+   * bucket can't answer? Default true. The app's own automatic checks with
+   * Live fires off say false: they go to our copy only (docs/daily-fire-data.md §1).
+   */
+  direct?: boolean
 }
 
 export interface RefreshResult<D> {
@@ -78,8 +84,14 @@ export interface RefreshResult<D> {
   copy: StoredCopy<D> | null
   /** Why it couldn't update (status 'kept'). */
   problem?: unknown
-  /** Earlier days fetched from the bucket this time: missing ones, and ones that changed there since. */
-  filled: string[]
+  /** The new copy couldn't be saved on the phone (full, private browsing): it is shown this session only. */
+  notSaved?: unknown
+  /**
+   * Earlier days, fetched after the copy above is ready, so they can neither
+   * delay it nor fail it: missing ones, and ones that changed in the bucket
+   * since. Resolves with the days fetched (never rejects).
+   */
+  earlierDays: Promise<string[]>
 }
 
 type FetchImpl = NonNullable<RefreshDeps['fetch']>
@@ -221,6 +233,7 @@ async function fetchDay<D>(source: FeedSource<D, unknown>, base: string, entry: 
   const bytes = await readCapped(res, source.maxBytes, `the ${entry.day} file`)
   // The checksum of the bytes as they came, before anything reads them.
   if (sha256Hex(bytes) !== entry.sha256) throw new FeedRejected(`the ${entry.day} file didn't match its checksum`)
+  if (bytes.byteLength !== entry.bytes) throw new FeedRejected(`the ${entry.day} file is ${bytes.byteLength} bytes, not the ${entry.bytes} its index says`)
   const text = utf8(bytes)
   let doc
   try {
@@ -285,14 +298,29 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
   const now = (deps.now ?? Date.now)()
   const today = dayOf(now)
   const prev = await readFeed(source)
-  const itself = phoneFetcher(source)
-  if (!base && !itself) return { status: 'not-set-up', copy: prev, filled: [] }
+  const itself = deps.direct === false ? null : phoneFetcher(source)
+  const none = Promise.resolve([] as string[])
+  if (!base && !itself) return { status: 'not-set-up', copy: prev, earlierDays: none }
   let problem: unknown = null
   let index: FeedIndex | null = null
-  const done = async (r: Omit<RefreshResult<D>, 'filled'>): Promise<RefreshResult<D>> => {
-    const filled = index && base ? await fillDays(source, base, index, today, r.copy?.day, fetchImpl).catch(() => []) : []
-    await expireDays(source.id, today).catch(() => [])
-    return { ...r, filled }
+  /** The copy is ready: hand it back now; earlier days and clean-up follow on their own. */
+  const done = (r: Omit<RefreshResult<D>, 'earlierDays'>): RefreshResult<D> => {
+    const ix = index
+    const earlierDays = (async () => {
+      const filled = ix && base ? await fillDays(source, base, ix, today, r.copy?.day, fetchImpl).catch(() => []) : []
+      await expireDays(source.id, today).catch(() => [])
+      return filled
+    })()
+    return { ...r, earlierDays }
+  }
+  /** Save a new copy; if the phone won't take it, it is still shown, and the result says so. */
+  const saved = async (copy: StoredCopy<D>): Promise<Omit<RefreshResult<D>, 'earlierDays'>> => {
+    try {
+      await save(source, copy)
+      return { status: 'updated', copy }
+    } catch (err) {
+      return { status: 'updated', copy, notSaved: err }
+    }
   }
 
   if (base) {
@@ -304,9 +332,9 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
       if (now - checkedAt > BUCKET_MAX_AGE_MS) throw new FeedRejected(`the server's copy was last checked ${Math.round((now - checkedAt) / 3600_000)} h ago`)
       if (prev && prev.from === 'bucket' && prev.sha256 === newest.sha256) {
         // Nothing new: the copy on the phone was current when the job last checked.
-        const copy = { ...prev, checkedAt: Math.max(prev.checkedAt, Math.min(checkedAt, now)) }
-        await writeLatest(copy as StoredCopy)
-        return done({ status: 'current', copy })
+        const copy = { ...prev, checkedAt: Math.min(now, Math.max(prev.checkedAt, checkedAt)) }
+        const notSaved = await writeLatest(copy as StoredCopy).then(() => undefined, (err: unknown) => err)
+        return done({ status: 'current', copy, ...(notSaved ? { notSaved } : {}) })
       }
       const { doc, data } = await fetchDay(source, base, newest, fetchImpl)
       const fetchedAt = Date.parse(doc.fetchedAt)
@@ -318,14 +346,14 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
         feed: source.id,
         day: doc.day,
         fetchedAt,
-        checkedAt: Math.max(fetchedAt, Math.min(checkedAt, now)),
+        // Never later than the phone's own clock: one that is slow mustn't make the copy look newer than it can check.
+        checkedAt: Math.min(now, Math.max(fetchedAt, checkedAt)),
         from: 'bucket',
         sha256: newest.sha256,
         credit: doc.credit || (source.creditOf?.(data) ?? source.credit),
         data,
       }
-      await save(source, copy)
-      return done({ status: 'updated', copy })
+      return done(await saved(copy))
     } catch (err) {
       problem = err
     }
@@ -344,9 +372,7 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
     }
     const why = source.implausible(data, prev ? { data: prev.data, fetchedAt: prev.fetchedAt } : null, now)
     if (why) throw new FeedRejected(why, why)
-    const copy: StoredCopy<D> = { feed: source.id, day: today, fetchedAt: now, checkedAt: now, from: 'direct', credit: source.creditOf?.(data) ?? source.credit, data }
-    await save(source, copy)
-    return done({ status: 'updated', copy })
+    return done(await saved({ feed: source.id, day: today, fetchedAt: now, checkedAt: now, from: 'direct', credit: source.creditOf?.(data) ?? source.credit, data }))
   } catch (err) {
     return done({ status: 'kept', copy: prev, problem: err })
   }

@@ -84,6 +84,9 @@ export interface PackJob extends JobSummary {
   reads?: { gap: number; max: number }
   /** An update of a fire's map: the older map it replaces once complete (./follow.ts). */
   replaces?: string
+  /** pack.json's stated buffer and the fire's hectares, when they differ from the cut's area (AreaRequest). */
+  bufferKm?: number
+  areaHa?: number
 }
 
 export interface Progress {
@@ -198,6 +201,10 @@ export interface AreaRequest {
   area: PackArea
   /** An update of a fire's map: the older map it replaces. */
   replaces?: string
+  /** The buffer to state in pack.json, when the cut's is wider (an update's margin). Default area.bufferM. */
+  bufferKm?: number
+  /** The fire's own hectares, when the area is more than the fire (an update keeps the old map's ground). */
+  areaHa?: number
 }
 
 export interface PlannedDownload {
@@ -256,6 +263,8 @@ export async function planCut(
     area: { rings: req.area.rings, bufferM: req.area.bufferM },
     reads,
     ...(req.replaces ? { replaces: req.replaces } : {}),
+    ...(req.bufferKm != null ? { bufferKm: req.bufferKm } : {}),
+    ...(req.areaHa != null ? { areaHa: req.areaHa } : {}),
     state: 'paused',
     bytesTotal: b.plan.totalLength + t.plan.totalLength,
     files: [
@@ -482,9 +491,9 @@ function manifestFor(job: PackJob): PackManifest {
     ...(job.fireNumber ? { fireNumber: job.fireNumber } : {}),
     created: job.created,
     bbox: areaBbox(area).map((v) => Math.round(v * 1e5) / 1e5) as PackManifest['bbox'],
-    bufferKm: area.bufferM / 1000,
+    bufferKm: job.bufferKm ?? area.bufferM / 1000,
     perimeter: perimeterOf(area.rings),
-    areaHa: Math.round(ringsHectares(area.rings)),
+    areaHa: Math.round(job.areaHa ?? ringsHectares(area.rings)),
     files,
     bytes: files.reduce((s, f) => s + f.bytes, 0),
     attribution: [...new Set(files.map((f) => f.attribution))].join('. '),
@@ -535,6 +544,8 @@ export async function downloadSmallArea(
     created: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
     area: { rings: req.area.rings, bufferM: req.area.bufferM },
     ...(req.replaces ? { replaces: req.replaces } : {}),
+    ...(req.bufferKm != null ? { bufferKm: req.bufferKm } : {}),
+    ...(req.areaHa != null ? { areaHa: req.areaHa } : {}),
     state: 'running',
     wasRunning: true,
     bytesTotal: 0,

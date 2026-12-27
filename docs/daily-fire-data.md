@@ -43,8 +43,26 @@ less often.
 
 **Only while it's wanted.** It refreshes while the Live BC fires layer is
 on, or while the phone has an offline map saved from a fire (that map needs
-today's perimeter to say whether the fire has outgrown it, §4). Someone who
-uses neither spends no data on it.
+the latest perimeter to say whether the fire has outgrown it, §4). Someone
+who uses neither spends no data on it.
+
+**With the layer off, only our own copy.** Kept current for a saved fire
+map alone, the automatic checks go to our copy (the bucket, or the test
+site's) and never to BC Wildfire Service itself. BC Wildfire Service is
+asked directly only while the layer is on, or when the person asks (↻ in
+Layers, or **Check now** in Offline maps). With no copy of ours set up or
+reachable, nothing is fetched by itself: the Offline maps sheet says how
+old its comparison is and offers **Check now**. (The master's decision for
+now; widening it is Nick's, §9.)
+
+**Today's fires first.** A refresh shows the latest copy as soon as it is
+fetched and checked; earlier days are fetched after it and can neither
+delay it nor fail it.
+
+**A full phone.** If the phone won't keep a copy just fetched (no space,
+private browsing), it is still shown, until the app closes, and a message
+says the phone couldn't save it. The copy an older version kept is shown
+even when it can't be moved into the new store, and stays where it was.
 
 **Quietly.** A refresh you asked for (↻), or the first one when the app
 opens with the layer on, says how it went, as before. The ones that happen
@@ -201,12 +219,17 @@ Two checks tell them apart.
    January the copy before an empty one was nearly empty too, and the empty
    one is believed.
 
-If a real drop is ever refused (BC Wildfire Service closing many fires at
-once at the end of a season), check its own map, then run the workflow by
-hand with **accept_drop** ticked: Actions → Daily fire data → Run workflow
-(the bucket's workflow), or wait for the next day: a copy over 36 hours old
-says nothing about the next one. Until then phones use BC Wildfire Service
-directly, so they are never stuck with the old picture.
+If a real drop is refused (BC Wildfire Service closing many fires at once
+at the end of a season), the fires it closed stay on maps for up to about
+36 hours: the job refuses the drop (red), and phones that go to BC Wildfire
+Service themselves run the same check against their own copy, so they keep
+it too. What a person sees meanwhile: the fires as they were, with their age
+in Layers ("updated 5 h ago · last update didn't look right, kept this
+one"). After 36 hours the copy before says nothing about the next one, and
+the drop is taken. To take it sooner, check BC Wildfire Service's own map,
+then run the workflow by hand with **accept_drop** ticked: Actions → Daily
+fire data → Run workflow (the bucket's), or Actions → Deploy to GitHub
+Pages → Run workflow (the test site's).
 
 ### On the Mac (no credentials)
 
@@ -241,17 +264,28 @@ hand, and now every hour at :17:
 
 1. **The `feeds` job** reads the repository and nothing more: no Pages
    permission, no token, no secret. It copies the site's current
-   `feeds/<feed>/` (the index and each listed day, sha256-checked, all or
-   nothing) as the starting point, runs the job into it
-   (`daily.ts --out site-feeds --pull https://nick-carmanah.github.io/carmanah-maps/`),
-   and hands the folder on as an artifact.
+   `feeds/<feed>/` as the starting point
+   (`daily.ts --out site-feeds --pull https://nick-carmanah.github.io/carmanah-maps/`):
+   the index (with a cache-buster) and each listed day, every file read and
+   checked before any is kept. A day file that doesn't match a cached index
+   (one from before a deploy) is taken if it reads whole, and the index is
+   rebuilt from the files. A passing failure is tried again, three tries in
+   all. Then it runs the job, and hands the folder on as an artifact only if
+   the site's copy was read whole, or the site positively has none (its
+   index answers 404).
 2. **The `deploy` job** runs the tests, builds the site as before with
    `VITE_FEEDS_URL=/carmanah-maps/`, puts the artifact's files into
-   `dist/feeds/`, and deploys. It runs no code on fetched data.
-3. If the fire data failed, the site deploys anyway: a source that failed
-   keeps the site's files, one whose site copy couldn't be read sits the run
-   out (phones fall back to BC Wildfire Service for fires). Then a last job
-   turns the run red, so it's seen.
+   `dist/feeds/` (refusing any file that isn't `<feed>/index.json` or
+   `<feed>/<day>.json`), and deploys. It runs no code on fetched data.
+3. **A site without its earlier days is never published.** If the site's
+   copy still can't be read, or the feeds job didn't finish, nothing is
+   deployed: a scheduled run does nothing; a push run fails red before
+   deploying, and its changes go live with the next run that can read the
+   site (within the hour). A source that couldn't be updated (BC Wildfire
+   Service down, or a drop refused) keeps the site's copy and the site
+   deploys. Either way a last job turns the run red and says which.
+4. **An hourly run never cancels a deploy in progress**, and with
+   `PAGES_FEEDS` = `false` it does nothing at all and cancels nothing.
 
 The feed files go in after the build, so the service worker never precaches
 them, and the app's own files are byte for byte the same from one hourly
@@ -296,13 +330,19 @@ and the Offline maps sheet says, under the map:
 - **Fire K10000 has grown: 1,000 ha when saved, 1,300 ha now.** Then either
   "This map no longer reaches as far around it" (the fire is still inside the
   map, but the buffer around it isn't) or "Part of the fire is outside this
-  map". And a button: **Update: about 2.1 MB more**. The size is worked out
-  on the phone, from what the map's own tiles weigh; the exact size comes
-  when the update is planned.
+  map". And a button: **Update: about 12.3 MB to download**: the whole map
+  again, worked out on the phone from what the map's own tiles weigh.
 - **Fire K10000 is out. You can delete this map to free 9.8 MB; nothing is
   deleted unless you do.** "Out" means BC Wildfire Service no longer lists
   the fire, in fire data from the last two days. A map is never deleted by
   itself.
+
+"Now" is said only while the fire data is fresh (checked within 3 hours).
+With older data each line gives its date instead ("Covered fire K10000 as
+it was on Dec 21, 14:05 … the newest fire data on this phone"; "1,300 ha
+on Dec 21, 14:05"), and above the list the sheet says when the fire data
+is from, with **Check now**. Someone five days out of signal reads that the
+comparison is five days old.
 
 The first time a refresh finds a fire has outgrown a saved map, the app also
 says so once in a message at the bottom of the screen.
@@ -312,25 +352,42 @@ are simplified alike (~20 m, as `pack.json` stores them) and today's buffer
 is taken 100 m smaller, so a line redrawn a few metres differently never
 reads as growth.
 
-| Grown past the map (Dark) | The same (Sunlight) | One tap: updating | Updated |
-|---|---|---|---|
-| ![Offline maps: "Madeup Ridge (K19999), 5.8 MB, Dec 22. Fire K19999 has grown: 1237 ha when saved, 5405 ha now. Part of the fire is outside this map." and an orange button "Update: about 3.8 MB more"](daily-fire-data/offline-dark.jpg) | ![The same sheet in the Sunlight look](daily-fire-data/offline-sunlight.jpg) | ![The old map: "Updating: this map stays until the new one is complete", and the new one below it downloading](daily-fire-data/offline-updating-dark.jpg) | ![One map left, dated Dec 26: "Covers fire K19999 as it is now (5405 ha)"](daily-fire-data/offline-updated-dark.jpg) |
+| Grown past the map (Dark) | The same (Sunlight) | Update, step two: what really downloads | Updating | Updated |
+|---|---|---|---|---|
+| ![Offline maps: "Madeup Ridge (K19999), 5.8 MB, Dec 22. Fire K19999 has grown: 1237 ha when saved, 5405 ha now. Part of the fire is outside this map." and a button "Update: about 9.6 MB to download"](daily-fire-data/offline-dark.jpg) | ![The same sheet in the Sunlight look](daily-fire-data/offline-sunlight.jpg) | ![After the first tap: "Downloads about 2.4 MB: the whole map again, around the fire as it is now and all this map covers. It needs 2.4 MB free on the browser while both are kept; this map (5.8 MB) is removed once the new one is complete. 260 tiles from the map server." with Download and Cancel](daily-fire-data/offline-update-confirm-dark.jpg) | ![The old map: "Updating: this map stays until the new one is complete", and the new one below it downloading](daily-fire-data/offline-updating-dark.jpg) | ![One map left, dated Dec 26: "Covers fire K19999 as it is now (5405 ha)"](daily-fire-data/offline-updated-dark.jpg) |
 
 A made-up fire, in the website build at phone size. The Dec 22 map was
-put on the phone by hand for the picture, with made-up file sizes, so its
-"3.8 MB more" isn't a real estimate; the update itself was real (tile by
-tile, there being no bucket on this test), and left one map, which names
-the old one in `replaces`.
+put on the phone by hand for the pictures, with made-up file sizes, so the
+button's "about 9.6 MB" (priced from those sizes) is far from the 2.4 MB
+the update works out; with a real map the two come from the same tiles.
+The last two pictures are from the first version of this page, whose
+"Updating" and "Covers" lines are unchanged; that update was real (tile by
+tile, there being no bucket on this test).
 
-**Update** is one tap, with signal. It plans the same fire's map around
-today's perimeter with the same buffer, and downloads it beside the old one
-as a new map that names the old one in its `pack.json` (`replaces`). The old
-map keeps drawing, offline too, until the new one is complete and checked
-(every file's sha256, `pack.json` written last). Then the old one is
-removed: its `pack.json` first, so it leaves the list at once, then its
-folder. If the app stops at any point, the next start finishes the job
-(`finishReplacements`): only a folder that a complete map of the same fire
-names in `replaces` is ever removed.
+**Update**, with signal, is two taps. The first works out the update (it
+reads the hosted maps' index, a few hundred kB) and shows what it really
+downloads: the whole map again, its exact size, that it needs that much
+free while both are kept, and, as the ordinary download does, when part of
+it is outside the hosted maps. **Download** starts it; **Cancel** doesn't.
+
+The update covers the fire as it is now with the same buffer **and
+everything the old map covered** (its outline, with 500 m more margin to
+make up for the simplified outlines both are cut from:
+`updateRequest` in `src/lib/packs/follow.ts`). So the phone never ends up
+holding less ground, even when a perimeter is redrawn smaller on one side
+or the latest data misses part of the fire.
+
+The new map downloads beside the old one and names it in its `pack.json`
+(`replaces`). The old map keeps drawing, offline too, until the new one is
+complete and checked (every file's sha256, `pack.json` written last). Then
+the old one is removed (its `pack.json` first, so it leaves the list at
+once, then its folder) and the new map's `replaces` is cleared, so no later
+start can remove any map on that update's account. If the app stops at any
+point, the next start finishes the job (`finishReplacements`).
+
+One update of a map at a time: while one is planned, downloading, paused
+or interrupted (its job names the map, which survives a restart), Update
+isn't offered for that map and a second can't start.
 
 It never downloads by itself. Crews may well want "update fire maps by
 themselves on Wi-Fi", but the map page can't tell Wi-Fi from a metered
@@ -358,7 +415,7 @@ A made-up fire growing over five days, written by the real job into a
 local stand-in for the bucket; the app filled the four days it had missed
 from it (one request each) when Live fires was switched on.
 
-Days fill in as the phone gets fire data. With the bucket (or the test
+Days fill in as the phone gets fire data, after the latest copy is shown. With the bucket (or the test
 site's copy), the days a phone missed are fetched when it's back in signal,
 and so is a kept day that changed there since the phone took it (a day's
 file is rewritten until the day ends, so a copy from noon is replaced by the
@@ -402,6 +459,14 @@ whole season:
 | Perimeters within 2 m (as kept: 42% of the points, measured on 2026) | 7.3 MB |
 | Fire locations (2,300 at ~420 bytes) | 1 MB |
 | **Day file** | **~8.3 MB** (~2 MB gzipped) |
+
+### The phone's store, by the caps
+
+The phone keeps, per source, its latest copy (never expires: there is one)
+and up to five earlier days (past five are dropped at each refresh, so a
+phone that never refreshes keeps them until it does). Fires at the caps'
+limit (40 MB a day file) would be ~240 MB; the 2023-like estimate is
+~45 MB, today ~1 MB.
 
 ### Times five days
 
@@ -523,6 +588,11 @@ the restart exactly one whole map of it, nothing left half-done.
 - **The peak figures** are an estimate (§6): the services only list fires
   burning now. The first summer will tell.
 
+**Also known, for a later change:** a few broken fires in an answer (up
+to 2, or 1 in 20) are left out without a word in the job's log; one bad
+ring leaves out that fire's whole perimeter. The job should log how many it
+left out.
+
 **For Nick:**
 
 1. **Nothing to do for the test site**: once merged, it carries the fire
@@ -534,3 +604,11 @@ the restart exactly one whole map of it, nothing left half-done.
    app's native network plugin to tell Wi-Fi from mobile data.
 3. **Perimeters within 2 m** of BC Wildfire Service's line (§1): fine, or
    keep every point (more than twice the data on phones and in the bucket)?
+4. **With Live fires off**, should the automatic checks for saved fire maps
+   also go to BC Wildfire Service itself when our copy can't answer? For
+   now they don't (the master's decision): our copy only, BC Wildfire
+   Service only when asked. Data each way, with a fire map saved and the
+   layer off: our copy, an unchanged hour ~1 kB, a changed day file ~42 kB
+   today and ~2 MB at a 2023-like peak (up to ~24 MB on a day it changes
+   every hour with the app open 12 h); BC Wildfire Service directly, ~54 kB
+   a check today and ~4 MB at peak, 8 a day (~0.4 MB today, ~32 MB at peak).

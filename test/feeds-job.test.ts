@@ -11,7 +11,9 @@ import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { buildFeed, folderBytes } from '../scripts/feeds/build'
-import { logSafe, runFeeds } from '../scripts/feeds/daily'
+import { logSafe, runFeeds, runState } from '../scripts/feeds/daily'
+import { pullFeed } from '../scripts/feeds/pull'
+import { spawnSync } from 'node:child_process'
 import { nodeGetJson } from '../scripts/feeds/get'
 import { bytesAfter, expiredDays, pushFeed, removeFeedDay } from '../scripts/feeds/r2'
 import { objectHeaders } from '../scripts/packs/layout'
@@ -196,6 +198,7 @@ describe('keys and what reaches the log', () => {
 
   it('fetched text is made safe to print: one line, no workflow commands', () => {
     expect(logSafe('bad\n::add-mask::x\r\n::error::y')).toBe('bad : :add-mask: :x : :error: :y')
+    expect(logSafe('a:::b ##[group]c')).not.toMatch(/::|##\[/)
     expect(logSafe('x'.repeat(1000))).toHaveLength(300)
   })
 
@@ -372,8 +375,9 @@ describe('published with the test site', () => {
       const dist = bucket()
       const lines: string[] = []
       const r = await runFeeds({ root: dist, sources: [source], pull: base, get: nodeGetJson({ fetchImpl: fakeBcws(fires).fetch as typeof fetch }), now: noon(22), log: (l) => lines.push(l) })
-      expect(r[0]).toMatchObject({ status: 'written', removed: ['feeds/fires/2026-12-17.json'] })
-      expect(lines[0]).toBe("fires: the site's copy: 2026-12-21, 2026-12-20, 2026-12-19, 2026-12-18, 2026-12-17")
+      // The 17th is past five days on the 22nd: not copied, so not published again.
+      expect(r[0]).toMatchObject({ status: 'written', site: 'copied' })
+      expect(lines[0]).toBe("fires: the site's copy: 2026-12-21, 2026-12-20, 2026-12-19, 2026-12-18")
       expect(readdirSync(join(dist, 'feeds/fires')).sort()).toEqual(['2026-12-18.json', '2026-12-19.json', '2026-12-20.json', '2026-12-21.json', '2026-12-22.json', 'index.json'])
       expect(readFileSync(join(dist, 'feeds/fires/2026-12-21.json'), 'utf8')).toBe(readFileSync(join(site, 'feeds/fires/2026-12-21.json'), 'utf8'))
       // The site's copy is the one compared with: a sudden "no fires" isn't believed.
@@ -382,33 +386,179 @@ describe('published with the test site', () => {
       // A site with no fire data yet: a fresh start.
       const fresh = await runFeeds({ root: bucket(), sources: [csvSource(['https://example.test/a.csv'])], pull: base, now: noon(22), fetchImpl: ((u: RequestInfo | URL) => (String(u).startsWith(base) ? fetch(u) : csvServer({ 'a.csv': 1 })(u))) as typeof fetch, log: () => {} })
       expect(fresh[0].status).toBe('written')
-      // A site file that doesn't match its checksum: that source sits the run out, nothing written for it.
-      writeFileSync(join(site, 'feeds/fires/2026-12-20.json'), readFileSync(join(site, 'feeds/fires/2026-12-20.json'), 'utf8').replace('Madeup Creek 1', 'Madeup Creek X'))
+      // A site file that won't read (cut short): tried again, then that source can't be published, and nothing is written for it.
+      writeFileSync(join(site, 'feeds/fires/2026-12-20.json'), readFileSync(join(site, 'feeds/fires/2026-12-20.json'), 'utf8').slice(0, 500))
       const dist2 = bucket()
-      const bad = await runFeeds({ root: dist2, sources: [source], pull: base, get: nodeGetJson({ fetchImpl: fakeBcws(fires).fetch as typeof fetch }), now: noon(22), log: () => {} })
-      expect(bad[0]).toMatchObject({ status: 'failed', put: [] })
-      expect(bad[0].reason).toMatch(/couldn't read the site's current copy: the site's 2026-12-20 file doesn't match its checksum/)
+      const bad = await runFeeds({ root: dist2, sources: [source], pull: base, pullWaitMs: () => 0, get: nodeGetJson({ fetchImpl: fakeBcws(fires).fetch as typeof fetch }), now: noon(22), log: () => {} })
+      expect(bad[0]).toMatchObject({ status: 'failed', site: 'unreadable', put: [] })
+      expect(bad[0].reason).toMatch(/couldn't read the site's current copy: .*\(tried 3 times\)/)
       expect(snapshot(dist2)).toEqual({})
     } finally {
       server.close()
     }
   })
 
-  it('the deploy workflow: fetched data only in a job that can just read the repository; files added after the build; the site deploys either way; red if the data failed', () => {
-    const wf = readFileSync(join(import.meta.dirname, '../.github/workflows/deploy.yml'), 'utf8')
-    const feeds = wf.slice(wf.indexOf('\n  feeds:\n'), wf.indexOf('\n  deploy:\n'))
+})
+
+/** A site serving a folder, whose answers a test can spoil: by path, the next N answers. */
+function siteOf(root: string) {
+  const spoil = new Map<string, { times: number; answer: () => Response }>()
+  const fetchImpl = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input))
+    const s = spoil.get(url.pathname)
+    if (s && s.times > 0) {
+      s.times--
+      return s.answer()
+    }
+    try {
+      return new Response(readFileSync(join(root, url.pathname)))
+    } catch {
+      return new Response('Not Found', { status: 404 })
+    }
+  }) as typeof fetch
+  return { base: 'https://site.example.test/', fetchImpl, spoil }
+}
+
+describe('copying the site’s fire data before publishing it again', () => {
+  async function siteWithDays() {
+    const site = bucket()
+    const fires = fakeFires(40, { perimeters: 8 })
+    for (const d of [18, 19, 20, 21]) await run(site, fakeBcws(fires), noon(d))
+    return { site, fires }
+  }
+  const quick = { tries: 3, waitMs: () => 0, now: noon(22) }
+
+  it('a site with no fire data yet answers 404: positively none, and the run may publish', async () => {
+    const empty = siteOf(bucket())
+    expect(await pullFeed(empty.base, source, bucket(), { ...quick, fetchImpl: empty.fetchImpl })).toEqual({ state: 'none' })
+    const r = await runFeeds({ root: bucket(), sources: [source], pull: empty.base, fetchImpl: empty.fetchImpl, pullWaitMs: () => 0, get: nodeGetJson({ fetchImpl: fakeBcws(fakeFires(3)).fetch as typeof fetch }), now: noon(22), log: () => {} })
+    expect(r[0]).toMatchObject({ status: 'written', site: 'none' })
+    expect(runState(r)).toEqual({ site: 'complete', sources: 'ok' })
+  })
+
+  it('a passing failure (a 503, a timeout) is tried again; the copy then comes whole', async () => {
+    const { site } = await siteWithDays()
+    const s = siteOf(site)
+    s.spoil.set('/feeds/fires/index.json', { times: 1, answer: () => new Response('busy', { status: 503 }) })
+    s.spoil.set('/feeds/fires/2026-12-19.json', { times: 1, answer: () => new Response('{"trunc') })
+    const got = await pullFeed(s.base, source, bucket(), { ...quick, fetchImpl: s.fetchImpl })
+    expect(got).toEqual({ state: 'copied', days: ['2026-12-21', '2026-12-20', '2026-12-19', '2026-12-18'] })
+  })
+
+  it('an index and a day file from either side of a deploy (one from the cache) read cleanly: the file is taken, the index rebuilt from it', async () => {
+    const { site, fires } = await siteWithDays()
+    const staleIndex = readFileSync(join(site, 'feeds/fires/index.json'), 'utf8')
+    // A deploy at :10 rewrote the 21st; the cache still hands out the index from before it.
+    fires[0].ha = 999
+    await run(site, fakeBcws(fires), noon(21) + 3600_000)
+    const s = siteOf(site)
+    s.spoil.set('/feeds/fires/index.json', { times: 99, answer: () => new Response(staleIndex) })
+    const dist = bucket()
+    expect((await pullFeed(s.base, source, dist, { ...quick, fetchImpl: s.fetchImpl })).state).toBe('copied')
+    const copied = readFileSync(join(dist, 'feeds/fires/2026-12-21.json'), 'utf8')
+    expect(copied).toBe(readFileSync(join(site, 'feeds/fires/2026-12-21.json'), 'utf8'))
+    const idx = parseFeedIndex(JSON.parse(readFileSync(join(dist, 'feeds/fires/index.json'), 'utf8')), 'fires')
+    expect(idx.days.find((d) => d.day === '2026-12-21')!.sha256).toBe(sha256OfText(copied))
+  })
+
+  it('still unreadable after three tries: the run must not publish, and says so', async () => {
+    const { site } = await siteWithDays()
+    const s = siteOf(site)
+    s.spoil.set('/feeds/fires/index.json', { times: 99, answer: () => new Response('down', { status: 502 }) })
+    const dist = bucket()
+    await expect(pullFeed(s.base, source, dist, { ...quick, fetchImpl: s.fetchImpl })).rejects.toThrow(/answered 502 \(tried 3 times\)/)
+    const r = await runFeeds({ root: dist, sources: [source], pull: s.base, fetchImpl: s.fetchImpl, pullWaitMs: () => 0, get: nodeGetJson({ fetchImpl: fakeBcws(fakeFires(3)).fetch as typeof fetch }), now: noon(22), log: () => {} })
+    expect(r[0]).toMatchObject({ status: 'failed', site: 'unreadable' })
+    expect(runState(r).site).toBe('unreadable')
+    expect(snapshot(dist)).toEqual({})
+  })
+
+  it('BC Wildfire Service down, the site read whole: published with the site’s days, and said', async () => {
+    const { site } = await siteWithDays()
+    const s = siteOf(site)
+    const dist = bucket()
+    const r = await runFeeds({ root: dist, sources: [source], pull: s.base, fetchImpl: s.fetchImpl, pullWaitMs: () => 0, get: nodeGetJson({ fetchImpl: fakeBcws([], { trouble: 'http-500' }).fetch as typeof fetch }), now: noon(22), log: () => {} })
+    expect(runState(r)).toEqual({ site: 'complete', sources: 'failed' })
+    expect(readdirSync(join(dist, 'feeds/fires')).sort()).toEqual(['2026-12-18.json', '2026-12-19.json', '2026-12-20.json', '2026-12-21.json', 'index.json'])
+  })
+})
+
+describe('the deploy workflow', () => {
+  const wf = readFileSync(join(import.meta.dirname, '../.github/workflows/deploy.yml'), 'utf8')
+  const job = (name: string, next: string) => wf.slice(wf.indexOf(`\n  ${name}:\n`), next ? wf.indexOf(`\n  ${next}:\n`) : undefined)
+  const feeds = job('feeds', 'deploy')
+  const deploy = job('deploy', 'fire-data-failed')
+  const failed = job('fire-data-failed', '')
+  /** A step's `run: |` script, as bash will see it. */
+  const script = (part: string, name: string) => {
+    const at = part.indexOf(name)
+    const lines = part.slice(part.indexOf('run: |', at)).split('\n').slice(1)
+    const indent = lines[0].match(/^ */)![0].length
+    const end = lines.findIndex((l) => l.trim() && !l.startsWith(' '.repeat(indent)))
+    return lines.slice(0, end < 0 ? undefined : end).map((l) => l.slice(indent)).join('\n')
+  }
+  // As GitHub Actions runs a step: bash -e -o pipefail.
+  const bash = (code: string, cwd: string, env: Record<string, string> = {}) => spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', code], { cwd, env: { PATH: process.env.PATH!, ...env }, encoding: 'utf8' })
+
+  it('fetched data only in a job that can just read the repository, and handed on only when the site was read whole', () => {
     expect(feeds).toContain('permissions:\n      contents: read\n')
-    expect(feeds).not.toMatch(/pages: write|id-token|secrets\./)
+    expect(feeds).not.toMatch(/pages: write|id-token|\$\{\{\s*secrets\./)
     expect(feeds).toContain('node scripts/feeds/daily.ts --out site-feeds --pull https://nick-carmanah.github.io/carmanah-maps/')
-    expect(feeds).toContain('persist-credentials: false')
-    const deploy = wf.slice(wf.indexOf('\n  deploy:\n'), wf.indexOf('\n  fire-data-failed:\n'))
+    expect(feeds).toContain("if: steps.feeds.outputs.site == 'complete'")
+    expect(feeds).toContain('if-no-files-found: error')
+  })
+
+  it('deploys only when the site’s fire data was read whole, or the fire data is off; never on a failure upstream', () => {
+    expect(deploy).toContain("(needs.feeds.result == 'skipped' || (needs.feeds.result == 'success' && needs.feeds.outputs.site == 'complete'))")
+    expect(deploy).not.toContain('continue-on-error')
     expect(deploy).not.toContain('scripts/feeds')
     expect(deploy.indexOf('npm run build')).toBeLessThan(deploy.indexOf('actions/download-artifact'))
-    expect(deploy.indexOf('actions/download-artifact')).toBeLessThan(deploy.indexOf('upload-pages-artifact'))
-    expect(deploy).toContain("if: ${{ !cancelled() && (github.event_name != 'schedule' || vars.PAGES_FEEDS != 'false') }}")
-    expect(wf).toMatch(/\npermissions:\n {2}contents: read\n/)
+    expect(deploy.indexOf('Fire data into the site')).toBeLessThan(deploy.indexOf('upload-pages-artifact'))
     for (const l of wf.split('\n').filter((l) => /^\s+(- )?run:/.test(l))) expect(l).not.toContain('${{')
-    expect(wf).not.toMatch(/\$\{\{\s*secrets\./)
-    expect(wf.slice(wf.indexOf('\n  fire-data-failed:\n'))).toContain('exit 1')
+  })
+
+  it('the step that puts fire data into the site takes only feed files, and only a complete copy', () => {
+    const code = script(deploy, 'Fire data into the site')
+    const make = (files: Record<string, string>) => {
+      const dir = bucket()
+      for (const [k, v] of Object.entries(files)) {
+        mkdirSync(join(dir, k, '..'), { recursive: true })
+        writeFileSync(join(dir, k), v)
+      }
+      mkdirSync(join(dir, 'dist'))
+      return dir
+    }
+    const ok = make({ 'feeds-in/state.txt': 'complete\n', 'feeds-in/feeds/fires/index.json': '{}', 'feeds-in/feeds/fires/2026-12-21.json': '{}' })
+    expect(bash(code, ok).status).toBe(0)
+    expect(readdirSync(join(ok, 'dist/feeds/fires')).sort()).toEqual(['2026-12-21.json', 'index.json'])
+    const none = make({ 'feeds-in/state.txt': 'complete\n' })
+    expect(bash(code, none).status).toBe(0)
+    expect(readdirSync(join(none, 'dist'))).toEqual([])
+    const extra = make({ 'feeds-in/state.txt': 'complete\n', 'feeds-in/feeds/fires/index.json': '{}', 'feeds-in/feeds/fires/evil.html': '<script>' })
+    expect(bash(code, extra).status).not.toBe(0)
+    expect(readdirSync(join(extra, 'dist'))).toEqual([])
+    expect(bash(code, make({ 'feeds-in/state.txt': 'unreadable\n' })).status).not.toBe(0)
+  })
+
+  it('the red message says what is true in each case', () => {
+    const code = script(failed, '- run: |')
+    const said = (env: Record<string, string>) => {
+      const r = bash(code, bucket(), env)
+      expect(r.status).toBe(1)
+      return r.stdout
+    }
+    expect(said({ FEEDS_RESULT: 'failure', SITE: '', SOURCES: '', DEPLOY: 'skipped' })).toMatch(/didn't finish, so nothing was deployed/)
+    expect(said({ FEEDS_RESULT: 'success', SITE: 'unreadable', SOURCES: 'failed', DEPLOY: 'skipped' })).toMatch(/couldn't be read \(tried three times\), so nothing was deployed/)
+    expect(said({ FEEDS_RESULT: 'success', SITE: 'complete', SOURCES: 'ok', DEPLOY: 'failure' })).toMatch(/the deploy didn't finish/)
+    expect(said({ FEEDS_RESULT: 'success', SITE: 'complete', SOURCES: 'failed', DEPLOY: 'success' })).toMatch(/deployed with that source's earlier copy/)
+    expect(failed).toContain("needs.feeds.outputs.sources != 'ok'")
+  })
+
+  it('with PAGES_FEEDS = false, an hourly run cancels nothing and does nothing; an hourly run never cancels a deploy in progress', () => {
+    expect(wf).toContain("group: ${{ github.event_name == 'schedule' && vars.PAGES_FEEDS == 'false' && format('pages-idle-{0}', github.run_id) || 'pages' }}")
+    expect(wf).toContain("cancel-in-progress: ${{ github.event_name != 'schedule' }}")
+    expect(feeds).toContain("if: vars.PAGES_FEEDS != 'false'")
+    expect(deploy).toContain("(github.event_name != 'schedule' || vars.PAGES_FEEDS != 'false')")
+    expect(failed).toContain("needs.feeds.result != 'skipped'")
   })
 })

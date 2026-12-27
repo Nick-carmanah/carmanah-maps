@@ -29,6 +29,8 @@ export interface ActiveDownload {
   name: string
   progress: Progress
   controller: AbortController
+  /** An update of a fire's map: the map it replaces. */
+  replaces?: string
 }
 
 type Listener = () => void
@@ -40,6 +42,8 @@ export interface SmallSources {
 
 export class PackDownloads {
   active = new Map<string, ActiveDownload>()
+  /** Maps whose update is being planned (before its download is on the list). */
+  private claims = new Set<string>()
   private listeners = new Set<Listener>()
   private resumed = false
 
@@ -80,10 +84,41 @@ export class PackDownloads {
     for (let n = 2; ; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`
   }
 
-  private async run(id: string, name: string, job: PackJob | null, work: (signal: AbortSignal, onProgress: (p: Progress) => void) => Promise<PackManifest>) {
+  /**
+   * Is this map being updated: an update planned, downloading, or left
+   * paused or interrupted (its job names it, which survives a restart)?
+   * `except` leaves out the download asking.
+   */
+  isUpdating(mapId: string, except?: string): boolean {
+    if (this.claims.has(mapId)) return true
+    for (const a of this.active.values()) if (a.replaces === mapId && a.id !== except) return true
+    return this.registry.jobs.some((j) => j.replaces === mapId && j.id !== except)
+  }
+
+  /** Hold a map for an update while it is planned. False if it is already being updated: nothing to start. */
+  claimUpdate(mapId: string): boolean {
+    if (this.isUpdating(mapId)) return false
+    this.claims.add(mapId)
+    this.notify()
+    return true
+  }
+
+  releaseUpdate(mapId: string): void {
+    if (this.claims.delete(mapId)) this.notify()
+  }
+
+  private async run(id: string, name: string, job: PackJob | null, work: (signal: AbortSignal, onProgress: (p: Progress) => void) => Promise<PackManifest>, replaces?: string) {
     if (this.active.has(id)) return
+    if (replaces) {
+      // One update of a map at a time: a second can't start beside the first (a planning claim doesn't count).
+      const other =
+        [...this.active.values()].some((a) => a.replaces === replaces && a.id !== id) ||
+        this.registry.jobs.some((j) => j.replaces === replaces && j.id !== id)
+      if (other) throw new Error('This map is already being updated.')
+      this.claims.delete(replaces)
+    }
     const controller = new AbortController()
-    const entry: ActiveDownload = { id, name, controller, progress: { done: 0, total: job?.bytesTotal ?? 0, waiting: false } }
+    const entry: ActiveDownload = { id, name, controller, progress: { done: 0, total: job?.bytesTotal ?? 0, waiting: false }, ...(replaces ? { replaces } : {}) }
     this.active.set(id, entry)
     this.notify()
     void requestPersistence()
@@ -122,17 +157,19 @@ export class PackDownloads {
   /** Start a planned cut or ready-made pack download. */
   async start(planned: PlannedDownload): Promise<void> {
     const store = await this.store()
-    await this.run(planned.job.id, planned.job.name, planned.job, (signal, onProgress) =>
-      runJob(planned.job, { store, signal, onProgress, plans: planned.plans, deps: this.deps() }),
+    await this.run(
+      planned.job.id,
+      planned.job.name,
+      planned.job,
+      (signal, onProgress) => runJob(planned.job, { store, signal, onProgress, plans: planned.plans, deps: this.deps() }),
+      planned.job.replaces,
     )
   }
 
   /** Start a small area straight from OpenFreeMap and AWS. */
   async startSmall(req: AreaRequest, sources: SmallSources): Promise<void> {
     const store = await this.store()
-    await this.run(req.id, req.name, null, (signal, onProgress) =>
-      downloadSmallArea(req, { store, signal, onProgress, deps: this.deps(), ...sources }),
-    )
+    await this.run(req.id, req.name, null, (signal, onProgress) => downloadSmallArea(req, { store, signal, onProgress, deps: this.deps(), ...sources }), req.replaces)
   }
 
   /** Carry on with a paused, failed or interrupted download. */
@@ -145,13 +182,27 @@ export class PackDownloads {
       // Small areas aren't resumable: start again from the area. Cleared
       // inside the download, so it is on the list (active) throughout.
       const area: PackArea = { rings: job.area.rings, bufferM: job.area.bufferM }
-      const req: AreaRequest = { id, name: job.name, fireNumber: job.fireNumber, area, ...(job.replaces ? { replaces: job.replaces } : {}) }
-      return this.run(id, job.name, null, async (signal, onProgress) => {
-        await store.removeDir(id)
-        return downloadSmallArea(req, { store, signal, onProgress, deps: this.deps(), ...small })
-      })
+      const req: AreaRequest = {
+        id,
+        name: job.name,
+        fireNumber: job.fireNumber,
+        area,
+        ...(job.replaces ? { replaces: job.replaces } : {}),
+        ...(job.bufferKm != null ? { bufferKm: job.bufferKm } : {}),
+        ...(job.areaHa != null ? { areaHa: job.areaHa } : {}),
+      }
+      return this.run(
+        id,
+        job.name,
+        null,
+        async (signal, onProgress) => {
+          await store.removeDir(id)
+          return downloadSmallArea(req, { store, signal, onProgress, deps: this.deps(), ...small })
+        },
+        job.replaces,
+      )
     }
-    await this.run(id, job.name, job, (signal, onProgress) => runJob(job, { store, signal, onProgress, deps: this.deps() }))
+    await this.run(id, job.name, job, (signal, onProgress) => runJob(job, { store, signal, onProgress, deps: this.deps() }), job.replaces)
   }
 
   pause(id: string): void {
