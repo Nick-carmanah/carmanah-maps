@@ -155,12 +155,24 @@ describe('what the layer says', () => {
     expect(heatStatus({ ...SET, detections: [] }, NOW).line).toBe('Updated just now · no heat seen in the last 5 days')
   })
 
+  it('says on the row itself, in the warning colour, when the file was cut to the newest: no mark mustn’t read as no heat', () => {
+    const cut = { ...SET, thinned: 'oldest' as const, found: 300_000 }
+    expect(heatStatus(cut, NOW + H)).toEqual({
+      line: "Updated 1 h ago · 8 shown · only the newest 8 of 300,000: older heat isn't shown",
+      warn: true,
+      shown: 8,
+    })
+    expect(heatStatus(cut, NOW + 30 * H).line).toMatch(/^Old: .* only the newest 8 of 300,000: older heat isn't shown\. Tap ↻/)
+    // Only repeats of one spot left out: every place with heat still has its mark.
+    expect(heatStatus({ ...SET, thinned: 'repeats', found: 20 }, NOW).warn).toBe(false)
+  })
+
   it('says when some were left out to keep the file small', () => {
     expect(thinnedText(SET)).toBeNull()
     expect(thinnedText({ ...SET, thinned: 'repeats', found: 211_865 })).toBe(
       'A busy few days: where a spot was seen more than once, only the newest is shown (8 of 211,865 detections kept).',
     )
-    expect(thinnedText({ ...SET, thinned: 'oldest', found: 300_000 })).toMatch(/only the newest are shown/)
+    expect(thinnedText({ ...SET, thinned: 'oldest', found: 300_000 })).toMatch(/only the newest are shown.*there may still have been heat earlier/)
   })
 
   it('says why it couldn’t update, and whether a saved set is still on the map', () => {

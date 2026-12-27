@@ -120,8 +120,36 @@ const round = (n: number, places: number) => {
   return Math.round(n * f) / f
 }
 
-/** The file for a set (detections already newest first). */
+/** The file's JSON as an object: what a daily feed's day file holds as its `data` (feed.ts). */
+export interface HeatFileJson {
+  format: typeof HEAT_FORMAT
+  version: typeof HEAT_VERSION
+  source: HeatSourceId
+  madeAt: string
+  hours: number
+  bbox: Bbox
+  found: number
+  thinned: Thinned
+  t0: number
+  sats: string[]
+  rows: (number | null)[][]
+}
+
+/** The file for a set, as an object (detections already newest first). */
+export function heatFileJson(set: HeatSet): HeatFileJson {
+  const { head, rows } = encodeParts(set)
+  return { ...head, rows }
+}
+
+/** The file for a set (detections already newest first): one row to a line. */
 export function encodeHeatFile(set: HeatSet): string {
+  const { head, rows } = encodeParts(set)
+  // One row to a line: still JSON, and a person can read it.
+  const body = rows.map((r) => JSON.stringify(r)).join(',\n')
+  return `${JSON.stringify(head).slice(0, -1)},"rows":[\n${body}\n]}\n`
+}
+
+function encodeParts(set: HeatSet): { head: Omit<HeatFileJson, 'rows'>; rows: (number | null)[][] } {
   const sats: string[] = []
   const satIndex = new Map<string, number>()
   let t0 = Infinity
@@ -160,10 +188,8 @@ export function encodeHeatFile(set: HeatSet): string {
     thinned: set.thinned,
     t0,
     sats,
-  }
-  // One row to a line: still JSON, and a person can read it.
-  const body = rows.map((r) => JSON.stringify(r)).join(',\n')
-  return `${JSON.stringify(head).slice(0, -1)},"rows":[\n${body}\n]}\n`
+  } satisfies Omit<HeatFileJson, 'rows'>
+  return { head, rows }
 }
 
 // ---- Reading --------------------------------------------------------------------

@@ -146,9 +146,15 @@ On the worst day of 2023 (23 September, Donnie Creek and northwest Alberta)
 there were **139,629** detections in BC plus the margin; the worst 5 days had
 **211,865** (NRCan's 2023 archive, four satellites then). The file keeps at
 most **100,000**. Over that, where one spot was seen more than once only the
-newest stays, and if that is still too many, the newest 100,000; the key then
-says so. The worst 2023 week came out at **63,795** detections, **2.9 MB**
-(476 KB compressed). The usual December day: 258 detections, 12 KB.
+newest stays, and if that is still too many, the newest 100,000. Leaving out
+repeats loses no place: every spot with heat keeps its newest mark, and the
+key says so. Cutting to the newest does lose places seen only earlier, so
+then the row itself says so in the warning colour ("… · only the newest
+100,000 of 300,000: older heat isn't shown"), and the key adds that where
+there is no mark there may still have been heat earlier. A cut file never
+reads as "no heat here". The worst 2023 week came out at **63,795**
+detections, **2.9 MB** (476 KB compressed): repeats left out, nothing cut.
+The usual December day: 258 detections, 12 KB.
 
 Measured on a Mac, not yet on a phone: reading a file of 100,000 detections
 takes 0.08 s; handing them to the map makes one pause of about 0.4 s, from
@@ -179,6 +185,7 @@ Shown in the map's corner while the layer is on, the way the others are
 | `src/lib/heat/format.ts` | The file the phone reads: its shape, writing it, and reading it as untrusted (a size cap, the shape checked, rows that make no sense skipped, at most 100,000). |
 | `src/lib/heat/convert.ts` | The converter: FIRMS VIIRS and MODIS CSVs and CWFIS daily and yearly CSVs in; BC plus the margin (47.5–61.5°N, 141–112°W) and the last 5 days kept; the same detection in two files once; too many thinned. Pure functions. |
 | `scripts/heat/convert.ts` | The converter by hand: `node scripts/heat/convert.ts J1_VIIRS_C2_Canada_7d.csv J2_VIIRS_C2_Canada_7d.csv MODIS_C6_1_Canada_7d.csv` writes `samples/heat-detections/heat.json` and says what it kept and left out. `--now`, `--hours`, `--bbox=`, `--max`, `--out`. |
+| `src/lib/heat/feed.ts` | Heat detections as a daily feed: BC days, a fetch's day file (from the start of yesterday in BC), reading one back, putting the kept days together on the phone, and what makes a fresh copy unbelievable (NASA's files empty an hour after a busy copy). Shared by the phone and the job. |
 | `src/lib/heat/layer.ts` | What is shown and said: the four age steps, the card's lines, the row's status, the note, the credit, the printed line. |
 | `src/lib/heat/load.ts` | Getting the file (with the app's time limit and the size cap) and reading back the saved copy. |
 | `src/hooks/useHeatDetections.ts` | The switch, the saved copy, ↻, re-ageing as the clock moves. |
@@ -214,17 +221,63 @@ how the test site and the crew app ship today.
 
 Not built here, on purpose: the job that downloads FIRMS's files and runs the
 converter on a schedule, the place it puts the file, and the phone-side store
-for fire data. The "Daily fire updates" work is building those. The join:
+for fire data. The "Daily fire updates" work is building those as **daily
+feeds** (its `src/lib/feeds/`): one file per British Columbia day in the
+bucket, the newest copy fetched that day, five days kept, the job running
+every source hourly, and a phone keeping one copy a day. Heat detections are
+shaped to be one of those feeds, `heat`, through a thin source file added once
+the feeds are on `main` (`src/lib/heat/feed.ts` has what it needs).
 
-1. The job downloads the three FIRMS Canada 7-day files (no key), runs
-   `convertFiles` (or `scripts/heat/convert.ts`) with `madeAt` set to when it
-   downloaded them, and publishes the file. Hourly in fire season would keep
-   it within 3 to 4 hours of the satellite.
-2. On the phone, the store hands the layer the file's text:
-   `decodeHeatFile(text).set` is what `useHeatDetections` shows, and its
-   `madeAt` is the "updated" time. The store then replaces `fetchHeat`, the
-   saved copy (`heatdetections` in the shared cache) and ↻ in
-   `useHeatDetections`.
+### The daily feed
+
+- **Each fetch keeps the detections from the start of the BC day before it**
+  up to the fetch (`feedWindowStart`): a day's file overlaps the day before.
+  A phone that fetched a day at noon gets the rest of that day (the
+  afternoon's passes, NASA's late postings) in the next day's file, which it
+  gets as the newest, or as a day it missed. So nothing is lost whether or not
+  a phone fetches a kept day again after it changed, and a phone and the job
+  disagreeing by an hour about where a BC day starts (their time zone rules
+  differ for BC in late 2026) can't drop anything either.
+- **On the phone the kept days are put together** (`mergeHeatDays`): each
+  detection once, the last 5 days by the newest copy's time, at most 100,000,
+  only copies from the newest one's source (the map credits one).
+- **The fallback** is the rolling 5-day set the converter makes by default:
+  one file with everything, if a feed can only hold "the latest".
+- A day file is about 45 bytes a detection: 5.3 KB for 26 December 2026's
+  116 detections; at most 100,000 detections (about 4.5 MB).
+
+The source file is to be about this much (`src/lib/feeds/heat.ts`, not
+written yet):
+
+```ts
+export const heatSource: FeedSource<HeatFileJson, HeatFileJson> = {
+  id: HEAT_FEED_ID, // 'heat'
+  name: 'heat detections',
+  publisher: 'NASA FIRMS',
+  credit: 'Heat detections: NASA FIRMS. Not for tactical decisions (LANCE disclaimer).',
+  // No fetchDirect for phones: FIRMS sends no CORS header. The job fetches
+  // FIRMS_CANADA_7D as text (each up to FIRMS_FILE_MAX_BYTES) and calls
+  // heatFeedData(texts, Date.now()).data.
+  parse: parseHeatFeedData,
+  implausible: (next, prev, now) =>
+    heatImplausible(decodeHeatFile(next).set, prev && { data: decodeHeatFile(prev.data).set, fetchedAt: prev.fetchedAt }, now),
+  history: (data) => data, // earlier days keep every detection
+  parseHistory: parseHeatFeedData,
+  maxBytes: HEAT_FEED_MAX_BYTES,
+}
+```
+
+On the phone, `useHeatDetections` then takes the feed's newest copy and its
+kept days, `mergeHeatDays([latest, ...days].map((d) => decodeHeatFile(d).set))`,
+shows the feed's `checkedAt` as "updated", and gives up its own fetch, saved
+copy (`heatdetections` in the shared cache) and ↻ to the feed's. Until then
+it reads the one file at `VITE_HEAT_DETECTIONS_URL`.
+
+What the feeds have to allow for this (raised with that work): fetching
+CSV text, three files a fetch, each with its own byte cap; a source with no
+key that phones still can't fetch ("job only"); a credit that can differ by
+copy (a CWFIS fallback copy credits NRCan); and a phone keeping every
+detection of earlier days, not a summary.
 
 ### Trying it on this Mac
 

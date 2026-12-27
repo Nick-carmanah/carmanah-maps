@@ -250,17 +250,23 @@ export function rowReader(kind: InputKind, header: string[]): Row {
 export interface ConvertOptions {
   /** When the source's files were read: the window ends here. */
   madeAt: number
+  /** How far back the window reaches, hours (MAX_AGE_HOURS unless said)… */
   hours?: number
+  /** …or exactly where it starts, ms (a daily feed's file: feed.ts). */
+  from?: number
   bbox?: Bbox
   max?: number
 }
 
+/** The window's length in hours, as the file records it. */
+export const windowHours = (opts: ConvertOptions): number =>
+  opts.from != null ? Math.max(1, Math.ceil((opts.madeAt - opts.from) / 3_600_000)) : (opts.hours ?? MAX_AGE_HOURS)
+
 /** The detections of one file that fall in the window, and what was left out. */
 export function readSourceFile(text: string, opts: ConvertOptions, counts: ConvertCounts = emptyCounts()) {
   if (text.length > MAX_INPUT_BYTES) throw new Error('This file is too big to read.')
-  const hours = opts.hours ?? MAX_AGE_HOURS
   const [w, s, e, n] = opts.bbox ?? BC_WITH_MARGIN
-  const from = opts.madeAt - hours * 3_600_000
+  const from = opts.from ?? opts.madeAt - windowHours(opts) * 3_600_000
   // A detection a little after the file's time is a clock difference, not an error.
   const until = opts.madeAt + 3_600_000
   // Lines without the line breaks, and without a byte-order mark.
@@ -345,7 +351,7 @@ export function convertFiles(texts: string[], opts: ConvertOptions): { set: Heat
     set: {
       source,
       madeAt: opts.madeAt,
-      hours: opts.hours ?? MAX_AGE_HOURS,
+      hours: windowHours(opts),
       bbox: opts.bbox ?? BC_WITH_MARGIN,
       found: all.length,
       thinned,

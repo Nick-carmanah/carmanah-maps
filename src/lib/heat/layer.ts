@@ -211,8 +211,10 @@ export function heatStatus(set: HeatSet | null, now: number, refreshing = false)
     return { line: `Nothing to show: ${updated}, older than 5 days. Tap ↻ with signal.`, warn: true, shown: 0 }
   }
   const what = shown === 0 ? 'no heat seen in the last 5 days' : `${count(shown)} shown`
-  if (now - set.madeAt > HEAT_OLD_AFTER_MS) return { line: `Old: ${updated} · ${what}. Tap ↻ with signal.`, warn: true, shown }
-  return { line: `${updated[0].toUpperCase()}${updated.slice(1)} · ${what}`, warn: false, shown }
+  // Cut to the newest: places seen only earlier have no mark, and must not read as "no heat here".
+  const cut = set.thinned === 'oldest' ? ` · only the newest ${count(set.detections.length)} of ${count(set.found)}: older heat isn't shown` : ''
+  if (now - set.madeAt > HEAT_OLD_AFTER_MS) return { line: `Old: ${updated} · ${what}${cut}. Tap ↻ with signal.`, warn: true, shown }
+  return { line: `${updated[0].toUpperCase()}${updated.slice(1)} · ${what}${cut}`, warn: cut !== '', shown }
 }
 
 export function shownCount(set: HeatSet | null, now: number): number {
@@ -229,7 +231,7 @@ export function thinnedText(set: HeatSet): string | null {
   const of = `${count(set.detections.length)} of ${count(set.found)} detections kept`
   return set.thinned === 'repeats'
     ? `A busy few days: where a spot was seen more than once, only the newest is shown (${of}).`
-    : `A very busy few days: only the newest are shown (${of}).`
+    : `A very busy few days: only the newest are shown (${of}). Where there is no mark, there may still have been heat earlier.`
 }
 
 /** What to say when heat detections couldn't be updated, and whether a saved set is still shown. */
