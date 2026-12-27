@@ -441,12 +441,16 @@ class NativeFileStore implements FileStore {
   async write(path: string, parts: BlobPart[]): Promise<number> {
     const target = this.full(path)
     // Written beside the old file, then swapped in: a crash or a full disk
-    // mid-write leaves the previous file (or none), never half of one.
+    // mid-write leaves the previous file, never half of one. Between deleting
+    // the old file and renaming the copy in, a crash or a failed rename leaves
+    // the copy as `<file>.writing` (the packs' start-up step puts a pack.json
+    // back from it: src/lib/packs/my-area.ts).
     // `.writing`, not `.part`: `.part` is a resumable pack download's
     // partial file (src/lib/packs/download.ts), which this must never touch.
     const temp = `${target}.writing`
     this.forget(path)
     let size = 0
+    let oldGone = false
     try {
       for await (const chunk of chunksOf(parts, WRITE_CHUNK)) {
         const data = bytesToBase64(chunk)
@@ -460,9 +464,12 @@ class NativeFileStore implements FileStore {
       await this.fs.deleteFile(this.opts(target)).catch((err) => {
         if (!isNotFound(err)) throw err
       })
+      oldGone = true
       await this.fs.rename({ from: temp, to: target, directory: LIBRARY_NO_CLOUD })
     } catch (err) {
-      await this.fs.deleteFile(this.opts(temp)).catch(() => {})
+      // Once the old file is gone the copy is the only one: keep it, as
+      // `<file>.writing`, for the caller (or the next start) to put back.
+      if (!oldGone) await this.fs.deleteFile(this.opts(temp)).catch(() => {})
       throw err
     }
     this.sizes.set(path, size)
@@ -687,6 +694,23 @@ export function openSharedPackFiles(): Promise<FileStore | null> {
 }
 
 /**
+ * A page of the store app on which Capacitor isn't there. The app's pages are
+ * at `capacitor://localhost` on an iPhone and `https://localhost` in Android's
+ * web view (the crew app's `server` settings, which the hand-over asks it to
+ * keep); any address that isn't http, https or file (a page opened from disk)
+ * is taken as an app's too.
+ * (Capacitor's bridge is normally on every page of the app; this catches a
+ * page where it isn't.) An app served from another https host name without
+ * Capacitor would not be caught: docs/crew-app-handoff.md §5 says so.
+ */
+function inStoreAppWithoutCapacitor(): boolean {
+  if (typeof location === 'undefined') return false
+  if (location.protocol !== 'http:' && location.protocol !== 'https:' && location.protocol !== 'file:') return true
+  const agent = typeof navigator === 'undefined' ? '' : (navigator.userAgent ?? '')
+  return location.protocol === 'https:' && location.hostname === 'localhost' && /Android/.test(agent) && /; wv\)/.test(agent)
+}
+
+/**
  * Delete one person's file folder, `maps/<ownerId>/`, wherever this page can
  * see one: the native app's and the website's (OPFS). Their IndexedDB files
  * go with their database. `maps/_packs/` and other people's folders stay.
@@ -697,6 +721,16 @@ export async function removeOwnerFiles(ownerId: string): Promise<void> {
   const dir = `${FILES_ROOT}/${ownerId}`
   const cap = nativeCapacitor()
   const fs = cap && filesystemPlugin(cap)
+  // In the store app the person's files are in the phone's own storage, which
+  // only the Filesystem plugin reaches. Without it they would stay behind
+  // while everything else went, and the caller would never know to retry.
+  if (!fs && (cap || inStoreAppWithoutCapacitor())) {
+    throw new Error(
+      cap
+        ? "the phone's file storage can't be reached (no Capacitor Filesystem plugin in this app)"
+        : "the phone's file storage can't be reached: load /capacitor.js before this script",
+    )
+  }
   if (fs) {
     await fs.rmdir({ path: dir, directory: LIBRARY_NO_CLOUD, recursive: true }).catch((err) => {
       if (!isNotFound(err)) throw err

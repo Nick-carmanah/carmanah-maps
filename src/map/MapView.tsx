@@ -14,7 +14,7 @@ import {
 import { useUnitSettings } from '../hooks/useUnitSettings'
 import { UnitScaleControl } from './scale'
 import { CompassControl } from './compass-control'
-import { STATUS_COLORS, STATUS_FALLBACK_COLOR, type LiveFires } from '../lib/livefires'
+import { LIVE_FIRES_CREDIT, STATUS_COLORS, STATUS_FALLBACK_COLOR, type LiveFires } from '../lib/livefires'
 import {
   DEFAULT_FILL_OPACITY,
   DEFAULT_LINE_WIDTH,
@@ -42,6 +42,8 @@ import { fillInMapWorkers } from '../lib/old-safari'
 import { opensFeature, pickTapTarget } from './tap-target'
 import { packTransformRequest, registerPackProtocol } from '../lib/packs/protocol'
 import { packDownloads, type SmallSources } from '../lib/packs/manager'
+import { renamedMessage } from '../lib/packs/my-area'
+import { packRegistry } from '../lib/packs/registry'
 import OfflineMapsSheet from '../components/OfflineMapsSheet'
 import CoordSheet from '../components/CoordSheet'
 import LocationHelp from '../components/LocationHelp'
@@ -340,6 +342,11 @@ export default function MapView({
       (name, message) => onNotifyRef.current(`${name}: ${message}`, true),
     )
     void packDownloads.resumeInterrupted(SMALL_SOURCES)
+    // Old "My area" packs renamed as the list was first read: say so once.
+    void packRegistry.load().then(() => {
+      const said = renamedMessage(packRegistry.renamed)
+      if (said) onNotifyRef.current(said)
+    })
   }, [])
 
   useEffect(() => {
@@ -464,7 +471,7 @@ export default function MapView({
       addCoordMarkerLayer(map)
       addMeasureLayers(map)
       setLiveFireData(map, liveFiresRef.current)
-      if (!showLivePerimetersRef.current) {
+      if (!showLivePerimetersRef.current || !liveFiresRef.current) {
         map.setLayoutProperty('live-perim-fill', 'visibility', 'none')
         map.setLayoutProperty('live-perim-line', 'visibility', 'none')
       }
@@ -587,7 +594,8 @@ export default function MapView({
   useEffect(() => {
     const map = mapRef.current
     if (!map || !loadedRef.current) return
-    const visibility = showLivePerimeters ? 'visible' : 'none'
+    // Hidden with no fires shown too, so their credit leaves the corner with them.
+    const visibility = showLivePerimeters && liveFires ? 'visible' : 'none'
     for (const layerId of ['live-perim-fill', 'live-perim-line']) {
       if (map.getLayer(layerId)) map.setLayoutProperty(layerId, 'visibility', visibility)
     }
@@ -798,8 +806,8 @@ const STATUS_COLOR_EXPR = [
 ] as unknown as maplibregl.ExpressionSpecification
 
 function addLiveFireLayers(map: MlMap) {
-  map.addSource('live-perimeters', { type: 'geojson', data: EMPTY_FC })
-  map.addSource('live-points', { type: 'geojson', data: EMPTY_FC })
+  map.addSource('live-perimeters', { type: 'geojson', data: EMPTY_FC, attribution: LIVE_FIRES_CREDIT })
+  map.addSource('live-points', { type: 'geojson', data: EMPTY_FC, attribution: LIVE_FIRES_CREDIT })
 
   map.addLayer({
     id: 'live-perim-fill',
@@ -850,6 +858,12 @@ function setLiveFireData(map: MlMap, data: LiveFires | null) {
   const points = map.getSource('live-points') as maplibregl.GeoJSONSource | undefined
   perims?.setData(data?.perimeters ?? EMPTY_FC)
   points?.setData(data?.points ?? EMPTY_FC)
+  // The map credits a source while a layer of it is shown: with live fires
+  // off, hide the points so "BC Wildfire Service" isn't credited for nothing.
+  // (The perimeters' visibility also follows their own switch, in MapView.)
+  for (const layerId of ['live-pts', 'live-pts-label']) {
+    if (map.getLayer(layerId)) map.setLayoutProperty(layerId, 'visibility', data ? 'visible' : 'none')
+  }
 }
 
 function liveFirePopupContent(props: Record<string, unknown>): {

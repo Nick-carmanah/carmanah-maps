@@ -46,7 +46,12 @@ export interface PackManifest {
   /** Area covered, buffer included: west, south, east, north. */
   bbox: Bbox
   bufferKm: number
-  /** The perimeter it was cut around (simplified), or null for a box. */
+  /**
+   * The perimeter it was cut around (simplified), or null for a box. Also
+   * null for a "My area" pack an older version saved, once renamed at start
+   * (my-area.ts): its outline was the person's own, so it was dropped, but its
+   * tiles still cover that outline plus the buffer, not all of `bbox`.
+   */
   perimeter: { type: 'MultiPolygon'; coordinates: LonLat[][][] } | null
   /** Hectares inside the perimeter (or the box), buffer not included. */
   areaHa: number
@@ -93,7 +98,9 @@ export interface Catalog {
 
 export const BASEMAP_ATTRIBUTION = 'OpenFreeMap © OpenMapTiles Data from OpenStreetMap'
 export const TERRAIN_ATTRIBUTION =
-  'Terrain: Mapzen/AWS Open Data. Contains information licensed under the Open Government Licence – Canada'
+  'Terrain: Mapzen terrain tiles on AWS Open Data. 3DEP, SRTM and GMTED2010 courtesy of the U.S. Geological Survey; ' +
+  'ETOPO1: U.S. National Oceanic and Atmospheric Administration; ' +
+  'Canada terrain data contains information licensed under the Open Government Licence – Canada'
 
 const PACK_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
 const FILE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}\.pmtiles$/

@@ -30,12 +30,12 @@ hand-off (the website, or a signed-out phone) the owner is `guest`.
 | Maps library records | same database, `maps` | yes |
 | Pre-layers imports (`overlays`) and pre-library GeoPDF images (`rasters`) | same database | yes |
 | Imported map files: originals, PMTiles pyramids | Files under `maps/<ownerId>/`: Capacitor Filesystem `Directory.LibraryNoCloud` in the app (iOS `Library/NoCloud`: not backed up, not in the Files app), OPFS on the website, or the `files` store of the owner's database on browsers without OPFS | yes |
-| Units of measurement, call-sign profile | localStorage `carmanah-maps.<ownerId>.units`, `carmanah-maps.<ownerId>.profile` | yes |
+| Units of measurement, call-sign profile, look, navigation and QR settings, recent positions, built-in layers on/off, Mark's last type | localStorage `carmanah-maps.<ownerId>.<name>` (`units`, `profile`, `theme`, `mark-last`, …) | yes |
 | The last points of a track being recorded, kept as Maps leaves the screen in case the database write doesn't finish | localStorage `carmanah-maps.<ownerId>.track-tail.<id>.<page>` (gone once the database has them) | yes |
 | A recording discarded whose removal failed | localStorage `carmanah-maps.<ownerId>.track-gone.<id>` (gone once it is removed) | yes |
 | Live-fire cache (BC Wildfire Service data) | IndexedDB `carmanah-maps` → `kv` (`livefires`) | no, shared |
-| Basemap packs | `maps/_packs/<packId>/` | no, shared |
-| Display toggles: grid, basemap choice, live-fire layer on/off | localStorage `carmanah-grid`, `carmanah-basemap`, `carmanah-live-*` | no, per phone |
+| Offline map packs | `maps/_packs/<packId>/` | no, shared: nothing of any one person in them. "My area" is saved as a box around the area, named by where it is (`src/lib/packs/my-area.ts`). One an older version saved (only on the test website) is renamed in place at the next start and its outline dropped; its map files and folder name stay, and an unfinished download of one finishes first |
+| Display toggles: grid, basemap choice, live-fire layer on/off, GPS averaging | localStorage `carmanah-grid`, `carmanah-basemap`, `carmanah-live-*`, `carmanah-gps-average` | no, per phone |
 
 `store.ts` and `mydata.ts` keep their exported functions. They now read and
 write the page owner's database. `getCached`/`setCached` are personal, except
@@ -83,20 +83,28 @@ the mark.
 The crew app's maps page never had the old database (its origin is the app's
 own), so on phones there is nothing to move.
 
-## Removing a person: `deleteOwnerData(ownerId)`
+## Removing a person
 
-`src/lib/storage/delete-owner.ts`, for the crew app's account-removal step
-(`_removePersonFromPhone`):
+`deleteOwnerData(ownerId)` in `src/lib/storage/delete-owner.ts`, for the
+crew app's account-removal step. The crew app reaches it without opening
+the map: the crew app build has it as a small script of its own,
+`/maps/remove-person.js` (`src/remove-person.ts`, built by
+`build/embedded.ts`), which defines `window.carmanahMapsRemovePerson`:
 
-```ts
-import { deleteOwnerData } from './lib/storage/delete-owner'
-await deleteOwnerData('u123')
+```js
+// From any crew app page, once /maps/remove-person.js has loaded:
+await window.carmanahMapsRemovePerson('u123')
 ```
+
+How the crew app loads it: [crew-app-handoff.md §5](crew-app-handoff.md#removing-a-person-from-the-phone).
 
 It does four things:
 
 1. **Files:** deletes `maps/<ownerId>/` recursively, in Capacitor Filesystem
-   `LibraryNoCloud` (in the app) and in OPFS (on the website).
+   `LibraryNoCloud` (in the app) and in OPFS (on the website). In the store
+   app, if Capacitor or its Filesystem plugin can't be reached (a page that
+   hasn't loaded `/capacitor.js`), this step fails instead of being skipped,
+   so the call rejects and can be retried.
 2. **Settings:** removes every localStorage key starting with
    `carmanah-maps.<ownerId>.`.
 3. **Database:** drops IndexedDB `carmanah-maps.<ownerId>`. If another page
@@ -120,7 +128,8 @@ What it guarantees:
   anyone else's data. It refuses any id that isn't a valid owner id (for
   example `_packs` or `../x`).
 - Every step runs even if an earlier one fails. It then rejects with what
-  failed, and running it again is safe.
+  failed, and running it again is safe. It never resolves with any of the
+  three left behind.
 - Removing someone who has no data is not an error.
 - Call it with no map page open as that person, or reload the page after.
 
@@ -174,6 +183,11 @@ it, so their files never seem to vanish. Following
 
 ## Tests
 
+- `test/remove-person.test.ts`: the built `remove-person.js`, run on its
+  own with two people on one phone (`u1`, `u12`) and no signal: everything
+  of `u1` goes, nothing of `u12`, the packs or the shared database does.
+- `test/packs-my-area.test.ts`: a "My area" pack writes neither the drawn
+  shape nor its name anywhere in `maps/_packs/`.
 - `test/owner-storage.test.ts`: old database → guest with nothing lost, run
   twice with nothing duplicated, the live-fire cache kept shared; owner
   isolation for My Data, `kv`, legacy maps, units, profile, library records

@@ -1,0 +1,8 @@
+Stream code in pdf-lib (es/core/streams/), ported from pdf.js, whose
+FlateStream is itself a port of XPDF's
+
+Copyright 2012 Mozilla Foundation
+Copyright 1996-2003 Glyph & Cog, LLC
+
+Made available under the Apache License, Version 2.0 (its text is under
+pdfjs-dist).
