@@ -142,10 +142,14 @@ export class PackDownloads {
     if (!job) return
     if (job.kind === 'small') {
       if (!small || !job.area) return
-      // Small areas aren't resumable: start again from the area.
-      await store.removeDir(id)
+      // Small areas aren't resumable: start again from the area. Cleared
+      // inside the download, so it is on the list (active) throughout.
       const area: PackArea = { rings: job.area.rings, bufferM: job.area.bufferM }
-      return this.startSmall({ id, name: job.name, fireNumber: job.fireNumber, area }, small)
+      const req: AreaRequest = { id, name: job.name, fireNumber: job.fireNumber, area, ...(job.replaces ? { replaces: job.replaces } : {}) }
+      return this.run(id, job.name, null, async (signal, onProgress) => {
+        await store.removeDir(id)
+        return downloadSmallArea(req, { store, signal, onProgress, deps: this.deps(), ...small })
+      })
     }
     await this.run(id, job.name, job, (signal, onProgress) => runJob(job, { store, signal, onProgress, deps: this.deps() }))
   }

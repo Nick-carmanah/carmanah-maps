@@ -1,0 +1,60 @@
+name: Daily fire data
+
+# Every hour: BC Wildfire Service's current fires, fetched from its public
+# feature services, checked, and kept in the tile bucket as one file per BC
+# day plus an index; days older than five are deleted
+# (scripts/feeds/daily.ts, docs/daily-fire-data.md).
+#
+# Off until Nick turns it on: it runs only when the repository variable
+# FEEDS_ENABLED is `true` and the three R2 secrets are set
+# (docs/hosting-r2.md §9). A run that fails, or finds the data implausible,
+# changes nothing in the bucket and shows red; phones carry on from the
+# bucket's copy, and go to BC Wildfire Service themselves once it is 3 hours old.
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      accept_drop:
+        description: Write today's copy even though it looked implausible (only after checking BC Wildfire Service's own map)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-feeds
+  cancel-in-progress: false
+
+jobs:
+  feeds:
+    if: vars.FEEDS_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # No install scripts: nothing the job uses needs them.
+      - run: npm ci --ignore-scripts
+      - name: Install rclone
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone
+      # The secrets reach rclone only, as its own environment variables. The
+      # job never prints them, and prints no URL or fetched text unescaped.
+      - name: Fetch, check and upload
+        run: node scripts/feeds/daily.ts --r2
+        env:
+          FEEDS_ACCEPT_DROP: ${{ inputs.accept_drop == true && 'true' || 'false' }}
+          R2_REMOTE: carmanah_r2
+          R2_BUCKET: carmanah-maps
+          RCLONE_CONFIG_CARMANAH_R2_TYPE: s3
+          RCLONE_CONFIG_CARMANAH_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_CARMANAH_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_CARMANAH_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_CARMANAH_R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}

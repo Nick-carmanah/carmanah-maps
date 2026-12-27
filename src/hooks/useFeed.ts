@@ -103,7 +103,8 @@ export function useFeed<D>(source: FeedSource<D, unknown>, opts: FeedOptions<D>)
       if (!optsRef.current.wanted) return
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return
       const since = Math.max(copyRef.current?.checkedAt ?? -Infinity, lastAttempt.current)
-      if (Date.now() - since > olderThan) void refresh(why)
+      // Within half a tick counts, so "every hour" is on the hour, not every 61 minutes.
+      if (Date.now() - since >= olderThan - TICK_MS / 2) void refresh(why)
     },
     [refresh],
   )

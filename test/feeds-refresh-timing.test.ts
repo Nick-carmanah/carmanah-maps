@@ -1,0 +1,146 @@
+// @vitest-environment jsdom
+/**
+ * When the fires refresh by themselves (src/hooks/useFeed.ts), with nobody
+ * tapping ↻: at start, when signal comes back, when the app comes back to the
+ * front, and on the hour while it stays open (every three hours with no
+ * bucket); only while wanted; and a refresh that fails isn't retried in a
+ * loop. The refresh itself is stood in for; the clock is faked.
+ */
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { RefreshResult } from '../src/lib/feeds/client'
+import type { StoredCopy } from '../src/lib/feeds/store'
+
+;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
+
+const fake = vi.hoisted(() => ({
+  saved: null as StoredCopy | null,
+  fail: false,
+  calls: [] as number[],
+}))
+
+vi.mock('../src/lib/feeds/client', async (original) => ({
+  ...(await original<typeof import('../src/lib/feeds/client')>()),
+  readFeed: async () => fake.saved,
+  refreshFeed: async (): Promise<RefreshResult<unknown>> => {
+    fake.calls.push(Date.now())
+    if (fake.fail) return { status: 'kept', copy: fake.saved, problem: new Error('offline'), filled: [] }
+    fake.saved = { feed: 'fires', day: '2026-12-26', fetchedAt: Date.now(), checkedAt: Date.now(), from: 'bucket', data: {} }
+    return { status: 'updated', copy: fake.saved, filled: [] }
+  },
+}))
+
+const { useFeed, START_STALE_MS } = await import('../src/hooks/useFeed')
+const { firesSource } = await import('../src/lib/feeds/fires')
+
+const HOUR = 3600_000
+let root: Root
+let online = true
+let visibility: DocumentVisibilityState = 'visible'
+const whys: string[] = []
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: Date.parse('2026-12-26T16:00:00Z') })
+  fake.saved = null
+  fake.fail = false
+  fake.calls = []
+  whys.length = 0
+  online = true
+  visibility = 'visible'
+  Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => online })
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility })
+})
+afterEach(async () => {
+  await act(async () => root?.unmount())
+  vi.useRealTimers()
+})
+
+/** The app, as far as the feed goes: wanted or not, with a bucket or without. */
+async function mount(wanted: boolean, base = 'https://tiles.example.test/') {
+  let wantedNow = wanted
+  function Harness() {
+    useFeed(firesSource, { wanted: wantedNow, deps: { base }, onResult: (_r, why) => void whys.push(why) })
+    return null
+  }
+  root = createRoot(document.createElement('div'))
+  await act(async () => root.render(createElement(Harness)))
+  await act(async () => {})
+  return {
+    setWanted: async (w: boolean) => {
+      wantedNow = w
+      await act(async () => root.render(createElement(Harness)))
+      await act(async () => {})
+    },
+  }
+}
+
+const advance = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+
+describe('by itself, with nobody tapping refresh', () => {
+  it('at start when there is no copy, then every hour while the app is open: 24 a day with the bucket', async () => {
+    await mount(true)
+    expect(fake.calls).toHaveLength(1)
+    expect(whys).toEqual(['start'])
+    await advance(24 * HOUR)
+    expect(fake.calls).toHaveLength(25)
+    expect(whys.slice(1).every((w) => w === 'auto')).toBe(true)
+  })
+
+  it('straight from BC Wildfire Service (no bucket): every three hours, 8 a day', async () => {
+    await mount(true, '')
+    await advance(24 * HOUR)
+    expect(fake.calls).toHaveLength(9)
+  })
+
+  it('a copy 5 minutes old at start isn’t fetched again', async () => {
+    fake.saved = { feed: 'fires', day: '2026-12-26', fetchedAt: Date.now() - 300_000, checkedAt: Date.now() - 300_000, from: 'bucket', data: {} }
+    await mount(true)
+    expect(fake.calls).toHaveLength(0)
+    await advance(56 * 60_000)
+    expect(fake.calls).toHaveLength(1)
+  })
+
+  it('when signal comes back, or the app comes back to the front, if the copy is over 15 minutes old', async () => {
+    await mount(true)
+    online = false
+    await advance(20 * 60_000)
+    expect(fake.calls).toHaveLength(1)
+    online = true
+    await act(async () => void window.dispatchEvent(new Event('online')))
+    expect(fake.calls).toHaveLength(2)
+    // Back again a minute later: not fetched twice.
+    await act(async () => void window.dispatchEvent(new Event('online')))
+    expect(fake.calls).toHaveLength(2)
+    visibility = 'hidden'
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+    await advance(START_STALE_MS + 60_000)
+    expect(fake.calls).toHaveLength(2) // not while away
+    visibility = 'visible'
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+    expect(fake.calls).toHaveLength(3)
+  })
+
+  it('with no signal, nothing is tried; a refresh that fails waits for the next of those, not a loop', async () => {
+    fake.fail = true
+    await mount(true)
+    expect(fake.calls).toHaveLength(1)
+    await advance(30 * 60_000)
+    expect(fake.calls).toHaveLength(1)
+    await advance(31 * 60_000)
+    expect(fake.calls).toHaveLength(2)
+    online = false
+    await advance(5 * HOUR)
+    expect(fake.calls).toHaveLength(2)
+  })
+
+  it('only while wanted (Live fires on, or a map saved from a fire): switched on, it refreshes', async () => {
+    const h = await mount(false)
+    await act(async () => void window.dispatchEvent(new Event('online')))
+    await advance(5 * HOUR)
+    expect(fake.calls).toHaveLength(0)
+    await h.setWanted(true)
+    expect(fake.calls).toHaveLength(1)
+    expect(whys).toEqual(['start'])
+  })
+})

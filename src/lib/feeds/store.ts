@@ -53,8 +53,13 @@ export function openFeedsDb(): Promise<IDBPDatabase> {
         if (!db.objectStoreNames.contains('days')) db.createObjectStore('days')
       },
       blocking() {
+        // Another page wants to change or delete it: let go, reopen on next use.
         void p.then((d) => d.close())
-        opening = undefined
+        if (opening === p) opening = undefined
+      },
+      terminated() {
+        // The browser closed it: reopen on next use.
+        if (opening === p) opening = undefined
       },
     })
     opening = p

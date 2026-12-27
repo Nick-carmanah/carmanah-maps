@@ -30,6 +30,9 @@ export function rclone(args: string[], inherit = false): string {
 }
 
 export function checkRemote(): void {
+  // Defined by environment variables (the daily feeds workflow: repository
+  // secrets, never a file): rclone reads them itself.
+  if (process.env[`RCLONE_CONFIG_${REMOTE.toUpperCase()}_TYPE`]) return
   const remotes = rclone(['listremotes']).split('\n').map((s) => s.trim())
   if (!remotes.includes(`${REMOTE}:`)) {
     throw new Error(`No rclone remote "${REMOTE}". Set it up as in docs/hosting-r2.md §4 (or set R2_REMOTE).`)

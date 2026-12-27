@@ -130,7 +130,8 @@ export async function removeReplaced(store: FileStore, next: PackManifest): Prom
   if ((await store.size(`${old}/${JOB}`)) !== null || (await store.size(`${old}/${MANIFEST}.writing`)) !== null) return false
   const m = await readPack(store, old)
   if (m) {
-    if (!m.fireNumber || !sameFire(m.fireNumber, next.fireNumber) || m.created >= next.created) return false
+    // Same fire, and not newer than the map that replaces it (a folder name used again later is left alone).
+    if (!m.fireNumber || !sameFire(m.fireNumber, next.fireNumber) || m.created > next.created) return false
     await store.remove(`${old}/${MANIFEST}`)
   } else if (!(await store.list(old)).length) {
     return false // nothing there
