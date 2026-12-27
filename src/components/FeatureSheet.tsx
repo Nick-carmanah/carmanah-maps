@@ -47,6 +47,8 @@ interface SheetProps {
    * a built-in pin's details come from. It stays in view while the rest
    * scrolls. */
   footer?: ReactNode
+  /** Read view only: a saved track's "Share with crew" (CrewShare.tsx). */
+  crew?: ReactNode
 }
 
 /** A feature in My Data: opens to read, "Edit" leads to the form. */
@@ -107,7 +109,7 @@ function SheetForFeature(props: FeatureSheetProps) {
   }, [startInEdit])
   // Back from the form, like Done, returns to the read view it came from.
   useBackLayer(editing && !startInEdit, () => setEditing(false))
-  const { feature, layers, photos, onClose, onNavigate, navigation, actions, footer } = props
+  const { feature, layers, photos, onClose, onNavigate, navigation, actions, footer, crew } = props
 
   if (props.readOnly || !editing) {
     return (
@@ -123,6 +125,7 @@ function SheetForFeature(props: FeatureSheetProps) {
         navigation={navigation}
         actions={actions}
         footer={footer}
+        crew={crew}
       />
     )
   }

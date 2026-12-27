@@ -38,6 +38,8 @@ export interface FeatureReadViewProps {
   footer?: ReactNode
   /** Something to say first, at the top: a change the phone didn't store. */
   notice?: ReactNode
+  /** A saved track's "Share with crew" (CrewShare.tsx), under its numbers. */
+  crew?: ReactNode
 }
 
 /**
@@ -65,6 +67,7 @@ export default function FeatureReadView({
   actions,
   footer,
   notice,
+  crew,
 }: FeatureReadViewProps) {
   const attributes = readAttributes(layer, feature)
   const [viewPhoto, setViewPhoto] = useState<string | null>(null)
@@ -95,6 +98,7 @@ export default function FeatureReadView({
         {notice}
         <FeatureStatLine feature={feature} />
         {feature.geofence?.enabled && <div className="sheet-stat">🔔 Geofence alerts on</div>}
+        {crew}
 
         {feature.notes.trim() !== '' && <ReadNotes notes={feature.notes} />}
 

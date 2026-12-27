@@ -60,6 +60,8 @@ interface LayerPanelProps {
   onClose: () => void
   /** Built-in layers (ReferenceLayers): read-only packs that ship with the app. */
   builtIn?: ReactNode
+  /** Crew-mates' shared tracks (CrewShare.tsx), only where the crew app shares. */
+  crew?: ReactNode
   /** My Data: the editable layer tree (drawn and imported features). */
   myData: ReactNode
   hasMyData: boolean
@@ -86,6 +88,7 @@ export default function LayerPanel({
   onSetBasemap,
   onClose,
   builtIn,
+  crew,
   myData,
   hasMyData,
 }: LayerPanelProps) {
@@ -204,6 +207,7 @@ export default function LayerPanel({
         </div>
       )}
       {!collapsed && builtIn}
+      {!collapsed && crew}
       {!collapsed && myData}
       {!collapsed && !hasMyData && (
         <div className="empty">Scan a fire QR code or import a KML, KMZ, GPX, CSV or GeoPDF to get started.</div>

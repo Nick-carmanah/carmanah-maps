@@ -12,6 +12,10 @@
  * `"receivesFiles": true` is the crew app saying that this build is offered
  * for map files from other apps (docs/crew-app-handoff.md §11). Only the
  * boolean `true` counts.
+ *
+ * `"crewShare": 1` is the crew app saying it serves its sharing script,
+ * `/crew-share.js`, at version 1 of the join (docs/crew-app-handoff.md §16).
+ * Only the number 1 counts.
  */
 
 export const MAPS_CONTEXT_KEY = 'carmanah.mapsContext.v1'
@@ -37,6 +41,8 @@ export interface MapsContext {
   callSign?: string
   /** Set when the hand-off says the app is offered for map files from other apps. */
   receivesFiles?: true
+  /** Set when the hand-off says the crew app serves `/crew-share.js` (version 1 of the join). */
+  crewShare?: 1
 }
 
 function cleanText(value: unknown, max = 40): string | undefined {
@@ -62,6 +68,7 @@ export function parseMapsContext(raw: string | null): MapsContext {
     fireNumber: cleanText(data.fireNumber ?? data.fire_number ?? data.fire),
     callSign: cleanText(data.callSign ?? data.call_sign ?? data.callsign),
     ...(data.receivesFiles === true ? { receivesFiles: true as const } : {}),
+    ...(data.crewShare === 1 ? { crewShare: 1 as const } : {}),
   }
 }
 

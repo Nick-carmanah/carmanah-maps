@@ -1,0 +1,120 @@
+/* "Share with crew" (CrewShare.tsx): a saved track's sheet, the sheet that
+   says who will see a share, and the Crew layer under Layers. Colours only
+   from src/theme.css. (‹ Home's count is in index.css.) */
+
+.crew-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--divider-strong);
+}
+
+.crew-share-btn {
+  align-self: flex-start;
+  min-height: 44px;
+  font-size: 15px;
+}
+
+.crew-note {
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.crew-cannot {
+  color: var(--text);
+  font-size: 14px;
+}
+
+.crew-state {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.crew-state-word {
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.crew-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.crew-actions .btn {
+  min-height: 44px;
+}
+
+.crew-message {
+  font-size: 14px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.crew-message.error {
+  color: var(--danger-text);
+}
+
+.crew-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 15px;
+}
+
+.crew-confirm p {
+  margin: 0;
+}
+
+.crew-confirm-title {
+  margin: 0;
+  font-size: 17px;
+}
+
+.crew-confirm-who {
+  font-weight: 600;
+}
+
+/* Under Layers. */
+.crew-layer .crew-track-row {
+  width: 100%;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-height: 44px;
+}
+
+.crew-layer .crew-more,
+.crew-layer .crew-mine > .meta {
+  padding: 2px 12px 6px;
+}
+
+.crew-swatch {
+  flex: none;
+}
+
+/* Stop sharing on a row of "Shared by you": a button, not the panel's bare icon buttons. */
+.layer-panel .crew-mine .layer-row button.btn {
+  border: var(--line-w) solid var(--line);
+  background: var(--bg-control);
+  color: var(--text);
+  font-size: 14px;
+  padding: 6px 12px;
+}
+
+.crew-mine .crew-stopped {
+  padding: 2px 12px 6px;
+}
+
+/* The dark casing the line has on the map, whatever the look. */
+.crew-swatch-casing {
+  stroke: var(--crew-casing);
+}

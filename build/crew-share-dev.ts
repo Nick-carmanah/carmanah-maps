@@ -1,0 +1,160 @@
+/**
+ * "Share with crew" on the dev server (`npm run dev`), with no crew app:
+ * dev/crew-share-standin.ts answers at /crew-share.js, where the crew app's
+ * own script will be (docs/crew-app-handoff.md §16), and /crew-standin.html
+ * is a small page to sign in as a made-up person and pick what the stand-in
+ * plays (no signal, refusals, a new crewKey, hostile answers…).
+ *
+ * `apply: 'serve'`: none of this exists in a build. And crewStandinGuard()
+ * makes a build fail if anything from dev/ ever ends up in it
+ * (test/crew-share-build.test.ts); test/embedded-build.test.ts and
+ * test/notices.test.ts check both builds for the stand-in too.
+ */
+import { readFileSync } from 'node:fs'
+import { resolve, sep } from 'node:path'
+import type { Plugin } from 'vite'
+
+export const STANDIN_SOURCE = 'dev/crew-share-standin.ts'
+export const STANDIN_PAGE = '/crew-standin.html'
+/** Words only the sharing code has (src/lib/crew): the website's build must have none of them, the crew app's only in its own chunk. */
+export const SHARING_MARKS = ['carmanahcrewchange', 'Only what you choose to share', 'Shared by you', 'To make room, stop sharing']
+
+/** Words only the stand-in has: a build that contains any of them has the stand-in in it (the build tests). */
+export const STANDIN_MARKS = ['carmanahCrewStandin', 'crew-share-standin', 'carmanah-crew-standin', 'standin-person-a', 'Crew share stand-in']
+
+/** The stand-in as one plain script that defines window.carmanahCrew. */
+export async function standinScript(root: string): Promise<string> {
+  const { transformWithEsbuild } = await import('vite')
+  const source = readFileSync(resolve(root, STANDIN_SOURCE), 'utf8')
+  const { code } = await transformWithEsbuild(source, STANDIN_SOURCE, {
+    loader: 'ts',
+    format: 'iife',
+    globalName: '__carmanahCrewStandinModule',
+    target: 'es2020',
+  })
+  return `${code}\n;__carmanahCrewStandinModule.installCrewStandin(window, { persist: true });\n`
+}
+
+export const STANDIN_PAGE_HTML = `<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crew share stand-in (dev only)</title>
+<style>
+  body { font: 16px system-ui, sans-serif; margin: 16px; max-width: 520px; }
+  button, select { font: inherit; padding: 8px 12px; margin: 4px 4px 4px 0; }
+  p.small { color: #555; font-size: 14px; }
+  code { background: #eee; padding: 1px 4px; }
+</style>
+<h1>Crew share stand-in</h1>
+<p class="small">Dev server only. Plays the crew app's <code>/crew-share.js</code> with a made-up deployment. Nothing real.</p>
+<h2>Who is signed in</h2>
+<p><button data-owner="dev-a">Person A</button><button data-owner="dev-b">Person B</button><button data-owner="">Signed out (guest)</button></p>
+<p id="who"></p>
+<h2>What the crew app does</h2>
+<p><select id="mode"></select> <select id="code"></select></p>
+<p><button id="key">Change crewKey (another deployment)</button></p>
+<p><button id="send">Send what is waiting now</button><button id="add">A crew-mate shares a track</button></p>
+<p>Other things waiting in the crew app (the Home count): <button id="less">−</button><span id="other"></span><button id="more">+</button></p>
+<p><button id="reset">Start again</button></p>
+<p><a href="/">Open the map</a></p>
+<script type="module">
+  const KEY = 'carmanah-crew-standin'
+  const HANDOFF = 'carmanah.mapsContext.v1'
+  const modes = ['signal','no-signal','waiting-then-sent','refuse','not-on-a-crew','bodies-unavailable','never-answers','throws','nonsense','hostile','spin']
+  const codes = ['unavailable','not-on-a-crew','too-big','not-allowed','gone','not-valid','full']
+  const read = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}') } catch { return {} } }
+  const write = (patch) => { localStorage.setItem(KEY, JSON.stringify({ ...read(), ...patch })); show() }
+  const mode = document.getElementById('mode'), code = document.getElementById('code')
+  for (const m of modes) mode.add(new Option(m, m))
+  for (const c of codes) code.add(new Option('refuse with: ' + c, c))
+  function show() {
+    const s = read()
+    mode.value = s.mode || 'signal'
+    code.value = s.refuseCode || 'full'
+    document.getElementById('other').textContent = ' ' + (s.otherWaiting || 0) + ' '
+    const h = JSON.parse(localStorage.getItem(HANDOFF) || 'null')
+    document.getElementById('who').textContent = h ? 'Signed in as ' + h.ownerId + ', crewShare: ' + h.crewShare : 'Signed out: the map runs as guest, with no sharing.'
+  }
+  for (const b of document.querySelectorAll('[data-owner]')) b.onclick = () => {
+    const owner = b.dataset.owner
+    if (!owner) localStorage.removeItem(HANDOFF)
+    else localStorage.setItem(HANDOFF, JSON.stringify({ ownerId: owner, fireNumber: 'K00000', callSign: 'DEV1', crewShare: 1 }))
+    const s = read()
+    write({ me: { label: owner === 'dev-b' ? 'Person B (stand-in)' : 'Person A (stand-in)', key: 'standin-' + (owner || 'guest') }, items: s.items })
+  }
+  mode.onchange = () => write({ mode: mode.value })
+  code.onchange = () => write({ refuseCode: code.value })
+  document.getElementById('key').onclick = () => { const s = read(); write({ crewKey: 'standin-key-' + Date.now() }) }
+  document.getElementById('send').onclick = () => {
+    const s = read(); let items = s.items || []
+    for (const q of s.queue || []) {
+      if (q.action === 'share' && q.item) items = [...items.filter((i) => i.id !== q.id), q.item]
+      if (q.action === 'remove') items = items.filter((i) => i.id !== q.id)
+    }
+    write({ items, queue: [], reachedAt: new Date().toISOString() })
+  }
+  document.getElementById('add').onclick = () => {
+    const s = read(); const items = s.items || []; const n = items.length + 1
+    const coords = []; let x = -120.6 + Math.random() * 0.03, y = 50.4 + Math.random() * 0.02
+    for (let i = 0; i < 300; i++) { x += 0.00012 * Math.cos(i / 30); y += 0.00008 * Math.sin(i / 45); coords.push([+x.toFixed(5), +y.toFixed(5)]) }
+    const now = new Date().toISOString()
+    items.push({ id: 'standin-added-' + Date.now(), kind: 'track', by: { label: 'Crew-mate ' + n + ' (stand-in)', key: 'standin-added-' + n }, sharedAt: now, madeAt: now,
+      geojson: { type: 'Feature', geometry: { type: 'LineString', coordinates: coords }, properties: { kind: 'track', startedAt: now, endedAt: now, lengthM: 3000, pointCount: coords.length, v: 1 } } })
+    write({ items })
+  }
+  document.getElementById('less').onclick = () => write({ otherWaiting: Math.max(0, (read().otherWaiting || 0) - 1) })
+  document.getElementById('more').onclick = () => write({ otherWaiting: (read().otherWaiting || 0) + 1 })
+  document.getElementById('reset').onclick = () => { localStorage.removeItem(KEY); show() }
+  show()
+</script>
+`
+
+/** The dev server's /crew-share.js and /crew-standin.html. */
+export function crewShareDev(): Plugin {
+  let root = process.cwd()
+  return {
+    name: 'carmanah-crew-share-dev',
+    apply: 'serve',
+    configResolved(config) {
+      root = config.root
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const path = (req.url ?? '').split('?')[0]
+        if (path === '/crew-share.js') {
+          standinScript(root).then(
+            (code) => {
+              res.setHeader('Content-Type', 'text/javascript')
+              res.setHeader('Cache-Control', 'no-store')
+              res.end(code)
+            },
+            (err: Error) => next(err),
+          )
+          return
+        }
+        if (path === STANDIN_PAGE) {
+          res.setHeader('Content-Type', 'text/html; charset=utf-8')
+          res.end(STANDIN_PAGE_HTML)
+          return
+        }
+        next()
+      })
+    },
+  }
+}
+
+/** Fails a build that would ship anything from dev/ (the stand-in above all). */
+export function crewStandinGuard(): Plugin {
+  let devDir = resolve(process.cwd(), 'dev') + sep
+  return {
+    name: 'carmanah-crew-standin-guard',
+    apply: 'build',
+    configResolved(config) {
+      devDir = resolve(config.root, 'dev') + sep
+    },
+    load(id) {
+      if (id.split('?')[0].startsWith(devDir)) this.error(`${id}: dev/ is for the dev server and the tests, never a build`)
+      return null
+    },
+  }
+}

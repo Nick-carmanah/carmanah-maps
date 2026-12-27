@@ -82,6 +82,13 @@ import {
 } from './lib/toolbar'
 import type { LocateState } from './map/locate'
 import { useReferenceLayers } from './hooks/useReferenceLayers'
+import { useCrew, type Crew } from './hooks/useCrew'
+
+/** A note about tracks shared with the crew: up long enough to read. */
+const CREW_TOAST_MS = 8000
+import { HomeLink } from './components/HomeLink'
+import { CREW_PREFIX, crewShareId, isCrewId } from './lib/crew/ids'
+import { boundsOfPositions } from './lib/geo'
 import { copyToMyData, isReferenceId, type ReferenceFeature } from './lib/reference-layers'
 import NavigationSettings from './components/NavigationSettings'
 import { useGeofences } from './hooks/useGeofences'
@@ -160,7 +167,9 @@ export default function App() {
     if (editingId !== openInEditId.current) openInEditId.current = null
   }, [editingId])
   const track = useTrackRecorder((m, e) => showToastRef.current(m, e))
-  const showToastRef = useRef<(m: string, e?: boolean) => void>(() => {})
+  const showToastRef = useRef<(m: string, e?: boolean, ms?: number) => void>(() => {})
+  /** Share with crew (useCrew below), for callbacks made before it. */
+  const crewRef = useRef<Crew | null>(null)
   // Live BC fires: the "fires" daily feed (docs/daily-fire-data.md). It keeps
   // itself current while the layer is on, and while an offline map saved
   // from a fire needs today's perimeter to say whether the fire has outgrown it.
@@ -335,10 +344,10 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const showToast = useCallback((message: string, isError = false) => {
+  const showToast = useCallback((message: string, isError = false, ms?: number) => {
     clearTimeout(toastTimer.current)
     setToast({ message, isError })
-    toastTimer.current = setTimeout(() => setToast(null), isError ? 6000 : 3500)
+    toastTimer.current = setTimeout(() => setToast(null), ms ?? (isError ? 6000 : 3500))
   }, [])
   showToastRef.current = showToast
 
@@ -579,6 +588,10 @@ export default function App() {
       setUserFeatures((prev) => prev.filter((f) => !gone.has(f.id)))
       setEditingLayerId(null)
       setEditingId((cur) => (cur && gone.has(cur) ? null : cur))
+      // Tracks in it shared with the crew stay with the crew: said as far as it is known.
+      const crewNow = crewRef.current
+      const said = crewNow?.ui && crewNow.session ? crewNow.ui.deletedShareWords(crewNow.session.sharesOf(featureIds)) : null
+      if (said) showToastRef.current(said, false, CREW_TOAST_MS)
     },
     [],
   )
@@ -763,6 +776,9 @@ export default function App() {
   // Built-in layers (the medical centres…): read-only packs that ship with
   // the app. Never part of My Data (src/lib/reference-layers.ts).
   const reference = useReferenceLayers(mainMap, showToast)
+  // Share with crew: only where the crew app's script is here (docs/crew-app-handoff.md §16).
+  const crew = useCrew(mainMap)
+  crewRef.current = crew
   const referencePack = reference.pack
   /** "Copy to my layers": an ordinary pin of the person's own, in a layer named after the pack's group. */
   const copyReferencePin = useCallback(
@@ -912,12 +928,24 @@ export default function App() {
   }, [])
   /** Delete from the feature's own sheet: a failure is said there, and the sheet stays. */
   const deleteFromSheet = useCallback(
-    (id: string) =>
-      void handleFeatureDelete(id).catch(() =>
-        showToastRef.current("Couldn't delete it: the phone didn't take the change. Try again.", true),
-      ),
+    (id: string) => {
+      // Shared with the crew: deleting it here leaves the crew's copy. Said as far as it is known, long enough to read.
+      const said = crewRef.current?.ui && crewRef.current.session ? crewRef.current.ui.deletedShareWords(crewRef.current.session.sharesOf([id])) : null
+      void handleFeatureDelete(id).then(
+        () => {
+          if (said) showToastRef.current(said, false, CREW_TOAST_MS)
+        },
+        () => showToastRef.current("Couldn't delete it: the phone didn't take the change. Try again.", true),
+      )
+    },
     [handleFeatureDelete],
   )
+
+  // A crew-mate's track whose sheet is open and that leaves the list (they stopped sharing, another deployment): the sheet closes, for good.
+  const crewDrawn = crew.snap?.drawn
+  useEffect(() => {
+    if (isCrewId(editingId) && !(crewDrawn ?? []).some((d) => `${CREW_PREFIX}${d.item.id}` === editingId)) setEditingId(null)
+  }, [editingId, crewDrawn])
 
   /** Put away the sheets a tap on the tool bar can find open beside it (phone on its side). */
   const closeOtherSheets = useCallback(() => {
@@ -1151,11 +1179,7 @@ export default function App() {
     >
       <header className="topbar">
         {/* In the crew app this page has no browser chrome, so it links back. */}
-        {EMBEDDED && (
-          <a className="btn home-link" href="/" aria-label="Back to the crew app">
-            ‹ Home
-          </a>
-        )}
+        {EMBEDDED && <HomeLink waiting={crew.appWaiting} />}
         <button className="btn maps-back" onClick={showMyMaps} aria-label="My Maps">
           ‹ Maps
         </button>
@@ -1338,6 +1362,22 @@ export default function App() {
                   onShown={reference.retry}
                 />
               }
+              crew={
+                crew.session &&
+                crew.ui && (
+                  <crew.ui.CrewLayerSection
+                    session={crew.session}
+                    trackName={(featureId) => userFeatures.find((f) => f.id === featureId)?.name}
+                    onOpenTrack={(id) => {
+                      setLayersOpen(false)
+                      const shown = crew.snap?.drawn.find((d) => d.item.id === id)
+                      const bounds = shown ? boundsOfPositions(shown.track.legs.flat()) : null
+                      if (bounds) setFocusRequest({ id: '', nonce: Date.now(), bounds })
+                      setEditingId(`${CREW_PREFIX}${id}`)
+                    }}
+                  />
+                )
+              }
               hasMyData={layers.length > 0}
               myData={
                 layers.length > 0 && (
@@ -1412,6 +1452,7 @@ export default function App() {
             readOriginal={maps.readOriginal}
             onShare={maps.shareFile}
             onSharpen={maps.sharpen}
+            homeWaiting={crew.appWaiting}
             onOfflineAreas={() => {
               viewer.open({ kind: 'base' })
               setOfflineNonce((n) => n + 1)
@@ -1600,6 +1641,11 @@ export default function App() {
 
       {editingId &&
         (() => {
+          if (isCrewId(editingId)) {
+            const id = crewShareId(editingId)
+            const drawn = crew.snap?.drawn.find((d) => d.item.id === id)
+            return drawn && crew.ui ? <crew.ui.CrewTrackSheet drawn={drawn} onClose={() => setEditingId(null)} /> : null
+          }
           const builtIn = reference.feature(editingId)
           if (builtIn) {
             return (
@@ -1636,6 +1682,12 @@ export default function App() {
                 setNavTargetId(id)
               }}
               onClose={() => setEditingId(null)}
+              crew={(() => {
+                const view = crew.viewFor(feature)
+                return view && crew.session && crew.ui ? (
+                  <crew.ui.CrewShareSection feature={feature} view={view} session={crew.session} status={crew.snap?.status ?? null} />
+                ) : undefined
+              })()}
             />
           ) : null
         })()}

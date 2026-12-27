@@ -16,5 +16,5 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["test", "src/vite-env.d.ts", "src/types"]
+  "include": ["test", "dev", "src/vite-env.d.ts", "src/types"]
 }
