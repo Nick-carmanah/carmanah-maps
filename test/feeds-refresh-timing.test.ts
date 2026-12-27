@@ -177,6 +177,29 @@ describe('by itself, with nobody tapping refresh', () => {
     expect(state.available).toBe(false)
   })
 
+  it('Live fires switched on with a saved fire map (already wanted): our copy couldn’t be reached, so BC Wildfire Service is asked at once', async () => {
+    fake.fail = true
+    let direct = false
+    let state!: ReturnType<typeof useFeed>
+    function Harness() {
+      state = useFeed(firesSource, { wanted: true, direct, deps: { base: 'https://tiles.example.test/' } })
+      return null
+    }
+    root = createRoot(document.createElement('div'))
+    await act(async () => root.render(createElement(Harness)))
+    expect(fake.direct).toEqual([false])
+    // Layer off: nothing asks BC Wildfire Service by itself, whatever happens.
+    await advance(20 * 60_000)
+    expect(fake.direct.every((d) => d === false)).toBe(true)
+    const before = fake.calls.length
+    direct = true
+    await act(async () => root.render(createElement(Harness)))
+    await act(async () => {})
+    expect(fake.calls.length).toBe(before + 1)
+    expect(fake.direct.at(-1)).toBe(true)
+    void state
+  })
+
   it('a copy dated ahead of a slow phone clock doesn’t stop refreshes for a day', async () => {
     fake.saved = { feed: 'fires', day: '2026-12-27', fetchedAt: Date.now() + 20 * HOUR, checkedAt: Date.now() + 20 * HOUR, from: 'bucket', credit: '', data: {} }
     await mount(true)

@@ -8,7 +8,7 @@ import { areaBbox, bboxRing, ringsFromGeoJSON, ringsHectares, type Bbox, type Lo
 import { loadCatalog, resolveUrl, sourceFor, PACKS_URL, type LoadedCatalog } from '../lib/packs/catalog'
 import { OFM_MAX_TILES, planCut, planSmall, planWhole, type AreaRequest, type PlannedDownload } from '../lib/packs/download'
 import { fireAreaWatch } from '../lib/packs/fire-watch'
-import { followText, updateRequest, type FireAreaState } from '../lib/packs/follow'
+import { followText, keepTilesOf, noPerimetersText, updateConfirmText, updateRequest, type FireAreaState } from '../lib/packs/follow'
 import { isFresh, whenLabel } from '../lib/feeds/age'
 import type { PackManifest } from '../lib/packs/manifest'
 import { packDownloads, type SmallSources } from '../lib/packs/manager'
@@ -85,8 +85,6 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
   const [check, setCheck] = useState<Check>({ state: 'idle' })
   const [catalog, setCatalog] = useState<LoadedCatalog | null | 'error'>(null)
   const [supported, setSupported] = useState<boolean | null>(null)
-  /** Fire maps whose update is being prepared here: planning, planned (waiting for Download), or why it couldn't. */
-  const [updating, setUpdating] = useState<Record<string, { checking?: boolean; planned?: Check; req?: AreaRequest; problem?: string }>>({})
   // Each fire map against today's fire data (lib/packs/follow.ts).
   const watched = useSyncExternalStore(fireAreaWatch.subscribe, fireAreaWatch.snapshot)
 
@@ -100,7 +98,9 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
         b()
       }
     },
-    () => `${packRegistry.packs.length}/${packRegistry.jobs.length}/${[...packDownloads.active.values()].map((d) => `${d.id}:${d.progress.done}:${d.progress.waiting}`).join()}`,
+    () =>
+      `${packRegistry.packs.length}/${packRegistry.jobs.length}/${[...packDownloads.active.values()].map((d) => `${d.id}:${d.progress.done}:${d.progress.waiting}`).join()}` +
+      `/${[...packDownloads.updatePlans].map(([id, p]) => `${id}:${p.state}`).join()}`,
   )
 
   useEffect(() => {
@@ -168,7 +168,7 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
       const inside = (s: { bounds: Bbox }) => bbox[0] >= s.bounds[0] && bbox[1] >= s.bounds[1] && bbox[2] <= s.bounds[2] && bbox[3] <= s.bounds[3]
       return { state: 'cut', planned, partial: !inside(b) }
     }
-    const tiles = planSmall(req.area)
+    const tiles = planSmall(req.area, req.keep)
     if (tiles.basemap.length > OFM_MAX_TILES) {
       return {
         state: 'error',
@@ -195,44 +195,41 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
 
   /**
    * Update, step one: work out what it really downloads. The fire as it is
-   * now with the same buffer, plus everything the old map covers
-   * (lib/packs/follow.ts updateRequest): the whole map again, beside the old
-   * one. Nothing downloads until the person has seen the size.
+   * now with the same buffer, plus everything the old map covers, plus
+   * every tile the old map holds (lib/packs/follow.ts): the whole map again,
+   * beside the old one. Nothing downloads until the person has seen the
+   * size. The plan is kept by the download manager, not this sheet, so it
+   * survives the sheet closing (lib/packs/manager.ts updatePlans).
    */
   const planUpdate = async (pack: PackManifest, state: Extract<FireAreaState, { kind: 'grown' }>) => {
     // One update of a map at a time, whatever was tapped before (closed sheet, restarted app).
     if (!packDownloads.claimUpdate(pack.id)) return
-    setUpdating((u) => ({ ...u, [pack.id]: { checking: true } }))
     try {
+      const store = await packRegistry.store()
+      if (!store) throw new Error('This browser can’t keep offline maps.')
       const id = await packDownloads.freeId(state.fireNumber)
-      const req: AreaRequest = { id, ...updateRequest(pack, state) }
+      const req: AreaRequest = { id, ...updateRequest(pack, state), keep: await keepTilesOf(store, pack) }
       const planned = await planFor(req)
       if (planned.state === 'error') throw new Error(planned.message)
-      setUpdating((u) => ({ ...u, [pack.id]: { planned, req } }))
+      packDownloads.setUpdatePlan(pack.id, {
+        state: 'ready',
+        req,
+        planned: planned.state === 'cut' ? planned.planned : null,
+        partial: planned.state === 'cut' && planned.partial,
+        small: planned.state === 'small' ? { tiles: planned.tiles, estimate: planned.estimate } : null,
+        at: Date.now(),
+      })
     } catch (err) {
-      packDownloads.releaseUpdate(pack.id)
-      setUpdating((u) => ({ ...u, [pack.id]: { problem: `Couldn’t work out the update: ${lowerFirst(plainError(err))}` } }))
+      packDownloads.setUpdatePlan(pack.id, { state: 'failed', message: `Couldn’t work out the update: ${lowerFirst(plainError(err))}` })
     }
   }
 
   /** Update, step two: the person has seen the size. The old map stays, and works offline, until the new one is complete. */
-  const startUpdate = async (pack: PackManifest) => {
-    const up = updating[pack.id]
-    if (!up?.planned || !up.req) return
-    setUpdating((u) => ({ ...u, [pack.id]: {} }))
-    try {
-      if (up.planned.state === 'cut') void packDownloads.start(up.planned.planned).catch((err) => onNotify(plainError(err), true))
-      else if (up.planned.state === 'small') void packDownloads.startSmall(up.req, small).catch((err) => onNotify(plainError(err), true))
-      onNotify(`Updating ${pack.name}. The map you have stays until the new one is complete.`)
-    } catch (err) {
-      packDownloads.releaseUpdate(pack.id)
-      onNotify(plainError(err), true)
-    }
-  }
-
-  const cancelUpdate = (packId: string) => {
-    packDownloads.releaseUpdate(packId)
-    setUpdating((u) => ({ ...u, [packId]: {} }))
+  const startUpdate = (pack: PackManifest) => {
+    void packDownloads.startUpdate(pack.id, small).then(
+      () => onNotify(`Updating ${pack.name}. The map you have stays until the new one is complete.`),
+      (err) => onNotify(`Couldn’t start the update: ${lowerFirst(plainError(err))}`, true),
+    )
   }
 
   /** The note under a fire's map: does it still hold the fire, as of when? */
@@ -240,38 +237,57 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
     void watched
     const pack = packRegistry.packs.find((p) => p.id === packId)
     const state = fireAreaWatch.states.get(packId)
-    const up = updating[packId]
     if (!pack || !state) return null
-    const said = followText(state, Date.now(), (h) => formatArea(h * 10_000), formatMB)
+    const now = Date.now()
+    const plan = packDownloads.updatePlan(packId, now)
+    const said = followText(state, now, (h) => formatArea(h * 10_000), formatMB)
     // An update downloading, paused or interrupted: its job names this map (lib/packs/manager.ts).
-    if (!up?.planned && !up?.checking && packDownloads.isUpdating(packId)) return <div className="pack-follow">Updating: this map stays until the new one is complete.</div>
+    const job = packRegistry.jobs.find((j) => j.replaces === packId)
+    const downloading = [...packDownloads.active.values()].some((a) => a.replaces === packId)
+    if (!plan && (downloading || job)) {
+      return (
+        <div className="pack-follow">
+          {job?.state === 'failed' && !downloading
+            ? `The update of this map stopped (${job.error ?? 'it failed'}). Retry it, or delete it, in the list.`
+            : 'Updating: this map stays until the new one is complete.'}
+        </div>
+      )
+    }
     if (state.kind === 'grown') {
-      const planned = up?.planned
-      const size = planned?.state === 'cut' ? planned.planned.job.bytesTotal : planned?.state === 'small' ? planned.estimate : 0
+      const ready = plan?.state === 'ready' ? plan : null
+      const size = ready?.planned ? ready.planned.job.bytesTotal : (ready?.small?.estimate ?? 0)
       return (
         <div className="pack-follow">
           {said && <span className="warn">{said.text}</span>}
-          {up?.problem && <div className="warn">{up.problem}</div>}
-          {!planned && (
-            <button className="btn small primary" disabled={up?.checking} onClick={() => void planUpdate(pack, state)}>
-              {up?.checking ? 'Working out the size…' : `Update: about ${formatMB(pack.bytes + state.extraBytes)} to download`}
+          {plan?.state === 'failed' && <div className="warn">{plan.message}</div>}
+          {!ready && (
+            <button className="btn small primary" disabled={plan?.state === 'checking'} onClick={() => void planUpdate(pack, state)}>
+              {plan?.state === 'checking' ? 'Working out the size…' : `Update: about ${formatMB(pack.bytes + state.extraBytes)} to download`}
             </button>
           )}
-          {planned && (
+          {ready && (
             <div className="offline-confirm">
               <div>
-                Downloads {planned.state === 'cut' ? '' : 'about '}
-                <strong>{formatMB(size)}</strong>: the whole map again, around the fire as it is now and all this map covers. It needs{' '}
-                {formatMB(size)} free on the {native ? 'phone' : 'browser'} while both are kept; this map ({formatMB(pack.bytes)}) is removed once
-                the new one is complete.
+                {updateConfirmText({
+                  bytes: size,
+                  approx: !ready.planned,
+                  oldBytes: pack.bytes,
+                  keepMissing: ready.planned?.keepMissing ?? 0,
+                  asOf: state.asOf,
+                  now,
+                  where: native ? 'phone' : 'browser',
+                  mb: formatMB,
+                })}
               </div>
-              {planned.state === 'cut' && planned.partial && <div className="muted">Part of this area is outside the hosted maps; that part will need signal.</div>}
-              {planned.state === 'small' && <div className="muted">{planned.tiles.toLocaleString()} tiles from the map server.</div>}
+              {ready.partial && (
+                <div className="muted">Part of this area is outside the hosted maps; that part will need signal.</div>
+              )}
+              {ready.small && <div className="muted">{ready.small.tiles.toLocaleString()} tiles from the map server.</div>}
               <div className="pack-actions">
-                <button className="btn small primary" onClick={() => void startUpdate(pack)}>
+                <button className="btn small primary" onClick={() => startUpdate(pack)}>
                   Download
                 </button>
-                <button className="btn small" onClick={() => cancelUpdate(pack.id)}>
+                <button className="btn small" onClick={() => packDownloads.releaseUpdate(pack.id)}>
                   Cancel
                 </button>
               </div>
@@ -455,7 +471,7 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
                 </select>
               ) : (
                 <p className="offline-note">
-                  {liveFires ? 'No active fire perimeters right now.' : 'Turn on Live fires (Layers) to choose a fire perimeter.'}
+                  {liveFires ? noPerimetersText(liveFires.fetchedAt, Date.now()) : 'Turn on Live fires (Layers) to choose a fire perimeter.'}
                 </p>
               ))}
             {choice === 'area' &&

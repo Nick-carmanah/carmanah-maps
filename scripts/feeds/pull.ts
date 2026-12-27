@@ -3,10 +3,11 @@
 // has and the copy to compare with, with nothing stored anywhere else.
 //
 // Two answers only: the site's copy, whole, or the site positively has none
-// (its index answers 404). Anything else (a timeout, a 5xx, a file that
-// won't read) is tried again, and after that is an error: the run then
-// publishes nothing, so a passing failure can never take earlier days off
-// the site.
+// (its index answers 404 every time, while the site itself answers).
+// Anything else (a timeout, a 5xx, a file that won't read, a day file older
+// than its index says) is tried again, and after that is an error: the run
+// then publishes nothing, so a passing failure can never take earlier days
+// off the site, nor put older data back as newly checked.
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -54,13 +55,18 @@ async function pullOnce(base: string, source: FeedSource<unknown, unknown>, root
     if (!isKept(entry.day, today)) continue // past five days: this run drops it anyway
     const url = `${base}${feedDayKey(source.id, entry.day)}`
     let text = await get.text(`${url}?v=${entry.sha256.slice(0, 16)}`, `the site's ${entry.day} file`)
-    if (sha256OfText(text) !== entry.sha256) {
-      // An index and a day file from either side of a deploy (one cached, one not): the file is the
-      // truth, if it reads whole. Asked once more past any cache.
+    const matched = sha256OfText(text) === entry.sha256
+    if (!matched) {
+      // An index and a day file from either side of a deploy (one cached, one not). Asked once more past any cache.
       text = await get.text(`${url}?t=${bust}`, `the site's ${entry.day} file`)
     }
     const doc = parseFeedDoc(JSON.parse(text), source.id)
     if (doc.day !== entry.day) throw new Error(`the site's ${entry.day} file is for another day`)
+    // A file that doesn't match its index is taken only if it is as new or newer than the index says:
+    // an older one would be republished as just checked.
+    if (sha256OfText(text) !== entry.sha256 && Date.parse(doc.fetchedAt) < Date.parse(entry.fetchedAt)) {
+      throw new Error(`the site's ${entry.day} file is older than its index says`)
+    }
     source.parse(doc.data)
     files.push({ day: entry.day, text })
   }
@@ -78,13 +84,30 @@ export async function pullFeed(base: string, source: FeedSource<unknown, unknown
   const tries = opts.tries ?? 3
   const wait = opts.waitMs ?? ((attempt: number) => 15_000 * attempt)
   let last: unknown
+  let notFound = 0
   for (let attempt = 1; attempt <= tries; attempt++) {
     try {
-      return await pullOnce(base, source, root, fetchImpl, opts.now ?? Date.now(), attempt)
+      const got = await pullOnce(base, source, root, fetchImpl, opts.now ?? Date.now(), attempt)
+      if (got.state === 'copied') return got
+      notFound++
+      last = new Error(`the site's ${source.id} index answered 404`)
     } catch (err) {
       last = err
-      if (attempt < tries) await new Promise((ok) => setTimeout(ok, wait(attempt)))
     }
+    if (attempt < tries) await new Promise((ok) => setTimeout(ok, wait(attempt)))
   }
+  // "None" only when every try said so and the site itself answers: one 404 could be a passing fault.
+  if (notFound === tries && (await siteAnswers(base, fetchImpl))) return { state: 'none' }
   throw new Error(`${(last as Error)?.message ?? 'unreadable'} (tried ${tries} times)`)
+}
+
+/** The site's own page answers 200: a 404 under it is the site's own answer, not an outage. */
+async function siteAnswers(base: string, fetchImpl: typeof fetch): Promise<boolean> {
+  try {
+    const res = await fetchImpl(base, { signal: AbortSignal.timeout(60_000) })
+    void res.body?.cancel().catch(() => {})
+    return res.status === 200
+  } catch {
+    return false
+  }
 }

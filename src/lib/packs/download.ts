@@ -2,7 +2,10 @@ import type { FileStore } from '../storage/files'
 import { Sha256 } from '../sha256'
 import { PmCompression, PmTileType, planPack } from '../pmtiles-writer'
 import { areaBbox, coverArea, ringsHectares, simplifyArea, tileIdsOf, type LonLat, type PackArea } from './area.ts'
-import { locateTiles, openArchive, type ReadRange } from './archive.ts'
+import { idsInZooms, locateTiles, openArchive, type ReadRange } from './archive.ts'
+import { tileIdToZxy } from 'pmtiles'
+
+export { idsInZooms }
 import { outputOf, planExtract, resumeAt, type ExtractPlan } from './extract.ts'
 import {
   BASEMAP_ATTRIBUTION,
@@ -87,6 +90,8 @@ export interface PackJob extends JobSummary {
   /** pack.json's stated buffer and the fire's hectares, when they differ from the cut's area (AreaRequest). */
   bufferKm?: number
   areaHa?: number
+  /** An update: the old map's tiles, planned in too (kept here so a resume plans the same). */
+  keep?: KeepTiles
 }
 
 export interface Progress {
@@ -205,23 +210,38 @@ export interface AreaRequest {
   bufferKm?: number
   /** The fire's own hectares, when the area is more than the fire (an update keeps the old map's ground). */
   areaHa?: number
+  /** An update: the old map's own tiles, which the new one is to hold too (./follow.ts keepTilesOf). */
+  keep?: KeepTiles
+}
+
+/** Tile ids an update must hold, by source: the old map's own. */
+export interface KeepTiles {
+  basemap?: number[]
+  terrain?: number[]
 }
 
 export interface PlannedDownload {
   job: PackJob
   /** Cut plans by file name (kept for the first run so it needn't re-plan). */
   plans: Map<string, ExtractPlan>
+  /** An update: tiles of the old map the hosted maps don't have (outside them). The old map is then kept. */
+  keepMissing: number
 }
 
 type ReadSizes = { gap: number; max: number }
 const DEFAULT_READS: ReadSizes = { gap: READ_GAP, max: READ_MAX }
 
-async function planOne(url: string, area: PackArea, zooms: [number, number], reads: ReadSizes, deps: Deps, signal?: AbortSignal, etag?: string) {
+async function planOne(url: string, area: PackArea, zooms: [number, number], reads: ReadSizes, deps: Deps, signal?: AbortSignal, etag?: string, keep: readonly number[] = []) {
   const reader = rangeReader(url, deps, signal, etag)
   const index = await openArchive(reader.read)
   const levels = coverArea(simplifyArea(area, zooms[1]), zooms[0], zooms[1])
   const ids = tileIdsOf(levels, Math.max(zooms[0], index.header.minZoom), Math.min(zooms[1], index.header.maxZoom))
-  const locations = await locateTiles(index, ids)
+  // An update: every tile the old map has at these zooms is asked for too, whatever its outline says.
+  const kept = idsInZooms(keep, zooms[0], zooms[1])
+  const want = kept.length ? [...new Set([...ids, ...kept])].sort((a, b) => a - b) : ids
+  const locations = await locateTiles(index, want)
+  const found = new Set(locations.map((l) => l.tileId))
+  const missing = kept.filter((id) => !found.has(id)).length
   const bounds = areaBbox(area)
   const plan = planExtract(
     index,
@@ -235,7 +255,7 @@ async function planOne(url: string, area: PackArea, zooms: [number, number], rea
     },
     { maxGap: reads.gap, maxRead: reads.max },
   )
-  return { plan, etag: reader.etag() }
+  return { plan, etag: reader.etag(), missing }
 }
 
 /**
@@ -251,8 +271,8 @@ export async function planCut(
   reads: ReadSizes = DEFAULT_READS,
 ): Promise<PlannedDownload> {
   const [b, t] = await Promise.all([
-    planOne(basemap.url, req.area, BASEMAP_ZOOMS, reads, deps, signal),
-    planOne(terrain.url, req.area, TERRAIN_ZOOMS, reads, deps, signal),
+    planOne(basemap.url, req.area, BASEMAP_ZOOMS, reads, deps, signal, undefined, req.keep?.basemap),
+    planOne(terrain.url, req.area, TERRAIN_ZOOMS, reads, deps, signal, undefined, req.keep?.terrain),
   ])
   const job: PackJob = {
     id: req.id,
@@ -265,6 +285,7 @@ export async function planCut(
     ...(req.replaces ? { replaces: req.replaces } : {}),
     ...(req.bufferKm != null ? { bufferKm: req.bufferKm } : {}),
     ...(req.areaHa != null ? { areaHa: req.areaHa } : {}),
+    ...(req.keep ? { keep: req.keep } : {}),
     state: 'paused',
     bytesTotal: b.plan.totalLength + t.plan.totalLength,
     files: [
@@ -280,7 +301,7 @@ export async function planCut(
       },
     ],
   }
-  return { job, plans: new Map([['basemap.pmtiles', b.plan], ['terrain.pmtiles', t.plan]]) }
+  return { job, plans: new Map([['basemap.pmtiles', b.plan], ['terrain.pmtiles', t.plan]]), keepMissing: b.missing + t.missing }
 }
 
 /** Plan downloading a ready-made pack: its pack.json says what to fetch. */
@@ -299,7 +320,7 @@ export async function planWhole(packJsonUrl: string, deps: Deps = defaultDeps())
     bytesTotal: manifest.bytes,
     files: manifest.files.map((f) => ({ ...f, url: new URL(f.name, packJsonUrl).href, etag: '' })),
   }
-  return { job, plans: new Map() }
+  return { job, plans: new Map(), keepMissing: 0 }
 }
 
 // ---------- Running ----------
@@ -398,7 +419,7 @@ export async function runJob(job: PackJob, opts: RunOptions): Promise<PackManife
       if (!plan) {
         const zooms: [number, number] = [file.minzoom, file.maxzoom]
         plan = await retrying(
-          async () => (await planOne(file.url, job.area!, zooms, job.reads ?? DEFAULT_READS, deps, signal, file.etag)).plan,
+          async () => (await planOne(file.url, job.area!, zooms, job.reads ?? DEFAULT_READS, deps, signal, file.etag, file.source === 'basemap' ? job.keep?.basemap : file.source === 'terrain' ? job.keep?.terrain : undefined)).plan,
           deps,
           signal,
           onWaiting,
@@ -515,10 +536,23 @@ function tilesOf(levels: ReturnType<typeof coverArea>, min: number, max: number)
     .flatMap(({ z, keys }) => keys.map((k) => ({ z, x: Math.floor(k / 2 ** z), y: k % 2 ** z })))
 }
 
-/** The tiles a small-area download fetches. */
-export function planSmall(area: PackArea): SmallPlan {
+/** The tiles a small-area download fetches: the area's, and (an update) every tile the old map has. */
+export function planSmall(area: PackArea, keep?: KeepTiles): SmallPlan {
   const levels = coverArea(simplifyArea(area, BASEMAP_ZOOMS[1]), BASEMAP_ZOOMS[0], BASEMAP_ZOOMS[1])
-  return { basemap: tilesOf(levels, ...BASEMAP_ZOOMS), terrain: tilesOf(levels, ...TERRAIN_ZOOMS) }
+  const plus = (tiles: { z: number; x: number; y: number }[], ids: readonly number[] | undefined, zooms: [number, number]) => {
+    if (!ids?.length) return tiles
+    const seen = new Set(tiles.map((t) => `${t.z}/${t.x}/${t.y}`))
+    const out = [...tiles]
+    for (const id of idsInZooms(ids, zooms[0], zooms[1])) {
+      const [z, x, y] = tileIdToZxy(id)
+      if (!seen.has(`${z}/${x}/${y}`)) {
+        seen.add(`${z}/${x}/${y}`)
+        out.push({ z, x, y })
+      }
+    }
+    return out
+  }
+  return { basemap: plus(tilesOf(levels, ...BASEMAP_ZOOMS), keep?.basemap, BASEMAP_ZOOMS), terrain: plus(tilesOf(levels, ...TERRAIN_ZOOMS), keep?.terrain, TERRAIN_ZOOMS) }
 }
 
 /**
@@ -532,7 +566,7 @@ export async function downloadSmallArea(
 ): Promise<PackManifest> {
   const deps = opts.deps ?? defaultDeps()
   const { store, signal } = opts
-  const plan = planSmall(req.area)
+  const plan = planSmall(req.area, req.keep)
   if (plan.basemap.length > OFM_MAX_TILES) {
     throw new Error(`This area needs ${plan.basemap.length} basemap tiles; without hosted maps the limit is ${OFM_MAX_TILES}. Choose a smaller area.`)
   }
@@ -546,6 +580,7 @@ export async function downloadSmallArea(
     ...(req.replaces ? { replaces: req.replaces } : {}),
     ...(req.bufferKm != null ? { bufferKm: req.bufferKm } : {}),
     ...(req.areaHa != null ? { areaHa: req.areaHa } : {}),
+    ...(req.keep ? { keep: req.keep } : {}),
     state: 'running',
     wasRunning: true,
     bytesTotal: 0,

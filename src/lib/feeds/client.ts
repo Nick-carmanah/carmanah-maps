@@ -72,6 +72,18 @@ export interface RefreshDeps {
    * Live fires off say false: they go to our copy only (docs/daily-fire-data.md §1).
    */
   direct?: boolean
+  /**
+   * The copy on screen now, if newer than the one saved (a save the phone
+   * refused): compared with, and kept, as the saved one would be.
+   */
+  current?: StoredCopy<unknown> | null
+}
+
+/** The newer of two copies (by when they were fetched); either may be missing. */
+export function newerCopy<D>(a: StoredCopy<D> | null | undefined, b: StoredCopy<D> | null | undefined): StoredCopy<D> | null {
+  if (!a) return b ?? null
+  if (!b) return a
+  return b.fetchedAt >= a.fetchedAt ? b : a
 }
 
 export interface RefreshResult<D> {
@@ -276,20 +288,32 @@ async function fillDays<D>(source: FeedSource<D, unknown>, base: string, index: 
   return filled
 }
 
-let running = new Map<string, Promise<RefreshResult<unknown>>>()
+let running = new Map<string, { p: Promise<RefreshResult<unknown>>; direct: boolean }>()
+/** Earlier-day downloads, one run per feed at a time (refresh tapped again and again doesn't stack them). */
+let filling = new Map<string, Promise<unknown>>()
 
-/** Bring a feed up to date. One refresh per feed at a time: a second call while one runs gets its result. */
+/**
+ * Bring a feed up to date. One refresh per feed at a time: a second call
+ * while one runs gets its result, unless it may ask the publisher and the
+ * running one may not ("Check now" during an automatic check): it then runs
+ * after it.
+ */
 export function refreshFeed<D>(source: FeedSource<D, unknown>, deps: RefreshDeps = {}): Promise<RefreshResult<D>> {
+  const direct = deps.direct !== false
   const already = running.get(source.id)
-  if (already) return already as Promise<RefreshResult<D>>
-  const p = doRefresh(source, deps).finally(() => running.delete(source.id))
-  running.set(source.id, p as Promise<RefreshResult<unknown>>)
+  if (already && (already.direct || !direct)) return already.p as Promise<RefreshResult<D>>
+  const after = already ? already.p.catch(() => null) : Promise.resolve(null)
+  const p = after.then(() => doRefresh(source, deps)).finally(() => {
+    if (running.get(source.id)?.p === p) running.delete(source.id)
+  })
+  running.set(source.id, { p: p as Promise<RefreshResult<unknown>>, direct })
   return p
 }
 
 /** Tests: forget refreshes in flight. */
 export function resetRefreshes(): void {
   running = new Map()
+  filling = new Map()
 }
 
 async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): Promise<RefreshResult<D>> {
@@ -297,7 +321,7 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
   const fetchImpl = deps.fetch ?? defaultFetch
   const now = (deps.now ?? Date.now)()
   const today = dayOf(now)
-  const prev = await readFeed(source)
+  const prev = newerCopy(await readFeed(source), (deps.current as StoredCopy<D> | null | undefined) ?? null)
   const itself = deps.direct === false ? null : phoneFetcher(source)
   const none = Promise.resolve([] as string[])
   if (!base && !itself) return { status: 'not-set-up', copy: prev, earlierDays: none }
@@ -306,11 +330,13 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
   /** The copy is ready: hand it back now; earlier days and clean-up follow on their own. */
   const done = (r: Omit<RefreshResult<D>, 'earlierDays'>): RefreshResult<D> => {
     const ix = index
-    const earlierDays = (async () => {
+    const before = filling.get(source.id) ?? Promise.resolve()
+    const earlierDays = before.then(async () => {
       const filled = ix && base ? await fillDays(source, base, ix, today, r.copy?.day, fetchImpl).catch(() => []) : []
       await expireDays(source.id, today).catch(() => [])
       return filled
-    })()
+    })
+    filling.set(source.id, earlierDays)
     return { ...r, earlierDays }
   }
   /** Save a new copy; if the phone won't take it, it is still shown, and the result says so. */

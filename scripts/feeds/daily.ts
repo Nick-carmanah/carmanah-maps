@@ -66,6 +66,11 @@ export interface RunOptions {
   maxBytes?: number
   /** A site to copy each source's current files from first (the test site). */
   pull?: string
+  /**
+   * The site's copy has stayed unreadable and a person has looked (the
+   * workflow's start_fire_data_afresh): publish without its earlier days.
+   */
+  startAfresh?: boolean
   /** Tries and waits for reading the site (tests). */
   pullTries?: number
   pullWaitMs?: (attempt: number) => number
@@ -86,11 +91,17 @@ export async function runFeeds(opts: RunOptions): Promise<BuildResult[]> {
         site = got.state
         log(`${source.id}: the site's copy: ${got.state === 'copied' ? got.days.join(', ') || 'no days' : 'none yet'}`)
       } catch (err) {
-        // Without the site's copy there is nothing to compare with or keep: this run must not publish.
-        const r: BuildResult = { feed: source.id, status: 'failed', site: 'unreadable', reason: `couldn't read the site's current copy: ${(err as Error).message}`, put: [], removed: [] }
-        results.push(r)
-        log(`${source.id}: FAILED: ${logSafe(r.reason!)}`)
-        continue
+        if (opts.startAfresh) {
+          // Asked for by hand: the site's earlier days are let go, and today's is fetched as if there were none.
+          site = 'none'
+          log(`${source.id}: the site's copy can't be read (${logSafe((err as Error).message)}): starting afresh, as asked, without its earlier days`)
+        } else {
+          // Without the site's copy there is nothing to compare with or keep: this run must not publish.
+          const r: BuildResult = { feed: source.id, status: 'failed', site: 'unreadable', reason: `couldn't read the site's current copy: ${(err as Error).message}`, put: [], removed: [] }
+          results.push(r)
+          log(`${source.id}: FAILED: ${logSafe(r.reason!)}`)
+          continue
+        }
       }
     }
     const key = source.keyEnv ? opts.env?.[source.keyEnv] || undefined : undefined
@@ -145,7 +156,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       listed = r2.pullFeeds(root, maxBytes)
       console.log(`Copied the bucket's feeds/ (${listed.length} files) to ${root}`)
     }
-    const results = await runFeeds({ root, sources, now, acceptDrop, force: !!values.force, maxBytes, pull: values.pull, env: process.env })
+    const startAfresh = process.env.FEEDS_START_AFRESH === 'true'
+    const results = await runFeeds({ root, sources, now, acceptDrop, force: !!values.force, maxBytes, pull: values.pull, startAfresh, env: process.env })
     if (values.pull) {
       // What the workflow acts on: our own two words, in a file beside the feeds and in the step's outputs.
       const state = runState(results)

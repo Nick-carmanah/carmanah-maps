@@ -6,9 +6,10 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { Feature } from 'geojson'
-import { fireAreaState, followText, updateRequest, type FiresNow } from '../src/lib/packs/follow'
+import { fireAreaState, followText, grownNotice, noPerimetersText, updateConfirmText, updateRequest, type FiresNow } from '../src/lib/packs/follow'
 import { areaBbox, coverArea, ringsHectares, simplifyArea, type LonLat, type PackArea } from '../src/lib/packs/area'
-import { earlierEdgeMeta } from '../src/components/LayerPanel'
+import { earlierEdgeMeta, earlierPrompt } from '../src/components/LayerPanel'
+import { formatAge } from '../src/lib/livefires'
 import { perimeterOf, type PackManifest } from '../src/lib/packs/manifest'
 import { squareRing } from './helpers/fake-bcws'
 
@@ -163,5 +164,49 @@ describe('no "now" about old fire data without its date', () => {
     const old = earlierEdgeMeta(earlier, fiveDaysAgo, NOW)
     expect(old).not.toMatch(/today|Solid: now/)
     expect(old).toMatch(/Solid: as of Aug 10/)
+  })
+})
+
+describe('no "now", "today" or "right now" on fire data older than 3 hours, on any line', () => {
+  const ha = (h: number) => `${Math.round(h)} ha`
+  const mb = (b: number) => `${(b / 1e6).toFixed(1)} MB`
+  const label = (at: number) => new Date(at).toLocaleString('en-CA', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  const AGES: [string, number, boolean][] = [
+    ['10 minutes old', 10 * 60_000, true],
+    ['4 hours old', 4 * 3600_000, false],
+    ['2 days old', 2 * 86_400_000, false],
+    ['6 days old', 6 * 86_400_000, false],
+    ['dated ahead of the phone’s clock', -2 * 3600_000, false],
+  ]
+  for (const [what, age, fresh] of AGES) {
+    it(what, () => {
+      const asOf = NOW - age
+      const grown = fireAreaState(savedMap(FIRE), today([grownEast(3)], { checkedAt: asOf }), NOW)!
+      const covered = fireAreaState(savedMap(FIRE), today([FIRE_TODAY], { checkedAt: asOf }), NOW)!
+      const lines = [
+        updateConfirmText({ bytes: 9_600_000, approx: false, oldBytes: 5_800_000, keepMissing: 0, asOf, now: NOW, where: 'phone', mb }),
+        updateConfirmText({ bytes: 9_600_000, approx: true, oldBytes: 5_800_000, keepMissing: 4, asOf, now: NOW, where: 'phone', mb }),
+        grownNotice({ fireNumber: 'K10001', mapName: 'Madeup Creek (K10001)', bytes: 12_300_000, asOf, now: NOW, mb }),
+        noPerimetersText(asOf, NOW),
+        earlierPrompt(asOf, NOW),
+        earlierEdgeMeta({ day: '2026-08-10', fetchedAt: asOf - 86_400_000 }, asOf, NOW),
+        followText(grown, NOW, ha, mb)!.text,
+        followText(covered, NOW, ha, mb)!.text,
+      ]
+      for (const line of lines) {
+        if (fresh) continue
+        expect(line).not.toMatch(/\b(now|today)\b/i)
+        expect(line).toContain(label(asOf))
+      }
+      // The notice names the whole download, as the Update button does.
+      expect(lines[2]).toMatch(/about 12\.3 MB to download/)
+      expect(lines[2]).not.toMatch(/more/)
+    })
+  }
+
+  it('the age in Layers isn’t "just now" for a time ahead of the phone’s clock', () => {
+    const ahead = Date.now() + 5 * 3600_000
+    expect(formatAge(ahead)).toBe(`at ${label(ahead)}`)
+    expect(formatAge(Date.now() - 60_000)).toBe('1 min ago')
   })
 })

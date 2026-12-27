@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { FEEDS_URL, phoneFetcher, readFeed, refreshFeed, type RefreshDeps, type RefreshResult } from '../lib/feeds/client'
+import { FEEDS_URL, newerCopy, phoneFetcher, readFeed, refreshFeed, type RefreshDeps, type RefreshResult } from '../lib/feeds/client'
 import type { FeedSource } from '../lib/feeds/source'
 import type { StoredCopy } from '../lib/feeds/store'
 
@@ -77,6 +77,8 @@ export function useFeed<D>(source: FeedSource<D, unknown>, opts: FeedOptions<D>)
   const copyRef = useRef(copy)
   copyRef.current = copy
   const lastAttempt = useRef(-Infinity)
+  /** The last refresh couldn't reach anything it was allowed to ask. */
+  const lastFailed = useRef(false)
   const optsRef = useRef(opts)
   optsRef.current = opts
 
@@ -102,8 +104,11 @@ export function useFeed<D>(source: FeedSource<D, unknown>, opts: FeedOptions<D>)
       try {
         // Asked for: the publisher may be asked too. By itself: only if allowed.
         const direct = why === 'manual' || optsRef.current.direct !== false
-        const r = await refreshFeed(source, { ...optsRef.current.deps, direct })
-        if (r.copy) setCopy(r.copy)
+        // The copy on screen goes with it: one the phone couldn't save may be newer than the saved one.
+        const r = await refreshFeed(source, { ...optsRef.current.deps, direct, current: copyRef.current as StoredCopy<unknown> | null })
+        lastFailed.current = r.status === 'kept' || r.status === 'not-set-up'
+        // Never an older copy over a newer one: a refresh that fails hands back the saved one.
+        if (r.copy) setCopy((cur) => newerCopy(cur, r.copy))
         if (r.status === 'updated' || r.status === 'current') setNotSaved(!!r.notSaved)
         void r.earlierDays.then((days) => {
           if (days.length) setDaysVersion((v) => v + 1)
@@ -143,6 +148,19 @@ export function useFeed<D>(source: FeedSource<D, unknown>, opts: FeedOptions<D>)
   useEffect(() => {
     if (loaded && opts.wanted) maybe(START_STALE_MS, 'start')
   }, [loaded, opts.wanted, maybe])
+
+  // Allowed to ask the publisher again (Live fires switched on, when a saved fire map already kept it
+  // wanted): if the last refresh couldn't reach our copy, or the copy is old, ask now.
+  const direct = opts.direct !== false
+  const wasDirect = useRef(direct)
+  useEffect(() => {
+    const was = wasDirect.current
+    wasDirect.current = direct
+    if (!loaded || !optsRef.current.wanted || !direct || was) return
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return
+    const checked = copyRef.current?.checkedAt ?? -Infinity
+    if (lastFailed.current || !(Date.now() - checked < START_STALE_MS)) void refresh('start')
+  }, [direct, loaded, refresh])
 
   // Signal back, page back in front, and every hour (or three) while open.
   useEffect(() => {

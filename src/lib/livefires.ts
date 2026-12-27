@@ -2,6 +2,7 @@ import type { FeatureCollection } from 'geojson'
 import { netFailure } from './net'
 import { isRejected } from './feeds/client'
 import { dayOf } from './feeds/format'
+import { whenLabel } from './feeds/age'
 import { firesSource, type FiresData } from './feeds/fires'
 import { writeDay, writeLatest, type StoredCopy } from './feeds/store'
 import { getSharedCache, removeSharedCache } from './storage/shared-db'
@@ -108,6 +109,8 @@ export const STATUS_COLORS: Record<string, string> = {
 export const STATUS_FALLBACK_COLOR = '#eab308'
 
 export function formatAge(fetchedAt: number): string {
+  // Dated ahead of this phone's clock (one that is behind): its time, not "just now".
+  if (fetchedAt > Date.now() + 10 * 60_000) return `at ${whenLabel(fetchedAt)}`
   const mins = Math.round((Date.now() - fetchedAt) / 60000)
   if (mins < 1) return 'just now'
   if (mins < 60) return `${mins} min ago`

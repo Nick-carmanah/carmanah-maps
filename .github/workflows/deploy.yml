@@ -16,6 +16,10 @@ on:
         description: Publish the fire data even though it looked implausible (only after checking BC Wildfire Service's own map)
         type: boolean
         default: false
+      start_fire_data_afresh:
+        description: The site's fire data has stayed unreadable. Publish without its earlier days (they are lost; today's is fetched new). Only after looking at the failed runs.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -58,6 +62,7 @@ jobs:
         run: node scripts/feeds/daily.ts --out site-feeds --pull https://nick-carmanah.github.io/carmanah-maps/
         env:
           FEEDS_ACCEPT_DROP: ${{ inputs.accept_drop == true && 'true' || 'false' }}
+          FEEDS_START_AFRESH: ${{ inputs.start_fire_data_afresh == true && 'true' || 'false' }}
       # Only a run that read the site's copy whole (or found it has none) hands anything on.
       - uses: actions/upload-artifact@v4
         if: steps.feeds.outputs.site == 'complete'
@@ -116,7 +121,7 @@ jobs:
         if: needs.feeds.result == 'success'
         run: |
           if [ "$(cat feeds-in/state.txt)" != complete ]; then echo "::error title=Daily fire data::The fire data wasn't read whole: nothing deployed."; exit 1; fi
-          others=$(cd feeds-in && find . -type f ! -path ./state.txt | grep -cvE '^\./feeds/[a-z][a-z0-9-]{0,31}/(index|[0-9]{4}-[0-9]{2}-[0-9]{2})\.json$' || true)
+          others=$(cd feeds-in && find . ! -type d ! -path ./state.txt | grep -cvE '^\./feeds/[a-z][a-z0-9-]{0,31}/(index|[0-9]{4}-[0-9]{2}-[0-9]{2})\.json$' || true)
           if [ "$others" != "0" ]; then echo "::error title=Daily fire data::The fire data held files that aren't feed files: nothing deployed."; exit 1; fi
           if [ -d feeds-in/feeds ]; then cp -R feeds-in/feeds dist/feeds; fi
       - uses: actions/configure-pages@v5
@@ -144,11 +149,11 @@ jobs:
           if [ "$FEEDS_RESULT" != success ] || [ -z "$SITE" ]; then
             msg="The fire data job didn't finish, so nothing was deployed: the site keeps its fire data, and its version of the app, until the next run."
           elif [ "$SITE" = unreadable ]; then
-            msg="The site's current fire data couldn't be read (tried three times), so nothing was deployed: the site keeps it, and its version of the app, until a run that can read it."
+            msg="The site's current fire data couldn't be read (tried three times), so nothing was deployed: the site keeps it, and its version of the app, until a run that can read it. If every run stays red this way (a day file that keeps answering 404, say): look at the feeds job's log, then Actions, Deploy to GitHub Pages, Run workflow with start_fire_data_afresh ticked. That publishes without the site's earlier days (they are lost) and fetches today's new."
           elif [ "$DEPLOY" != success ]; then
             msg="The fire data was ready, but the deploy didn't finish: the site is as it was."
           else
-            msg="A fire data source couldn't be updated (see the feeds job's log): the site was deployed with that source's earlier copy."
+            msg="A fire data source couldn't be updated (see the feeds job's log): the site was deployed with what it already had of that source (nothing, if it had none yet)."
           fi
           echo "::error title=Daily fire data::$msg"
           exit 1

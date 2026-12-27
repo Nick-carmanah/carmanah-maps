@@ -101,7 +101,7 @@ describe('what an update downloads, said before it starts', () => {
     await act(async () => void update!.click())
     await act(async () => void (await new Promise((ok) => setTimeout(ok, 50))))
     const confirm = el.querySelector('.pack-follow .offline-confirm')?.textContent ?? ''
-    expect(confirm).toMatch(/^Downloads about [\d.]+ MB: the whole map again, around the fire as it is now and all this map covers\. It needs [\d.]+ MB free on the phone while both are kept; this map \([\d.]+ MB\) is removed once the new one is complete\./)
+    expect(confirm).toMatch(/^Downloads about [\d.]+ MB: the whole map again, around the fire as it is now and all this map covers\. It needs about [\d.]+ MB free on the phone while both are kept; this map \([\d.]+ MB\) is removed once the new one is complete and holds all of it\./)
     expect(started).not.toHaveBeenCalled()
     await act(async () => void button(el, /^Download$/)!.click())
     expect(started).toHaveBeenCalledTimes(1)
@@ -151,7 +151,7 @@ describe('once an update is done', () => {
     await new p.PackDownloads(p.packRegistry, deps).startSmall({ id: 'k10000-20261223', name: pack.name, fireNumber: 'K10000', area: { rings: [GROWN.slice(0, -1)], bufferM: 1000 }, replaces: pack.id }, SMALL)
     const store = (await p.files.openSharedPackFiles())!
     expect(await store.list('')).toEqual(['k10000-20261223'])
-    expect(JSON.parse(await (await store.read('k10000-20261223/pack.json'))!.text()).replaces).toBeUndefined()
+    expect(JSON.parse(await (await store.read('k10000-20261223/replaced.json'))!.text())).toEqual({ replaces: pack.id, outcome: 'removed' })
     // A complete map of the same fire comes back under the old name (downloaded again; a clock set back).
     for (const name of ['basemap.pmtiles', 'terrain.pmtiles']) await store.write(`${pack.id}/${name}`, [new Uint8Array(pack.files.find((f) => f.name === name)!.bytes)])
     await store.write(`${pack.id}/pack.json`, [JSON.stringify({ ...pack, created: '2020-01-01T00:00:00Z' })])
@@ -159,5 +159,78 @@ describe('once an update is done', () => {
     const q = await page()
     await q.packRegistry.load()
     expect(q.packRegistry.packs.map((m) => m.id).sort()).toEqual([pack.id, 'k10000-20261223'])
+  })
+})
+
+describe('an update being prepared survives the sheet closing', () => {
+  const readyPlan = (pack: { name: string }) => ({
+    state: 'ready' as const,
+    req: { id: 'k10000-20261223', name: pack.name, fireNumber: 'K10000', area: { rings: [GROWN.slice(0, -1)], bufferM: 1000 }, replaces: 'k10000-20261220' },
+    planned: null,
+    partial: false,
+    small: { tiles: 120, estimate: 2_400_000 },
+    at: Date.now(),
+  })
+
+  it('size shown, sheet closed (Done, Back, backdrop), reopened: the same step, Download and Cancel, not Update again', async () => {
+    const p = await page()
+    const pack = await savedMap(p)
+    p.fireAreaWatch.setFires(firesNow(GROWN))
+    await act(async () => void (await new Promise((ok) => setTimeout(ok, 20))))
+    let el = await openSheet(p)
+    await act(async () => void button(el, /^Update: about/)!.click())
+    await act(async () => void (await new Promise((ok) => setTimeout(ok, 50))))
+    expect(button(el, /^Download$/)).toBeDefined()
+    // Closed: the sheet goes from the page.
+    await act(async () => root!.unmount())
+    root = null
+    el = await openSheet(p)
+    expect(button(el, /^Update: about/)).toBeUndefined()
+    expect(button(el, /^Download$/)).toBeDefined()
+    // Cancel lets the map go: Update is offered again.
+    await act(async () => void button(el, /^Cancel$/)!.click())
+    expect(button(el, /^Update: about/)).toBeDefined()
+    expect(p.packDownloads.isUpdating(pack.id)).toBe(false)
+  })
+
+  it('closed while the size is being worked out, the size arriving with the sheet gone: shown when it reopens', async () => {
+    const p = await page()
+    const pack = await savedMap(p)
+    p.fireAreaWatch.setFires(firesNow(GROWN))
+    await act(async () => void (await new Promise((ok) => setTimeout(ok, 20))))
+    expect(p.packDownloads.claimUpdate(pack.id)).toBe(true)
+    let el = await openSheet(p)
+    expect(button(el, /Working out the size/)?.disabled).toBe(true)
+    await act(async () => root!.unmount())
+    root = null
+    p.packDownloads.setUpdatePlan(pack.id, readyPlan(pack))
+    el = await openSheet(p)
+    expect(el.querySelector('.offline-confirm')?.textContent).toMatch(/^Downloads about 2\.4 MB/)
+  })
+
+  it('the id the plan picked taken meanwhile (the same fire downloaded fresh): it starts under a free id, and the map is let go', async () => {
+    const p = await page()
+    const pack = await savedMap(p)
+    expect(p.packDownloads.claimUpdate(pack.id)).toBe(true)
+    p.packDownloads.setUpdatePlan(pack.id, readyPlan(pack))
+    const store = (await p.files.openSharedPackFiles())!
+    await store.write('k10000-20261223/job.json', ['{"id":"k10000-20261223"}'])
+    const started = vi.spyOn(p.packDownloads, 'startSmall').mockResolvedValue()
+    await p.packDownloads.startUpdate(pack.id, SMALL)
+    expect(started.mock.calls[0][0].id).not.toBe('k10000-20261223')
+    expect(started.mock.calls[0][0].replaces).toBe(pack.id)
+    expect(p.packDownloads.updatePlans.has(pack.id)).toBe(false)
+  })
+
+  it('a start that fails: the map is let go, and why is kept to show', async () => {
+    const p = await page()
+    const pack = await savedMap(p)
+    expect(p.packDownloads.claimUpdate(pack.id)).toBe(true)
+    p.packDownloads.setUpdatePlan(pack.id, readyPlan(pack))
+    vi.spyOn(p.packDownloads, 'startSmall').mockRejectedValue(new Error('The phone is full.'))
+    await expect(p.packDownloads.startUpdate(pack.id, SMALL)).rejects.toThrow()
+    expect(p.packDownloads.isUpdating(pack.id)).toBe(false)
+    expect(p.packDownloads.updatePlan(pack.id)).toMatchObject({ state: 'failed' })
+    expect(p.packDownloads.claimUpdate(pack.id)).toBe(true)
   })
 })

@@ -52,8 +52,9 @@ site's) and never to BC Wildfire Service itself. BC Wildfire Service is
 asked directly only while the layer is on, or when the person asks (↻ in
 Layers, or **Check now** in Offline maps). With no copy of ours set up or
 reachable, nothing is fetched by itself: the Offline maps sheet says how
-old its comparison is and offers **Check now**. (The master's decision for
-now; widening it is Nick's, §9.)
+old its comparison is and offers **Check now**. Switching the layer on asks
+BC Wildfire Service at once if our copy couldn't be reached or is old.
+(The master's decision for now; widening it is Nick's, §9.)
 
 **Today's fires first.** A refresh shows the latest copy as soon as it is
 fetched and checked; earlier days are fetched after it and can neither
@@ -61,7 +62,9 @@ delay it nor fail it.
 
 **A full phone.** If the phone won't keep a copy just fetched (no space,
 private browsing), it is still shown, until the app closes, and a message
-says the phone couldn't save it. The copy an older version kept is shown
+says the phone couldn't save it. A later refresh that fails never puts the
+older saved copy back over it: the newer fires stay, with their own age.
+After a restart the saved copy shows, dated as it is. The copy an older version kept is shown
 even when it can't be moved into the new store, and stays where it was.
 
 **Quietly.** A refresh you asked for (↻), or the first one when the app
@@ -268,11 +271,13 @@ hand, and now every hour at :17:
    (`daily.ts --out site-feeds --pull https://nick-carmanah.github.io/carmanah-maps/`):
    the index (with a cache-buster) and each listed day, every file read and
    checked before any is kept. A day file that doesn't match a cached index
-   (one from before a deploy) is taken if it reads whole, and the index is
-   rebuilt from the files. A passing failure is tried again, three tries in
-   all. Then it runs the job, and hands the folder on as an artifact only if
-   the site's copy was read whole, or the site positively has none (its
-   index answers 404).
+   (one from before a deploy) is taken if it reads whole and is as new as
+   the index says or newer; an older one is refused, so older data is never
+   republished as just checked. The index is rebuilt from the files. A
+   passing failure is tried again, three tries in all. Then it runs the
+   job, and hands the folder on as an artifact only if the site's copy was
+   read whole, or the site positively has none (every try's index answers
+   404 while the site itself answers).
 2. **The `deploy` job** runs the tests, builds the site as before with
    `VITE_FEEDS_URL=/carmanah-maps/`, puts the artifact's files into
    `dist/feeds/` (refusing any file that isn't `<feed>/index.json` or
@@ -281,11 +286,23 @@ hand, and now every hour at :17:
    copy still can't be read, or the feeds job didn't finish, nothing is
    deployed: a scheduled run does nothing; a push run fails red before
    deploying, and its changes go live with the next run that can read the
-   site (within the hour). A source that couldn't be updated (BC Wildfire
+   site (within the hour, if the fault passes). A source that couldn't be updated (BC Wildfire
    Service down, or a drop refused) keeps the site's copy and the site
    deploys. Either way a last job turns the run red and says which.
 4. **An hourly run never cancels a deploy in progress**, and with
    `PAGES_FEEDS` = `false` it does nothing at all and cancels nothing.
+
+**If every run stays red because the site can't be read** (a listed day
+file that keeps answering 404, or a change of the feed format), no push
+reaches the site. The way out is a step by hand, after looking at the
+feeds job's log: **Actions → Deploy to GitHub Pages → Run workflow**, tick
+**start_fire_data_afresh**, **Run workflow**. That publishes without the
+site's earlier days (they are lost; phones keep the days they already
+have) and fetches today's new. It is off by default and touches nothing
+else. The red message says the same.
+
+**Use Run workflow, not "Re-run failed jobs"** on an old run: a re-run can
+reuse that run's fire data and put older data back on the site.
 
 The feed files go in after the build, so the service worker never precaches
 them, and the app's own files are byte for byte the same from one hourly
@@ -369,21 +386,35 @@ reads the hosted maps' index, a few hundred kB) and shows what it really
 downloads: the whole map again, its exact size, that it needs that much
 free while both are kept, and, as the ordinary download does, when part of
 it is outside the hosted maps. **Download** starts it; **Cancel** doesn't.
+The step is kept by the download manager, not the sheet: close Offline
+maps and open it again, and it is where it was (still working out the
+size, or the size with Download and Cancel). If the name picked for the
+new map has been taken meanwhile (the same fire downloaded fresh), it
+starts under a free one; if it can't start, the map is let go and the
+reason shown.
 
-The update covers the fire as it is now with the same buffer **and
-everything the old map covered** (its outline, with 500 m more margin to
-make up for the simplified outlines both are cut from:
-`updateRequest` in `src/lib/packs/follow.ts`). So the phone never ends up
-holding less ground, even when a perimeter is redrawn smaller on one side
-or the latest data misses part of the fire.
+The update covers the fire as it is now with the same buffer, everything
+the old map covered (its outline, with 500 m more margin), **and every tile
+the old map holds**, read from the old map itself and planned in by name
+(`keepTilesOf` in `src/lib/packs/follow.ts`; kept in the download's job, so
+a resumed download plans the same). So however each map was made (cut
+from the hosted maps, or tile by tile), however its outline was
+simplified at each zoom, and however many times it has been updated, the
+new map holds all of the old one. Before the old map is removed, that is
+checked tile by tile, zoom by zoom, from both maps' own directories. If
+the new map can't hold it all (part of the old map lies outside the hosted
+maps), the old map stays beside the new one, and the confirmation says so
+before anything downloads.
 
 The new map downloads beside the old one and names it in its `pack.json`
 (`replaces`). The old map keeps drawing, offline too, until the new one is
 complete and checked (every file's sha256, `pack.json` written last). Then
 the old one is removed (its `pack.json` first, so it leaves the list at
-once, then its folder) and the new map's `replaces` is cleared, so no later
-start can remove any map on that update's account. If the app stops at any
-point, the next start finishes the job (`finishReplacements`).
+once, then its folder), and a small file in the new map's folder
+(`replaced.json`, "removed" or "kept") marks the update done, so no later
+start can remove any map on its account. The new map's `pack.json` is never
+rewritten, so it can't drop off the list. If the app stops at any point,
+the next start finishes the job (`finishReplacements`).
 
 One update of a map at a time: while one is planned, downloading, paused
 or interrupted (its job names the map, which survives a restart), Update

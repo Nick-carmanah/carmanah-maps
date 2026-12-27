@@ -384,7 +384,9 @@ describe('published with the test site', () => {
       const gone = await runFeeds({ root: bucket(), sources: [source], pull: base, get: nodeGetJson({ fetchImpl: fakeBcws(fires, { trouble: 'gone' }).fetch as typeof fetch }), now: noon(21) + 3600_000, log: () => {} })
       expect(gone[0].reason).toMatch(/not believable/)
       // A site with no fire data yet: a fresh start.
-      const fresh = await runFeeds({ root: bucket(), sources: [csvSource(['https://example.test/a.csv'])], pull: base, now: noon(22), fetchImpl: ((u: RequestInfo | URL) => (String(u).startsWith(base) ? fetch(u) : csvServer({ 'a.csv': 1 })(u))) as typeof fetch, log: () => {} })
+      // (The site's own page answers: so a 404 for the index is the site's answer, not an outage.)
+      const siteOrCsv = ((u: RequestInfo | URL) => (String(u) === base ? Promise.resolve(new Response('site')) : String(u).startsWith(base) ? fetch(u) : csvServer({ 'a.csv': 1 })(u))) as typeof fetch
+      const fresh = await runFeeds({ root: bucket(), sources: [csvSource(['https://example.test/a.csv'])], pull: base, pullWaitMs: () => 0, now: noon(22), fetchImpl: siteOrCsv, log: () => {} })
       expect(fresh[0].status).toBe('written')
       // A site file that won't read (cut short): tried again, then that source can't be published, and nothing is written for it.
       writeFileSync(join(site, 'feeds/fires/2026-12-20.json'), readFileSync(join(site, 'feeds/fires/2026-12-20.json'), 'utf8').slice(0, 500))
@@ -405,6 +407,7 @@ function siteOf(root: string) {
   const spoil = new Map<string, { times: number; answer: () => Response }>()
   const fetchImpl = (async (input: RequestInfo | URL) => {
     const url = new URL(String(input))
+    if (url.pathname === '/') return new Response('the site')
     const s = spoil.get(url.pathname)
     if (s && s.times > 0) {
       s.times--
@@ -550,7 +553,7 @@ describe('the deploy workflow', () => {
     expect(said({ FEEDS_RESULT: 'failure', SITE: '', SOURCES: '', DEPLOY: 'skipped' })).toMatch(/didn't finish, so nothing was deployed/)
     expect(said({ FEEDS_RESULT: 'success', SITE: 'unreadable', SOURCES: 'failed', DEPLOY: 'skipped' })).toMatch(/couldn't be read \(tried three times\), so nothing was deployed/)
     expect(said({ FEEDS_RESULT: 'success', SITE: 'complete', SOURCES: 'ok', DEPLOY: 'failure' })).toMatch(/the deploy didn't finish/)
-    expect(said({ FEEDS_RESULT: 'success', SITE: 'complete', SOURCES: 'failed', DEPLOY: 'success' })).toMatch(/deployed with that source's earlier copy/)
+    expect(said({ FEEDS_RESULT: 'success', SITE: 'complete', SOURCES: 'failed', DEPLOY: 'success' })).toMatch(/deployed with what it already had of that source \(nothing, if it had none yet\)/)
     expect(failed).toContain("needs.feeds.outputs.sources != 'ok'")
   })
 
@@ -560,5 +563,62 @@ describe('the deploy workflow', () => {
     expect(feeds).toContain("if: vars.PAGES_FEEDS != 'false'")
     expect(deploy).toContain("(github.event_name != 'schedule' || vars.PAGES_FEEDS != 'false')")
     expect(failed).toContain("needs.feeds.result != 'skipped'")
+  })
+})
+
+describe('the site’s copy, read carefully', () => {
+  const quick = { tries: 3, waitMs: () => 0, now: noon(22) }
+
+  it('a new index with an older day file (the cache the other way round): refused, tried again, then the run says it can’t read the site', async () => {
+    const site = bucket()
+    const fires = fakeFires(40, { perimeters: 8 })
+    for (const d of [19, 20, 21]) await run(site, fakeBcws(fires), noon(d))
+    const older = readFileSync(join(site, 'feeds/fires/2026-12-21.json'), 'utf8')
+    fires[0].ha = 999
+    await run(site, fakeBcws(fires), noon(21) + 3600_000) // the index now names a newer 21st
+    const s = siteOf(site)
+    s.spoil.set('/feeds/fires/2026-12-21.json', { times: 99, answer: () => new Response(older) })
+    await expect(pullFeed(s.base, source, bucket(), { ...quick, fetchImpl: s.fetchImpl })).rejects.toThrow(/older than its index says \(tried 3 times\)/)
+  })
+
+  it('one 404 for the index is tried again, and the site’s days are copied', async () => {
+    const site = bucket()
+    for (const d of [20, 21]) await run(site, fakeBcws(fakeFires(10, { perimeters: 2 })), noon(d))
+    const s = siteOf(site)
+    s.spoil.set('/feeds/fires/index.json', { times: 1, answer: () => new Response('Not Found', { status: 404 }) })
+    expect(await pullFeed(s.base, source, bucket(), { ...quick, fetchImpl: s.fetchImpl })).toEqual({ state: 'copied', days: ['2026-12-21', '2026-12-20'] })
+  })
+
+  it('"none" only when every try says 404 and the site itself answers', async () => {
+    const empty = siteOf(bucket())
+    const down = ((u: RequestInfo | URL) => (new URL(String(u)).pathname === '/' ? Promise.resolve(new Response('', { status: 503 })) : empty.fetchImpl(u))) as typeof fetch
+    await expect(pullFeed(empty.base, source, bucket(), { ...quick, fetchImpl: down })).rejects.toThrow(/404 \(tried 3 times\)/)
+    expect(await pullFeed(empty.base, source, bucket(), { ...quick, fetchImpl: empty.fetchImpl })).toEqual({ state: 'none' })
+  })
+})
+
+describe('a site that stays unreadable has a way out, by hand', () => {
+  it('start_fire_data_afresh: publishes today’s without the site’s earlier days; off by default, and the red message says to use it', async () => {
+    const s = siteOf(bucket())
+    s.spoil.set('/feeds/fires/index.json', { times: 99, answer: () => new Response('down', { status: 502 }) })
+    const dist = bucket()
+    const r = await runFeeds({ root: dist, sources: [source], pull: s.base, fetchImpl: s.fetchImpl, pullWaitMs: () => 0, startAfresh: true, get: nodeGetJson({ fetchImpl: fakeBcws(fakeFires(3)).fetch as typeof fetch }), now: noon(22), log: () => {} })
+    expect(r[0]).toMatchObject({ status: 'written', site: 'none' })
+    expect(runState(r)).toEqual({ site: 'complete', sources: 'ok' })
+    expect(readdirSync(join(dist, 'feeds/fires')).sort()).toEqual(['2026-12-22.json', 'index.json'])
+    const wf = readFileSync(join(import.meta.dirname, '../.github/workflows/deploy.yml'), 'utf8')
+    expect(wf).toMatch(/start_fire_data_afresh:\n {8}description: [^\n]+\n {8}type: boolean\n {8}default: false\n/)
+    expect(wf).toContain("FEEDS_START_AFRESH: ${{ inputs.start_fire_data_afresh == true && 'true' || 'false' }}")
+    expect(wf).toMatch(/couldn't be read[^\n]*Run workflow with start_fire_data_afresh ticked/)
+  })
+})
+
+describe('the deploy workflow keeps its basic safety', () => {
+  const wf = readFileSync(join(import.meta.dirname, '../.github/workflows/deploy.yml'), 'utf8')
+  it('the feeds job checks out without credentials; the workflow reads the repository only; no secrets anywhere', () => {
+    expect(wf.slice(wf.indexOf('\n  feeds:\n'), wf.indexOf('\n  deploy:\n'))).toContain('persist-credentials: false')
+    expect(wf).toMatch(/\npermissions:\n {2}contents: read\n/)
+    expect(wf).not.toMatch(/\$\{\{\s*secrets\./)
+    expect(wf).toContain('find . ! -type d ! -path ./state.txt')
   })
 })

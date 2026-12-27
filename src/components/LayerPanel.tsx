@@ -17,6 +17,15 @@ export function earlierEdgeMeta(earlier: { day: string; fetchedAt: number }, lat
   return `Dashed: the edge on ${dayLabel(earlier.day, true)}, as of ${timeLabel(earlier.fetchedAt)}. Solid: ${solid}.`
 }
 
+/** Before a day is chosen: against "now" only while the latest copy is fresh. */
+export function earlierPrompt(latestAt: number | null, now: number): string {
+  return latestAt != null && isFresh(latestAt, now)
+    ? 'Show where the edge was, against now.'
+    : latestAt != null
+      ? `Show where the edge was, against the latest copy (${whenLabel(latestAt)}).`
+      : 'Show where the edge was, against the latest copy.'
+}
+
 /** "18:05": when a copy was taken, in the phone's own time. */
 function timeLabel(at: number): string {
   return new Date(at).toLocaleTimeString('en-CA', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -155,7 +164,7 @@ export default function LayerPanel({
               {earlierDay
                 ? earlierEdgeMeta(earlierDay, liveFetchedAt, Date.now())
                 : earlierDays.length
-                  ? 'Show where the edge was, against today’s.'
+                  ? earlierPrompt(liveFetchedAt, Date.now())
                   : 'Kept here one a day, for 5 days, as fire data comes in.'}
             </div>
           </span>

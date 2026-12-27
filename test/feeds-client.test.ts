@@ -361,3 +361,28 @@ describe('with Live fires off: our copy only, never BC Wildfire Service by itsel
     expect(asked).toEqual([`${BASE}feeds/fires/index.json`])
   })
 })
+
+describe('"Check now" during an automatic check', () => {
+  it('runs after it, and may ask BC Wildfire Service, which the automatic one (layer off) may not', async () => {
+    const asked: string[] = []
+    let release!: () => void
+    const held = new Promise<void>((ok) => (release = ok))
+    const bcws = fakeBcws(fakeFires(4))
+    const fetch = async (url: string) => {
+      asked.push(url)
+      if (url.startsWith(BASE)) {
+        await held
+        return Promise.reject(netError('no-answer', 'x'))
+      }
+      return bcws.fetch(url)
+    }
+    const auto = refreshFeed(firesSource, { base: BASE, direct: false, fetch, now: () => noon(22) })
+    const check = refreshFeed(firesSource, { base: BASE, direct: true, fetch, now: () => noon(22) })
+    release()
+    expect((await auto).status).toBe('kept')
+    const r = await check
+    expect(r.status).toBe('updated')
+    expect(r.copy!.from).toBe('direct')
+    expect(asked.some((u) => u.includes('arcgis'))).toBe(true)
+  })
+})

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import type { LiveFires } from '../lib/livefires'
 import { fireAreaWatch } from '../lib/packs/fire-watch'
+import { grownNotice } from '../lib/packs/follow'
 import { formatMB } from '../lib/packs/format'
 import { packRegistry } from '../lib/packs/registry'
 
@@ -39,10 +40,8 @@ export function useFireAreaNotices(fires: LiveFires | null, notify: (message: st
           if (s.kind !== 'grown' || told.current.has(id)) continue
           told.current.add(id)
           const pack = packRegistry.packs.find((p) => p.id === id)
-          notifyRef.current(
-            `Fire ${s.fireNumber} has grown past the offline map${pack ? ` “${pack.name}”` : ''}. ` +
-              `Update it in Offline maps (about ${formatMB(s.extraBytes)} more).`,
-          )
+          // The whole download, as the Update button says it, and the data's date once it is old.
+          notifyRef.current(grownNotice({ fireNumber: s.fireNumber, mapName: pack?.name, bytes: (pack?.bytes ?? 0) + s.extraBytes, asOf: s.asOf, now: Date.now(), mb: formatMB }))
         }
       }),
     [],

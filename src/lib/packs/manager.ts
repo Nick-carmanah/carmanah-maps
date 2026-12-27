@@ -24,6 +24,27 @@ import { removeReplaced } from './follow.ts'
  * it was running, or with Resume).
  */
 
+/**
+ * An update of a fire's map being prepared, kept here rather than in the
+ * sheet, so closing and reopening Offline maps shows the same step:
+ * working out the size, or the size with Download and Cancel.
+ */
+export type UpdatePlan =
+  | { state: 'checking' }
+  | {
+      state: 'ready'
+      req: AreaRequest
+      planned: PlannedDownload | null
+      /** Part of the area is outside the hosted maps (that part will need signal). */
+      partial: boolean
+      small: { tiles: number; estimate: number } | null
+      at: number
+    }
+  | { state: 'failed'; message: string }
+
+/** A size worked out longer ago than this is worked out again. */
+export const PLAN_KEEPS_MS = 30 * 60_000
+
 export interface ActiveDownload {
   id: string
   name: string
@@ -42,8 +63,8 @@ export interface SmallSources {
 
 export class PackDownloads {
   active = new Map<string, ActiveDownload>()
-  /** Maps whose update is being planned (before its download is on the list). */
-  private claims = new Set<string>()
+  /** Updates being prepared, by the map they update. One that is checking or ready holds the map. */
+  updatePlans = new Map<string, UpdatePlan>()
   private listeners = new Set<Listener>()
   private resumed = false
 
@@ -90,7 +111,8 @@ export class PackDownloads {
    * `except` leaves out the download asking.
    */
   isUpdating(mapId: string, except?: string): boolean {
-    if (this.claims.has(mapId)) return true
+    const plan = this.updatePlans.get(mapId)
+    if (plan && plan.state !== 'failed') return true
     for (const a of this.active.values()) if (a.replaces === mapId && a.id !== except) return true
     return this.registry.jobs.some((j) => j.replaces === mapId && j.id !== except)
   }
@@ -98,13 +120,60 @@ export class PackDownloads {
   /** Hold a map for an update while it is planned. False if it is already being updated: nothing to start. */
   claimUpdate(mapId: string): boolean {
     if (this.isUpdating(mapId)) return false
-    this.claims.add(mapId)
+    this.updatePlans.set(mapId, { state: 'checking' })
     this.notify()
     return true
   }
 
+  /** The update's size is known (or it can't be made): kept for the sheet, open or not. */
+  setUpdatePlan(mapId: string, plan: UpdatePlan): void {
+    if (!this.updatePlans.has(mapId)) return // cancelled meanwhile
+    this.updatePlans.set(mapId, plan)
+    this.notify()
+  }
+
+  /** The prepared update, or null; one ready too long ago is let go (sizes go stale). */
+  updatePlan(mapId: string, now = Date.now()): UpdatePlan | null {
+    const plan = this.updatePlans.get(mapId) ?? null
+    if (plan?.state === 'ready' && now - plan.at > PLAN_KEEPS_MS) {
+      this.updatePlans.delete(mapId)
+      return null
+    }
+    return plan
+  }
+
   releaseUpdate(mapId: string): void {
-    if (this.claims.delete(mapId)) this.notify()
+    if (this.updatePlans.delete(mapId)) this.notify()
+  }
+
+  /**
+   * Start a prepared update. Under a free id if the one picked when it was
+   * planned has since been taken (the same fire downloaded meanwhile). The
+   * map is let go if it can't start; once it is on the list, its download
+   * holds the map.
+   */
+  async startUpdate(mapId: string, small: SmallSources): Promise<void> {
+    const plan = this.updatePlans.get(mapId)
+    if (plan?.state !== 'ready') return
+    try {
+      const store = await this.store()
+      const taken = new Set([...(await store.list('')), ...this.active.keys()])
+      const id = taken.has(plan.req.id) ? await this.freeId(plan.req.fireNumber ?? plan.req.name) : plan.req.id
+      if (plan.planned) {
+        plan.planned.job.id = id
+        await this.start(plan.planned)
+      } else {
+        await this.startSmall({ ...plan.req, id }, small)
+      }
+    } catch (err) {
+      this.updatePlans.set(mapId, { state: 'failed', message: plainError(err) })
+      this.notify()
+      throw err
+    } finally {
+      // Started (the download now holds the map) or not: the plan has done its part.
+      if (this.updatePlans.get(mapId)?.state === 'ready') this.updatePlans.delete(mapId)
+      this.notify()
+    }
   }
 
   private async run(id: string, name: string, job: PackJob | null, work: (signal: AbortSignal, onProgress: (p: Progress) => void) => Promise<PackManifest>, replaces?: string) {
@@ -115,11 +184,12 @@ export class PackDownloads {
         [...this.active.values()].some((a) => a.replaces === replaces && a.id !== id) ||
         this.registry.jobs.some((j) => j.replaces === replaces && j.id !== id)
       if (other) throw new Error('This map is already being updated.')
-      this.claims.delete(replaces)
     }
     const controller = new AbortController()
     const entry: ActiveDownload = { id, name, controller, progress: { done: 0, total: job?.bytesTotal ?? 0, waiting: false }, ...(replaces ? { replaces } : {}) }
     this.active.set(id, entry)
+    // The download now holds the map: its prepared plan has done its part.
+    if (replaces && this.updatePlans.get(replaces)?.state !== 'failed') this.updatePlans.delete(replaces)
     this.notify()
     void requestPersistence()
     try {
@@ -190,6 +260,7 @@ export class PackDownloads {
         ...(job.replaces ? { replaces: job.replaces } : {}),
         ...(job.bufferKm != null ? { bufferKm: job.bufferKm } : {}),
         ...(job.areaHa != null ? { areaHa: job.areaHa } : {}),
+        ...(job.keep ? { keep: job.keep } : {}),
       }
       return this.run(
         id,

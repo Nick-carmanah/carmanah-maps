@@ -1,7 +1,8 @@
 import type { FeatureCollection } from 'geojson'
 import { bboxRing, coverZoom, ringsFromGeoJSON, ringsHectares, simplifyArea, type LonLat, type PackArea } from './area.ts'
-import { isPackId, manifestJson, parseManifest, perimeterOf, type PackManifest } from './manifest.ts'
-import type { AreaRequest } from './download'
+import { isPackId, parseManifest, perimeterOf, type PackManifest } from './manifest.ts'
+import { allTileIds, idsInZooms, openArchive } from './archive.ts'
+import type { AreaRequest, KeepTiles } from './download'
 import type { FileStore } from '../storage/files'
 import { isFresh, whenLabel } from '../feeds/age'
 
@@ -145,6 +146,45 @@ export function followText(state: FireAreaState, now: number, ha: (hectares: num
   }
 }
 
+/** "as it is now" while the data is fresh, else "as it was on Dec 21, 14:05". */
+function fireAsOf(asOf: number | null | undefined, now: number): string {
+  return asOf != null && isFresh(asOf, now) ? 'as it is now' : asOf != null ? `as it was on ${whenLabel(asOf)}` : 'as last known'
+}
+
+/**
+ * What an update really does, said before it starts: the whole map again,
+ * its size, the space it needs, and whether the map you have stays (part of
+ * it lies outside the hosted maps, so the new one can't hold it all).
+ */
+export function updateConfirmText(o: {
+  bytes: number
+  approx: boolean
+  oldBytes: number
+  /** Tiles of the old map the new one can't hold (outside the hosted maps). */
+  keepMissing: number
+  asOf: number | null
+  now: number
+  where: 'phone' | 'browser'
+  mb: (bytes: number) => string
+}): string {
+  const size = `${o.approx ? 'about ' : ''}${o.mb(o.bytes)}`
+  const head = `Downloads ${size}: the whole map again, around the fire ${fireAsOf(o.asOf, o.now)} and all this map covers.`
+  return o.keepMissing > 0
+    ? `${head} Part of the map you have lies outside the hosted maps, so the new one can't hold it all: the map you have (${o.mb(o.oldBytes)}) stays beside the new one. Needs ${size} free on the ${o.where}.`
+    : `${head} It needs ${size} free on the ${o.where} while both are kept; this map (${o.mb(o.oldBytes)}) is removed once the new one is complete and holds all of it.`
+}
+
+/** The message when a fire has outgrown a saved map: the whole download, and the data's date once it is old. */
+export function grownNotice(o: { fireNumber: string; mapName?: string; bytes: number; asOf: number | null; now: number; mb: (bytes: number) => string }): string {
+  const when = o.asOf != null && !isFresh(o.asOf, o.now) ? ` (fire data of ${whenLabel(o.asOf)})` : ''
+  return `Fire ${o.fireNumber} has grown past the offline map${o.mapName ? ` “${o.mapName}”` : ''}${when}. Update it in Offline maps: about ${o.mb(o.bytes)} to download.`
+}
+
+/** When the fire data has no perimeters: "right now" only while it is fresh. */
+export function noPerimetersText(asOf: number | null, now: number): string {
+  return asOf != null && isFresh(asOf, now) ? 'No active fire perimeters right now.' : asOf != null ? `No active fire perimeters in the fire data of ${whenLabel(asOf)}.` : 'No fire perimeters on this phone.'
+}
+
 // ---------- An update ----------
 
 /**
@@ -195,43 +235,101 @@ async function complete(store: FileStore, m: PackManifest): Promise<boolean> {
   return true
 }
 
+/** Every tile a stored map's file holds, by its pack.json file name. */
+async function fileTiles(store: FileStore, packId: string, name: string): Promise<number[]> {
+  const path = `${packId}/${name}`
+  const index = await openArchive(async (offset, length) => {
+    const size = (await store.size(path)) ?? 0
+    const len = Math.max(0, Math.min(length, size - offset))
+    return len ? new Uint8Array(await store.readRange(path, offset, len)) : new Uint8Array(0)
+  })
+  return allTileIds(index)
+}
+
 /**
- * Remove an old map that a complete newer one replaces, for the same fire.
- * Its pack.json goes first, so it leaves the list at once; then its folder.
- * A stop between the two leaves a folder that is no longer listed, which
- * finishReplacements removes at the next start (the newer map still names it).
+ * An update's `keep`: every tile the old map holds, by source, so the new
+ * map is planned with all of them (download.ts) whatever outline each was
+ * cut around and however each was simplified. Reads the map's directories
+ * only (a few hundred kB at most).
+ */
+export async function keepTilesOf(store: FileStore, pack: PackManifest): Promise<KeepTiles> {
+  const keep: KeepTiles = {}
+  for (const f of pack.files) {
+    if (f.source === 'basemap' || f.source === 'terrain') keep[f.source] = await fileTiles(store, pack.id, f.name)
+  }
+  return keep
+}
+
+/**
+ * Does the new map hold every tile of the old one, at every zoom the new one
+ * holds? Checked tile by tile from both maps' own directories before the old
+ * one may go.
+ */
+export async function holdsAll(store: FileStore, next: PackManifest, old: PackManifest): Promise<boolean> {
+  for (const f of old.files) {
+    const g = next.files.find((x) => x.source === f.source)
+    const oldIds = await fileTiles(store, old.id, f.name)
+    if (!g) {
+      if (oldIds.length) return false
+      continue
+    }
+    const newIds = new Set(await fileTiles(store, next.id, g.name))
+    for (const id of idsInZooms(oldIds, g.minzoom, g.maxzoom)) if (!newIds.has(id)) return false
+  }
+  return true
+}
+
+/** The file that says an update is done: the old map removed, or kept beside the new one. */
+const DONE = 'replaced.json'
+
+async function done(store: FileStore, next: PackManifest): Promise<boolean> {
+  return (await store.size(`${next.id}/${DONE}`)) !== null
+}
+
+/**
+ * Mark the update done, so no later start can remove a map on its account
+ * (a map of the same fire put back under the old name: a ready-made pack
+ * downloaded again, a clock set back). A file of its own: pack.json is never
+ * rewritten, so the new map can't drop off the list. If this write doesn't
+ * happen, the next start finds the old folder gone (or the old map kept for
+ * the same reason) and writes it then.
+ */
+async function markDone(store: FileStore, next: PackManifest, outcome: 'removed' | 'kept'): Promise<void> {
+  await store.write(`${next.id}/${DONE}`, [JSON.stringify({ replaces: next.replaces, outcome })])
+}
+
+/**
+ * Remove an old map that a complete newer one replaces, for the same fire,
+ * only if the new one holds every tile the old one does; otherwise both are
+ * kept. Its pack.json goes first, so it leaves the list at once; then its
+ * folder. A stop between the two leaves a folder that is no longer listed,
+ * which finishReplacements removes at the next start.
  */
 export async function removeReplaced(store: FileStore, next: PackManifest): Promise<boolean> {
   const old = next.replaces
   if (!old || !isPackId(old) || old === next.id || old.startsWith('_') || !next.fireNumber) return false
-  if (!(await complete(store, next))) return false
+  if (!(await complete(store, next)) || (await done(store, next))) return false
   // A download in that folder, or a pack.json being rewritten (my-area.ts): not ours to touch.
   if ((await store.size(`${old}/${JOB}`)) !== null || (await store.size(`${old}/${MANIFEST}.writing`)) !== null) return false
   const m = await readPack(store, old)
   if (m) {
     // Same fire, and not newer than the map that replaces it (a folder name used again later is left alone).
     if (!m.fireNumber || !sameFire(m.fireNumber, next.fireNumber) || m.created > next.created) return false
+    if (!(await complete(store, m))) return false
+    // Never less ground: if the new map lacks any tile of the old one (part of it outside the hosted maps), both stay.
+    if (!(await holdsAll(store, next, m))) {
+      await markDone(store, next, 'kept')
+      return false
+    }
     await store.remove(`${old}/${MANIFEST}`)
   } else if (!(await store.list(old)).length) {
-    // Nothing there: the update finished before. Forget the old map, so nothing later is removed on its account.
-    await forgetReplaced(store, next)
+    // Nothing there: the update finished before.
+    await markDone(store, next, 'removed')
     return false
   }
   await store.removeDir(old)
-  await forgetReplaced(store, next)
+  await markDone(store, next, 'removed')
   return true
-}
-
-/**
- * The update is done: its pack.json no longer names the old map, so no later
- * start can remove a map that comes to have that name (a ready-made pack
- * downloaded again, a phone whose clock was set back). pack.json is written
- * whole (my-area.ts finishes a swap cut short); if this write doesn't
- * happen, the next start finds the old folder gone and does it then.
- */
-async function forgetReplaced(store: FileStore, next: PackManifest): Promise<void> {
-  const { replaces: _, ...rest } = next
-  await store.write(`${next.id}/${MANIFEST}`, [manifestJson(rest)])
 }
 
 /**
