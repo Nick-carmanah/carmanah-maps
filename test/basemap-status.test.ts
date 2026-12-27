@@ -210,6 +210,28 @@ describe('"no map" is said only once every streets tile in view has answered', (
     expect(status.cover).toBe('loading')
   })
 
+  it('a move that keeps to tiles that have all failed keeps the note, while MapLibre asks for coarser ones (Locate following moves the map at every fix)', async () => {
+    const before = map.view().tiles
+    for (const [x, y] of before) await fire('error', tileEvent('openmaptiles', { z: 12, x, y }, noAnswer))
+    map.sourceLoaded = true
+    await fire('idle')
+    expect(status.cover).toBe('blank')
+    // A fix 20 m on: the same tiles in view, and MapLibre asking for their zoom-11 stand-ins.
+    map.center = { lng: map.center.lng + 0.0003, lat: map.center.lat }
+    expect(map.view().tiles).toEqual(before)
+    map.sourceLoaded = false
+    await fire('moveend')
+    expect(status.cover).toBe('blank')
+    // The stand-ins fail too: still no map. One that loads would be drawn (two zooms coarser at most).
+    for (const [x, y] of before) await fire('error', tileEvent('openmaptiles', { z: 11, x: x >> 1, y: y >> 1 }, noAnswer))
+    await wait(200)
+    expect(status.cover).toBe('blank')
+    map.drawn = [{ z: 11, x: before[0][0] >> 1, y: before[0][1] >> 1 }]
+    await fire('sourcedata', tileEvent('openmaptiles', { z: 11, x: before[0][0] >> 1, y: before[0][1] >> 1 }))
+    await wait(200)
+    expect(status.cover).toBe('drawn')
+  })
+
   it('a zoom-6 tile is all that is drawn at zoom 11: no map', async () => {
     map.zoom = 11
     const [x, y] = tileAt(map.center.lng, map.center.lat, 6)
