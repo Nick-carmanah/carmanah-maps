@@ -151,7 +151,7 @@ jobs:
           elif [ "$SITE" = unreadable ]; then
             msg="The site's current fire data couldn't be read (tried three times), so nothing was deployed: the site keeps it, and its version of the app, until a run that can read it. If every run stays red this way (a day file that keeps answering 404, say): look at the feeds job's log, then Actions, Deploy to GitHub Pages, Run workflow with start_fire_data_afresh ticked. That publishes without the site's earlier days (they are lost) and fetches today's new."
           elif [ "$DEPLOY" != success ]; then
-            msg="The fire data was ready, but the deploy didn't finish: the site is as it was."
+            msg="The fire data was ready, but the deploy didn't finish: the site is as it was. To try again, use Run workflow (Actions, Deploy to GitHub Pages), not Re-run failed jobs, which can put older fire data back."
           else
             msg="A fire data source couldn't be updated (see the feeds job's log): the site was deployed with what it already had of that source (nothing, if it had none yet)."
           fi

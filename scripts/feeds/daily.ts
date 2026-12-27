@@ -85,6 +85,7 @@ export async function runFeeds(opts: RunOptions): Promise<BuildResult[]> {
   const results: BuildResult[] = []
   for (const source of opts.sources) {
     let site: BuildResult['site']
+    let afresh = false
     if (opts.pull) {
       try {
         const got = await pullFeed(opts.pull, source, opts.root, { fetchImpl: opts.fetchImpl, now: opts.now, tries: opts.pullTries, waitMs: opts.pullWaitMs })
@@ -94,6 +95,7 @@ export async function runFeeds(opts: RunOptions): Promise<BuildResult[]> {
         if (opts.startAfresh) {
           // Asked for by hand: the site's earlier days are let go, and today's is fetched as if there were none.
           site = 'none'
+          afresh = true
           log(`${source.id}: the site's copy can't be read (${logSafe((err as Error).message)}): starting afresh, as asked, without its earlier days`)
         } else {
           // Without the site's copy there is nothing to compare with or keep: this run must not publish.
@@ -107,6 +109,9 @@ export async function runFeeds(opts: RunOptions): Promise<BuildResult[]> {
     const key = source.keyEnv ? opts.env?.[source.keyEnv] || undefined : undefined
     const get = opts.get ?? nodeGetJson({ maxBytes: source.maxFetchBytes ?? source.maxBytes, fetchImpl: opts.fetchImpl })
     const r: BuildResult = { ...(await buildFeed({ root: opts.root, source, get, now: opts.now, key, acceptDrop: opts.acceptDrop, force: opts.force, maxBytes: opts.maxBytes })), ...(site ? { site } : {}) }
+    // Starting afresh with the publisher down too would publish a site with no fire data at all:
+    // count it as the site's copy unread, so nothing is deployed and the message says so.
+    if (afresh && r.status === 'failed') r.site = 'unreadable'
     results.push(r)
     if (r.status === 'failed') log(`${source.id}: FAILED, nothing changed: ${logSafe(r.reason ?? '')}`)
     else if (r.status === 'skipped') log(`${source.id}: not due yet, left as it was`)

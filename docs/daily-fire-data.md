@@ -282,7 +282,8 @@ hand, and now every hour at :17:
    `VITE_FEEDS_URL=/carmanah-maps/`, puts the artifact's files into
    `dist/feeds/` (refusing any file that isn't `<feed>/index.json` or
    `<feed>/<day>.json`), and deploys. It runs no code on fetched data.
-3. **A site without its earlier days is never published.** If the site's
+3. **A site without its earlier days is never published** (except by the
+   step by hand below, start_fire_data_afresh). If the site's
    copy still can't be read, or the feeds job didn't finish, nothing is
    deployed: a scheduled run does nothing; a push run fails red before
    deploying, and its changes go live with the next run that can read the
@@ -300,6 +301,16 @@ feeds job's log: **Actions → Deploy to GitHub Pages → Run workflow**, tick
 site's earlier days (they are lost; phones keep the days they already
 have) and fetches today's new. It is off by default and touches nothing
 else. The red message says the same.
+
+- It acts only when the site's copy can't be read: on a run that can read
+  it, ticking it changes nothing.
+- It does nothing while `PAGES_FEEDS` is `false` (no fire data is
+  published then).
+- If BC Wildfire Service can't be read on that run either, nothing is
+  deployed (a site with no fire data at all is never published), and the
+  run says so: try again later.
+- Look at the map afterwards: a fresh start has no earlier copy to check a
+  mistaken "no fires" against.
 
 **Use Run workflow, not "Re-run failed jobs"** on an old run: a re-run can
 reuse that run's fire data and put older data back on the site.

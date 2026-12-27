@@ -26,21 +26,25 @@ const SMALL = {
   tileJsonUrl: 'https://tiles.openfreemap.org/planet',
   terrainUrl: (z: number, x: number, y: number) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`,
 }
-/** Tiles answer at once; `hang` makes them never answer (a download still going). */
-const net = { hang: false }
+/** Tiles answer at once; `hang` makes them never answer (a download still going); `gate` holds them until opened. */
+const net: { hang: boolean; gate: Promise<void> | null } = { hang: false, gate: null }
 const network = async (input: RequestInfo | URL) => {
   const url = String(input)
   if (url === SMALL.tileJsonUrl) return Response.json({ tiles: ['https://tiles.openfreemap.org/planet/b1/{z}/{x}/{y}.pbf'] })
   if (net.hang) return new Promise<Response>(() => {})
+  if (net.gate) await net.gate
   return new Response(new Uint8Array(url.includes('openfreemap') ? [0x1a, 0x02, 0x78, 0x01] : [0x89, 0x50, 0x4e, 0x47]))
 }
 const deps = () => ({ fetch: network as unknown as typeof fetch, wait: async () => {} })
 
 let root: Root | null = null
+let cap: ReturnType<typeof mockCapacitor>
 beforeEach(() => {
   vi.resetModules()
   net.hang = false
-  mockCapacitor().install()
+  net.gate = null
+  cap = mockCapacitor()
+  cap.install()
 })
 afterEach(async () => {
   if (root) await act(async () => root!.unmount())
@@ -232,5 +236,109 @@ describe('an update being prepared survives the sheet closing', () => {
     expect(p.packDownloads.isUpdating(pack.id)).toBe(false)
     expect(p.packDownloads.updatePlan(pack.id)).toMatchObject({ state: 'failed' })
     expect(p.packDownloads.claimUpdate(pack.id)).toBe(true)
+  })
+})
+
+describe('what is said about an update, and when', () => {
+  /** The sheet, with what it says and what the downloads say (as the map does) in one list, in order. */
+  async function updating(p: Awaited<ReturnType<typeof page>>) {
+    const said: string[] = []
+    // The page's own downloads read tiles from the network stood in for; the phone's files as the crew app serves them.
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => (String(input).startsWith('https://') ? network(input) : cap.fetch(input, init)))
+    p.packDownloads.setNotifier(
+      (m, replaced) => said.push(`ready: ${m.name}${replaced ? ` (old map ${replaced})` : ''}`),
+      (name, message) => said.push(`failed: ${name}: ${message}`),
+    )
+    const pack = await savedMap(p)
+    p.fireAreaWatch.setFires(firesNow(GROWN))
+    await act(async () => void (await new Promise((ok) => setTimeout(ok, 20))))
+    const { default: OfflineMapsSheet } = await import('../src/components/OfflineMapsSheet')
+    const el = document.createElement('div')
+    root = createRoot(el)
+    await act(async () => root!.render(createElement(OfflineMapsSheet, { map: null, liveFires: null, userFeatures: [], native: true, small: SMALL, onClose: () => {}, onNotify: (m: string) => void said.push(m) })))
+    await act(async () => void button(el, /^Update: about/)!.click())
+    await vi.waitFor(() => expect(button(el, /^Download$/)).toBeDefined())
+    return { said, pack, el, download: () => act(async () => void button(el, /^Download$/)!.click()) }
+  }
+  const UPDATING = 'Updating Madeup Creek (K10000). The map you have stays until the new one is complete.'
+
+  it('said when the download starts; when it finishes, the last word is that the map is ready', async () => {
+    const p = await page()
+    const u = await updating(p)
+    let open!: () => void
+    net.gate = new Promise((ok) => (open = ok))
+    await u.download()
+    await vi.waitFor(() => expect(p.packDownloads.active.size).toBe(1))
+    await vi.waitFor(() => expect(u.said).toEqual([UPDATING]))
+    open()
+    await vi.waitFor(() => expect(p.packDownloads.active.size).toBe(0), { timeout: 15_000 })
+    await vi.waitFor(() => expect(u.said).toEqual([UPDATING, 'ready: Madeup Creek (K10000) (old map removed)']))
+  })
+
+  it('a download that fails (the phone full at its first write): the last word is the reason', async () => {
+    const p = await page()
+    const u = await updating(p)
+    cap.failNext('writeFile', () => new DOMException('The quota has been exceeded.', 'QuotaExceededError'))
+    await u.download()
+    await vi.waitFor(() => expect(u.said.length).toBe(2))
+    cap.failNext('writeFile', () => undefined)
+    expect(u.said[0]).toBe(UPDATING)
+    expect(u.said[1]).toMatch(/^failed: Madeup Creek \(K10000\): This phone is full/)
+  })
+
+  it('paused: nothing says "Updating" afterwards', async () => {
+    const p = await page()
+    const u = await updating(p)
+    net.gate = new Promise(() => {})
+    await u.download()
+    await vi.waitFor(() => expect(p.packDownloads.active.size).toBe(1))
+    await vi.waitFor(() => expect(u.said).toEqual([UPDATING]))
+    const [id] = [...p.packDownloads.active.keys()]
+    p.packDownloads.pause(id)
+    await vi.waitFor(() => expect(p.packDownloads.active.size).toBe(0))
+    await act(async () => void (await new Promise((ok) => setTimeout(ok, 30))))
+    expect(u.said).toEqual([UPDATING])
+  })
+
+  it('a second Download before the first is on the list starts nothing and changes nothing', async () => {
+    const p = await page()
+    const u = await updating(p)
+    net.gate = new Promise(() => {})
+    const plan = p.packDownloads.updatePlan(u.pack.id)
+    if (plan?.state !== 'ready') throw new Error('not ready')
+    const first = p.packDownloads.startUpdate(u.pack.id, SMALL)
+    const second = p.packDownloads.startUpdate(u.pack.id, SMALL)
+    await second
+    await first
+    // One download, under the plan's own id; the plan for the map spent, not started again.
+    expect([...p.packDownloads.active.keys()]).toEqual([plan.req.id])
+    expect(p.packDownloads.updatePlan(u.pack.id)).toBeNull()
+    await p.packDownloads.startUpdate(u.pack.id, SMALL)
+    expect([...p.packDownloads.active.keys()]).toEqual([plan.req.id])
+  })
+})
+
+describe('an old map kept beside its update', () => {
+  it('offers no Update and says why both are there; a later growth offers Update on the newer map only', async () => {
+    const p = await page()
+    const old = await savedMap(p)
+    // An update that can't hold all of the old map (cut around the new ground alone), so the old one stays.
+    const east: LonLat[] = squareRing(-121.44, 50.5, 2)
+    await new p.PackDownloads(p.packRegistry, deps).startSmall({ id: 'k10000-20261223', name: old.name, fireNumber: 'K10000', area: { rings: [east.slice(0, -1)], bufferM: 1000 }, replaces: old.id }, SMALL)
+    await p.packRegistry.refresh()
+    expect(p.packRegistry.packs.map((m) => m.id).sort()).toEqual([old.id, 'k10000-20261223'])
+    const store = (await p.files.openSharedPackFiles())!
+    expect(JSON.parse(await (await store.read('k10000-20261223/replaced.json'))!.text())).toEqual({ replaces: old.id, outcome: 'kept' })
+    // The fire grows past both.
+    p.fireAreaWatch.setFires(firesNow(GROWN.map(([x, y]) => [x + 0.05, y] as LonLat)))
+    await act(async () => void (await new Promise((ok) => setTimeout(ok, 30))))
+    expect(p.fireAreaWatch.states.get(old.id)?.kind).toBe('kept')
+    expect(p.fireAreaWatch.states.get('k10000-20261223')?.kind).toBe('grown')
+    const el = await openSheet(p)
+    const rows = [...el.querySelectorAll('.pack-row')]
+    const oldRow = rows.find((r) => r.textContent?.includes('Dec 20') || r.textContent?.includes('Kept beside'))!
+    expect(oldRow.textContent).toMatch(/Kept beside its update .*couldn't hold all of it: part of this map lies outside the hosted maps\. The update follows the fire now\. Delete this one to free [\d.]+ MB; the ground only it holds goes with it\./)
+    expect([...oldRow.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Show', 'Delete'])
+    expect([...el.querySelectorAll('button')].filter((b) => /^Update: about/.test(b.textContent ?? ''))).toHaveLength(1)
   })
 })

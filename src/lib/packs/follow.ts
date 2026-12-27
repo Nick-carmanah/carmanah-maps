@@ -54,6 +54,13 @@ export type FireAreaState =
   | { kind: 'out'; fireNumber: string; bytes: number; asOf: number }
   /** Not known: no recent fire data, or the fire is listed without a perimeter. */
   | { kind: 'unknown'; fireNumber: string; asOf: number | null }
+  /**
+   * An update of this map is on the phone but couldn't hold all of it (part
+   * lies outside the hosted maps), so this one was kept beside it. The newer
+   * map is the one that follows the fire now: this one offers no Update and
+   * raises no notice.
+   */
+  | { kind: 'kept'; fireNumber: string; bytes: number; byName: string; byCreated: string; asOf: number | null }
 
 export interface FiresNow {
   points: FeatureCollection
@@ -143,6 +150,13 @@ export function followText(state: FireAreaState, now: number, ha: (hectares: num
       return { text: `Fire ${state.fireNumber} is out${fresh ? '' : ` (fire data of ${then})`}. You can delete this map to free ${mb(state.bytes)}; nothing is deleted unless you do.`, warn: false }
     case 'unknown':
       return state.asOf == null ? { text: 'No fire data on this phone yet to compare this map with.', warn: false } : null
+    case 'kept':
+      return {
+        text:
+          `Kept beside its update (${state.byName}, ${whenLabel(Date.parse(state.byCreated))}), which couldn't hold all of it: part of this map lies outside the hosted maps. ` +
+          `The update follows the fire now. Delete this one to free ${mb(state.bytes)}; the ground only it holds goes with it.`,
+        warn: false,
+      }
   }
 }
 
@@ -284,6 +298,17 @@ const DONE = 'replaced.json'
 
 async function done(store: FileStore, next: PackManifest): Promise<boolean> {
   return (await store.size(`${next.id}/${DONE}`)) !== null
+}
+
+/** How an update ended: the old map removed, or kept beside the new one; null if it hasn't. */
+export async function replacedOutcome(store: FileStore, packId: string): Promise<'removed' | 'kept' | null> {
+  try {
+    const blob = await store.read(`${packId}/${DONE}`)
+    const o = blob ? (JSON.parse(await blob.text()) as { outcome?: unknown }).outcome : null
+    return o === 'removed' || o === 'kept' ? o : null
+  } catch {
+    return null
+  }
 }
 
 /**

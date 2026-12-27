@@ -15,7 +15,7 @@ import {
   type Progress,
 } from './download'
 import { plainError } from '../plain-errors'
-import { removeReplaced } from './follow.ts'
+import { removeReplaced, replacedOutcome } from './follow.ts'
 
 /**
  * Downloads in progress, for the offline-maps sheet. A download keeps going
@@ -40,6 +40,8 @@ export type UpdatePlan =
       small: { tiles: number; estimate: number } | null
       at: number
     }
+  /** Download tapped: being put on the list (a second tap starts nothing). */
+  | { state: 'starting' }
   | { state: 'failed'; message: string }
 
 /** A size worked out longer ago than this is worked out again. */
@@ -71,12 +73,12 @@ export class PackDownloads {
   constructor(
     private registry: PackRegistry = packRegistry,
     private deps: () => Deps = defaultDeps,
-    private onDone: (m: PackManifest) => void = () => {},
+    private onDone: (m: PackManifest, replaced?: 'removed' | 'kept') => void = () => {},
     private onFail: (name: string, message: string) => void = () => {},
   ) {}
 
   /** Toasts from the app: set once by the UI. */
-  setNotifier(onDone: (m: PackManifest) => void, onFail: (name: string, message: string) => void) {
+  setNotifier(onDone: (m: PackManifest, replaced?: 'removed' | 'kept') => void, onFail: (name: string, message: string) => void) {
     this.onDone = onDone
     this.onFail = onFail
   }
@@ -155,28 +157,39 @@ export class PackDownloads {
   async startUpdate(mapId: string, small: SmallSources): Promise<void> {
     const plan = this.updatePlans.get(mapId)
     if (plan?.state !== 'ready') return
+    // A second tap while this one is being put on the list starts nothing and changes nothing.
+    this.updatePlans.set(mapId, { state: 'starting' })
+    this.notify()
     try {
       const store = await this.store()
       const taken = new Set([...(await store.list('')), ...this.active.keys()])
       const id = taken.has(plan.req.id) ? await this.freeId(plan.req.fireNumber ?? plan.req.name) : plan.req.id
-      if (plan.planned) {
-        plan.planned.job.id = id
-        await this.start(plan.planned)
-      } else {
-        await this.startSmall({ ...plan.req, id }, small)
-      }
+      // Resolves when the download is on the list (so "Updating…" is said as it starts), not when it ends.
+      await new Promise<void>((registered, failed) => {
+        const go = plan.planned
+          ? this.start({ ...plan.planned, job: { ...plan.planned.job, id } }, registered)
+          : this.startSmall({ ...plan.req, id }, small, registered)
+        go.then(() => registered(), failed)
+      })
     } catch (err) {
       this.updatePlans.set(mapId, { state: 'failed', message: plainError(err) })
       this.notify()
       throw err
     } finally {
-      // Started (the download now holds the map) or not: the plan has done its part.
-      if (this.updatePlans.get(mapId)?.state === 'ready') this.updatePlans.delete(mapId)
+      // On the list (the download now holds the map) or not: the plan has done its part.
+      if (this.updatePlans.get(mapId)?.state === 'starting') this.updatePlans.delete(mapId)
       this.notify()
     }
   }
 
-  private async run(id: string, name: string, job: PackJob | null, work: (signal: AbortSignal, onProgress: (p: Progress) => void) => Promise<PackManifest>, replaces?: string) {
+  private async run(
+    id: string,
+    name: string,
+    job: PackJob | null,
+    work: (signal: AbortSignal, onProgress: (p: Progress) => void) => Promise<PackManifest>,
+    replaces?: string,
+    onRegistered?: () => void,
+  ) {
     if (this.active.has(id)) return
     if (replaces) {
       // One update of a map at a time: a second can't start beside the first (a planning claim doesn't count).
@@ -191,6 +204,7 @@ export class PackDownloads {
     // The download now holds the map: its prepared plan has done its part.
     if (replaces && this.updatePlans.get(replaces)?.state !== 'failed') this.updatePlans.delete(replaces)
     this.notify()
+    onRegistered?.()
     void requestPersistence()
     try {
       const manifest = await work(controller.signal, (p) => {
@@ -199,12 +213,16 @@ export class PackDownloads {
       })
       // An update of a fire's map: the new one is complete and checked, so the old one goes now
       // (or, if the app stops first, at the next start: follow.ts).
+      let replaced: 'removed' | 'kept' | undefined
       if (manifest.replaces) {
         this.registry.forget(manifest.replaces)
         const store = await this.registry.store()
-        if (store) await removeReplaced(store, manifest).catch((err) => console.warn('Old offline map not removed yet:', err))
+        if (store) {
+          await removeReplaced(store, manifest).catch((err) => console.warn('Old offline map not removed yet:', err))
+          replaced = (await replacedOutcome(store, manifest.id)) ?? undefined
+        }
       }
-      this.onDone(manifest)
+      this.onDone(manifest, replaced)
     } catch (err) {
       const paused = (err as Error)?.name === 'AbortError'
       const store = await this.registry.store()
@@ -224,8 +242,8 @@ export class PackDownloads {
     }
   }
 
-  /** Start a planned cut or ready-made pack download. */
-  async start(planned: PlannedDownload): Promise<void> {
+  /** Start a planned cut or ready-made pack download. Resolves when it ends; `onRegistered` when it is on the list. */
+  async start(planned: PlannedDownload, onRegistered?: () => void): Promise<void> {
     const store = await this.store()
     await this.run(
       planned.job.id,
@@ -233,13 +251,14 @@ export class PackDownloads {
       planned.job,
       (signal, onProgress) => runJob(planned.job, { store, signal, onProgress, plans: planned.plans, deps: this.deps() }),
       planned.job.replaces,
+      onRegistered,
     )
   }
 
   /** Start a small area straight from OpenFreeMap and AWS. */
-  async startSmall(req: AreaRequest, sources: SmallSources): Promise<void> {
+  async startSmall(req: AreaRequest, sources: SmallSources, onRegistered?: () => void): Promise<void> {
     const store = await this.store()
-    await this.run(req.id, req.name, null, (signal, onProgress) => downloadSmallArea(req, { store, signal, onProgress, deps: this.deps(), ...sources }), req.replaces)
+    await this.run(req.id, req.name, null, (signal, onProgress) => downloadSmallArea(req, { store, signal, onProgress, deps: this.deps(), ...sources }), req.replaces, onRegistered)
   }
 
   /** Carry on with a paused, failed or interrupted download. */

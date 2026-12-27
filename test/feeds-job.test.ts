@@ -385,7 +385,8 @@ describe('published with the test site', () => {
       expect(gone[0].reason).toMatch(/not believable/)
       // A site with no fire data yet: a fresh start.
       // (The site's own page answers: so a 404 for the index is the site's answer, not an outage.)
-      const siteOrCsv = ((u: RequestInfo | URL) => (String(u) === base ? Promise.resolve(new Response('site')) : String(u).startsWith(base) ? fetch(u) : csvServer({ 'a.csv': 1 })(u))) as typeof fetch
+      const isSitePage = (u: RequestInfo | URL) => String(u).startsWith(base) && new URL(String(u)).pathname === '/'
+      const siteOrCsv = ((u: RequestInfo | URL) => (isSitePage(u) ? Promise.resolve(new Response('site')) : String(u).startsWith(base) ? fetch(u) : csvServer({ 'a.csv': 1 })(u))) as typeof fetch
       const fresh = await runFeeds({ root: bucket(), sources: [csvSource(['https://example.test/a.csv'])], pull: base, pullWaitMs: () => 0, now: noon(22), fetchImpl: siteOrCsv, log: () => {} })
       expect(fresh[0].status).toBe('written')
       // A site file that won't read (cut short): tried again, then that source can't be published, and nothing is written for it.
@@ -474,6 +475,40 @@ describe('copying the site’s fire data before publishing it again', () => {
     expect(r[0]).toMatchObject({ status: 'failed', site: 'unreadable' })
     expect(runState(r).site).toBe('unreadable')
     expect(snapshot(dist)).toEqual({})
+  })
+
+  it('a 404 is believed only after the site’s own page answers, asked past the cache', async () => {
+    const empty = siteOf(bucket())
+    const asked: string[] = []
+    const fetchImpl = ((input: RequestInfo | URL, init?: RequestInit) => (asked.push(String(input)), empty.fetchImpl(input, init))) as typeof fetch
+    expect(await pullFeed(empty.base, source, bucket(), { ...quick, fetchImpl })).toEqual({ state: 'none' })
+    const root = asked.filter((u) => new URL(u).pathname === '/')
+    expect(root).toHaveLength(1)
+    expect(root[0]).toMatch(/^https:\/\/site\.example\.test\/\?t=\d+$/)
+  })
+
+  it('started afresh by hand, the site unreadable: today’s fires alone are published', async () => {
+    const { site } = await siteWithDays()
+    const s = siteOf(site)
+    s.spoil.set('/feeds/fires/index.json', { times: 99, answer: () => new Response('down', { status: 502 }) })
+    const dist = bucket()
+    const r = await runFeeds({ root: dist, sources: [source], pull: s.base, startAfresh: true, fetchImpl: s.fetchImpl, pullWaitMs: () => 0, get: nodeGetJson({ fetchImpl: fakeBcws(fakeFires(3)).fetch as typeof fetch }), now: noon(22), log: () => {} })
+    expect(r[0]).toMatchObject({ status: 'written', site: 'none' })
+    expect(runState(r)).toEqual({ site: 'complete', sources: 'ok' })
+    expect(readdirSync(join(dist, 'feeds/fires')).sort()).toEqual(['2026-12-22.json', 'index.json'])
+  })
+
+  it('started afresh by hand with BC Wildfire Service down too: nothing to publish, and the run says the site’s copy is unread', async () => {
+    const { site } = await siteWithDays()
+    const s = siteOf(site)
+    s.spoil.set('/feeds/fires/index.json', { times: 99, answer: () => new Response('down', { status: 502 }) })
+    const dist = bucket()
+    const lines: string[] = []
+    const r = await runFeeds({ root: dist, sources: [source], pull: s.base, startAfresh: true, fetchImpl: s.fetchImpl, pullWaitMs: () => 0, get: nodeGetJson({ fetchImpl: fakeBcws([], { trouble: 'http-500' }).fetch as typeof fetch }), now: noon(22), log: (l) => lines.push(l) })
+    expect(r[0]).toMatchObject({ status: 'failed', site: 'unreadable' })
+    expect(runState(r).site).toBe('unreadable')
+    expect(snapshot(dist)).toEqual({})
+    expect(lines.join('\n')).toMatch(/starting afresh, as asked/)
   })
 
   it('BC Wildfire Service down, the site read whole: published with the site’s days, and said', async () => {

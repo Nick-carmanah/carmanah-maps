@@ -390,7 +390,11 @@ export default function MapView({
   // pick up any the app was in the middle of when it last closed.
   useEffect(() => {
     packDownloads.setNotifier(
-      (m) => onNotifyRef.current(`Offline map ready: ${m.name} (${formatMB(m.bytes)})`),
+      (m, replaced) =>
+        onNotifyRef.current(
+          `Offline map ready: ${m.name} (${formatMB(m.bytes)})` +
+            (replaced === 'removed' ? '. The map it updates is removed.' : replaced === 'kept' ? '. The map it updates stays too: the new one can’t hold all of it.' : ''),
+        ),
       (name, message) => onNotifyRef.current(`${name}: ${message}`, true),
     )
     void packDownloads.resumeInterrupted(SMALL_SOURCES)

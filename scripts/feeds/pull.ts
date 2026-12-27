@@ -104,7 +104,8 @@ export async function pullFeed(base: string, source: FeedSource<unknown, unknown
 /** The site's own page answers 200: a 404 under it is the site's own answer, not an outage. */
 async function siteAnswers(base: string, fetchImpl: typeof fetch): Promise<boolean> {
   try {
-    const res = await fetchImpl(base, { signal: AbortSignal.timeout(60_000) })
+    // Past the cache, like the index: a cached page says nothing about the site now.
+    const res = await fetchImpl(`${base}?t=${Date.now()}`, { signal: AbortSignal.timeout(60_000) })
     void res.body?.cancel().catch(() => {})
     return res.status === 200
   } catch {

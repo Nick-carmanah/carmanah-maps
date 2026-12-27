@@ -79,11 +79,12 @@ export interface RefreshDeps {
   current?: StoredCopy<unknown> | null
 }
 
-/** The newer of two copies (by when they were fetched); either may be missing. */
+/** The newer of two copies (by when they were fetched, then last checked); either may be missing. */
 export function newerCopy<D>(a: StoredCopy<D> | null | undefined, b: StoredCopy<D> | null | undefined): StoredCopy<D> | null {
   if (!a) return b ?? null
   if (!b) return a
-  return b.fetchedAt >= a.fetchedAt ? b : a
+  if (b.fetchedAt !== a.fetchedAt) return b.fetchedAt > a.fetchedAt ? b : a
+  return b.checkedAt >= a.checkedAt ? b : a
 }
 
 export interface RefreshResult<D> {
@@ -364,10 +365,11 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
       }
       const { doc, data } = await fetchDay(source, base, newest, fetchImpl)
       const fetchedAt = Date.parse(doc.fetchedAt)
-      if (prev && fetchedAt < prev.fetchedAt && prev.from === 'direct' && now - prev.fetchedAt < BUCKET_MAX_AGE_MS) {
-        // The phone fetched from the publisher more recently than the job did: keep its own.
+      if (prev && prev.from === 'direct' && prev.checkedAt > checkedAt && now - prev.checkedAt < BUCKET_MAX_AGE_MS) {
+        // The phone checked the publisher itself more recently than the job did: keep its own.
         return done({ status: 'current', copy: prev })
       }
+      // Otherwise the job's check is the latest (even of data it first fetched earlier): take its copy.
       const copy: StoredCopy<D> = {
         feed: source.id,
         day: doc.day,

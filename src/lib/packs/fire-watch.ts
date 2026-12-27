@@ -1,5 +1,6 @@
 import { fireAreaState, type FireAreaState, type FiresNow } from './follow.ts'
 import { packRegistry, type PackRegistry } from './registry'
+import type { PackManifest } from './manifest'
 
 /**
  * Where each offline map saved from a fire stands against the latest fire
@@ -70,8 +71,16 @@ export class FireAreaWatch {
   update(): void {
     const next = new Map<string, FireAreaState>()
     const now = this.now()
+    // A map an update of the same fire names, kept beside it (the update couldn't hold all of it).
+    const keptBy = new Map<string, PackManifest>()
+    for (const p of this.registry.packs) if (p.replaces && p.fireNumber) keptBy.set(p.replaces, p)
     for (const pack of this.registry.packs) {
       try {
+        const by = keptBy.get(pack.id)
+        if (by && pack.fireNumber && by.fireNumber?.trim().toUpperCase() === pack.fireNumber.trim().toUpperCase()) {
+          next.set(pack.id, { kind: 'kept', fireNumber: pack.fireNumber, bytes: pack.bytes, byName: by.name, byCreated: by.created, asOf: this.fires?.checkedAt ?? null })
+          continue
+        }
         const s = fireAreaState(pack, this.fires, now)
         if (s) next.set(pack.id, s)
       } catch (err) {

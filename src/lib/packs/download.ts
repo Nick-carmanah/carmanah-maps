@@ -568,7 +568,11 @@ export async function downloadSmallArea(
   const { store, signal } = opts
   const plan = planSmall(req.area, req.keep)
   if (plan.basemap.length > OFM_MAX_TILES) {
-    throw new Error(`This area needs ${plan.basemap.length} basemap tiles; without hosted maps the limit is ${OFM_MAX_TILES}. Choose a smaller area.`)
+    throw new Error(
+      req.replaces
+        ? `This update needs ${plan.basemap.length} basemap tiles with all of the map it updates; without hosted maps the limit is ${OFM_MAX_TILES}. The map you have stays as it is: save a new map of the fire instead, or update it once hosted maps are set up.`
+        : `This area needs ${plan.basemap.length} basemap tiles; without hosted maps the limit is ${OFM_MAX_TILES}. Choose a smaller area.`,
+    )
   }
   const job: PackJob = {
     id: req.id,

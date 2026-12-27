@@ -107,8 +107,13 @@ export function useFeed<D>(source: FeedSource<D, unknown>, opts: FeedOptions<D>)
         // The copy on screen goes with it: one the phone couldn't save may be newer than the saved one.
         const r = await refreshFeed(source, { ...optsRef.current.deps, direct, current: copyRef.current as StoredCopy<unknown> | null })
         lastFailed.current = r.status === 'kept' || r.status === 'not-set-up'
-        // Never an older copy over a newer one: a refresh that fails hands back the saved one.
-        if (r.copy) setCopy((cur) => newerCopy(cur, r.copy))
+        if (r.status === 'updated' || r.status === 'current') {
+          // A refresh that worked: its copy, with its latest check, is the one to show.
+          setCopy(r.copy)
+        } else if (r.copy) {
+          // One that failed hands back the saved copy: never put that over newer fires on screen.
+          setCopy((cur) => newerCopy(cur, r.copy))
+        }
         if (r.status === 'updated' || r.status === 'current') setNotSaved(!!r.notSaved)
         void r.earlierDays.then((days) => {
           if (days.length) setDaysVersion((v) => v + 1)

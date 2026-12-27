@@ -170,6 +170,13 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
     }
     const tiles = planSmall(req.area, req.keep)
     if (tiles.basemap.length > OFM_MAX_TILES) {
+      // An update can't be made smaller: it must hold all of the map it updates.
+      if (req.replaces) {
+        return {
+          state: 'error',
+          message: `This update is too big to save straight from the map server (${tiles.basemap.length.toLocaleString()} tiles with all of the map you have; the limit is ${OFM_MAX_TILES.toLocaleString()}). The map you have stays as it is. Save a new map of the fire above instead, or update this one once hosted offline maps are set up.`,
+        }
+      }
       return {
         state: 'error',
         message: PACKS_URL
@@ -253,6 +260,7 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
         </div>
       )
     }
+    if (plan?.state === 'starting') return <div className="pack-follow">Starting the update…</div>
     if (state.kind === 'grown') {
       const ready = plan?.state === 'ready' ? plan : null
       const size = ready?.planned ? ready.planned.job.bytesTotal : (ready?.small?.estimate ?? 0)
