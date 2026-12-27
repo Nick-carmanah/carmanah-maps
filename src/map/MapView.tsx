@@ -977,8 +977,9 @@ function addLiveFireLayers(map: MlMap) {
 
 /**
  * Heat detections near a tap, nearest first: their marks are small, and a
- * finger in a glove is not. Asked for only when nothing right under the
- * finger opens (pickTap in tap-target.ts).
+ * finger in a glove is not. Asked for only when nothing a finger aims at is
+ * right under it: nothing, or only the inside of an area or a fire's
+ * perimeter (pickTap in tap-target.ts).
  */
 type Hit = ReturnType<MlMap['queryRenderedFeatures']>[number]
 

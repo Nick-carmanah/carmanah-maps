@@ -22,8 +22,14 @@
  * steal taps. Anything else on the map (the base map, opened GeoPDFs, the
  * grid, tracks) is not something a tap opens.
  *
- * Heat marks are small, so a tap a little way off one opens it too, but only
- * when nothing is right under the finger (pickTap).
+ * Heat marks are small (3 to 6 px across zoomed out), so a tap a finger's
+ * width off one opens it too (pickTap), unless something under the finger
+ * is itself something a finger aims at: one of the person's own lines (a
+ * saved track included) or the drawn edge of one of their areas, one of their
+ * pins, a built-in pin, or a fire's point. The inside of one of their areas
+ * and a fire's perimeter, inside or on its edge, don't count: most heat lies
+ * inside exactly those, so there the heat mark beside the finger opens. A tap
+ * right on a heat mark goes by the order above.
  */
 
 /** 1 to 6 as above; null for a layer a tap doesn't open. */
@@ -55,14 +61,23 @@ export function opensFeature(layerId: string): boolean {
 }
 
 /**
+ * Under the finger, these give way to a heat mark beside it: the inside of
+ * one of the person's own areas, and a fire's perimeter (inside or edge). A
+ * tap on an area's drawn edge finds its line (`uf-line`) first, which doesn't.
+ */
+const GIVES_WAY_TO_NEAR_HEAT = (layerId: string) => layerId === 'uf-fill' || layerId.startsWith('live-perim')
+
+/**
  * The hit a tap opens: what the map found right under the finger, by the
- * order above; only when nothing there opens, what was found near it (the
- * small heat marks, a finger's width around). So a heat mark beside the
- * finger never takes the tap from a line or an area right under it.
- * `near` is asked for only when it is needed.
+ * order above, unless that is nothing, or only a big fill (the inside of one
+ * of the person's areas, a fire's perimeter): then a heat mark found near the
+ * finger (`near`, a finger's width around) opens, if there is one. `near` is
+ * asked for only when it is needed.
  */
 export function pickTap<T extends { layer: { id: string } }>(exact: readonly T[], near: () => readonly T[]): T | undefined {
-  return pickTapTarget(exact) ?? pickTapTarget(near())
+  const under = pickTapTarget(exact)
+  if (under && !GIVES_WAY_TO_NEAR_HEAT(under.layer.id)) return under
+  return pickTapTarget(near()) ?? under
 }
 
 /** The hit a tap opens, from what the map found at the point (top-most first). */

@@ -38,14 +38,17 @@ not every heat detection is a wildfire.
   the satellite's sweep (a VIIRS pixel can be 800 m wide there; MODIS up to
   4.8 km). The squares fade as they age and the oldest have a dashed edge.
   From zoom 13 each square says its age ("9 h").
-- **Tap one** (a tap within about 14 px counts, for gloves, when nothing else
-  is right under the finger: a line or an area under the finger opens first):
-  when it was seen
+- **Tap one**: when it was seen
   (local time and "x hours ago"), which satellite, how sure it is, how much
   heat, and one plain line: "Heat somewhere inside this square, about 380 m
   by 590 m. The mark is the square's middle, not the fire." Navigate, Add to
   route, and **Mark as a hotspot**, which saves a Hotspot pin of your own at
   the square's middle with all of that in its notes, and opens it to change.
+  A tap within about 14 px of a mark counts, for gloves. It opens the mark
+  unless something under the finger is itself something you aim at: one of
+  your own lines (a saved track included) or an area's drawn edge, one of your
+  pins, a built-in pin, or a fire's point. Inside one of your areas or a
+  fire's perimeter, where most heat lies, the mark beside the finger opens.
 - **Send this area as a map** prints the detections on the map as the screen
   shows them, with a line in the credits: "Heat detections: NASA FIRMS, as of
   … UTC. Each square is the satellite pixel that saw heat. Not for tactical
@@ -212,7 +215,7 @@ Shown in the map's corner while the layer is on, the way the others are
 | `src/lib/heat/load.ts` | Getting the file (with the app's time limit and the size cap) and reading back the saved copy. |
 | `src/hooks/useHeatDetections.ts` | The switch, the saved copy, ↻, re-ageing as the clock moves. |
 | `src/map/heat-layers.ts` | The map's layers: marks, squares made only for what is in view, the credit on the sources. |
-| `src/map/tap-target.ts` | What a tap opens. Heat comes after the person's own pins, built-in pins and a fire's point, and before the person's own lines and areas, so a detection inside a drawn area opens. A fire's point now also wins over a drawn area, as a built-in pin does. |
+| `src/map/tap-target.ts` | What a tap opens. Heat comes after the person's own pins, built-in pins and a fire's point, and before the person's own lines and areas, so a detection inside a drawn area opens. A fire's point now also wins over a drawn area, as a built-in pin does. A tap a finger's width off a heat mark opens it unless a line, an area's edge, a pin or a fire's point is under the finger (`pickTap`). |
 | `src/components/HeatLayerRow.tsx`, `HeatSheet.tsx`, `HeatDetections.css` | The row and key in Layers, and the card. |
 | `src/theme.css` | `--heat-h12`, `--heat-h24`, `--heat-d2`, `--heat-d5`, `--heat-edge`, `--heat-halo`: the same in both looks, since the map under them doesn't change. test/theme.test.ts checks each mark shows over satellite, streets, forest and a white GeoPDF. |
 

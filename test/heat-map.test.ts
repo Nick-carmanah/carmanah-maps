@@ -432,24 +432,77 @@ describe('a tap', () => {
     expect(opened('heat-pt', 'live-pts')).toBe('live-pts')
   })
 
-  it('is caught a little way off, but only when nothing right under the finger opens', () => {
-    const near = hits('heat-pt')
-    let asked = 0
-    const nearFn = () => {
-      asked++
-      return near
-    }
-    // A track (one of the person's lines) right under the finger, a heat mark beside it: the line.
-    expect(pickTap(hits('uf-line'), nearFn)?.layer.id).toBe('uf-line')
-    expect(pickTap(hits('uf-fill'), nearFn)?.layer.id).toBe('uf-fill')
-    expect(asked).toBe(0)
-    // Nothing under the finger, or only the base map: the heat mark beside it.
-    expect(pickTap(hits('roads', 'water'), nearFn)?.layer.id).toBe('heat-pt')
-    expect(pickTap([], nearFn)?.layer.id).toBe('heat-pt')
-    // A heat mark right under the finger still opens inside an area.
-    expect(pickTap(hits('heat-pt', 'uf-fill'), () => [])?.layer.id).toBe('heat-pt')
-    const view = readFileSync(join(import.meta.dirname, '../src/map/MapView.tsx'), 'utf8')
-    expect(view).toContain('pickTap(map.queryRenderedFeatures(e.point), () => heatNear(map, e.point))')
+  describe('a finger’s width off a heat mark', () => {
+    /** What opens for a tap with `under` under the finger and a heat mark beside it. */
+    const beside = (...under: string[]) => pickTap(hits(...under), () => hits('heat-pt'))?.layer.id
+    /** The same with no heat mark within the allowance. */
+    const noHeatNear = (...under: string[]) => pickTap(hits(...under), () => [])?.layer.id
+
+    it('nothing that opens under the finger: the heat mark', () => {
+      expect(beside()).toBe('heat-pt')
+    })
+    it('only the base map under the finger: the heat mark', () => {
+      expect(beside('roads', 'water', 'grid-lines')).toBe('heat-pt')
+    })
+    it('one of the person’s own lines under the finger, a saved track included: the line', () => {
+      expect(beside('uf-line')).toBe('uf-line')
+    })
+    it('the drawn edge of one of the person’s areas under the finger: the area', () => {
+      // On the edge the map finds the area's outline (uf-line) above its fill.
+      expect(beside('uf-line', 'uf-fill')).toBe('uf-line')
+    })
+    it('the inside of one of the person’s areas under the finger: the heat mark', () => {
+      expect(beside('uf-fill')).toBe('heat-pt')
+    })
+    it('a live fire’s perimeter under the finger, inside: the heat mark', () => {
+      expect(beside('live-perim-fill')).toBe('heat-pt')
+    })
+    it('a live fire’s perimeter under the finger, on its edge: the heat mark', () => {
+      expect(beside('live-perim-line', 'live-perim-fill')).toBe('heat-pt')
+    })
+    it('the inside of an area within a fire’s perimeter: the heat mark', () => {
+      expect(beside('uf-fill', 'live-perim-fill')).toBe('heat-pt')
+    })
+    it('the person’s own pin under the finger: the pin', () => {
+      expect(beside('uf-sym')).toBe('uf-sym')
+      expect(beside('uf-pts', 'uf-fill')).toBe('uf-pts')
+    })
+    it('a built-in pin under the finger: the built-in pin', () => {
+      expect(beside('ref-sym')).toBe('ref-sym')
+      expect(beside('ref-pts', 'live-perim-fill')).toBe('ref-pts')
+    })
+    it('a live fire’s point under the finger: the fire', () => {
+      expect(beside('live-pts', 'live-perim-fill')).toBe('live-pts')
+    })
+    it('no heat mark within the allowance: whatever is under the finger, by the usual order', () => {
+      expect(noHeatNear('uf-fill')).toBe('uf-fill')
+      expect(noHeatNear('live-perim-fill')).toBe('live-perim-fill')
+      expect(noHeatNear('uf-line', 'uf-fill')).toBe('uf-line')
+      expect(noHeatNear('roads')).toBeUndefined()
+      expect(noHeatNear()).toBeUndefined()
+    })
+    it('a tap right on a heat mark: the usual order', () => {
+      expect(pickTap(hits('heat-pt', 'uf-fill'), () => [])?.layer.id).toBe('heat-pt')
+      expect(pickTap(hits('heat-sq-fill', 'uf-line'), () => [])?.layer.id).toBe('heat-sq-fill')
+      expect(pickTap(hits('heat-pt', 'live-pts'), () => [])?.layer.id).toBe('live-pts')
+      expect(pickTap(hits('heat-pt', 'uf-sym'), () => [])?.layer.id).toBe('uf-sym')
+    })
+    it('asks the map for heat near the finger only when it is needed', () => {
+      let asked = 0
+      const near = () => {
+        asked++
+        return hits('heat-pt')
+      }
+      pickTap(hits('uf-line'), near)
+      pickTap(hits('ref-sym'), near)
+      expect(asked).toBe(0)
+      pickTap(hits('uf-fill'), near)
+      expect(asked).toBe(1)
+    })
+    it('is how the map takes a tap', () => {
+      const view = readFileSync(join(import.meta.dirname, '../src/map/MapView.tsx'), 'utf8')
+      expect(view).toContain('pickTap(map.queryRenderedFeatures(e.point), () => heatNear(map, e.point))')
+    })
   })
 })
 
