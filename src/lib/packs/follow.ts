@@ -43,8 +43,8 @@ export type FireAreaState =
       fireNumber: string
       haSaved: number
       haNow: number
+      /** Tiles at the deepest zoom the fire now needs that the map hasn't (not a size: see grownNotice). */
       extraTiles: number
-      extraBytes: number
       fireOutside: boolean
       /** The latest perimeter as BC Wildfire Service drew it (what an update is cut around), outer rings. */
       outline: LonLat[][]
@@ -115,9 +115,7 @@ export function fireAreaState(pack: PackManifest, fires: FiresNow | null, now: n
       break
     }
   }
-  // The new tiles weigh, on average, what the map's own do.
-  const extraBytes = Math.round((pack.bytes * extraTiles) / Math.max(1, saved.size))
-  return { kind: 'grown', fireNumber, haSaved: pack.areaHa, haNow, extraTiles, extraBytes, fireOutside, outline, asOf }
+  return { kind: 'grown', fireNumber, haSaved: pack.areaHa, haNow, extraTiles, fireOutside, outline, asOf }
 }
 
 // ---------- In words ----------
@@ -188,10 +186,22 @@ export function updateConfirmText(o: {
     : `${head} It needs ${size} free on the ${o.where} while both are kept; this map (${o.mb(o.oldBytes)}) is removed once the new one is complete and holds all of it.`
 }
 
-/** The message when a fire has outgrown a saved map: the whole download, and the data's date once it is old. */
-export function grownNotice(o: { fireNumber: string; mapName?: string; bytes: number; asOf: number | null; now: number; mb: (bytes: number) => string }): string {
+/** Before an update is planned, what it downloads is not said as a figure (see UPDATE_LABEL). */
+export const UPDATE_SIZE_FIRST = 'it shows the size before anything downloads'
+
+/**
+ * The Update button before its plan. No figure: what an update downloads
+ * depends on the tiles at every zoom the map holds, which only the plan
+ * counts (a small map's bytes are mostly its coarse tiles, which an update
+ * barely adds to, so a figure from the deepest zoom alone was several times
+ * too much). The first tap works it out; nothing downloads until the second.
+ */
+export const UPDATE_LABEL = 'Update: see the size first'
+
+/** The message when a fire has outgrown a saved map, with the data's date once it is old. */
+export function grownNotice(o: { fireNumber: string; mapName?: string; asOf: number | null; now: number }): string {
   const when = o.asOf != null && !isFresh(o.asOf, o.now) ? ` (fire data of ${whenLabel(o.asOf)})` : ''
-  return `Fire ${o.fireNumber} has grown past the offline map${o.mapName ? ` “${o.mapName}”` : ''}${when}. Update it in Offline maps: about ${o.mb(o.bytes)} to download.`
+  return `Fire ${o.fireNumber} has grown past the offline map${o.mapName ? ` “${o.mapName}”` : ''}${when}. Update it in Offline maps: ${UPDATE_SIZE_FIRST}.`
 }
 
 /** When the fire data has no perimeters: "right now" only while it is fresh. */

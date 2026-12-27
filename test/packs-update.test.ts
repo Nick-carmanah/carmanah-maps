@@ -90,7 +90,7 @@ async function openSheet(_p: Awaited<ReturnType<typeof page>>) {
 const button = (el: HTMLElement, text: RegExp) => [...el.querySelectorAll('button')].find((b) => text.test(b.textContent ?? ''))
 
 describe('what an update downloads, said before it starts', () => {
-  it('the button names the whole map; the next step says the exact download and the space; nothing downloads until Download', async () => {
+  it('the button names no size; the next step says the exact download and the space; nothing downloads until Download', async () => {
     const p = await page()
     const pack = await savedMap(p)
     p.fireAreaWatch.setFires(firesNow(GROWN))
@@ -99,9 +99,9 @@ describe('what an update downloads, said before it starts', () => {
     if (state?.kind !== 'grown') throw new Error(`expected grown, got ${state?.kind}`)
     const started = vi.spyOn(p.packDownloads, 'startSmall').mockResolvedValue()
     const el = await openSheet(p)
-    const update = button(el, /^Update: about .* MB to download$/)
-    expect(update?.textContent).toBe(`Update: about ${(Math.max(0.1, (pack.bytes + state.extraBytes) / 1e6)).toFixed(1)} MB to download`)
-    expect(el.textContent).not.toMatch(/MB more/)
+    const update = button(el, /^Update: see the size first$/)
+    expect(update).toBeDefined()
+    expect(el.querySelector('.pack-follow')?.textContent).not.toMatch(/MB/)
     await act(async () => void update!.click())
     await act(async () => void (await new Promise((ok) => setTimeout(ok, 50))))
     const confirm = el.querySelector('.pack-follow .offline-confirm')?.textContent ?? ''
@@ -113,6 +113,43 @@ describe('what an update downloads, said before it starts', () => {
     expect(req).toMatchObject({ replaces: pack.id, bufferKm: 1, fireNumber: 'K10000' })
     // The fire as it is now and the old map's outline: never less ground than before.
     expect(req.area.rings.length).toBe(2)
+  })
+})
+
+describe('the size of an update: said once, by the plan that downloads it', () => {
+  it('a small map, its fire now six times wider: the notice and the button state no size; the step before Download states the plan\u2019s', async () => {
+    const p = await page()
+    // Saved tile by tile with no buffer, as a crew would around a small fire.
+    const downloads = new p.PackDownloads(p.packRegistry, deps)
+    await downloads.startSmall({ id: 'k10000-20261220', name: 'Madeup Creek (K10000)', fireNumber: 'K10000', area: { rings: [EDGE.slice(0, -1)], bufferM: 0 } }, SMALL)
+    await p.packRegistry.refresh()
+    const pack = p.packRegistry.packs[0]
+    // The fire six times wider, through the hook the map uses (it tells once when a fire outgrows a map).
+    const notices: string[] = []
+    const { useFireAreaNotices } = await import('../src/hooks/useFireAreas')
+    const wide = firesNow(squareRing(-121.5, 50.5, 12))
+    const fires = { points: wide.points, perimeters: wide.perimeters, fetchedAt: wide.checkedAt } as never
+    function Watch() {
+      useFireAreaNotices(fires, (m) => void notices.push(m))
+      return null
+    }
+    const hook = createRoot(document.createElement('div'))
+    await act(async () => hook.render(createElement(Watch)))
+    await vi.waitFor(() => expect(p.fireAreaWatch.states.get(pack.id)?.kind).toBe('grown'))
+    await vi.waitFor(() => expect(notices).toHaveLength(1))
+    expect(notices[0]).toBe('Fire K10000 has grown past the offline map \u201cMadeup Creek (K10000)\u201d. Update it in Offline maps: it shows the size before anything downloads.')
+    const el = await openSheet(p)
+    const update = button(el, /^Update/)!
+    expect(update.textContent).toBe('Update: see the size first')
+    expect(el.querySelector('.pack-follow')?.textContent).not.toMatch(/\d\s*(MB|kB|GB)/)
+    await act(async () => void update.click())
+    await vi.waitFor(() => expect(el.querySelector('.pack-follow .offline-confirm')).not.toBeNull())
+    // The one figure is the plan's own.
+    const plan = p.packDownloads.updatePlan(pack.id)
+    if (plan?.state !== 'ready' || !plan.small) throw new Error('expected a tile-by-tile plan')
+    const { formatMB } = await import('../src/lib/packs/format')
+    expect(el.querySelector('.pack-follow .offline-confirm')!.textContent).toMatch(new RegExp(`^Downloads about ${formatMB(plan.small.estimate).replace('.', '\\.')}:`))
+    await act(async () => hook.unmount())
   })
 })
 
@@ -182,18 +219,18 @@ describe('an update being prepared survives the sheet closing', () => {
     p.fireAreaWatch.setFires(firesNow(GROWN))
     await act(async () => void (await new Promise((ok) => setTimeout(ok, 20))))
     let el = await openSheet(p)
-    await act(async () => void button(el, /^Update: about/)!.click())
+    await act(async () => void button(el, /^Update: see the size first$/)!.click())
     await act(async () => void (await new Promise((ok) => setTimeout(ok, 50))))
     expect(button(el, /^Download$/)).toBeDefined()
     // Closed: the sheet goes from the page.
     await act(async () => root!.unmount())
     root = null
     el = await openSheet(p)
-    expect(button(el, /^Update: about/)).toBeUndefined()
+    expect(button(el, /^Update: see the size first$/)).toBeUndefined()
     expect(button(el, /^Download$/)).toBeDefined()
     // Cancel lets the map go: Update is offered again.
     await act(async () => void button(el, /^Cancel$/)!.click())
-    expect(button(el, /^Update: about/)).toBeDefined()
+    expect(button(el, /^Update: see the size first$/)).toBeDefined()
     expect(p.packDownloads.isUpdating(pack.id)).toBe(false)
   })
 
@@ -256,7 +293,7 @@ describe('what is said about an update, and when', () => {
     const el = document.createElement('div')
     root = createRoot(el)
     await act(async () => root!.render(createElement(OfflineMapsSheet, { map: null, liveFires: null, userFeatures: [], native: true, small: SMALL, onClose: () => {}, onNotify: (m: string) => void said.push(m) })))
-    await act(async () => void button(el, /^Update: about/)!.click())
+    await act(async () => void button(el, /^Update: see the size first$/)!.click())
     await vi.waitFor(() => expect(button(el, /^Download$/)).toBeDefined())
     return { said, pack, el, download: () => act(async () => void button(el, /^Download$/)!.click()) }
   }
@@ -339,6 +376,6 @@ describe('an old map kept beside its update', () => {
     const oldRow = rows.find((r) => r.textContent?.includes('Dec 20') || r.textContent?.includes('Kept beside'))!
     expect(oldRow.textContent).toMatch(/Kept beside its update .*couldn't hold all of it: part of this map lies outside the hosted maps\. The update follows the fire now\. Delete this one to free [\d.]+ MB; the ground only it holds goes with it\./)
     expect([...oldRow.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Show', 'Delete'])
-    expect([...el.querySelectorAll('button')].filter((b) => /^Update: about/.test(b.textContent ?? ''))).toHaveLength(1)
+    expect([...el.querySelectorAll('button')].filter((b) => /^Update: see the size first$/.test(b.textContent ?? ''))).toHaveLength(1)
   })
 })

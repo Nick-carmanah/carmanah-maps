@@ -358,8 +358,12 @@ and the Offline maps sheet says, under the map:
 - **Fire K10000 has grown: 1,000 ha when saved, 1,300 ha now.** Then either
   "This map no longer reaches as far around it" (the fire is still inside the
   map, but the buffer around it isn't) or "Part of the fire is outside this
-  map". And a button: **Update: about 12.3 MB to download**: the whole map
-  again, worked out on the phone from what the map's own tiles weigh.
+  map". And a button: **Update: see the size first**. It states no figure:
+  what an update downloads is the whole map again, at every zoom the map
+  holds, and only the next step counts that. (A figure worked out from the
+  deepest zoom alone, tried first, was about six times too much for a small
+  map, whose bytes are mostly its coarse tiles, which an update barely adds
+  to: 5.5 MB said, 0.7 MB planned, 0.9 MB downloaded.)
 - **Fire K10000 is out. You can delete this map to free 9.8 MB; nothing is
   deleted unless you do.** "Out" means BC Wildfire Service no longer lists
   the fire, in fire data from the last two days. A map is never deleted by
@@ -373,7 +377,9 @@ is from, with **Check now**. Someone five days out of signal reads that the
 comparison is five days old.
 
 The first time a refresh finds a fire has outgrown a saved map, the app also
-says so once in a message at the bottom of the screen.
+says so once in a message at the bottom of the screen, again with no
+figure: "Update it in Offline maps: it shows the size before anything
+downloads."
 
 The comparison is made in map tiles at the deepest zoom (z14). Both outlines
 are simplified alike (~20 m, as `pack.json` stores them) and today's buffer
@@ -382,13 +388,13 @@ reads as growth.
 
 | Grown past the map (Dark) | The same (Sunlight) | Update, step two: what really downloads | Updating | Updated |
 |---|---|---|---|---|
-| ![Offline maps: "Madeup Ridge (K19999), 5.8 MB, Dec 22. Fire K19999 has grown: 1237 ha when saved, 5405 ha now. Part of the fire is outside this map." and a button "Update: about 9.6 MB to download"](daily-fire-data/offline-dark.jpg) | ![The same sheet in the Sunlight look](daily-fire-data/offline-sunlight.jpg) | ![After the first tap: "Downloads about 2.4 MB: the whole map again, around the fire as it is now and all this map covers. It needs 2.4 MB free on the browser while both are kept; this map (5.8 MB) is removed once the new one is complete. 260 tiles from the map server." with Download and Cancel](daily-fire-data/offline-update-confirm-dark.jpg) | ![The old map: "Updating: this map stays until the new one is complete", and the new one below it downloading](daily-fire-data/offline-updating-dark.jpg) | ![One map left, dated Dec 26: "Covers fire K19999 as it is now (5405 ha)"](daily-fire-data/offline-updated-dark.jpg) |
+| ![Offline maps: "Madeup Ridge (K19999), 5.8 MB, Dec 22, 2026. Fire K19999 has grown: 1237 ha when saved, 5405 ha now. Part of the fire is outside this map." and a button "Update: see the size first"](daily-fire-data/offline-dark.jpg) | ![The same sheet in the Sunlight look](daily-fire-data/offline-sunlight.jpg) | ![After the first tap: "Downloads about 2.4 MB: the whole map again, around the fire as it is now and all this map covers. It needs 2.4 MB free on the browser while both are kept; this map (5.8 MB) is removed once the new one is complete. 260 tiles from the map server." with Download and Cancel](daily-fire-data/offline-update-confirm-dark.jpg) | ![The old map: "Updating: this map stays until the new one is complete", and the new one below it downloading](daily-fire-data/offline-updating-dark.jpg) | ![One map left, dated Dec 26: "Covers fire K19999 as it is now (5405 ha)"](daily-fire-data/offline-updated-dark.jpg) |
 
 A made-up fire, in the website build at phone size. The Dec 22 map was
-put on the phone by hand for the pictures, with made-up file sizes, so the
-button's "about 9.6 MB" (priced from those sizes) is far from the 2.4 MB
-the update works out; with a real map the two come from the same tiles.
-The last two pictures are from the first version of this page, whose
+put on the phone by hand for the pictures, with made-up file sizes. The
+step-two picture is from the version before the button lost its figure;
+its words are unchanged. The last two pictures are from the first version
+of this page, whose
 "Updating" and "Covers" lines are unchanged; that update was real (tile by
 tile, there being no bucket on this test).
 

@@ -73,9 +73,8 @@ describe('a map saved from a fire, against the fire today', () => {
     expect(Math.abs(s.haSaved - 10_000)).toBeLessThan(100)
     expect(Math.abs(s.haNow - 13_000)).toBeLessThan(130)
     expect(s.extraTiles).toBeGreaterThan(0)
-    // The extra is priced like the map's own tiles: a share of its 10 MB.
-    expect(s.extraBytes).toBeGreaterThan(500_000)
-    expect(s.extraBytes).toBeLessThan(5_000_000)
+    // No size is guessed here: only the update's plan, counting every zoom, can say it (test/packs-update.test.ts).
+    expect(s).not.toHaveProperty('extraBytes')
   })
 
   it('grown 12 km east: part of the fire itself is outside the map', () => {
@@ -186,7 +185,7 @@ describe('no "now", "today" or "right now" on fire data older than 3 hours, on a
       const lines = [
         updateConfirmText({ bytes: 9_600_000, approx: false, oldBytes: 5_800_000, keepMissing: 0, asOf, now: NOW, where: 'phone', mb }),
         updateConfirmText({ bytes: 9_600_000, approx: true, oldBytes: 5_800_000, keepMissing: 4, asOf, now: NOW, where: 'phone', mb }),
-        grownNotice({ fireNumber: 'K10001', mapName: 'Madeup Creek (K10001)', bytes: 12_300_000, asOf, now: NOW, mb }),
+        grownNotice({ fireNumber: 'K10001', mapName: 'Madeup Creek (K10001)', asOf, now: NOW }),
         noPerimetersText(asOf, NOW),
         earlierPrompt(asOf, NOW),
         earlierEdgeMeta({ day: '2026-08-10', fetchedAt: asOf - 86_400_000 }, asOf, NOW),
@@ -198,9 +197,9 @@ describe('no "now", "today" or "right now" on fire data older than 3 hours, on a
         expect(line).not.toMatch(/\b(now|today)\b/i)
         expect(line).toContain(label(asOf))
       }
-      // The notice names the whole download, as the Update button does.
-      expect(lines[2]).toMatch(/about 12\.3 MB to download/)
-      expect(lines[2]).not.toMatch(/more/)
+      // The notice states no size, as the Update button doesn't: the first tap works it out.
+      expect(lines[2]).toMatch(/Update it in Offline maps: it shows the size before anything downloads\.$/)
+      expect(lines[2]).not.toMatch(/MB|more/)
     })
   }
 

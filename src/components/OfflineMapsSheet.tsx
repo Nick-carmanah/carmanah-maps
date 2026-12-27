@@ -8,7 +8,7 @@ import { areaBbox, bboxRing, ringsFromGeoJSON, ringsHectares, type Bbox, type Lo
 import { loadCatalog, resolveUrl, sourceFor, PACKS_URL, type LoadedCatalog } from '../lib/packs/catalog'
 import { OFM_MAX_TILES, planCut, planSmall, planWhole, type AreaRequest, type PlannedDownload } from '../lib/packs/download'
 import { fireAreaWatch } from '../lib/packs/fire-watch'
-import { followText, keepTilesOf, noPerimetersText, updateConfirmText, updateRequest, type FireAreaState } from '../lib/packs/follow'
+import { followText, keepTilesOf, noPerimetersText, UPDATE_LABEL, updateConfirmText, updateRequest, type FireAreaState } from '../lib/packs/follow'
 import { isFresh, whenLabel } from '../lib/feeds/age'
 import type { PackManifest } from '../lib/packs/manifest'
 import { packDownloads, type SmallSources } from '../lib/packs/manager'
@@ -270,7 +270,7 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
           {plan?.state === 'failed' && <div className="warn">{plan.message}</div>}
           {!ready && (
             <button className="btn small primary" disabled={plan?.state === 'checking'} onClick={() => void planUpdate(pack, state)}>
-              {plan?.state === 'checking' ? 'Working out the size…' : `Update: about ${formatMB(pack.bytes + state.extraBytes)} to download`}
+              {plan?.state === 'checking' ? 'Working out the size…' : UPDATE_LABEL}
             </button>
           )}
           {ready && (

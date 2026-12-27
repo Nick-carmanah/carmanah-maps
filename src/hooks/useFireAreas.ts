@@ -2,7 +2,6 @@ import { useEffect, useRef, useSyncExternalStore } from 'react'
 import type { LiveFires } from '../lib/livefires'
 import { fireAreaWatch } from '../lib/packs/fire-watch'
 import { grownNotice } from '../lib/packs/follow'
-import { formatMB } from '../lib/packs/format'
 import { packRegistry } from '../lib/packs/registry'
 
 const hasFirePacks = () => packRegistry.packs.some((p) => !!p.fireNumber)
@@ -40,8 +39,8 @@ export function useFireAreaNotices(fires: LiveFires | null, notify: (message: st
           if (s.kind !== 'grown' || told.current.has(id)) continue
           told.current.add(id)
           const pack = packRegistry.packs.find((p) => p.id === id)
-          // The whole download, as the Update button says it, and the data's date once it is old.
-          notifyRef.current(grownNotice({ fireNumber: s.fireNumber, mapName: pack?.name, bytes: (pack?.bytes ?? 0) + s.extraBytes, asOf: s.asOf, now: Date.now(), mb: formatMB }))
+          // No figure: the Update button works it out first (follow.ts UPDATE_LABEL). The data's date once it is old.
+          notifyRef.current(grownNotice({ fireNumber: s.fireNumber, mapName: pack?.name, asOf: s.asOf, now: Date.now() }))
         }
       }),
     [],
