@@ -1281,6 +1281,10 @@ screen are credited (live fires only while they are on).
   sources for BC: USGS, NOAA and Canada's statement.
 - Live fires: "BC Wildfire Service. Contains information licensed under the
   Open Government Licence – British Columbia", linked to the licence.
+- Heat detections, while that layer is on: "Heat detections: NASA FIRMS
+  (disclaimer)", linked to FIRMS and NASA's LANCE disclaimer; or, if the
+  file comes from NRCan, CWFIS's citation and the Open Government Licence –
+  Canada ([heat-detections.md](heat-detections.md#the-credit)).
 - Satellite: "Powered by Esri" and its sources.
 
 Measured on the smallest phones the page runs on (320 px wide), with
@@ -1421,9 +1425,9 @@ call and treats silence as "not available right now"; it never waits on one.
   colours. Tracks that can't be had right now are counted ("2 crew tracks
   can't be shown right now"). "Shared by you" lists this person's own shares
   with Stop sharing, including any whose track isn't on this phone. A tap on
-  a crew track on the map opens it read-only; the person's own things and
-  built-in pins win the tap. The newest 100 tracks are drawn, 300,000
-  positions in all at most.
+  a crew track on the map opens it read-only; the person's own things,
+  built-in pins, a fire's point and heat detections win the tap. The newest
+  100 tracks are drawn, 300,000 positions in all at most.
 - **‹ Home** shows a small count when `appWaiting` is above 0, and tells a
   screen reader "N things saved there not sent yet": something saved in the
   crew app with no signal, a medical report say, must not sit unseen while

@@ -5,9 +5,10 @@
  *
  * Changed on purpose since: four values the tool bar and the Mark sheet
  * brought (--bg-thin, --text-sub, --line-bar, --chrome-on-press), each the
- * colour written in their stylesheet; and two taken out with the pin form's
+ * colour written in their stylesheet; two taken out with the pin form's
  * old symbol buttons, which nothing draws now (--symbol-text,
- * --symbol-btn-bg).
+ * --symbol-btn-bg); and six added for heat detections' marks and their key
+ * (--heat-*), the same in both looks.
  *
  * test/theme.test.ts fails when src/theme.css and this list differ, so Dark
  * cannot change by accident. To change Dark on purpose, change both, and say
@@ -37,6 +38,12 @@ export const DARK_LOOK: Record<string, string> = {
   '--area-box': '#fb923c',
   '--area-box-edge': '#1a1a1a',
   '--area-dim': 'rgba(0, 0, 0, 0.42)',
+  '--heat-h12': '#ef4444',
+  '--heat-h24': '#f97316',
+  '--heat-d2': '#facc15',
+  '--heat-d5': '#a8a29e',
+  '--heat-edge': '#111',
+  '--heat-halo': '#fff',
   '--qr-paper': '#fff',
   '--qr-text': '#444',
   '--camera-bg': '#000',

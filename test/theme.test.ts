@@ -359,6 +359,12 @@ const ON_THE_MAP: { name: string; fill: string; edges: string[] }[] = [
   { name: 'the scale bar', fill: '--scale-bg', edges: ['--scale-line'] },
   { name: 'the crosshair', fill: '--crosshair-line', edges: ['--crosshair-edge'] },
   { name: 'the box around an area to send', fill: '--area-box', edges: ['--area-box-edge'] },
+  // Heat detections (src/map/heat-layers.ts) and their key in Layers, which
+  // sits on the sheet: black is the dark sheet, white Sunlight's.
+  { name: 'a heat detection, last 12 hours', fill: '--heat-h12', edges: ['--heat-edge', '--heat-halo'] },
+  { name: 'a heat detection, 12 to 24 hours', fill: '--heat-h24', edges: ['--heat-edge', '--heat-halo'] },
+  { name: 'a heat detection, 1 to 2 days', fill: '--heat-d2', edges: ['--heat-edge', '--heat-halo'] },
+  { name: 'a heat detection, 2 to 5 days', fill: '--heat-d5', edges: ['--heat-edge', '--heat-halo'] },
 ]
 
 /**
@@ -404,6 +410,12 @@ const NOTHING_WRITTEN_ON = [
   '--on-selected-fill',
   // The dot beside a track that is recording.
   '--rec-dot',
+  // Heat detections' key in Layers: a mark beside each age, nothing written on it.
+  '--heat-h12',
+  '--heat-h24',
+  '--heat-d2',
+  '--heat-d5',
+  '--heat-halo',
 ]
 
 /** A fill as it can come out: over the page, or over any map for what floats. */

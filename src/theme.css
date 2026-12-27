@@ -50,6 +50,18 @@
   --area-box-edge: #1a1a1a;
   --area-dim: rgba(0, 0, 0, 0.42);
 
+  /* Heat detections (docs/heat-detections.md), on the map and in their key in
+     Layers. The same in both looks: the map under them doesn't change. Each
+     mark has a dark edge and a white ring round it, so it shows on any map.
+     Age is also shown by the size of the mark, and the newest have a white
+     middle: never by colour alone. The map reads these (src/map/heat-layers.ts). */
+  --heat-h12: #ef4444;
+  --heat-h24: #f97316;
+  --heat-d2: #facc15;
+  --heat-d5: #a8a29e;
+  --heat-edge: #111;
+  --heat-halo: #fff;
+
   /* The QR code that is sent: black on white with its quiet margin, always. */
   --qr-paper: #fff;
   --qr-text: #444;

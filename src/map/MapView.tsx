@@ -39,7 +39,9 @@ import {
 } from './satellite-source'
 import { registerSatelliteProtocol } from './satellite-protocol'
 import { fillInMapWorkers } from '../lib/old-safari'
-import { opensFeature, pickTapTarget } from './tap-target'
+import { pickTapTarget, tapKind } from './tap-target'
+import type { HeatSet } from '../lib/heat/format'
+import { addHeatLayers, HEAT_TAP_LAYERS, HEAT_TAP_SLOP_PX, setHeatData, updateHeatSquares } from './heat-layers'
 import { registerPackProtocol } from '../lib/packs/protocol'
 import { mapTransformRequest, registerNetProtocol } from '../lib/outside-tiles'
 import { netFailure } from '../lib/net'
@@ -90,6 +92,12 @@ interface MapViewProps {
   liveFires: LiveFires | null
   /** Show/hide the BCWS perimeter polygons (points stay visible). */
   showLivePerimeters: boolean
+  /** Heat detections to draw, or null when the layer is off (src/map/heat-layers.ts). */
+  heat?: HeatSet | null
+  /** The clock heat detections are aged by. */
+  heatNow?: number
+  /** A heat detection was tapped: its place in the set. */
+  onOpenHeat?: (index: number) => void
   userFeatures: UserFeature[]
   /** Ids of layers not drawn (hidden themselves or under a hidden parent). */
   hiddenLayerIds: Set<string>
@@ -145,6 +153,9 @@ export default function MapView({
   onSaveMeasure,
   liveFires,
   showLivePerimeters,
+  heat = null,
+  heatNow = 0,
+  onOpenHeat,
   userFeatures,
   hiddenLayerIds,
   showGrid,
@@ -184,6 +195,12 @@ export default function MapView({
   liveTrackRef.current.breaks = trackBreaks ?? []
   const showLivePerimetersRef = useRef(showLivePerimeters)
   showLivePerimetersRef.current = showLivePerimeters
+  const heatRef = useRef<HeatSet | null>(heat)
+  heatRef.current = heat
+  const heatNowRef = useRef(heatNow)
+  heatNowRef.current = heatNow
+  const onOpenHeatRef = useRef(onOpenHeat)
+  onOpenHeatRef.current = onOpenHeat
   const scaleRef = useRef<UnitScaleControl | null>(null)
   // Unit settings (More → Profile and settings); readouts re-render on change.
   const units = useUnitSettings()
@@ -500,6 +517,10 @@ export default function MapView({
 
     // UTM grid follows the view.
     map.on('moveend', () => updateGrid(map, showGridRef.current))
+    // So do heat detections' squares, made only for what is in view.
+    map.on('moveend', () => {
+      if (heatRef.current) updateHeatSquares(map, heatRef.current, heatNowRef.current)
+    })
 
     // Our layers go on as soon as the style is read, not at 'load': that
     // waits for every outside tile in view to answer, and on one weak bar
@@ -509,6 +530,7 @@ export default function MapView({
       syncMapLayers(map, mapLayersRef.current)
       addGridLayers(map)
       addLiveFireLayers(map)
+      addHeatLayers(map)
       addUserFeatureLayers(map)
       addFenceLayers(map)
       addTrackLayers(map)
@@ -517,6 +539,7 @@ export default function MapView({
       addCoordMarkerLayer(map)
       addMeasureLayers(map)
       setLiveFireData(map, liveFiresRef.current)
+      setHeatData(map, heatRef.current, heatNowRef.current)
       if (!showLivePerimetersRef.current || !liveFiresRef.current) {
         map.setLayoutProperty('live-perim-fill', 'visibility', 'none')
         map.setLayoutProperty('live-perim-line', 'visibility', 'none')
@@ -544,10 +567,16 @@ export default function MapView({
         onDropPinRef.current([e.lngLat.lng, e.lngLat.lat])
         return
       }
-      const rendered = pickTapTarget(map.queryRenderedFeatures(e.point))
+      const rendered = pickTapTarget([...map.queryRenderedFeatures(e.point), ...heatNear(map, e.point)])
       if (!rendered) return
-      if (opensFeature(rendered.layer.id)) {
+      const kind = tapKind(rendered.layer.id)
+      if (kind === 'feature') {
         onEditFeatureRef.current(String(rendered.properties?.id))
+        return
+      }
+      if (kind === 'heat') {
+        const index = Number(rendered.properties?.i)
+        if (Number.isInteger(index)) onOpenHeatRef.current?.(index)
         return
       }
       const { name, description } = liveFirePopupContent(rendered.properties ?? {})
@@ -637,6 +666,13 @@ export default function MapView({
     if (!map || !loadedRef.current) return
     setLiveFireData(map, liveFires)
   }, [liveFires])
+
+  // Push heat detections to the map, aged as the clock moves.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !loadedRef.current) return
+    setHeatData(map, heat, heatNow)
+  }, [heat, heatNow])
 
   // Toggle BCWS perimeter polygons independently of the fire points.
   useEffect(() => {
@@ -937,6 +973,32 @@ function addLiveFireLayers(map: MlMap) {
       'text-halo-width': 1.5,
     },
   })
+}
+
+/**
+ * Heat detections near a tap, nearest first: their marks are small, and a
+ * finger in a glove is not. What is right under the finger comes first anyway
+ * (the map's own list goes before these).
+ */
+type Hit = ReturnType<MlMap['queryRenderedFeatures']>[number]
+
+function heatNear(map: MlMap, point: { x: number; y: number }): Hit[] {
+  const layers = HEAT_TAP_LAYERS.filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none')
+  if (!layers.length) return []
+  const s = HEAT_TAP_SLOP_PX
+  const near = map.queryRenderedFeatures(
+    [
+      [point.x - s, point.y - s],
+      [point.x + s, point.y + s],
+    ],
+    { layers },
+  )
+  const away = (f: Hit) => {
+    if (f.geometry.type !== 'Point') return 0
+    const p = map.project(f.geometry.coordinates as [number, number])
+    return (p.x - point.x) ** 2 + (p.y - point.y) ** 2
+  }
+  return near.map((f) => ({ f, d: away(f) })).sort((a, b) => a.d - b.d).map(({ f }) => f)
 }
 
 function setLiveFireData(map: MlMap, data: LiveFires | null) {

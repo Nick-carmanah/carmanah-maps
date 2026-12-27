@@ -271,13 +271,17 @@ describe('which of the things under a tap opens', () => {
     expect(opened('ref-pts', 'uf-fill', 'uf-sym')).toBe('uf-sym')
   })
 
-  it('keeps My Data as it was: a pin, then a line, then an area, then live fire', () => {
+  it('keeps My Data as it was: a pin, then a line, then an area, then a live fire perimeter', () => {
     expect(opened('uf-sym', 'uf-line', 'uf-fill', 'live-pts')).toBe('uf-sym')
     expect(opened('uf-line', 'uf-fill', 'live-perim-fill')).toBe('uf-line')
-    expect(opened('uf-fill', 'live-pts')).toBe('uf-fill')
     expect(opened('live-pts', 'live-perim-fill')).toBe('live-pts')
-    // The person's area still wins over a fire's point drawn inside it.
-    expect(opened('live-pts', 'uf-fill')).toBe('uf-fill')
+  })
+
+  it('opens a live fire’s point drawn inside one of the person’s areas, as it does a built-in pin', () => {
+    // Since heat detections (test/heat-map.test.ts): crews draw areas around
+    // fires, and the small marks inside them have to open. Before, the area won.
+    expect(opened('uf-fill', 'live-pts')).toBe('live-pts')
+    expect(opened('live-pts', 'uf-fill')).toBe('live-pts')
   })
 
   it('takes the top-most of two of the same kind', () => {

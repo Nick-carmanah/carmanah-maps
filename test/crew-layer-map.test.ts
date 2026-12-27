@@ -1,8 +1,8 @@
 /**
  * The Crew layer on the map (src/map/crew-layer.ts): its own source and
  * layers, just under the person's own things; a tap on a crew track opens
- * its read-only sheet after the person's own things and built-in pins, and
- * before a live fire's popup (src/map/tap-target.ts). Never colour alone:
+ * its read-only sheet when nothing else that opens is there but a fire's
+ * perimeter (src/map/tap-target.ts). Never colour alone:
  * a pattern per person, and the name where each track starts.
  */
 import { describe, expect, it } from 'vitest'
@@ -10,7 +10,7 @@ import type { Map as MlMap } from 'maplibre-gl'
 import type { DrawnTrack } from '../src/lib/crew/session'
 import { crewStyles, CREW_COLORS, CREW_PATTERNS } from '../src/lib/crew/styles'
 import { CREW_BEFORE, CREW_LAYERS, CREW_PREFIX, CREW_SOURCE, crewGeoJSON, crewShareId, drawCrew, isCrewId, removeCrew } from '../src/map/crew-layer'
-import { opensFeature, pickTapTarget, tapRank } from '../src/map/tap-target'
+import { opensFeature, pickTapTarget, tapKind, tapRank } from '../src/map/tap-target'
 
 /** MapView's layers that matter, bottom to top. */
 const MAPVIEW = ['background', 'raster-x', 'grid-lines', 'live-perim-fill', 'live-pts', 'uf-fill', 'uf-line', 'uf-pts', 'uf-sym', 'uf-label', 'track-line']
@@ -107,16 +107,21 @@ describe('the Crew layer on the map', () => {
     expect(dashes[2]).toEqual([...CREW_PATTERNS[2]!])
   })
 
-  it('a tap: the person’s own things first, then built-in pins, then a crew track, then a live fire', () => {
+  it('a tap: everything else that opens comes first (the person’s own things, built-in pins, a fire’s point, heat); a crew track wins only over a fire’s perimeter', () => {
     const hits = (...ids: string[]) => ids.map((id) => ({ layer: { id } }))
     expect(pickTapTarget(hits('crew-hit', 'uf-line'))?.layer.id).toBe('uf-line')
+    expect(pickTapTarget(hits('crew-hit', 'uf-fill'))?.layer.id).toBe('uf-fill')
     expect(pickTapTarget(hits('crew-hit', 'ref-pts'))?.layer.id).toBe('ref-pts')
-    expect(pickTapTarget(hits('live-pts', 'crew-line-1'))?.layer.id).toBe('crew-line-1')
+    expect(pickTapTarget(hits('crew-line-1', 'live-pts'))?.layer.id).toBe('live-pts')
+    expect(pickTapTarget(hits('crew-start', 'heat-pt'))?.layer.id).toBe('heat-pt')
+    expect(pickTapTarget(hits('live-perim-fill', 'crew-line-1'))?.layer.id).toBe('crew-line-1')
     expect(tapRank('crew-label')).toBeNull()
     for (const id of CREW_LAYERS.filter((l) => !l.endsWith('-label'))) {
-      expect(tapRank(id), id).toBe(4)
+      expect(tapRank(id), id).toBe(6)
+      expect(tapKind(id), id).toBe('feature')
       expect(opensFeature(id), id).toBe(true)
     }
+    expect(tapKind('live-perim-fill')).toBe('live')
     expect(opensFeature('live-pts')).toBe(false)
   })
 })

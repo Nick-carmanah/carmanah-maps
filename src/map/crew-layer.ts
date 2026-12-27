@@ -11,8 +11,8 @@ import type { DrawnTrack } from '../lib/crew/session'
  * Where it sits: under everything of the person's own (their areas, lines,
  * pins and the track being recorded), above the base map, opened maps, live
  * fires and the grid. A crew track is read-only: a tap on it opens its
- * read-only sheet, after the person's own things and built-in pins
- * (tap-target.ts).
+ * read-only sheet when nothing else that opens is under the finger but a
+ * fire's perimeter (tap-target.ts).
  *
  * Never colour alone: each person also has a line pattern (solid, dashed,
  * dotted), and where each track starts is a dot in their colour with their

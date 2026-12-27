@@ -20,12 +20,15 @@ import { visibleStyledFeatures, type Layer } from '../lib/layers'
 import { addSymbolImagesForPrint, PIN_LABEL_OFFSET } from './symbol-images'
 import { STATUS_COLORS, STATUS_FALLBACK_COLOR, type LiveFires } from '../lib/livefires'
 import {
+  areaCorners,
   encodeRgbFlate,
   worldSize,
   worldToLngLat,
   type MapArea,
   type MapImagePiece,
 } from '../lib/geopdf-write'
+import type { HeatSet } from '../lib/heat/format'
+import { heatColours, heatLayerSpecs, heatPointData, heatSquareData } from './heat-layers'
 import { throwIfAborted } from '../lib/compat'
 
 /**
@@ -58,6 +61,8 @@ export interface PrintLayers {
   features: FeatureCollection
   /** BC Wildfire Service live fires, when that layer is on. */
   liveFires: { points: FeatureCollection; perimeters: FeatureCollection | null; fetchedAt: number } | null
+  /** Heat detections, when that layer is on, aged as at `at` (when the sheet opened). */
+  heat?: { set: HeatSet; at: number } | null
 }
 
 /**
@@ -69,6 +74,8 @@ export function printableLayers(state: {
   features: UserFeature[]
   liveFires: LiveFires | null
   showLivePerimeters: boolean
+  heat?: HeatSet | null
+  now?: number
 }): PrintLayers {
   return {
     features: {
@@ -94,6 +101,7 @@ export function printableLayers(state: {
           fetchedAt: state.liveFires.fetchedAt,
         }
       : null,
+    heat: state.heat ? { set: state.heat, at: state.now ?? Date.now() } : null,
   }
 }
 
@@ -371,7 +379,27 @@ const LABEL_PAINT = { 'text-color': '#ffffff', 'text-halo-color': '#000000', 'te
 
 /** The user's layers, styled as MapView draws them on screen (uf-* layers
  * there). Returns the symbol keys whose picture could not be drawn. */
-async function addPrintLayers(map: MlMap, layers: PrintLayers): Promise<string[]> {
+/** Heat detections as the screen draws them (heat-layers.ts): marks zoomed out, squares up close. */
+function addHeatPrintLayers(map: MlMap, heat: { set: HeatSet; at: number }, area: MapArea): void {
+  const c = areaCorners(area)
+  const lons = [c.nw[0], c.ne[0], c.se[0], c.sw[0]]
+  const lats = [c.nw[1], c.ne[1], c.se[1], c.sw[1]]
+  // A margin for the edge each piece is drawn with (RENDER_BUFFER).
+  const padLon = (Math.max(...lons) - Math.min(...lons)) * 0.1
+  const padLat = (Math.max(...lats) - Math.min(...lats)) * 0.1
+  const bounds: [number, number, number, number] = [
+    Math.min(...lons) - padLon,
+    Math.min(...lats) - padLat,
+    Math.max(...lons) + padLon,
+    Math.max(...lats) + padLat,
+  ]
+  map.addSource('print-heat-points', { type: 'geojson', data: heatPointData(heat.set) })
+  map.addSource('print-heat-squares', { type: 'geojson', data: heatSquareData(heat.set, heat.at, bounds) })
+  const before = map.getLayer('print-live-pts') ? 'print-live-pts' : undefined
+  for (const spec of heatLayerSpecs(heatColours(), heat.at, 'print-')) map.addLayer(spec, before)
+}
+
+async function addPrintLayers(map: MlMap, layers: PrintLayers, area: MapArea): Promise<string[]> {
   // The symbols these pins use, drawn and sized as MapView draws them.
   const symbolsNotDrawn = await addSymbolImagesForPrint(
     map,
@@ -422,6 +450,8 @@ async function addPrintLayers(map: MlMap, layers: PrintLayers): Promise<string[]
       paint: LABEL_PAINT,
     })
   }
+
+  if (layers.heat) addHeatPrintLayers(map, layers.heat, area)
 
   map.addSource('print-uf', { type: 'geojson', data: layers.features })
   map.addLayer({
@@ -583,7 +613,7 @@ async function renderAreaOnce(options: RenderOptions & { maxCanvas: number }): P
       if (sourceId) map?.triggerRepaint()
     })
     await withTimeout(map.once('load') as Promise<unknown>, PIECE_TIMEOUT_MS, 'the map style never finished loading')
-    const symbolsNotDrawn = await addPrintLayers(map, options.layers)
+    const symbolsNotDrawn = await addPrintLayers(map, options.layers, area)
 
     const pieces: MapImagePiece[] = []
     for (let i = 0; i < plan.length; i++) {

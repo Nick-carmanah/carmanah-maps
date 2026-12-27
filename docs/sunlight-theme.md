@@ -125,6 +125,10 @@ one edge lower (`sunlight.css`), or the button would have no bottom line.
   page), so the white page behind does not show through as a grey ghost.
 - Messages (toasts), the crosshair, the scale bar and the map credits: a
   light shape with a dark edge, which already shows on any map.
+- Heat detections' marks and their key in Layers (`--heat-*`): the same in
+  both looks, a colour with a dark edge and a white ring, so they show on
+  any map and on either sheet. Their age is also in their size and the
+  newest's white middle ([heat-detections.md](heat-detections.md)).
 - The pop-up for a live fire on the map: it is MapLibre's own white box with
   near-black text in both looks. Its edge is a soft shadow, not a line.
 - `color-scheme` in Dark. Dark never declared one, so the phone's own
