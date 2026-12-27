@@ -356,6 +356,62 @@ describe('nothing is lost at Stop, or to a stale fix', () => {
     expect(lines.map((f) => f.coordinates.length)).toEqual([10])
   })
 
+  /** A track over one page long, with a fix kept alone between two Pauses; stopped. */
+  async function stoppedWithLoneFix(page: Page) {
+    await startTrack(page)
+    await record(page, 3)
+    await page.click(page.button('Pause'))
+    await page.click(page.button('Resume'))
+    await page.run(() => fix(0, 500)) // stood still: one fix
+    await page.click(page.button('Pause'))
+    await page.click(page.button('Resume'))
+    await page.run(() => {
+      for (let i = 0; i < 520; i++) fix(0, 1000 + i * 10)
+    })
+    await page.settle()
+    await page.click(page.button('Stop'))
+    return {
+      points: (shared.map!.trackPoints as unknown[]).length,
+      breaks: shared.map!.trackBreaks,
+      readout: page.host.querySelector('.track-chip .readout')?.textContent,
+    }
+  }
+
+  it('stopped with a lone fix between pauses, then killed: it comes back exactly as Stop showed it, and saves', async () => {
+    const page = await startApp()
+    const shown = await stoppedWithLoneFix(page)
+    expect(shown).toMatchObject({ points: 524, breaks: [3, 4] })
+    await page.settle()
+    const again = await startApp()
+    expect(again.banner()?.textContent).toContain("This track wasn't saved when Maps closed")
+    expect({ points: (shared.map!.trackPoints as unknown[]).length, breaks: shared.map!.trackBreaks }).toEqual({
+      points: shown.points,
+      breaks: shown.breaks,
+    })
+    expect(again.host.querySelector('.track-chip .readout')?.textContent).toBe(shown.readout)
+    // Saved: the lone fix is a part of no length; nothing drawn or counted across the pauses.
+    await again.click(again.button('Save track'))
+    const line = (await again.store.listFeatures()).find((f) => f.kind === 'line')!
+    expect(line.coordinates).toHaveLength(525)
+    expect(line.segmentStarts).toEqual([3, 5])
+  })
+
+  it('stopped with a lone fix between pauses, and killed before Stop was stored: it comes back as Stop showed it', async () => {
+    const page = await startApp()
+    await startTrack(page)
+    await page.run(() => window.dispatchEvent(new Event('pagehide')))
+    phoneFull(true)
+    const shown = await stoppedWithLoneFix(page)
+    // Going: the database write doesn't land; the last fixes are kept in the settings.
+    await page.run(() => window.dispatchEvent(new Event('pagehide')))
+    phoneFull(false)
+    await startApp()
+    expect({ points: (shared.map!.trackPoints as unknown[]).length, breaks: shared.map!.trackBreaks }).toEqual({
+      points: shown.points,
+      breaks: shown.breaks,
+    })
+  })
+
   it('after Resume, a position the phone had kept is not taken as new', async () => {
     const page = await startApp()
     await startTrack(page)

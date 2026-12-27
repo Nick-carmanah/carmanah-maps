@@ -104,9 +104,10 @@ climb.
   between locks) it joins the line before it, or else the next fix, as a
   straight leg, if that leg could be real: ten looks with one fix each make
   one line of ten points. Across the person's own Pause, or carrying on
-  after Maps closed, nothing is joined: the fix is kept as a part of no
-  length, so no line is drawn and no distance or time is counted across the
-  pause. It goes out and comes back in KML and GPX like any part. Stop
+  after Maps closed, nothing is joined: the fix is kept as a part of its
+  own, saved as a part of no length (the fix twice), so no line is drawn and
+  no distance or time is counted across the pause. It goes out and comes
+  back in KML and GPX like any part. Stop
   never drops a fix, and only a track of one fix or none is "too short to
   save".
 - **When a fix was taken, not when it arrived.** After a lock or Resume a

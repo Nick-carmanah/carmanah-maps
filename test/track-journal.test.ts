@@ -15,6 +15,7 @@ import { addFix, breakLive, liveFromPoints, newLiveTrack, type LiveTrack, type T
 import type { UserFeature } from '../src/lib/features'
 import type { KvChange } from '../src/lib/store'
 import {
+  afterTakeOver,
   createJournal,
   JOURNAL_KEY,
   JOURNAL_PAGE,
@@ -120,8 +121,11 @@ function memoryStore() {
     prefs,
     failing: false,
     writes: 0,
+    /** Held: a transaction decides, then waits for this before it lands. */
+    gate: null as Promise<void> | null,
     transact: async (key: string, decide: (current: unknown, group: unknown[]) => KvChange | null, withGroup = false) => {
       if (store.failing) throw new DOMException('full', 'QuotaExceededError')
+      await Promise.resolve()
       const group = withGroup
         ? [...kv.keys()].filter((k) => k.startsWith(`${key}/`)).sort().map((k) => JSON.parse(JSON.stringify(kv.get(k))))
         : []
@@ -131,6 +135,7 @@ function memoryStore() {
       const del = change?.deleteGroup
       if (del) for (const k of [...kv.keys()]) if (k === del || k.startsWith(`${del}/`)) kv.delete(k)
       features.push(...(change?.features ?? []))
+      if (store.gate) await store.gate
       return change
     },
     ids: () => [...kv.keys()].filter((k) => k.split('/').length === 2).map((k) => k.split('/')[1]),
@@ -168,13 +173,10 @@ function pageOver(store: Store, t: LiveTrack = recorded(3)) {
     () => stateOf(page.t),
     io,
     () => ++clock,
-    // As the recorder does (hooks/useTrackRecorder.ts): carrying on still starts a new part.
+    // As the recorder does (hooks/useTrackRecorder.ts).
     (points: TrackPoint[], upTo: number) => {
       page.took++
-      const next = liveFromPoints([...points, ...page.t.points.slice(upTo)])
-      next.breakNext = page.t.breakNext
-      next.since = page.t.since
-      page.t = next
+      page.t = afterTakeOver(points, page.t, upTo)
     },
   )
   return Object.assign(page, { journal })
@@ -313,6 +315,25 @@ describe('keeping it up to date', () => {
   })
 })
 
+describe('a new recording right after Discard', () => {
+  it('is stored, even when the removal is still under way as it begins', async () => {
+    const store = memoryStore()
+    const a = pageOver(store)
+    a.journal.begin()
+    await a.journal.flush()
+    // Discard, then Track at once: the removal hasn't landed yet.
+    const removal = a.journal.discard()
+    a.t = recorded(4)
+    a.journal.begin()
+    await removal
+    expect(await a.journal.flush()).toBe('ok')
+    expect(only(store).points).toHaveLength(4)
+    walkOn(a.t, 2)
+    expect(await a.journal.flush()).toBe('ok')
+    expect(only(store).points).toHaveLength(6)
+  })
+})
+
 describe('nothing stored stops a new recording from being kept', () => {
   it('a recording closed before its first fix does not block the next one', async () => {
     const store = memoryStore()
@@ -375,6 +396,35 @@ describe('two pages at once (two windows of the website, a page back from the ba
     walkOn(a.t, 5)
     expect(await a.journal.flush()).toBe('lost')
     expect(only(store).points).toHaveLength(905)
+  })
+
+  it('a fix arriving while the take-over lands starts a new part: nothing joins across carrying on', async () => {
+    const { store, a, b } = await twoPages(600)
+    walkOn(a.t, 300)
+    await a.journal.flush()
+    breakLive(b.t)
+    b.journal.claim()
+    let release!: () => void
+    store.gate = new Promise((r) => (release = r))
+    const landing = b.journal.flush()
+    await new Promise((r) => setTimeout(r, 0))
+    // Decided; not landed yet. A fix comes in.
+    walkOn(b.t, 1)
+    store.gate = null
+    release()
+    expect(await landing).toBe('ok')
+    expect(b.t.points).toHaveLength(901)
+    expect(b.t.starts).toEqual([900])
+    expect(b.t.distanceM).toBeCloseTo(liveFromPoints(only(store).points).distanceM, 6)
+  })
+
+  it('carried on after it was saved or discarded in another window: never put back', async () => {
+    const { store, a, b } = await twoPages()
+    expect(await a.journal.discard()).toBe('ok')
+    breakLive(b.t)
+    b.journal.claim()
+    expect(await b.journal.flush()).toBe('lost')
+    expect(store.kv.size).toBe(0)
   })
 
   it('saved or discarded from a stale offer: nothing happens, and it is read again', async () => {

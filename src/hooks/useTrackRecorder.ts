@@ -15,7 +15,7 @@ import {
   type RecordedFix,
   type TrackPoint,
 } from '../lib/track'
-import { createJournal, loadJournal, type FlushResult, type Journal } from '../lib/track-journal'
+import { afterTakeOver, createJournal, loadJournal, type FlushResult, type Journal } from '../lib/track-journal'
 import type { UserFeature } from '../lib/features'
 import { formatDistance } from '../lib/units'
 import { useScreenAwake } from './useScreenAwake'
@@ -119,11 +119,7 @@ export function useTrackRecorder(onNotify: (message: string, isError?: boolean) 
       // Carried on with a track another window had stored more of: that is kept,
       // and what was recorded here since follows it.
       (points, upTo) => {
-        const was = liveRef.current
-        const next = liveFromPoints([...points, ...was.points.slice(upTo)])
-        next.since = was.since
-        next.breakNext = was.breakNext
-        liveRef.current = next
+        liveRef.current = afterTakeOver(points, liveRef.current, upTo)
         setVersion((v) => v + 1)
       },
     ),
@@ -468,6 +464,7 @@ export function useTrackRecorder(onNotify: (message: string, isError?: boolean) 
     clockRef.current = clockPaused(clockRef.current, Date.now())
     awayRef.current = null
     // No fix is lost here: a lone one joins a line (lib/track.ts finishTrack).
+    const before = liveRef.current.points.length
     const kept = finishTrack(liveRef.current.points)
     if (kept.length < 2) {
       // One fix or none: there is no line to save.
@@ -479,8 +476,10 @@ export function useTrackRecorder(onNotify: (message: string, isError?: boolean) 
     setDiscardArmed(false)
     setPhase('review')
     changed()
-    // A lone last fix was joined: the stored segments change, not just grow.
-    journal.touch()
+    // A lone fix joined changes only the breaks (in the header); were points
+    // ever added or taken away, every page is written again.
+    if (kept.length !== before) journal.changed(0)
+    else journal.touch()
     flush()
     return true
   }, [journal, flush, changed, discardTrack, setPhase, setDiscardArmed])

@@ -109,14 +109,17 @@ export function trackSegmentStarts(points: TrackPoint[]): number[] {
 }
 
 /**
- * On stop: no fix is lost, and a saved track is always valid lines. A
- * segment of a single fix can't be drawn on its own:
+ * On stop: no fix is lost. A segment of a single fix can't be drawn on its
+ * own:
  * - across a gap in the fixes (one look at the phone between locks) it
  *   joins the line before it, or else the one after it, as a straight leg,
  *   if that leg could be real (MAX_SPEED_MPS);
  * - across the person's own Pause, a restart, or a leg that can't be real,
- *   no line is drawn: it stays as a part of no length (the fix twice).
- * The recorder joins the same way as it goes (addFix). Breaks are rebuilt.
+ *   no line is drawn: it stays a part of its own, made a part of no length
+ *   (the fix twice) only when the line is saved (keepLoneFixes).
+ * Nothing is added here, so no point moves: what is stored as the track
+ * records still lines up with it. The recorder joins the same way as it goes
+ * (addFix). Breaks are rebuilt.
  */
 export function finishTrack(points: TrackPoint[]): TrackPoint[] {
   const segs = splitSegments(points, trackSegmentStarts(points))
@@ -141,7 +144,7 @@ export function finishTrack(points: TrackPoint[]): TrackPoint[] {
         next.unshift(p)
         continue
       }
-      parts.push([p, { ...p }])
+      parts.push([p])
       partGap.push(gap[i])
       continue
     }
@@ -157,6 +160,19 @@ export function finishTrack(points: TrackPoint[]): TrackPoint[] {
       return partGap[i] ? { ...rest, pausedAfter: true, gapAfter: true } : { ...rest, pausedAfter: true }
     }),
   )
+}
+
+/**
+ * For saving a line: a part of a single fix (kept after a Pause by
+ * finishTrack) becomes a part of no length, the fix twice, so the saved
+ * track is valid lines that go out and come back in KML and GPX.
+ */
+export function keepLoneFixes(points: TrackPoint[]): TrackPoint[] {
+  return splitSegments(points, trackSegmentStarts(points)).flatMap((part) => {
+    if (part.length !== 1) return part
+    const { pausedAfter, gapAfter, ...fix } = part[0]
+    return [fix, { ...fix, ...(pausedAfter ? { pausedAfter } : {}), ...(gapAfter ? { gapAfter } : {}) }]
+  })
 }
 
 export interface TrackStats {

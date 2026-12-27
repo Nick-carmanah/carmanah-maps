@@ -48,6 +48,7 @@ import {
   trackStats,
   useTrackRecorder,
 } from './hooks/useTrackRecorder'
+import { keepLoneFixes } from './lib/track'
 import { useGpsTools } from './hooks/useGpsTools'
 import { conventionActive, buildConventionName, getProfile, saveProfile } from './lib/naming'
 import { readMapsContext } from './lib/storage/owner'
@@ -651,8 +652,10 @@ export default function App() {
   const handleSaveTrack = useCallback(
     async (as: 'line' | 'area') => {
       if (trackSavingRef.current) return
-      const points = track.finish()
-      if (!points) return
+      const finished = track.finish()
+      if (!finished) return
+      // A line: a fix kept on its own after a Pause is saved as a part of no length.
+      const points = as === 'line' ? keepLoneFixes(finished) : finished
       const positions = points.map((p) => p.position)
       if (as === 'area' && positions.length < 3) {
         showToast('Need at least 3 points to make an area', true)

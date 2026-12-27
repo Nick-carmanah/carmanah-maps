@@ -1,4 +1,4 @@
-import { cleanSegmentStarts, type TrackPoint } from './track'
+import { cleanSegmentStarts, liveFromPoints, type LiveTrack, type TrackPoint } from './track'
 import type { UserFeature } from './features'
 import { getKvGroup, kvTransact, type KvChange } from './store'
 import { ownerPrefNames, readOwnerPref, removeOwnerPref, writeOwnerPref } from './storage/prefs'
@@ -427,6 +427,20 @@ async function readNow(id: string): Promise<RestoredTrack | null> {
   return withTail(readRecording(head, items), header ? readTail(id, header.writer) : null)
 }
 
+/**
+ * The recorder's track once a take-over (Carry on) has landed: the points
+ * taken over, then any fixes it kept since the take-over was decided (from
+ * `upTo` on). Nothing joins across carrying on: those fixes, or the next
+ * one, start a new part.
+ */
+export function afterTakeOver(taken: TrackPoint[], was: LiveTrack, upTo: number): LiveTrack {
+  const since = was.points.slice(upTo)
+  const next = liveFromPoints([...taken, ...since])
+  next.since = was.since
+  next.breakNext = since.length ? was.breakNext : taken[taken.length - 1]?.pausedAfter === true
+  return next
+}
+
 /** What became of a write: stored; refused by the phone (try again); or this page's track isn't its to write any more. */
 export type FlushResult = 'ok' | 'failed' | 'lost'
 
@@ -560,10 +574,16 @@ export function createJournal(
     confirmed = 0
     written = edits
   }
-  /** Saved or discarded: nothing of it left in the settings either. */
+  /**
+   * Saved or discarded: nothing of it left in the settings either. Forgotten
+   * here only if it is still this page's recording: a new one may have begun
+   * while the save or removal ran.
+   */
   const ended = (mine: string) => {
-    forget()
-    tailEnd = 0
+    if (id === mine) {
+      forget()
+      tailEnd = 0
+    }
     io.dropTail(mine)
   }
 
@@ -578,8 +598,8 @@ export function createJournal(
     const base = stored.points.length >= read.length ? stored.points : read
     const after = s.points.slice(carriedFrom)
     const points = [...base, ...after].map((p) => ({ ...p }))
-    // Nothing is joined across carrying on.
-    if (after.length && base.length) {
+    // Nothing is joined across carrying on, whatever fix arrives before this lands (afterTakeOver).
+    if (base.length) {
       points[base.length - 1].pausedAfter = true
       delete points[base.length - 1].gapAfter
     }
@@ -653,8 +673,13 @@ export function createJournal(
               if (taking) {
                 // A tail-only track (it never reached the database) is taken over as this page has it.
                 took = head || known ? takeOver(mine, raw, pages) : null
-                if (!took && known) verdict = 'lost'
-                return took ? { put: took.records } : { put: journalRecords(s, 0, now(), { id: mine, writer: token }) }
+                if (took) return { put: took.records }
+                // Gone since it was read (saved or discarded in another window): never put back.
+                if (known) {
+                  verdict = 'lost'
+                  return null
+                }
+                return { put: journalRecords(s, 0, now(), { id: mine, writer: token }) }
               }
               if (!head) verdict = known ? 'lost' : 'ok'
               else if (head.writer !== token) verdict = 'lost'
@@ -664,9 +689,12 @@ export function createJournal(
             taking,
           )
         } catch {
+          if (id !== mine) return 'ok'
           pending = Math.min(pending, from)
           return 'failed'
         }
+        // Discarded or saved here while this ran, and perhaps a new one begun: nothing to note.
+        if (id !== mine) return 'ok'
         if (verdict === 'lost') {
           // A tail this page kept is of a track that is gone, or another page's now.
           if (tailEnd) io.dropTail(mine, token)
