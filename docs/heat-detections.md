@@ -144,7 +144,8 @@ starts, nor when an earlier day didn't download (the row then says so).
   nobody looks at. Switched off part way through an update, no earlier day
   starts downloading (one already coming finishes) and nothing is said.
   Switched on, it is read and, if it is over 15 minutes old, refreshed; with
-  nothing on the phone it is asked for at once.
+  nothing on the phone, or earlier days left when it was switched off, it is
+  asked for at once.
 - **"Updated"** is when the job last looked at NASA's files, not when the
   detections were first fetched: NASA's files often don't change for hours
   between passes, and the day's file is then left as it is.
@@ -340,13 +341,23 @@ five days, the same fail-closed rules and workflows.
     year). The one that was empty, Suomi NPP's, was a satellite that had
     stopped. So an empty file is a gap at NASA, or a satellite that has
     stopped: then it is taken off the list (`FIRMS_CANADA_7D` in
-    `src/lib/heat/feed.ts`) by a change to the code, and until then every
-    run stays red and says so;
+    `src/lib/heat/feed.ts`) by a change to the code. Until then every run
+    stays red and says so, and accept_drop can't override it: meanwhile no
+    new heat goes out at all, from the other satellites either, so whoever
+    gets the emails should make that change the same day;
   - has mostly rows that can't be read (NASA changed the layout);
-  - gives none of the detections the last copy had from its satellite that
-    should still be in it (NASA's 7-day files keep a detection for 7 days).
-    Not when either copy was thinned (a busy week), since thinning keeps the
-    newest of a spot whichever satellite saw it.
+  - gives none of 20 or more detections the last copy had from its satellite
+    that should still be in it (NASA's 7-day files keep a detection for 7
+    days). Fewer gone is believable: NASA reprocesses a pass now and then and
+    withdraws a detection or a few, and one withdrawn must not hold the heat
+    back for two days of red runs. Not when either copy was thinned (a busy
+    week), since thinning keeps the newest of a spot whichever satellite saw
+    it.
+- **Nothing at all in BC** where the last copy had 20 or more that should
+  still be in NASA's files is not believable either, thinned or not.
+- **Refused as not believable**, the log line says how to take it anyway,
+  after looking at NASA FIRMS's own map: run the workflow by hand with
+  **accept_drop** ticked. The next run compares with the copy taken.
 - **Feed days** are the date at UTC−7: day N runs from 07:00 UTC on N to
   07:00 UTC on N+1, worked out the same on the job and every phone.
 - **Each day's file overlaps the day before**: it keeps the detections from
