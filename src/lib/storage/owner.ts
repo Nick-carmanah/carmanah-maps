@@ -77,6 +77,24 @@ export function readMapsContext(): MapsContext {
 
 let pageOwner: string | undefined
 
+/** People whose data this page has let go of (see releaseOwner). */
+const released = new Set<string>()
+
+/**
+ * This page must not write anything of this person's again: their data is
+ * being removed from the phone (deleteOwnerData), or a newer version of the
+ * app is upgrading it. Without this, a map page closing at that moment (a
+ * track being recorded writes on its way out) could put back some of what
+ * was just removed. Holds until the page reloads.
+ */
+export function releaseOwner(ownerId: string): void {
+  released.add(ownerId)
+}
+
+export function ownerReleased(ownerId: string): boolean {
+  return released.has(ownerId)
+}
+
 /**
  * The owner for this page load. Read once, on first use, and fixed until the
  * page reloads: every personal store (layers, features, photos, maps,

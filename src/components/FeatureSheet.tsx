@@ -59,6 +59,11 @@ interface EditableSheetProps extends SheetProps {
   /** Id of the top-level layer with this name, created if needed. */
   onEnsureLayer: (name: string) => string
   onChange: (feature: UserFeature) => void
+  /** The phone couldn't store the last change. The sheet says so, keeps what
+   * was typed, and offers Try again; Done tries again first. */
+  unsaved?: boolean
+  /** Store the feature as it is now, again. Resolves whether it worked. */
+  onSaveAgain?: () => Promise<boolean>
   onDelete: (id: string) => void
   onAddPhotos: (files: FileList) => void
   onDeletePhoto: (id: string) => void
@@ -107,6 +112,7 @@ function SheetForFeature(props: FeatureSheetProps) {
   if (props.readOnly || !editing) {
     return (
       <FeatureReadView
+        notice={!props.readOnly && props.unsaved ? <UnsavedNotice onSaveAgain={props.onSaveAgain} /> : undefined}
         feature={feature}
         layer={layers.find((l) => l.id === feature.layerId)}
         photos={photos}
@@ -123,6 +129,28 @@ function SheetForFeature(props: FeatureSheetProps) {
   return <FeatureEditForm {...props} onDone={startInEdit ? onClose : () => setEditing(false)} />
 }
 
+/** The phone didn't store the last change: said where the change is, with a way to try again. */
+function UnsavedNotice({ onSaveAgain }: { onSaveAgain?: () => Promise<boolean> }) {
+  const [trying, setTrying] = useState(false)
+  return (
+    <div className="sheet-unsaved" role="alert">
+      <span>Not saved: the phone didn't take this change. It's kept here for now.</span>
+      {onSaveAgain && (
+        <button
+          className="btn"
+          disabled={trying}
+          onClick={() => {
+            setTrying(true)
+            void onSaveAgain().finally(() => setTrying(false))
+          }}
+        >
+          {trying ? 'Trying…' : 'Try again'}
+        </button>
+      )}
+    </div>
+  )
+}
+
 /** The edit form: name, notes, color, symbol, layer, attributes (the layer's
  * typed schema, then per-feature fields), photos, navigate, delete. */
 function FeatureEditForm({
@@ -131,6 +159,8 @@ function FeatureEditForm({
   onEnsureLayer,
   photos,
   onChange,
+  unsaved,
+  onSaveAgain,
   onDelete,
   onNavigate,
   onAddPhotos,
@@ -143,6 +173,19 @@ function FeatureEditForm({
 }) {
   const update = (patch: Partial<UserFeature>) =>
     onChange({ ...feature, ...patch, updatedAt: Date.now() })
+
+  // Done with a change the phone didn't store tries once more, and stays in
+  // the form, with what was typed, if that fails too.
+  const [finishing, setFinishing] = useState(false)
+  const done = async () => {
+    if (unsaved && onSaveAgain) {
+      setFinishing(true)
+      const ok = await onSaveAgain()
+      setFinishing(false)
+      if (!ok) return
+    }
+    onDone()
+  }
 
   // Two-tap delete (native confirm dialogs are unreliable in embedded views).
   const [armed, setArmed] = useState(false)
@@ -225,11 +268,12 @@ function FeatureEditForm({
           onChange={(e) => update({ name: e.target.value })}
           placeholder="Name"
         />
-        <button className="btn" onClick={onDone}>
+        <button className="btn" onClick={done} disabled={finishing}>
           Done
         </button>
       </div>
       <div className="sheet-scroll">
+        {unsaved && <UnsavedNotice onSaveAgain={onSaveAgain} />}
         <FeatureStatLine feature={feature} />
         <textarea
           ref={notesRef}

@@ -180,6 +180,56 @@ export async function setCached(key: string, value: unknown): Promise<void> {
   await (await db()).put('kv', value, key)
 }
 
+/** The personal key-value record `prefix`, and those under `prefix/` in key order: read together. */
+export async function getKvGroup(prefix: string): Promise<{ head: unknown; items: unknown[] }> {
+  const tx = (await db()).transaction('kv')
+  const [head, items] = await Promise.all([
+    tx.store.get(prefix),
+    tx.store.getAll(IDBKeyRange.bound(`${prefix}/`, `${prefix}/\uffff`)),
+    tx.done,
+  ])
+  return { head, items }
+}
+
+/** What to change, decided from a record as it is now (kvTransact). */
+export interface KvChange {
+  /** Personal key-value records to write. */
+  put?: Record<string, unknown>
+  /** Delete the record with this key and every record under `<key>/`. */
+  deleteGroup?: string
+  /** Features to save with it. */
+  features?: UserFeature[]
+}
+
+/**
+ * Read the personal record `key` (and, with `withGroup`, every record under
+ * `key/`), then make the change `decide` asks for, in ONE transaction:
+ * nothing else writes in between, and all of the change lands or none of
+ * it. `decide` returning null changes nothing. Resolves what it returned.
+ */
+export async function kvTransact(
+  key: string,
+  decide: (current: unknown, group: unknown[]) => KvChange | null,
+  withGroup = false,
+): Promise<KvChange | null> {
+  const store = await db()
+  // Decided before the transaction is made would let another write in between: decided inside it.
+  const tx = store.transaction(['kv', 'features'], 'readwrite')
+  const kv = tx.objectStore('kv')
+  const [current, group] = await Promise.all([
+    kv.get(key),
+    withGroup ? kv.getAll(IDBKeyRange.bound(`${key}/`, `${key}/\uffff`)) : Promise.resolve([]),
+  ])
+  const change = decide(current, group)
+  const ops: Promise<unknown>[] = []
+  for (const [k, value] of Object.entries(change?.put ?? {})) ops.push(kv.put(value, k))
+  const del = change?.deleteGroup
+  if (del) ops.push(kv.delete(del), kv.delete(IDBKeyRange.bound(`${del}/`, `${del}/\uffff`)))
+  for (const f of change?.features ?? []) ops.push(tx.objectStore('features').put(f))
+  await Promise.all([...ops, tx.done])
+  return change
+}
+
 export async function listOverlays(): Promise<Overlay[]> {
   const all = await (await db()).getAll('overlays')
   return all.sort((a, b) => b.addedAt - a.addedAt)

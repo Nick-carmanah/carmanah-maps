@@ -406,6 +406,19 @@
   justify-content: center;
 }
 
+/* A line of its own in the track banner: what recording can't do, a track
+   brought back after Maps closed, one the phone isn't keeping. */
+.track-chip .track-note {
+  flex: 1 1 100%;
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--text-muted);
+}
+
+.track-chip .track-note.warn {
+  color: var(--warn-text);
+}
+
 @media (max-width: 500px) {
   .track-chip .readout {
     flex: 1 1 100%; /* the two buttons side by side under it */
