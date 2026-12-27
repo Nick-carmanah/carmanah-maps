@@ -15,6 +15,7 @@ import {
   type Progress,
 } from './download'
 import { plainError } from '../plain-errors'
+import { removeReplaced } from './follow.ts'
 
 /**
  * Downloads in progress, for the offline-maps sheet. A download keeps going
@@ -91,6 +92,13 @@ export class PackDownloads {
         entry.progress = p
         this.notify()
       })
+      // An update of a fire's map: the new one is complete and checked, so the old one goes now
+      // (or, if the app stops first, at the next start: follow.ts).
+      if (manifest.replaces) {
+        this.registry.forget(manifest.replaces)
+        const store = await this.registry.store()
+        if (store) await removeReplaced(store, manifest).catch((err) => console.warn('Old offline map not removed yet:', err))
+      }
       this.onDone(manifest)
     } catch (err) {
       const paused = (err as Error)?.name === 'AbortError'

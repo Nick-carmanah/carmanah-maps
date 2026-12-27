@@ -6,7 +6,10 @@ import type { LiveFires } from '../lib/livefires'
 import type { UserFeature } from '../lib/features'
 import { areaBbox, bboxRing, ringsFromGeoJSON, ringsHectares, type Bbox, type LonLat, type PackArea } from '../lib/packs/area'
 import { loadCatalog, resolveUrl, sourceFor, PACKS_URL, type LoadedCatalog } from '../lib/packs/catalog'
-import { OFM_MAX_TILES, planCut, planSmall, planWhole, type PlannedDownload } from '../lib/packs/download'
+import { OFM_MAX_TILES, planCut, planSmall, planWhole, type AreaRequest, type PlannedDownload } from '../lib/packs/download'
+import { fireAreaWatch } from '../lib/packs/fire-watch'
+import type { FireAreaState } from '../lib/packs/follow'
+import type { PackManifest } from '../lib/packs/manifest'
 import { packDownloads, type SmallSources } from '../lib/packs/manager'
 import { myAreaPackRequest, uniqueName } from '../lib/packs/my-area'
 import { packRegistry } from '../lib/packs/registry'
@@ -81,6 +84,10 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
   const [check, setCheck] = useState<Check>({ state: 'idle' })
   const [catalog, setCatalog] = useState<LoadedCatalog | null | 'error'>(null)
   const [supported, setSupported] = useState<boolean | null>(null)
+  /** Fire maps being updated: old map id → the new map's id, or why it couldn't start. */
+  const [updating, setUpdating] = useState<Record<string, { newId?: string; problem?: string; checking?: boolean }>>({})
+  // Each fire map against today's fire data (lib/packs/follow.ts).
+  const watched = useSyncExternalStore(fireAreaWatch.subscribe, fireAreaWatch.snapshot)
 
   // Re-render when packs or downloads change.
   const version = useSyncExternalStore(
@@ -149,41 +156,99 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
     return { name: uniqueName(`Map view ${mid}`, takenNames()), area: { rings: [bboxRing(bbox)], bufferM } }
   }
 
+  /** How an area would download: cut from the hosted maps, tile by tile, or not at all (too big). Throws if it can't tell (no signal). */
+  const planFor = async (req: AreaRequest): Promise<Check> => {
+    const loaded = catalog && catalog !== 'error' ? catalog : null
+    const bbox = areaBbox(req.area)
+    const b = loaded && sourceFor(loaded.catalog.sources.basemap, bbox)
+    const t = loaded && sourceFor(loaded.catalog.sources.terrain, bbox)
+    if (loaded && b && t) {
+      const planned = await planCut(req, { url: resolveUrl(b.url, loaded.url), build: b.build }, { url: resolveUrl(t.url, loaded.url), version: t.version })
+      const inside = (s: { bounds: Bbox }) => bbox[0] >= s.bounds[0] && bbox[1] >= s.bounds[1] && bbox[2] <= s.bounds[2] && bbox[3] <= s.bounds[3]
+      return { state: 'cut', planned, partial: !inside(b) }
+    }
+    const tiles = planSmall(req.area)
+    if (tiles.basemap.length > OFM_MAX_TILES) {
+      return {
+        state: 'error',
+        message: PACKS_URL
+          ? `This area isn't in the hosted offline maps yet, and it's too big to save straight from the map server (${tiles.basemap.length.toLocaleString()} tiles; the limit is ${OFM_MAX_TILES.toLocaleString()}). Choose a smaller area.`
+          : `Too big to save without hosted offline maps (${tiles.basemap.length.toLocaleString()} tiles; the limit is ${OFM_MAX_TILES.toLocaleString()}). Zoom in or choose a smaller area.`,
+      }
+    }
+    // Measured: ~6 kB per vector tile as served, ~40 kB per terrain tile.
+    return { state: 'small', tiles: tiles.basemap.length + tiles.terrain.length, estimate: tiles.basemap.length * 6000 + tiles.terrain.length * 40000 }
+  }
+
   const checkSize = async () => {
     const r = request()
     if (!r) return
     setCheck({ state: 'checking' })
     try {
       const id = await packDownloads.freeId(r.fireNumber ?? r.name)
-      const loaded = catalog && catalog !== 'error' ? catalog : null
-      const bbox = areaBbox(r.area)
-      const b = loaded && sourceFor(loaded.catalog.sources.basemap, bbox)
-      const t = loaded && sourceFor(loaded.catalog.sources.terrain, bbox)
-      if (loaded && b && t) {
-        const planned = await planCut(
-          { id, ...r },
-          { url: resolveUrl(b.url, loaded.url), build: b.build },
-          { url: resolveUrl(t.url, loaded.url), version: t.version },
-        )
-        const inside = (s: { bounds: Bbox }) => bbox[0] >= s.bounds[0] && bbox[1] >= s.bounds[1] && bbox[2] <= s.bounds[2] && bbox[3] <= s.bounds[3]
-        setCheck({ state: 'cut', planned, partial: !inside(b) })
-        return
-      }
-      const tiles = planSmall(r.area)
-      if (tiles.basemap.length > OFM_MAX_TILES) {
-        setCheck({
-          state: 'error',
-          message: PACKS_URL
-            ? `This area isn't in the hosted offline maps yet, and it's too big to save straight from the map server (${tiles.basemap.length.toLocaleString()} tiles; the limit is ${OFM_MAX_TILES.toLocaleString()}). Choose a smaller area.`
-            : `Too big to save without hosted offline maps (${tiles.basemap.length.toLocaleString()} tiles; the limit is ${OFM_MAX_TILES.toLocaleString()}). Zoom in or choose a smaller area.`,
-        })
-        return
-      }
-      // Measured: ~6 kB per vector tile as served, ~40 kB per terrain tile.
-      setCheck({ state: 'small', tiles: tiles.basemap.length + tiles.terrain.length, estimate: tiles.basemap.length * 6000 + tiles.terrain.length * 40000 })
+      setCheck(await planFor({ id, ...r }))
     } catch (err) {
       setCheck({ state: 'error', message: `Couldn't work out the size: ${lowerFirst(plainError(err))}` })
     }
+  }
+
+  /**
+   * One tap: the fire's map again, around today's perimeter with the same
+   * buffer, downloaded beside the old one. The old map stays, and keeps
+   * working offline, until the new one is complete and checked; then it is
+   * removed (lib/packs/follow.ts).
+   */
+  const updateFireMap = async (pack: PackManifest, state: Extract<FireAreaState, { kind: 'grown' }>) => {
+    setUpdating((u) => ({ ...u, [pack.id]: { checking: true } }))
+    try {
+      const id = await packDownloads.freeId(state.fireNumber)
+      const req: AreaRequest = { id, name: pack.name, fireNumber: state.fireNumber, area: { rings: state.rings, bufferM: pack.bufferKm * 1000 }, replaces: pack.id }
+      const planned = await planFor(req)
+      if (planned.state === 'cut') void packDownloads.start(planned.planned)
+      else if (planned.state === 'small') void packDownloads.startSmall(req, small)
+      else throw new Error(planned.state === 'error' ? planned.message : 'This map can’t be updated now.')
+      setUpdating((u) => ({ ...u, [pack.id]: { newId: id } }))
+      onNotify(`Updating ${pack.name}. The map you have stays until the new one is complete.`)
+    } catch (err) {
+      setUpdating((u) => ({ ...u, [pack.id]: { problem: `Couldn’t update: ${lowerFirst(plainError(err))}` } }))
+    }
+  }
+
+  /** The note under a fire's map: does it still hold the fire? */
+  const followNote = (packId: string) => {
+    void watched
+    const pack = packRegistry.packs.find((p) => p.id === packId)
+    const state = fireAreaWatch.states.get(packId)
+    const up = updating[packId]
+    // Started here, or found on the list after a restart (its job names this map).
+    const running =
+      (up?.newId && (packDownloads.active.has(up.newId) || packRegistry.jobs.some((j) => j.id === up.newId))) ||
+      packRegistry.jobs.some((j) => j.replaces === packId)
+    if (!pack || !state) return null
+    if (running) return <div className="pack-follow">Updating: this map stays until the new one is complete.</div>
+    if (state.kind === 'grown') {
+      return (
+        <div className="pack-follow">
+          <span className="warn">
+            Fire {state.fireNumber} has grown: {formatArea(state.haSaved * 10_000)} when saved, {formatArea(state.haNow * 10_000)} now.
+            {state.fireOutside ? ' Part of the fire is outside this map.' : ' This map no longer reaches as far around it.'}
+          </span>
+          {up?.problem && <div className="warn">{up.problem}</div>}
+          <button className="btn small primary" disabled={up?.checking} onClick={() => void updateFireMap(pack, state)}>
+            {up?.checking ? 'Working out the size…' : `Update: about ${formatMB(state.extraBytes)} more`}
+          </button>
+        </div>
+      )
+    }
+    if (state.kind === 'covered') return <div className="pack-follow">Covers fire {state.fireNumber} as it is now ({formatArea(state.haNow * 10_000)}).</div>
+    if (state.kind === 'out') {
+      return (
+        <div className="pack-follow">
+          Fire {state.fireNumber} is out. You can delete this map to free {formatMB(state.bytes)}; nothing is deleted unless you do.
+        </div>
+      )
+    }
+    return null
   }
 
   const download = async () => {
@@ -279,6 +344,7 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
                         {!r.done && active && (active.progress.waiting ? `Waiting for signal… ${pct}%` : `Downloading ${pct}% of ${formatMB(active.progress.total)}`)}
                         {!r.done && !active && r.job?.state === 'failed' && <span className="warn">Stopped: {r.job.error}</span>}
                         {!r.done && !active && r.job?.state !== 'failed' && `Paused · ${formatMB(packRegistry.sizes.get(r.id) ?? 0)} of ${formatMB(r.bytes)}`}
+                        {r.done && followNote(r.id)}
                       </div>
                       {!r.done && active && (
                         <div className="pack-bar">

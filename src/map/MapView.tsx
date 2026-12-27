@@ -90,6 +90,8 @@ interface MapViewProps {
   liveFires: LiveFires | null
   /** Show/hide the BCWS perimeter polygons (points stay visible). */
   showLivePerimeters: boolean
+  /** The fires' edge on an earlier day (YYYY-MM-DD), drawn dashed over today's, or null. */
+  earlierEdge?: { day: string; data: FeatureCollection } | null
   userFeatures: UserFeature[]
   /** Ids of layers not drawn (hidden themselves or under a hidden parent). */
   hiddenLayerIds: Set<string>
@@ -145,6 +147,7 @@ export default function MapView({
   onSaveMeasure,
   liveFires,
   showLivePerimeters,
+  earlierEdge = null,
   userFeatures,
   hiddenLayerIds,
   showGrid,
@@ -179,6 +182,8 @@ export default function MapView({
   const [measurePoints, setMeasurePoints] = useState<Position[]>([])
   const liveFiresRef = useRef<LiveFires | null>(liveFires)
   liveFiresRef.current = liveFires
+  const earlierEdgeRef = useRef(earlierEdge)
+  earlierEdgeRef.current = earlierEdge
   const liveTrackRef = useRef<LiveTrackDraw>({ points: trackPoints, breaks: trackBreaks ?? [], settled: null })
   liveTrackRef.current.points = trackPoints
   liveTrackRef.current.breaks = trackBreaks ?? []
@@ -509,6 +514,8 @@ export default function MapView({
       syncMapLayers(map, mapLayersRef.current)
       addGridLayers(map)
       addLiveFireLayers(map)
+      addEarlierEdgeLayers(map)
+      setEarlierEdge(map, earlierEdgeRef.current)
       addUserFeatureLayers(map)
       addFenceLayers(map)
       addTrackLayers(map)
@@ -637,6 +644,13 @@ export default function MapView({
     if (!map || !loadedRef.current) return
     setLiveFireData(map, liveFires)
   }, [liveFires])
+
+  // The edge on an earlier day, dashed, with its date along it.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !loadedRef.current) return
+    setEarlierEdge(map, earlierEdge)
+  }, [earlierEdge])
 
   // Toggle BCWS perimeter polygons independently of the fire points.
   useEffect(() => {
@@ -937,6 +951,56 @@ function addLiveFireLayers(map: MlMap) {
       'text-halo-width': 1.5,
     },
   })
+}
+
+/**
+ * An earlier day's fire edge: a dashed dark line on a light casing, so it
+ * shows on light streets and dark satellite alike, over today's coloured
+ * edge, with its date written along it ("Dec 24"). Map colours, like the
+ * fire status colours above, aren't part of the two looks (src/theme.css).
+ */
+const EARLIER_CASING = '#ffffff'
+const EARLIER_LINE = '#111111'
+
+function addEarlierEdgeLayers(map: MlMap) {
+  map.addSource('earlier-edge', { type: 'geojson', data: EMPTY_FC, attribution: LIVE_FIRES_CREDIT })
+  const hidden = { visibility: 'none' as const }
+  map.addLayer({ id: 'earlier-edge-casing', type: 'line', source: 'earlier-edge', layout: hidden, paint: { 'line-color': EARLIER_CASING, 'line-width': 4, 'line-opacity': 0.85 } })
+  map.addLayer({
+    id: 'earlier-edge-line',
+    type: 'line',
+    source: 'earlier-edge',
+    layout: hidden,
+    paint: { 'line-color': EARLIER_LINE, 'line-width': 2, 'line-dasharray': [2, 1.5] },
+  })
+  map.addLayer({
+    id: 'earlier-edge-label',
+    type: 'symbol',
+    source: 'earlier-edge',
+    layout: {
+      ...hidden,
+      'symbol-placement': 'line',
+      'symbol-spacing': 350,
+      'text-field': ['get', 'label'],
+      'text-font': ['Noto Sans Regular'],
+      'text-size': 13,
+      'text-optional': true,
+    },
+    paint: { 'text-color': EARLIER_LINE, 'text-halo-color': EARLIER_CASING, 'text-halo-width': 2 },
+  })
+}
+
+function setEarlierEdge(map: MlMap, edge: { day: string; data: FeatureCollection } | null) {
+  const source = map.getSource('earlier-edge') as maplibregl.GeoJSONSource | undefined
+  const label = edge ? new Date(`${edge.day}T12:00:00Z`).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : ''
+  source?.setData(
+    edge
+      ? { type: 'FeatureCollection', features: edge.data.features.map((f) => ({ ...f, properties: { ...f.properties, label } })) }
+      : EMPTY_FC,
+  )
+  for (const id of ['earlier-edge-casing', 'earlier-edge-line', 'earlier-edge-label']) {
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', edge ? 'visible' : 'none')
+  }
 }
 
 function setLiveFireData(map: MlMap, data: LiveFires | null) {

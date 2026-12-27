@@ -1,0 +1,44 @@
+import { useEffect, useRef, useSyncExternalStore } from 'react'
+import type { LiveFires } from '../lib/livefires'
+import { fireAreaWatch } from '../lib/packs/fire-watch'
+import { formatMB } from '../lib/packs/format'
+import { packRegistry } from '../lib/packs/registry'
+
+const hasFirePacks = () => packRegistry.packs.some((p) => !!p.fireNumber)
+
+/** Is there an offline map saved from a fire on this phone? Then the fires are kept current even with their layer off. */
+export function useHasFirePacks(): boolean {
+  useEffect(() => void packRegistry.load(), [])
+  return useSyncExternalStore((fn) => packRegistry.subscribe(fn), hasFirePacks)
+}
+
+/**
+ * Hands the fires to the watch (lib/packs/fire-watch.ts) as they update, and
+ * says once per map, while the app is open, when a fire has outgrown an
+ * offline map saved from it.
+ */
+export function useFireAreaNotices(fires: LiveFires | null, notify: (message: string) => void): void {
+  const told = useRef(new Set<string>())
+  const notifyRef = useRef(notify)
+  notifyRef.current = notify
+
+  useEffect(() => {
+    fireAreaWatch.setFires(fires ? { points: fires.points, perimeters: fires.perimeters, checkedAt: fires.fetchedAt } : null)
+  }, [fires])
+
+  useEffect(
+    () =>
+      fireAreaWatch.subscribe(() => {
+        for (const [id, s] of fireAreaWatch.states) {
+          if (s.kind !== 'grown' || told.current.has(id)) continue
+          told.current.add(id)
+          const pack = packRegistry.packs.find((p) => p.id === id)
+          notifyRef.current(
+            `Fire ${s.fireNumber} has grown past the offline map${pack ? ` “${pack.name}”` : ''}. ` +
+              `Update it in Offline maps (about ${formatMB(s.extraBytes)} more).`,
+          )
+        }
+      }),
+    [],
+  )
+}

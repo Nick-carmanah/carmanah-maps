@@ -1,0 +1,273 @@
+import { fetchWithin, serverError } from '../net'
+import { dayOf, feedDayKey, feedIndexKey, isKept, parseFeedDoc, parseFeedIndex, sha256OfText, type FeedIndex } from './format.ts'
+import type { FeedSource, GetJson } from './source.ts'
+import { expireDays, readDay, readDays, readLatest, storedDayKeys, writeDay, writeLatest, type StoredCopy, type StoredDay } from './store.ts'
+
+/**
+ * Keeping a daily feed current on the phone (docs/daily-fire-data.md §1).
+ *
+ * **Our bucket first, the publisher as the fallback.** With a bucket
+ * (`VITE_FEEDS_URL`, or `VITE_PACKS_URL` when that is unset), a refresh asks
+ * for the feed's index.json (about 1 kB). If the newest day is the copy the
+ * phone already has, that is all it costs; otherwise it fetches that day's
+ * file and checks its sha256 against the index. The bucket is one host
+ * (the one the offline maps come from), its copies are already checked and
+ * trimmed by the daily job, and it has the days a phone missed.
+ *
+ * The phone goes to the publisher itself (the source's `fetchDirect`) when
+ * there is no bucket (the test website today), when the bucket can't be
+ * reached, or when the job's last check is over BUCKET_MAX_AGE_MS old: a job
+ * that has stopped never leaves crews with an older picture than the
+ * publisher's own. What comes straight from the publisher is checked the
+ * same way the job checks it, and a copy that isn't believable next to the
+ * one on the phone is not taken.
+ *
+ * A refresh that fails changes nothing: the copy on the phone stays, and is
+ * shown with its age.
+ */
+
+function normalise(url: string): string {
+  const u = url.trim()
+  return !u ? '' : u.endsWith('/') ? u : `${u}/`
+}
+
+/** The bucket the feeds are read from: '' for none. */
+export const FEEDS_URL: string = normalise(
+  ((import.meta.env.VITE_FEEDS_URL as string | undefined) || (import.meta.env.VITE_PACKS_URL as string | undefined)) ?? '',
+)
+
+/** The job runs hourly; past three hours without a check from it, the publisher is asked directly. */
+export const BUCKET_MAX_AGE_MS = 3 * 3600_000
+
+/**
+ * A copy the phone wouldn't take: broken, too big, or not believable. Not a
+ * network failure. `plain` is what may be shown (a source's own plain
+ * reason, like "BC Wildfire Service listed no fires…"); the message and its
+ * cause are for the console.
+ */
+export class FeedRejected extends Error {
+  readonly rejected = true
+  constructor(
+    message: string,
+    readonly plain?: string,
+    options?: { cause?: unknown },
+  ) {
+    super(message, options)
+  }
+}
+
+export const isRejected = (err: unknown): err is FeedRejected => (err as { rejected?: unknown } | null)?.rejected === true
+
+export interface RefreshDeps {
+  /** Bucket base URL ('' for none). */
+  base?: string
+  /** Within the app's time limit by default. */
+  fetch?: (url: string, init?: RequestInit) => Promise<Response>
+  now?: () => number
+}
+
+export interface RefreshResult<D> {
+  /** updated: a new copy is saved; current: the one on the phone is still the newest; kept: couldn't update. */
+  status: 'updated' | 'current' | 'kept'
+  copy: StoredCopy<D> | null
+  /** Why it couldn't update (status 'kept'). */
+  problem?: unknown
+  /** Earlier days fetched from the bucket this time. */
+  filled: string[]
+}
+
+const defaultFetch = (url: string, init?: RequestInit) => fetchWithin(url, init)
+
+/** JSON from a publisher or the bucket, within the app's time limit; `who` names it in errors. */
+export function phoneGetJson(who: string, fetchImpl: NonNullable<RefreshDeps['fetch']> = defaultFetch): GetJson {
+  return jsonGetter(fetchImpl, who)
+}
+
+function jsonGetter(fetchImpl: NonNullable<RefreshDeps['fetch']>, who: string): GetJson {
+  return async (url) => {
+    const res = await fetchImpl(url, { cache: 'no-cache' })
+    if (!res.ok) throw serverError(res, who)
+    try {
+      return await res.json()
+    } catch {
+      throw new FeedRejected(`${who} sent something that isn't data`)
+    }
+  }
+}
+
+async function getText(fetchImpl: NonNullable<RefreshDeps['fetch']>, url: string, maxBytes: number): Promise<string> {
+  const res = await fetchImpl(url)
+  if (!res.ok) throw serverError(res, 'The fire data server')
+  const declared = Number(res.headers.get('content-length') ?? NaN)
+  if (declared > maxBytes) {
+    void res.body?.cancel().catch(() => {})
+    throw new FeedRejected(`a day's file is ${declared} bytes, over the ${maxBytes} this app takes`)
+  }
+  const text = await res.text()
+  if (text.length > maxBytes) throw new FeedRejected(`a day's file is over the ${maxBytes} bytes this app takes`)
+  return text
+}
+
+/** A copy on the phone, read back without trusting it. null if there is none or it doesn't read. */
+export async function readFeed<D>(source: FeedSource<D, unknown>): Promise<StoredCopy<D> | null> {
+  try {
+    const stored = await readLatest<unknown>(source.id)
+    if (!stored || stored.feed !== source.id || typeof stored.fetchedAt !== 'number') return null
+    return { ...stored, data: source.parse(stored.data), checkedAt: typeof stored.checkedAt === 'number' ? stored.checkedAt : stored.fetchedAt }
+  } catch (err) {
+    console.warn(`Saved ${source.name} unreadable:`, err)
+    return null
+  }
+}
+
+/** The earlier days on the phone, newest first, each read back without trusting it. */
+export async function readFeedDays<H>(source: Pick<FeedSource<unknown, H>, 'id' | 'parseHistory'>): Promise<StoredDay<H>[]> {
+  const out: StoredDay<H>[] = []
+  for (const d of await readDays<unknown>(source.id).catch(() => [])) {
+    try {
+      out.push({ ...d, data: source.parseHistory(d.data) })
+    } catch {
+      // A day that doesn't read is left out.
+    }
+  }
+  return out
+}
+
+/** The days kept on the phone, newest first, without their data: cheap to list. */
+export async function feedDayList(source: Pick<FeedSource, 'id'>): Promise<string[]> {
+  return (await storedDayKeys(source.id).catch(() => [] as string[])).sort().reverse()
+}
+
+/** One earlier day, read back without trusting it; null if it isn't there or doesn't read. */
+export async function readFeedDay<H>(source: Pick<FeedSource<unknown, H>, 'id' | 'parseHistory'>, day: string): Promise<StoredDay<H> | null> {
+  try {
+    const d = await readDay<unknown>(source.id, day)
+    return d && d.feed === source.id ? { ...d, data: source.parseHistory(d.data) } : null
+  } catch {
+    return null
+  }
+}
+
+/** Save a new copy as the one shown, and as its day's entry. */
+async function save<D>(source: FeedSource<D, unknown>, copy: StoredCopy<D>): Promise<void> {
+  await writeLatest(copy as StoredCopy)
+  await writeDay({ feed: source.id, day: copy.day, fetchedAt: copy.fetchedAt, data: source.history(copy.data) })
+}
+
+/** A day's file from the bucket, checked against the index's size and sha256, then read without trusting it. */
+async function fetchDay<D>(source: FeedSource<D, unknown>, base: string, entry: FeedIndex['days'][number], fetchImpl: NonNullable<RefreshDeps['fetch']>) {
+  if (entry.bytes > source.maxBytes) throw new FeedRejected(`the ${entry.day} file is ${entry.bytes} bytes, over the ${source.maxBytes} this app takes`)
+  // By its sha256, so no cache along the way can hand back an older copy.
+  const text = await getText(fetchImpl, `${base}${feedDayKey(source.id, entry.day)}?v=${entry.sha256.slice(0, 16)}`, source.maxBytes)
+  if (sha256OfText(text) !== entry.sha256) throw new FeedRejected(`the ${entry.day} file didn't match its checksum`)
+  let doc
+  try {
+    doc = parseFeedDoc(JSON.parse(text), source.id)
+  } catch (cause) {
+    throw new FeedRejected(`the ${entry.day} file is broken`, undefined, { cause })
+  }
+  if (doc.day !== entry.day) throw new FeedRejected(`the ${entry.day} file says it is for ${doc.day}`)
+  let data: D
+  try {
+    data = source.parse(doc.data)
+  } catch (cause) {
+    throw new FeedRejected(`the ${entry.day} file's data is broken`, undefined, { cause })
+  }
+  return { doc, data }
+}
+
+/** Earlier days the bucket has and the phone doesn't (it was out of signal): each fetched once. */
+async function fillDays<D>(source: FeedSource<D, unknown>, base: string, index: FeedIndex, today: string, fetchImpl: NonNullable<RefreshDeps['fetch']>): Promise<string[]> {
+  const have = new Set(await storedDayKeys(source.id))
+  const filled: string[] = []
+  for (const entry of index.days) {
+    if (have.has(entry.day) || !isKept(entry.day, today)) continue
+    try {
+      const { doc, data } = await fetchDay(source, base, entry, fetchImpl)
+      await writeDay({ feed: source.id, day: entry.day, fetchedAt: Date.parse(doc.fetchedAt), data: source.history(data) })
+      filled.push(entry.day)
+    } catch (err) {
+      // Tried again at the next refresh.
+      console.warn(`${source.name}: ${entry.day} not fetched:`, err)
+    }
+  }
+  return filled
+}
+
+let running = new Map<string, Promise<RefreshResult<unknown>>>()
+
+/** Bring a feed up to date. One refresh per feed at a time: a second call while one runs gets its result. */
+export function refreshFeed<D>(source: FeedSource<D, unknown>, deps: RefreshDeps = {}): Promise<RefreshResult<D>> {
+  const already = running.get(source.id)
+  if (already) return already as Promise<RefreshResult<D>>
+  const p = doRefresh(source, deps).finally(() => running.delete(source.id))
+  running.set(source.id, p as Promise<RefreshResult<unknown>>)
+  return p
+}
+
+/** Tests: forget refreshes in flight. */
+export function resetRefreshes(): void {
+  running = new Map()
+}
+
+async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): Promise<RefreshResult<D>> {
+  const base = deps.base ?? FEEDS_URL
+  const fetchImpl = deps.fetch ?? defaultFetch
+  const now = (deps.now ?? Date.now)()
+  const today = dayOf(now)
+  const prev = await readFeed(source)
+  let problem: unknown = null
+  let index: FeedIndex | null = null
+  let filled: string[] = []
+  const done = async (r: Omit<RefreshResult<D>, 'filled'>): Promise<RefreshResult<D>> => {
+    if (index && base) filled = await fillDays(source, base, index, today, fetchImpl).catch(() => [])
+    await expireDays(source.id, today).catch(() => [])
+    return { ...r, filled }
+  }
+
+  if (base) {
+    try {
+      index = parseFeedIndex(await jsonGetter(fetchImpl, 'The fire data server')(`${base}${feedIndexKey(source.id)}`, 'index'), source.id)
+      const checkedAt = Date.parse(index.checkedAt)
+      const newest = index.days[0]
+      if (!newest) throw new FeedRejected('the server has no copy yet')
+      if (now - checkedAt > BUCKET_MAX_AGE_MS) throw new FeedRejected(`the server's copy was last checked ${Math.round((now - checkedAt) / 3600_000)} h ago`)
+      if (prev && prev.from === 'bucket' && prev.sha256 === newest.sha256) {
+        // Nothing new: the copy on the phone was current when the job last checked.
+        const copy = { ...prev, checkedAt: Math.max(prev.checkedAt, Math.min(checkedAt, now)) }
+        await writeLatest(copy as StoredCopy)
+        return done({ status: 'current', copy })
+      }
+      const { doc, data } = await fetchDay(source, base, newest, fetchImpl)
+      const fetchedAt = Date.parse(doc.fetchedAt)
+      if (prev && fetchedAt < prev.fetchedAt && prev.from === 'direct' && now - prev.fetchedAt < BUCKET_MAX_AGE_MS) {
+        // The phone fetched from the publisher more recently than the job did: keep its own.
+        return done({ status: 'current', copy: prev })
+      }
+      const copy: StoredCopy<D> = { feed: source.id, day: doc.day, fetchedAt, checkedAt: Math.max(fetchedAt, Math.min(checkedAt, now)), from: 'bucket', sha256: newest.sha256, data }
+      await save(source, copy)
+      return done({ status: 'updated', copy })
+    } catch (err) {
+      problem = err
+    }
+  }
+
+  if (!source.fetchDirect) return done({ status: 'kept', copy: prev, problem })
+  try {
+    const getJson = jsonGetter(fetchImpl, source.publisher)
+    let data: D
+    try {
+      data = await source.fetchDirect(getJson)
+    } catch (err) {
+      // Broken data from the publisher is a rejection, not a lost signal.
+      throw (err as { failure?: unknown })?.failure || isRejected(err) ? err : new FeedRejected(`${source.publisher} sent broken data`, undefined, { cause: err })
+    }
+    const why = source.implausible(data, prev ? { data: prev.data, fetchedAt: prev.fetchedAt } : null, now)
+    if (why) throw new FeedRejected(why, why)
+    const copy: StoredCopy<D> = { feed: source.id, day: today, fetchedAt: now, checkedAt: now, from: 'direct', data }
+    await save(source, copy)
+    return done({ status: 'updated', copy })
+  } catch (err) {
+    return done({ status: 'kept', copy: prev, problem: err })
+  }
+}

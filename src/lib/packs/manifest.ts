@@ -61,6 +61,11 @@ export interface PackManifest {
   /** Credits for everything in the pack, as shown on the map. */
   attribution: string
   madeBy: 'builder' | 'app'
+  /**
+   * An update of a fire's map: the id of the older map of the same fire it
+   * replaces, removed once this one is complete (./follow.ts).
+   */
+  replaces?: string
 }
 
 export interface CatalogSource {
@@ -194,6 +199,7 @@ export function parseManifest(raw: unknown): PackManifest {
     bytes: files.reduce((s, f) => s + f.bytes, 0),
     attribution: typeof m.attribution === 'string' ? m.attribution.slice(0, 1000) : '',
     madeBy: m.madeBy === 'app' ? 'app' : 'builder',
+    ...(isPackId(m.replaces) && m.replaces !== m.id ? { replaces: m.replaces } : {}),
   }
 }
 

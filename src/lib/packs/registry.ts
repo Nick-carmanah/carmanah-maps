@@ -3,6 +3,7 @@ import { openSharedPackFiles, type FileStore } from '../storage/files'
 import { latToTileY, lonToTileX } from './area.ts'
 import { parseManifest, type PackFile, type PackManifest, type PackSource } from './manifest.ts'
 import { tidyOldPersonalPacks } from './my-area.ts'
+import { finishReplacements } from './follow.ts'
 
 /**
  * The offline packs on this phone: `maps/_packs/<packId>/` in the shared
@@ -23,6 +24,8 @@ export interface JobSummary {
   bytesTotal: number
   state: 'running' | 'paused' | 'failed'
   error?: string
+  /** An update of a fire's map: the older map it replaces once complete (./follow.ts). */
+  replaces?: string
 }
 
 class FileStoreSource implements Source {
@@ -121,6 +124,8 @@ export class PackRegistry {
         console.warn('Old "My area" packs not renamed:', err)
         return []
       })
+      // A fire map's update that finished as the app stopped: its old map goes now (./follow.ts).
+      await finishReplacements(this.files).catch((err) => console.warn('Old offline maps not removed yet:', err))
     }
     const packs: PackManifest[] = []
     const jobs: JobSummary[] = []

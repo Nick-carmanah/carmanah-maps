@@ -1,0 +1,137 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { FEEDS_URL, readFeed, refreshFeed, type RefreshDeps, type RefreshResult } from '../lib/feeds/client'
+import type { FeedSource } from '../lib/feeds/source'
+import type { StoredCopy } from '../lib/feeds/store'
+
+/**
+ * A daily feed, kept current by itself (docs/daily-fire-data.md §1) while
+ * it is `wanted`, with nobody tapping refresh:
+ *
+ *  - when the page starts, when it comes back to the front, and when the
+ *    phone gets signal back: if the copy is older than START_STALE_MS;
+ *  - while the page stays open and in front: every hour with the bucket
+ *    (an unchanged hour costs ~1 kB), every three hours straight from the
+ *    publisher (each check downloads all of BC's fires: ~50 kB gzipped
+ *    today, up to ~4 MB in a season like 2023). BC Wildfire Service changes
+ *    a fire's status and size through the day and its perimeters mostly
+ *    once a day, after the night's flights, so a crew sees a change within
+ *    an hour or two either way.
+ *
+ * A refresh that fails is tried again at the next of those, not in a loop.
+ * The copy on the phone stays and is shown with its age.
+ */
+
+export const START_STALE_MS = 15 * 60_000
+const TICK_MS = 60_000
+
+export function refreshEvery(base: string): number {
+  return base ? 60 * 60_000 : 3 * 3600_000
+}
+
+export type RefreshWhy = 'start' | 'manual' | 'auto'
+
+export interface FeedState<D> {
+  /** The copy on the phone (null until read, or if there is none). */
+  copy: StoredCopy<D> | null
+  /** The phone's copy has been read (even if there was none). */
+  loaded: boolean
+  refreshing: boolean
+  /** Why the last refresh couldn't update; null after one that did. */
+  problem: unknown
+  refresh: (why?: RefreshWhy) => Promise<RefreshResult<D> | null>
+}
+
+export interface FeedOptions<D> {
+  /** Refresh by itself only while true. */
+  wanted: boolean
+  /** A copy an older version of the app kept elsewhere, moved into the feed's store once when there is none yet. */
+  legacy?: () => Promise<StoredCopy<D> | null>
+  onResult?: (result: RefreshResult<D>, why: RefreshWhy) => void
+  deps?: RefreshDeps
+}
+
+export function useFeed<D>(source: FeedSource<D, unknown>, opts: FeedOptions<D>): FeedState<D> {
+  const [copy, setCopy] = useState<StoredCopy<D> | null>(null)
+  const [loaded, setLoaded] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
+  const [problem, setProblem] = useState<unknown>(null)
+  const copyRef = useRef(copy)
+  copyRef.current = copy
+  const lastAttempt = useRef(-Infinity)
+  const optsRef = useRef(opts)
+  optsRef.current = opts
+
+  // The copy on the phone, offline or not.
+  useEffect(() => {
+    let live = true
+    void (async () => {
+      let c = await readFeed(source)
+      if (!c && optsRef.current.legacy) c = await optsRef.current.legacy().catch(() => null)
+      if (!live) return
+      setCopy((now) => now ?? c)
+      setLoaded(true)
+    })()
+    return () => {
+      live = false
+    }
+  }, [source])
+
+  const refresh = useCallback(
+    async (why: RefreshWhy = 'manual') => {
+      lastAttempt.current = Date.now()
+      setRefreshing(true)
+      try {
+        const r = await refreshFeed(source, optsRef.current.deps)
+        if (r.copy) setCopy(r.copy)
+        setProblem(r.status === 'kept' ? (r.problem ?? null) : null)
+        optsRef.current.onResult?.(r, why)
+        return r
+      } catch (err) {
+        // The phone's own store refused (full): nothing was changed.
+        setProblem(err)
+        return null
+      } finally {
+        setRefreshing(false)
+      }
+    },
+    [source],
+  )
+
+  const base = opts.deps?.base ?? FEEDS_URL
+  const maybe = useCallback(
+    (olderThan: number, why: RefreshWhy) => {
+      if (!optsRef.current.wanted) return
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return
+      const since = Math.max(copyRef.current?.checkedAt ?? -Infinity, lastAttempt.current)
+      if (Date.now() - since > olderThan) void refresh(why)
+    },
+    [refresh],
+  )
+
+  // At start, and whenever it becomes wanted (Live fires switched on).
+  useEffect(() => {
+    if (loaded && opts.wanted) maybe(START_STALE_MS, 'start')
+  }, [loaded, opts.wanted, maybe])
+
+  // Signal back, page back in front, and every hour (or three) while open.
+  useEffect(() => {
+    if (!loaded) return
+    const soon = () => maybe(START_STALE_MS, 'auto')
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') soon()
+    }
+    const every = refreshEvery(base)
+    const tick = setInterval(() => {
+      if (document.visibilityState !== 'hidden') maybe(every, 'auto')
+    }, TICK_MS)
+    window.addEventListener('online', soon)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(tick)
+      window.removeEventListener('online', soon)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [loaded, base, maybe])
+
+  return { copy, loaded, refreshing, problem, refresh }
+}

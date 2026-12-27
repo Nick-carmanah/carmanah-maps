@@ -82,6 +82,8 @@ export interface PackJob extends JobSummary {
   wasRunning?: boolean
   /** Cut: how reads were merged. A resume must re-plan with the same values. */
   reads?: { gap: number; max: number }
+  /** An update of a fire's map: the older map it replaces once complete (./follow.ts). */
+  replaces?: string
 }
 
 export interface Progress {
@@ -194,6 +196,8 @@ export interface AreaRequest {
   name: string
   fireNumber?: string
   area: PackArea
+  /** An update of a fire's map: the older map it replaces. */
+  replaces?: string
 }
 
 export interface PlannedDownload {
@@ -251,6 +255,7 @@ export async function planCut(
     created: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
     area: { rings: req.area.rings, bufferM: req.area.bufferM },
     reads,
+    ...(req.replaces ? { replaces: req.replaces } : {}),
     state: 'paused',
     bytesTotal: b.plan.totalLength + t.plan.totalLength,
     files: [
@@ -484,6 +489,7 @@ function manifestFor(job: PackJob): PackManifest {
     bytes: files.reduce((s, f) => s + f.bytes, 0),
     attribution: [...new Set(files.map((f) => f.attribution))].join('. '),
     madeBy: 'app',
+    ...(job.replaces ? { replaces: job.replaces } : {}),
   }
 }
 
@@ -528,6 +534,7 @@ export async function downloadSmallArea(
     kind: 'small',
     created: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
     area: { rings: req.area.rings, bufferM: req.area.bufferM },
+    ...(req.replaces ? { replaces: req.replaces } : {}),
     state: 'running',
     wasRunning: true,
     bytesTotal: 0,

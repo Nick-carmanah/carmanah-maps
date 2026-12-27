@@ -1,5 +1,17 @@
 import type { ReactNode } from 'react'
 import { formatAge } from '../lib/livefires'
+
+/** "Thu 24", or "Thu 24 Dec" in full: a BC date (YYYY-MM-DD) as people say it. */
+export function dayLabel(day: string, full = false): string {
+  const d = new Date(`${day}T12:00:00Z`)
+  return d.toLocaleDateString('en-CA', { weekday: 'short', day: 'numeric', ...(full ? { month: 'short' } : {}), timeZone: 'UTC' })
+}
+
+/** "18:05": when a copy was taken, in BC time. */
+function timeLabel(at: number): string {
+  const opts: Intl.DateTimeFormatOptions = { timeZone: 'America/Vancouver', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
+  return new Date(at).toLocaleTimeString('en-CA', opts)
+}
 import { ThemeRow } from './ThemeSetting'
 
 interface LayerPanelProps {
@@ -8,10 +20,17 @@ interface LayerPanelProps {
   liveEnabled: boolean
   liveFetchedAt: number | null
   liveRefreshing: boolean
+  /** Why the last update didn't happen, in a few words (the fires shown stay). */
+  liveNote?: string | null
   onToggleLive: () => void
   onRefreshLive: () => void
   livePerimetersEnabled: boolean
   onToggleLivePerimeters: () => void
+  /** Earlier days whose fire edge can be shown (YYYY-MM-DD, newest first), not today's. */
+  earlierDays?: string[]
+  /** The earlier day shown, and when its copy was taken; null for none. */
+  earlierDay?: { day: string; fetchedAt: number } | null
+  onEarlierDay?: (day: string | null) => void
   gridOn: boolean
   onToggleGrid: () => void
   basemap: 'streets' | 'satellite'
@@ -31,10 +50,14 @@ export default function LayerPanel({
   liveEnabled,
   liveFetchedAt,
   liveRefreshing,
+  liveNote,
   onToggleLive,
   onRefreshLive,
   livePerimetersEnabled,
   onToggleLivePerimeters,
+  earlierDays = [],
+  earlierDay = null,
+  onEarlierDay,
   gridOn,
   onToggleGrid,
   basemap,
@@ -92,8 +115,8 @@ export default function LayerPanel({
               {liveRefreshing
                 ? 'updating…'
                 : liveFetchedAt
-                  ? `updated ${formatAge(liveFetchedAt)}`
-                  : 'not loaded yet'}
+                  ? `updated ${formatAge(liveFetchedAt)}${liveNote ? ` · ${liveNote}` : ''}`
+                  : liveNote ?? 'not loaded yet'}
             </div>
           </span>
           <button onClick={onRefreshLive} disabled={liveRefreshing} aria-label="Refresh live fires">
@@ -110,6 +133,38 @@ export default function LayerPanel({
             title="Show/hide fire perimeters"
           />
           <span className="name">Fire perimeters</span>
+        </div>
+      )}
+      {!collapsed && liveEnabled && livePerimetersEnabled && onEarlierDay && (
+        <div className="layer-row sub-row earlier-row">
+          <span className="name">
+            Edge on an earlier day
+            <div className="meta">
+              {earlierDay
+                ? `Dashed: the edge on ${dayLabel(earlierDay.day, true)}, as of ${timeLabel(earlierDay.fetchedAt)}. Solid: today.`
+                : earlierDays.length
+                  ? 'Show where the edge was, against today’s.'
+                  : 'Kept here one a day, for 5 days, as fire data comes in.'}
+            </div>
+          </span>
+          {earlierDays.length > 0 && (
+            <span className="basemap-choice earlier-days" role="group" aria-label="Edge on an earlier day">
+              <button className={!earlierDay ? 'selected' : ''} aria-pressed={!earlierDay} onClick={() => onEarlierDay(null)}>
+                Off
+              </button>
+              {earlierDays.map((day) => (
+                <button
+                  key={day}
+                  className={earlierDay?.day === day ? 'selected' : ''}
+                  aria-pressed={earlierDay?.day === day}
+                  aria-label={`Edge on ${dayLabel(day, true)}`}
+                  onClick={() => onEarlierDay(day)}
+                >
+                  {dayLabel(day)}
+                </button>
+              ))}
+            </span>
+          )}
         </div>
       )}
       {!collapsed && (
