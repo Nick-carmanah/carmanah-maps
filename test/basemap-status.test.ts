@@ -425,6 +425,95 @@ describe('asking again on one bar', () => {
     expect(asked(others[0])).toBe(6)
   })
 
+  /** Tiles at zoom 12 near the view's middle (what the fake map holds as failed is set by hand). */
+  const near = (n: number) => {
+    const [x, y] = tileAt(map.center.lng, map.center.lat, 12)
+    return Array.from({ length: n }, (_, i) => ({ z: 12, x: x + i, y }))
+  }
+  const askedFor = (t: Tile) => network.mock.calls.filter((c) => String(c[0]) === urlOf(STREETS, t)).length
+  /** The streets server answers something every 2 s for this long: the app asks again on its own (at most every 10 s). */
+  async function serverAnswers(seconds: number) {
+    const hear = () => fetchWithin('https://tiles.openfreemap.org/x', {}, { fetch: (async () => new Response('x')) as unknown as typeof fetch })
+    for (let i = 0; i < seconds / 2; i++) {
+      await act(async () => void (await hear()))
+      await fire('sourcedata', tileEvent('openmaptiles', { z: 12, x: 0, y: 0 }))
+      await wait(2000)
+    }
+  }
+  /** These fail at once (no connection to them): rounds are quick, and only the budget stops them. */
+  const failAtOnce = () =>
+    network.mockImplementation((input: unknown) =>
+      answering.has(String(input)) ? Promise.resolve(new Response(new Uint8Array(8))) : Promise.reject(new TypeError('Failed to fetch')),
+    )
+
+  it('the view’s own tiles first: the coarser failed tiles MapLibre also holds (listed first) wait their turn', async () => {
+    const coarse = Array.from({ length: 12 }, (_, i) => ({ z: 6 + (i % 6), x: i, y: i }))
+    const own = near(4)
+    for (const t of [...coarse, ...own]) await fire('error', tileEvent('openmaptiles', t, noAnswer))
+    map.held = { openmaptiles: [...coarse, ...own] } // as MapLibre lists them: coarsest first
+    await act(() => status.retry())
+    await wait(50)
+    // The first four fetched (one bar carries four at once) are the view's own.
+    expect(network.mock.calls.map((c) => String(c[0])).sort()).toEqual(own.map((t) => urlOf(STREETS, t)).sort())
+  })
+
+  it('Try again while a round runs: a round of its own when that one ends, for the view then, worn-out tiles included; “Trying again…” throughout', async () => {
+    failAtOnce()
+    const [worn, current] = near(2)
+    for (const t of [worn, current]) await fire('error', tileEvent('openmaptiles', t, noAnswer))
+    map.held = { openmaptiles: [worn] }
+    await serverAnswers(60) // the app's own five, used up
+    expect(askedFor(worn)).toBe(5)
+    // The map moves on: a new failed tile, whose server never answers. A round of the app's own starts for it.
+    map.held = { openmaptiles: [worn, current] }
+    network.mockImplementation((input: unknown) => (String(input) === urlOf(STREETS, current) ? new Promise<Response>(() => {}) : Promise.reject(new TypeError('Failed to fetch'))))
+    await wait(10_000)
+    await serverAnswers(2)
+    expect(askedFor(current)).toBe(1)
+    expect(askedFor(worn)).toBe(5) // worn out: not in the app's own rounds
+    // Try again, while that round waits on its tile.
+    await act(() => status.retry())
+    await wait(2000)
+    expect(askedFor(worn)).toBe(5) // nothing yet: one round at a time
+    expect(status.retrying).toBe(true)
+    await wait(6000) // the running round gives up on its tile: the asked-for round runs
+    expect(askedFor(worn)).toBe(6)
+    expect(askedFor(current)).toBe(2)
+    expect(status.retrying).toBe(true) // still waiting on the current tile
+    await wait(8100)
+    expect(status.retrying).toBe(false)
+  })
+
+  it('Try again doesn’t use up the app’s own five', async () => {
+    failAtOnce()
+    const [t] = near(1)
+    await fire('error', tileEvent('openmaptiles', t, noAnswer))
+    map.held = { openmaptiles: [t] }
+    for (let i = 0; i < 3; i++) {
+      await act(() => status.retry())
+      await wait(100)
+    }
+    expect(askedFor(t)).toBe(3)
+    await serverAnswers(80)
+    expect(askedFor(t)).toBe(3 + 5)
+  })
+
+  it('a tile MapLibre let go of and holds as failed again gets a fresh five (and its count isn’t kept meanwhile)', async () => {
+    failAtOnce()
+    const [t, other] = near(2)
+    for (const x of [t, other]) await fire('error', tileEvent('openmaptiles', x, noAnswer))
+    map.held = { openmaptiles: [t] }
+    await serverAnswers(60)
+    expect(askedFor(t)).toBe(5)
+    // Out of the view: MapLibre lets it go (another failed tile keeps the rounds going).
+    map.held = { openmaptiles: [other] }
+    await serverAnswers(12)
+    // Back in view, and failed again.
+    map.held = { openmaptiles: [t, other] }
+    await serverAnswers(60)
+    expect(askedFor(t)).toBe(10)
+  })
+
   it('satellite tiles that failed in view are asked for again too, while satellite is showing', async () => {
     map.satellite = 'visible'
     const [x, y] = tileAt(map.center.lng, map.center.lat, 13)

@@ -144,7 +144,34 @@ describe('a tile fetched ahead of asking the map for it again', () => {
     const deps = { registry: new PackRegistry(async () => null), fetch: neverAnswers as unknown as typeof fetch, getCache: async () => undefined, setCache: async () => {} }
     const viaPack = await handlePackRequest({ url: `carmanah-pack://tile/basemap/12/650/1400?u=${encodeURIComponent(url)}` }, new AbortController(), deps)
     expect(new Uint8Array(viaPack.data as ArrayBuffer)).toEqual(new Uint8Array([4]))
-    expect(takePrefetched(url)).toBeNull() // once only
+    // Kept a few seconds more for the tile's other holders, then let go of.
+    expect(takePrefetched(url)).not.toBeNull()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(takePrefetched(url)).toBeNull()
+  })
+
+  it('two holders of one tile (on screen above zoom 14, and its zoom-14 copy) both get it from memory', async () => {
+    const { prefetchTile } = await import('../src/lib/tile-prefetch')
+    const { handleNetRequest } = await import('../src/lib/outside-tiles')
+    const url = 'https://tiles.openfreemap.org/planet/b/14/2600/5600.pbf'
+    expect(await prefetchTile(url, (async () => new Response(new Uint8Array([7, 8, 9]))) as unknown as typeof fetch)).toBe(true)
+    const ask = () => handleNetRequest({ url: `carmanah-net://tile?u=${encodeURIComponent(url)}` }, new AbortController())
+    // refreshTiles reloads both holders; MapLibre hands each answer to its worker, which empties the buffer it was given.
+    const first = await ask()
+    structuredClone(first.data, { transfer: [first.data] })
+    const second = await ask()
+    expect(first.data.byteLength).toBe(0)
+    expect(new Uint8Array(second.data)).toEqual(new Uint8Array([7, 8, 9]))
+    expect(neverAnswers).not.toHaveBeenCalled()
+  })
+
+  it('what is kept stays bounded, the oldest let go of first', async () => {
+    const { prefetchTile, takePrefetched } = await import('../src/lib/tile-prefetch')
+    const big = (async () => new Response(new Uint8Array(1024 * 1024))) as unknown as typeof fetch
+    const urls = Array.from({ length: 20 }, (_, i) => `https://tiles.openfreemap.org/planet/b/12/${700 + i}/1400.pbf`)
+    for (const u of urls) await prefetchTile(u, big)
+    expect(takePrefetched(urls[0])).toBeNull() // 20 MB asked for, 16 MB kept
+    expect(takePrefetched(urls[19])).not.toBeNull()
   })
 
   it('a tile that doesn’t come isn’t kept', async () => {

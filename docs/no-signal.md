@@ -119,18 +119,27 @@ this is: the commit it was built from and that commit's date, e.g.
   tile it is asked to load again as drawable while it waits, which hides the
   coarser tile drawn in its place and lets it go, so only tiles that came are
   handed to it as each comes, and the tile protocols give it them from
-  memory. Only tiles MapLibre still holds as failed are asked for, so only
-  the zoom it is drawing now: streets, terrain and (while it shows)
-  satellite, at most 12 per source a round, 4 at a time, the least tried
-  first. A move doesn't drop them (Locate following moves the map at every
+  memory. One tile from the server can be several tiles to MapLibre (above
+  zoom 14, the one on screen and its zoom-14 copy), all loaded again at
+  once, so every one gets it from memory: a tile is kept 5 s after the
+  first takes it, each take a copy (MapLibre hands it to its worker, which
+  empties it), at most 64 tiles and 16 MB in all. Only tiles MapLibre still
+  holds as failed are asked for: the view's own, and the coarser ones it
+  holds for them (it asks one zoom coarser at a time for a tile it lacks).
+  Streets, terrain and (while it shows) satellite, at most 12 per source a
+  round, 4 at a time: the least tried first, then the finest, so the view's
+  own come before coarser ones. A move doesn't drop them (Locate following moves the map at every
   fix): each tile is looked at again just before it is fetched, one the map
   has let go of is skipped, and those still held finish and are drawn.
   Tiles that failed are also asked for again once a tile arrives over the
   network from their server (not from a saved area or the website's cache),
   at most every 10 s, and again 10 s after a round that brought some but not
-  all. On its own the app asks for each tile five times at most (a tile
-  that comes in is done with); Try again and the phone's `online` always
-  ask. Where the map is looking follows the map whenever it settles, but
+  all. On its own the app asks for each tile five times at most, counted
+  while MapLibre holds it as failed (one it lets go of and that fails again
+  later starts afresh); Try again and the phone's `online` always ask, and
+  don't count. Either, while a round runs, gets a round of its own when that
+  one ends, for the view as it is then ("Trying again…" stays up meanwhile).
+  Where the map is looking follows the map whenever it settles, but
   changes only on a move of 32 px or more, so redraws (a track point, the
   blue dot) don't restart the "not saved" line's 4 s wait.
 - **Two MapLibre habits that hid the map on a weak bar.** The map's own
@@ -253,7 +262,19 @@ retry whenever the map moved.
 - The failed terrain and satellite tiles the app remembers (to ask again)
   have no size limit; each is a few bytes, and where MapLibre's list of
   tiles can be read they are let go of once the map stops holding them.
-- With Locate following, MapLibre drops and sends again its requests for
-  the tiles in view at every fix (on `main` too). The map draws once the
-  signal is back, but on a server that accepts and never answers those tiles
-  stay loading rather than failing, so no note shows while following.
+- With Locate following, a fix that moves the map about 15 m or more makes
+  MapLibre cancel the streets tiles still loading at zoom 15 and ask for them
+  again (on `main` too: its fly-to dips below zoom 15 for a frame). On a
+  slow bar those tiles don't arrive until following stops, and on a server
+  that never answers they stay loading rather than failing, so no note
+  shows while following. Walking pace is mostly unaffected, and saved areas
+  aren't. Its own fix is for another change.
+- Try again has no minimum gap between taps (a tap while a round runs waits
+  for it, so taps don't pile up requests).
+- When streets' server and terrain are both unreachable, Send this area's
+  map can be missing hill shading with no line saying so on the finished
+  screen.
+- One unsaved terrain tile that fails its check drops hill shading for the
+  whole of Send this area's page.
+- "Go to" with a long saved-area name can take the one-line note (while a
+  track's banner is up) onto two lines.
