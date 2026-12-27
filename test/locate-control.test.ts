@@ -31,9 +31,16 @@ class FakeMap {
   }
   _getUIString = (s: string) => s
   isZooming = () => false
+  isMoving = () => false
   getBearing = () => 0
+  getZoom = () => 15
   getMaxBounds = () => null
+  cameraForBounds = () => ({ zoom: 15 })
+  /** MapLibre's fly to you (the tap), or the follow's move of the middle (each fix after). */
   fitBounds() {
+    this.recentred++
+  }
+  jumpTo() {
     this.recentred++
   }
   /** Someone drags the map. */

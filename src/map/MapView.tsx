@@ -462,7 +462,8 @@ export default function MapView({
     // Pin symbols are drawn the first time a pin on the map needs one.
     serveSymbolImages(map)
 
-    // Location: MapLibre's control does the work, our Locate button drives it.
+    // Location: MapLibre's control does the work, our Locate button drives it,
+    // and after the tap the map follows without changing its zoom (locate.ts).
     const geolocate = new maplibregl.GeolocateControl({
       positionOptions: { enableHighAccuracy: true, timeout: 20_000 },
       trackUserLocation: true,
