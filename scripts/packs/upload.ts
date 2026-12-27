@@ -22,14 +22,17 @@ import { objectHeaders } from './layout.ts'
 export const REMOTE = process.env.R2_REMOTE || 'carmanah-r2'
 export const BUCKET = process.env.R2_BUCKET || 'carmanah-maps'
 
-function rclone(args: string[], inherit = false): string {
+export function rclone(args: string[], inherit = false): string {
   const out = spawnSync('rclone', args, { encoding: 'utf8', stdio: inherit ? 'inherit' : 'pipe' })
   if (out.error) throw new Error(`rclone isn't installed (brew install rclone): ${out.error.message}`)
   if (out.status !== 0) throw new Error(`rclone ${args[0]} failed${out.stderr ? `: ${out.stderr.trim().split('\n').pop()}` : ''}`)
   return out.stdout ?? ''
 }
 
-function checkRemote(): void {
+export function checkRemote(): void {
+  // Defined by environment variables (the daily feeds workflow: repository
+  // secrets, never a file): rclone reads them itself.
+  if (process.env[`RCLONE_CONFIG_${REMOTE.toUpperCase()}_TYPE`]) return
   const remotes = rclone(['listremotes']).split('\n').map((s) => s.trim())
   if (!remotes.includes(`${REMOTE}:`)) {
     throw new Error(`No rclone remote "${REMOTE}". Set it up as in docs/hosting-r2.md §4 (or set R2_REMOTE).`)

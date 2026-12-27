@@ -67,3 +67,7 @@ export async function getSharedCache<T>(key: string): Promise<T | undefined> {
 export async function setSharedCache(key: string, value: unknown): Promise<void> {
   await (await openSharedDb()).put('kv', value, key)
 }
+
+export async function removeSharedCache(key: string): Promise<void> {
+  await (await openSharedDb()).delete('kv', key)
+}

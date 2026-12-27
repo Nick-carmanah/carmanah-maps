@@ -136,8 +136,9 @@ beforeEach(async () => {
     storage.setItem(`carmanah-maps.${who}.track-gone.r-old-${who}`, '1')
     storage.setItem(`carmanah-maps.${who}.track-tail`, '[]')
   }
-  // Shared by everyone on the phone.
+  // Shared by everyone on the phone: the old live-fire cache, the daily fire data (docs/daily-fire-data.md) and offline maps.
   await seedDb('carmanah-maps', 'kv', { fetchedAt: 1 }, 'livefires')
+  await seedDb('carmanah-feeds', 'days', { feed: 'fires', day: '2026-07-01', fetchedAt: 1, data: [] }, 'fires/2026-07-01')
   file('maps/_packs/k61067-20260701/pack.json', '{}')
   file('maps/_packs/k61067-20260701/basemap.pmtiles', 'pack tiles')
   storage.setItem('carmanah.mapsContext.v1', JSON.stringify({ ownerId: 'u12' }))
@@ -169,7 +170,7 @@ describe('remove-person.js', () => {
     expect(removePerson.version).toBe(1)
     await removePerson('u1')
 
-    expect(await databases()).toEqual(['carmanah-maps', 'carmanah-maps.u12'])
+    expect(await databases()).toEqual(['carmanah-feeds', 'carmanah-maps', 'carmanah-maps.u12'])
     expect(cap.paths()).toEqual([
       'maps/_packs/k61067-20260701/basemap.pmtiles',
       'maps/_packs/k61067-20260701/pack.json',
@@ -191,6 +192,7 @@ describe('remove-person.js', () => {
     // Person 12's track being recorded is all still there.
     expect(await readAll('carmanah-maps.u12', 'kv')).toHaveLength(3)
     expect(await readAll('carmanah-maps', 'kv')).toEqual([{ fetchedAt: 1 }])
+    expect(await readAll('carmanah-feeds', 'days')).toEqual([{ feed: 'fires', day: '2026-07-01', fetchedAt: 1, data: [] }])
     expect(fetches).toEqual([])
   })
 
@@ -198,7 +200,7 @@ describe('remove-person.js', () => {
     const removePerson = loadScript()
     await removePerson('u1')
     await removePerson('u12')
-    expect(await databases()).toEqual(['carmanah-maps'])
+    expect(await databases()).toEqual(['carmanah-feeds', 'carmanah-maps'])
     expect(cap.paths().every((p) => p.startsWith('maps/_packs/'))).toBe(true)
     expect(keys(storage).filter((k) => k.startsWith('carmanah-maps.u'))).toEqual([])
   })
@@ -217,7 +219,7 @@ describe('remove-person.js', () => {
       await expect(removePerson(id), JSON.stringify(id)).rejects.toThrow(/not an owner id/)
     }
     await expect(removePerson(12 as unknown as string)).rejects.toThrow(/not an owner id/)
-    expect(await databases()).toEqual(['carmanah-maps', 'carmanah-maps.u1', 'carmanah-maps.u12'])
+    expect(await databases()).toEqual(['carmanah-feeds', 'carmanah-maps', 'carmanah-maps.u1', 'carmanah-maps.u12'])
     expect(cap.paths()).toHaveLength(6)
     expect(keys(storage)).toHaveLength(15)
   })
@@ -227,7 +229,7 @@ describe('remove-person.js', () => {
     cap.failNext('rmdir', () => new Error('disk busy'))
     await expect(removePerson('u1')).rejects.toThrow(/u1.*files: disk busy/)
     // The database and settings went anyway.
-    expect(await databases()).toEqual(['carmanah-maps', 'carmanah-maps.u12'])
+    expect(await databases()).toEqual(['carmanah-feeds', 'carmanah-maps', 'carmanah-maps.u12'])
     expect(keys(storage).some((k) => k.startsWith('carmanah-maps.u1.'))).toBe(false)
     cap.failNext('rmdir', () => undefined)
     await removePerson('u1')
@@ -239,7 +241,7 @@ describe('remove-person.js', () => {
     const removePerson = loadScript('no Filesystem')
     await expect(removePerson('u1')).rejects.toThrow(/u1.*files: the phone's file storage can't be reached/)
     // Their database and settings went; their files are still on the phone, so the call failed.
-    expect(await databases()).toEqual(['carmanah-maps', 'carmanah-maps.u12'])
+    expect(await databases()).toEqual(['carmanah-feeds', 'carmanah-maps', 'carmanah-maps.u12'])
     expect(keys(storage).some((k) => k.startsWith('carmanah-maps.u1.'))).toBe(false)
     expect(cap.paths().filter((p) => p.startsWith('maps/u1/'))).toHaveLength(2)
     // Run again with Filesystem there: done.
@@ -274,7 +276,7 @@ describe('remove-person.js', () => {
     const removePerson = loadScript('none')
     await removePerson('u1')
     expect(opfs.paths()).toEqual(['maps/_packs/k1/pack.json', 'maps/u12/library/map.pdf'])
-    expect(await databases()).toEqual(['carmanah-maps', 'carmanah-maps.u12'])
+    expect(await databases()).toEqual(['carmanah-feeds', 'carmanah-maps', 'carmanah-maps.u12'])
   })
 
   it('when another page holds the person’s database, says so after 10 s, and the database goes once that page lets go', async () => {
@@ -294,7 +296,7 @@ describe('remove-person.js', () => {
     expect(keys(storage).some((k) => k.startsWith('carmanah-maps.u1.'))).toBe(false)
     vi.useRealTimers()
     holder.close()
-    await vi.waitFor(async () => expect(await databases()).toEqual(['carmanah-maps', 'carmanah-maps.u12']))
+    await vi.waitFor(async () => expect(await databases()).toEqual(['carmanah-feeds', 'carmanah-maps', 'carmanah-maps.u12']))
   })
 
   it('with a map page open as person 1 and recording: the page lets go and writes nothing more, and what it wrote on the way out goes too', async () => {
@@ -327,7 +329,7 @@ describe('remove-person.js', () => {
     expect(page.owner.ownerReleased('u1')).toBe(true)
     page.prefs.writeOwnerPref('track-tail.r-u1.page3', '[[-120.3,50.6,5]]')
     expect(keys(storage).filter((k) => k.startsWith('carmanah-maps.u1.'))).toEqual([])
-    expect(await databases()).toEqual(['carmanah-maps', 'carmanah-maps.u12'])
+    expect(await databases()).toEqual(['carmanah-feeds', 'carmanah-maps', 'carmanah-maps.u12'])
     expect(keys(storage).filter((k) => k.startsWith('carmanah-maps.u12.'))).toHaveLength(6)
   })
 

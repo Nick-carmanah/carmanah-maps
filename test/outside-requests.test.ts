@@ -44,8 +44,11 @@ afterEach(() => {
 
 describe('live fires', () => {
   it('give up at 8 s, and say whether saved fires are shown or there are none', async () => {
-    const { fetchLiveFires, liveFiresProblem } = await import('../src/lib/livefires')
-    const { error } = await settlesAt(() => fetchLiveFires(), ANSWER_WAIT_MS)
+    const { liveFiresProblem } = await import('../src/lib/livefires')
+    const { firesSource } = await import('../src/lib/feeds/fires')
+    const { phoneGetJson } = await import('../src/lib/feeds/client')
+    // Straight from BC Wildfire Service, as the app fetches it with no bucket (src/lib/feeds/client.ts).
+    const { error } = await settlesAt(() => firesSource.fetchDirect!(phoneGetJson(firesSource.publisher)), ANSWER_WAIT_MS)
     expect(netFailure(error)).toBe('no-answer')
     expect(liveFiresProblem(error, null)).toBe(
       "Couldn't load live fires: the signal is too weak: BC Wildfire Service didn't answer. None are saved on this phone yet. Tap ↻ in Layers to try again when you have signal.",

@@ -1,8 +1,14 @@
 import type { FeatureCollection } from 'geojson'
-import { netFailure, fetchWithin, serverError } from './net'
+import { netFailure } from './net'
+import { isRejected } from './feeds/client'
+import { dayOf } from './feeds/format'
+import { whenLabel } from './feeds/age'
+import { firesSource, type FiresData } from './feeds/fires'
+import { writeDay, writeLatest, type StoredCopy } from './feeds/store'
+import { getSharedCache, removeSharedCache } from './storage/shared-db'
 
-// BC Wildfire Service public feature services (CORS-enabled, no key needed).
-const BASE = 'https://services6.arcgis.com/ubm4tcTYICKBpist/ArcGIS/rest/services'
+// Fetching, checking and keeping the fires current is the "fires" daily
+// feed now (src/lib/feeds/fires.ts, ./feeds/client.ts, docs/daily-fire-data.md).
 
 /**
  * The credit in the map's corner while fires are shown. Both layers ("Fire
@@ -17,32 +23,46 @@ export const LIVE_FIRES_CREDIT =
   '<a href="https://www2.gov.bc.ca/gov/content/data/policy-standards/open-data/open-government-licence-bc" target="_blank">Open Government Licence – British Columbia</a>'
 
 export interface LiveFires {
+  /** When the fires shown were last confirmed current. */
   fetchedAt: number
   points: FeatureCollection
   perimeters: FeatureCollection
 }
 
-async function queryLayer(service: string): Promise<FeatureCollection> {
-  const params = new URLSearchParams({
-    where: "FIRE_STATUS <> 'Out'",
-    outFields: '*',
-    outSR: '4326',
-    geometryPrecision: '5',
-    f: 'geojson',
-  })
-  // Within the app's time limit (src/lib/net.ts): a weak bar that never
-  // answers is told apart from no signal, and both end in about 8 s.
-  const res = await fetchWithin(`${BASE}/${service}/FeatureServer/0/query?${params}`)
-  if (!res.ok) throw serverError(res, 'BC Wildfire Service')
-  return res.json()
+/** The fires feed's copy, as the map draws it. */
+export function liveFiresOf(copy: StoredCopy<FiresData> | null): LiveFires | null {
+  return copy ? { fetchedAt: copy.checkedAt, points: copy.data.points, perimeters: copy.data.perimeters } : null
 }
 
-export async function fetchLiveFires(): Promise<LiveFires> {
-  const [points, perimeters] = await Promise.all([
-    queryLayer('BCWS_ActiveFires_PublicView'),
-    queryLayer('BCWS_FirePerimeters_PublicView'),
-  ])
-  return { fetchedAt: Date.now(), points, perimeters }
+/** Where versions before the daily feed kept their one copy (shared IndexedDB, `kv`). */
+const LEGACY_KEY = 'livefires'
+
+/**
+ * The copy an older version kept, moved once into the feed's store, then
+ * removed from where it was. All on the phone, no network: a phone updated
+ * with no signal still shows the fires it had. Called when the app starts
+ * and the feed's store has no copy yet (useFeed's `legacy`). null if there
+ * is none or it doesn't read.
+ */
+export async function legacyLiveFires(): Promise<StoredCopy<FiresData> | null> {
+  const old = await getSharedCache<{ fetchedAt?: unknown; points?: unknown; perimeters?: unknown }>(LEGACY_KEY).catch(() => undefined)
+  if (!old || typeof old.fetchedAt !== 'number') return null
+  let data: FiresData
+  try {
+    data = firesSource.parse({ points: old.points, perimeters: old.perimeters })
+  } catch {
+    return null
+  }
+  const copy: StoredCopy<FiresData> = { feed: 'fires', day: dayOf(old.fetchedAt), fetchedAt: old.fetchedAt, checkedAt: old.fetchedAt, from: 'direct', credit: firesSource.credit, data }
+  try {
+    await writeLatest(copy as StoredCopy)
+    await writeDay({ feed: 'fires', day: copy.day, fetchedAt: copy.fetchedAt, data: firesSource.history(data) })
+  } catch {
+    // The phone won't take the move (full): the old copy is shown anyway, and stays where it is for next time.
+    return copy
+  }
+  await removeSharedCache(LEGACY_KEY).catch(() => {})
+  return copy
 }
 
 /**
@@ -52,8 +72,11 @@ export async function fetchLiveFires(): Promise<LiveFires> {
  */
 export function liveFiresProblem(err: unknown, savedAt: number | null): string {
   const failure = netFailure(err)
-  const why =
-    failure === 'no-answer'
+  const why = isRejected(err)
+    ? err.plain
+      ? `what came back didn't look right (${err.plain})`
+      : "what came back didn't look right"
+    : failure === 'no-answer'
       ? "the signal is too weak: BC Wildfire Service didn't answer"
       : failure === 'server'
         ? "BC Wildfire Service isn't working right now"
@@ -61,6 +84,18 @@ export function liveFiresProblem(err: unknown, savedAt: number | null): string {
   return savedAt != null
     ? `Couldn't update live fires: ${why}. Showing the fires saved ${formatAge(savedAt)}.`
     : `Couldn't load live fires: ${why}. None are saved on this phone yet. Tap ↻ in Layers to try again when you have signal.`
+}
+
+/** The fires were fetched, but the phone wouldn't keep them (full, or private browsing). */
+export function liveFiresNotSaved(active: number): string {
+  return `Live fires updated (${active} active fires in BC), but this phone couldn't save them: it may be full. They're shown until the app closes.`
+}
+
+/** A few words for the Layers row, under the age: why the last update didn't happen. */
+export function liveFiresNote(err: unknown): string {
+  if (isRejected(err)) return "last update didn't look right, kept this one"
+  const failure = netFailure(err)
+  return failure === 'no-answer' ? 'signal too weak to update' : failure === 'server' ? "BC Wildfire Service isn't answering" : 'no signal to update'
 }
 
 /** "Out of Control" → red, etc. Mirrors BCWS map conventions. */
@@ -74,6 +109,8 @@ export const STATUS_COLORS: Record<string, string> = {
 export const STATUS_FALLBACK_COLOR = '#eab308'
 
 export function formatAge(fetchedAt: number): string {
+  // Dated ahead of this phone's clock (one that is behind): its time, not "just now".
+  if (fetchedAt > Date.now() + 10 * 60_000) return `at ${whenLabel(fetchedAt)}`
   const mins = Math.round((Date.now() - fetchedAt) / 60000)
   if (mins < 1) return 'just now'
   if (mins < 60) return `${mins} min ago`
