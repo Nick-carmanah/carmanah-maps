@@ -59,6 +59,8 @@ class FakeMap implements StatusMap {
   reloadFails = new Set<string>()
   /** Tiles MapLibre is loading again, per source (state 'expired'). */
   expired: Record<string, Tile[]> = {}
+  /** Tiles MapLibre is asking for, per source (state 'loading'; only where it can say what it holds). */
+  loading: Record<string, Tile[]> = {}
   refreshTiles(source: string, tiles?: Tile[]) {
     this.refreshed.push([source, tiles ?? []])
     const failing = (tiles ?? []).filter((t) => this.reloadFails.has(`${t.z}/${t.x}/${t.y}`))
@@ -100,17 +102,20 @@ class FakeMap implements StatusMap {
     const manager = (source: string) => {
       const errored = held?.[source] ?? []
       const expired = held ? (this.expired[source] ?? []) : []
+      const loading = held ? (this.loading[source] ?? []) : []
       const ids = [
         ...(source === 'openmaptiles' && drawn ? drawn : []).map((t) => `d:${t.z}/${t.x}/${t.y}`),
         ...errored.map((t) => `e:${t.z}/${t.x}/${t.y}`),
         ...expired.map((t) => `x:${t.z}/${t.x}/${t.y}`),
+        ...loading.map((t) => `l:${t.z}/${t.x}/${t.y}`),
       ]
       return {
         getRenderableIds: () => ids.filter((i) => i.startsWith('d:')),
         getIds: held ? () => ids : undefined,
         getTileByID: (id: string) => {
           const [z, x, y] = id.slice(2).split('/').map(Number)
-          return { state: id.startsWith('e:') ? 'errored' : id.startsWith('x:') ? 'expired' : 'loaded', tileID: { canonical: { z, x, y } } }
+          const state = { e: 'errored', x: 'expired', l: 'loading', d: 'loaded' }[id[0]]
+          return { state, tileID: { canonical: { z, x, y } } }
         },
       }
     }
@@ -210,26 +215,106 @@ describe('"no map" is said only once every streets tile in view has answered', (
     expect(status.cover).toBe('loading')
   })
 
-  it('a move that keeps to tiles that have all failed keeps the note, while MapLibre asks for coarser ones (Locate following moves the map at every fix)', async () => {
-    const before = map.view().tiles
-    for (const [x, y] of before) await fire('error', tileEvent('openmaptiles', { z: 12, x, y }, noAnswer))
+  /** The view's own tiles at zoom 12, all failed, as MapLibre holds them and as the hook heard. */
+  async function failHere(): Promise<Tile[]> {
+    const here = map.view().tiles.map(([x, y]) => ({ z: 12, x, y }))
+    map.held = { openmaptiles: [...here] }
+    for (const t of here) await fire('error', tileEvent('openmaptiles', t, noAnswer))
     map.sourceLoaded = true
     await fire('idle')
     expect(status.cover).toBe('blank')
+    return here
+  }
+
+  it('a move that keeps to tiles that have all failed keeps the note, while MapLibre asks for coarser ones (Locate following moves the map at every fix)', async () => {
+    const here = await failHere()
     // A fix 20 m on: the same tiles in view, and MapLibre asking for their zoom-11 stand-ins.
     map.center = { lng: map.center.lng + 0.0003, lat: map.center.lat }
-    expect(map.view().tiles).toEqual(before)
+    expect(map.view().tiles.map(([x, y]) => ({ z: 12, x, y }))).toEqual(here)
+    map.loading = { openmaptiles: here.map((t) => ({ z: 11, x: t.x >> 1, y: t.y >> 1 })) }
     map.sourceLoaded = false
     await fire('moveend')
     expect(status.cover).toBe('blank')
-    // The stand-ins fail too: still no map. One that loads would be drawn (two zooms coarser at most).
-    for (const [x, y] of before) await fire('error', tileEvent('openmaptiles', { z: 11, x: x >> 1, y: y >> 1 }, noAnswer))
+    // The stand-ins fail too: still no map. One that loads is drawn (two zooms coarser at most).
+    const parent = { z: 11, x: here[0].x >> 1, y: here[0].y >> 1 }
+    map.loading = {}
+    map.held!.openmaptiles.push(parent)
+    await fire('error', tileEvent('openmaptiles', parent, noAnswer))
     await wait(200)
     expect(status.cover).toBe('blank')
-    map.drawn = [{ z: 11, x: before[0][0] >> 1, y: before[0][1] >> 1 }]
-    await fire('sourcedata', tileEvent('openmaptiles', { z: 11, x: before[0][0] >> 1, y: before[0][1] >> 1 }))
+    map.held!.openmaptiles = map.held!.openmaptiles.filter((t) => t !== parent)
+    map.drawn = [parent]
+    await fire('sourcedata', tileEvent('openmaptiles', parent))
     await wait(200)
     expect(status.cover).toBe('drawn')
+  })
+
+  /** Away to new ground (MapLibre lets go of the failed tiles), then back: it asks for them afresh. */
+  async function awayAndBack(here: Tile[]) {
+    const home = { ...map.center }
+    map.center = { lng: -120, lat: 54.1 }
+    map.held = { openmaptiles: [] }
+    map.loading = { openmaptiles: map.view().tiles.map(([x, y]) => ({ z: 12, x, y })) }
+    map.sourceLoaded = false
+    await fire('moveend')
+    expect(status.cover).toBe('loading')
+    map.center = home
+    map.loading = { openmaptiles: [...here] }
+    await fire('moveend')
+  }
+
+  it('away and back after the tiles failed, signal back: no note while they are asked for again, then drawn', async () => {
+    const here = await failHere()
+    await awayAndBack(here)
+    expect(status.cover).toBe('loading')
+    await wait(1000)
+    expect(status.cover).toBe('loading')
+    const [first, ...rest] = here
+    map.loading = { openmaptiles: rest }
+    map.drawn = [first]
+    await fire('sourcedata', tileEvent('openmaptiles', first))
+    await wait(200)
+    expect(status.cover).toBe('drawn')
+  })
+
+  it('away and back with still no signal: the note again once the tiles asked for again have failed (coarser ones still on their way)', async () => {
+    const here = await failHere()
+    await awayAndBack(here)
+    expect(status.cover).toBe('loading')
+    map.loading = { openmaptiles: here.map((t) => ({ z: 11, x: t.x >> 1, y: t.y >> 1 })) }
+    for (const t of here) {
+      map.held!.openmaptiles.push(t)
+      await fire('error', tileEvent('openmaptiles', t, noAnswer))
+    }
+    await wait(200)
+    expect(status.cover).toBe('blank')
+  })
+
+  it('a retry round doesn’t take the note down while a tile is loaded again from memory', async () => {
+    const here = await failHere()
+    // It comes from the server, but MapLibre can't load it: 'expired' for a moment, then failed again.
+    const back = here[0]
+    map.reloadFails.add(`${back.z}/${back.x}/${back.y}`)
+    answering.add(urlOf(STREETS, back))
+    map.sourceLoaded = false
+    await act(() => status.retry())
+    await wait(1)
+    expect(map.expired.openmaptiles).toEqual([back])
+    await fire('moveend') // Locate following
+    expect(status.cover).toBe('blank')
+    await wait(50)
+    expect(status.cover).toBe('blank')
+  })
+
+  it('where MapLibre can’t say what it holds, its own word decides: what failed before doesn’t count after a move', async () => {
+    for (const [x, y] of map.view().tiles) await fire('error', tileEvent('openmaptiles', { z: 12, x, y }, noAnswer))
+    map.sourceLoaded = true
+    await fire('idle')
+    expect(status.cover).toBe('blank')
+    map.center = { lng: map.center.lng + 0.0003, lat: map.center.lat }
+    map.sourceLoaded = false
+    await fire('moveend')
+    expect(status.cover).toBe('loading')
   })
 
   it('a zoom-6 tile is all that is drawn at zoom 11: no map', async () => {

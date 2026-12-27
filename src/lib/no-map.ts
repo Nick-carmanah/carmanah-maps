@@ -120,19 +120,6 @@ export class BasemapWatch {
   }
 
   /**
-   * Has every tile of this view, at its own zoom, answered (loaded or
-   * failed)? MapLibre can still be asking for coarser ones to draw in place
-   * of those that failed: it does at each move (Locate following moves the
-   * map at every fix), one zoom at a time, each with its own wait.
-   */
-  answered(view: ViewTiles): boolean {
-    return view.tiles.every(([x, y]) => {
-      const k = key(view.z, x, y)
-      return this.failed.has(k) || this.loaded.has(k)
-    })
-  }
-
-  /**
    * Is the base map drawn in this view? `drawn` is what MapLibre is drawing
    * right now (its renderable tiles), when it can say; else the tiles this
    * watcher saw load, which can include some MapLibre has since let go.

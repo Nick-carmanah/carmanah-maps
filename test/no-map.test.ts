@@ -103,20 +103,6 @@ describe('is the base map drawn in view?', () => {
     expect(watch.failedTiles()).toContainEqual({ z: 12, x, y })
   })
 
-  it('says when every tile of a view, at its own zoom, has answered', () => {
-    const watch = new BasemapWatch()
-    const v = view(OUTSIDE, 12)
-    expect(v.tiles.length).toBeGreaterThan(1)
-    expect(watch.answered(v)).toBe(false)
-    const [[x0, y0], ...rest] = v.tiles
-    watch.tileLoaded(12, x0, y0)
-    // Coarser tiles don't count: they are MapLibre's stand-ins, not the view's own.
-    for (const [x, y] of rest) watch.tileFailed(11, x >> 1, y >> 1, 'no-answer')
-    expect(watch.answered(v)).toBe(false)
-    for (const [x, y] of rest) watch.tileFailed(12, x, y, 'no-answer')
-    expect(watch.answered(v)).toBe(true)
-  })
-
   it('past z14 the z14 tiles are drawn, enlarged', () => {
     expect(view(INSIDE, 17.4).z).toBe(14)
   })
