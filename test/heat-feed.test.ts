@@ -199,25 +199,50 @@ describe('is a fresh copy believable?', () => {
     expect(heatImplausible({ ...set, madeAt: NOW + 5 * H }, null, NOW)).toMatch(/in the future/)
   })
 
-  it('no, if a satellite gives none of the detections the last copy had from it that should still be in its file: judged satellite by satellite', () => {
+  const ACCEPT = " If NASA FIRMS's own map agrees, run the workflow by hand with accept_drop ticked to take it."
+  /** `n` detections from one satellite, all inside the window. */
+  const from = (sat: string, n: number): HeatSet => ({
+    ...set,
+    detections: Array.from({ length: n }, (_, i) => ({ ...set.detections.find((d) => d.sat === 'NOAA-20')!, sat, lon: -121 - i * 0.01, t: NOW - (i % 10) * H })),
+  })
+  const both = (a: HeatSet, b: HeatSet): HeatSet => ({ ...a, detections: [...a.detections, ...b.detections] })
+
+  it('no, if NASA’s files have nothing in BC where 20 or more are still due, and says how to take it anyway', () => {
     expect(heatImplausible(empty, { data: busy, fetchedAt: NOW }, NOW + H)).toBe(
-      "NASA FIRMS's NOAA-20 file gave none of the 300 detections the last copy had from it that should still be in it: most likely a gap at NASA.",
+      `NASA's files came back with no heat detections in BC, though the last copy had 300 that should still be in them: most likely a gap at NASA.${ACCEPT}`,
     )
     // However long since that copy was first fetched: NASA's 7-day files keep a detection 7 days.
-    expect(heatImplausible({ ...empty, madeAt: NOW + 8 * H }, { data: busy, fetchedAt: NOW - 20 * H }, NOW + 8 * H)).toMatch(/NOAA-20 file gave none/)
-    // One detection is enough: a quiet season's file can't lose one either.
-    const one = { ...set, detections: set.detections.filter((d) => d.sat === 'NOAA-20').slice(0, 1) }
-    expect(heatImplausible(empty, { data: one, fetchedAt: NOW }, NOW + H)).toMatch(/NOAA-20 file gave none of the 1 detections/)
-    // The other satellites still there don't make up for one missing.
-    const withoutModis = { ...set, madeAt: NOW + H, detections: set.detections.filter((d) => d.sensor !== 'modis') }
-    expect(withoutModis.detections.length).toBeGreaterThan(0)
-    expect(heatImplausible(withoutModis, { data: set, fetchedAt: NOW }, NOW + H)).toMatch(/^NASA FIRMS's MODIS file gave none of the \d+ detections/)
+    expect(heatImplausible({ ...empty, madeAt: NOW + 8 * H }, { data: busy, fetchedAt: NOW - 20 * H }, NOW + 8 * H)).toMatch(/no heat detections in BC/)
   })
 
-  it('yes, when the last copy’s detections from a satellite are past this one’s window, or either copy was thinned', () => {
+  it('no, also when either copy was thinned (a busy week): nothing at all is never "less heat"', () => {
+    expect(heatImplausible({ ...empty, thinned: 'repeats' }, { data: busy, fetchedAt: NOW }, NOW + H)).toMatch(/no heat detections in BC, though the last copy had 300/)
+    expect(heatImplausible(empty, { data: { ...busy, thinned: 'oldest' }, fetchedAt: NOW }, NOW + H)).toMatch(/no heat detections in BC, though the last copy had 300/)
+  })
+
+  it('no, if one satellite gives none of 20 or more the last copy had from it, while the others are still there: named', () => {
+    const next = { ...from('NOAA-21', 300), madeAt: NOW + H }
+    expect(heatImplausible(next, { data: both(from('NOAA-20', 300), from('NOAA-21', 300)), fetchedAt: NOW }, NOW + H)).toBe(
+      `NASA FIRMS's NOAA-20 file gave none of the 300 detections the last copy had from it that should still be in it: most likely a gap at NASA.${ACCEPT}`,
+    )
+    expect(heatImplausible(next, { data: both(from('NOAA-20', 20), from('NOAA-21', 5)), fetchedAt: NOW }, NOW + H)).toMatch(/NOAA-20 file gave none of the 20/)
+  })
+
+  it('yes, if NASA withdrew a few (a pass reprocessed): one, or 19, from a satellite gone is believable', () => {
+    const next = { ...from('NOAA-21', 5), madeAt: NOW + H }
+    expect(heatImplausible(next, { data: both(from('NOAA-20', 1), from('NOAA-21', 5)), fetchedAt: NOW }, NOW + H)).toBeNull()
+    expect(heatImplausible(next, { data: both(from('NOAA-20', 19), from('NOAA-21', 5)), fetchedAt: NOW }, NOW + H)).toBeNull()
+    // Everything gone, but fewer than 20 were due: a quiet season (an emptied file is caught by "no rows at all").
+    expect(heatImplausible(empty, { data: from('NOAA-20', 19), fetchedAt: NOW }, NOW + H)).toBeNull()
+    // The fixture's few MODIS detections gone, the rest still there.
+    const withoutModis = { ...set, madeAt: NOW + H, detections: set.detections.filter((d) => d.sensor !== 'modis') }
+    expect(heatImplausible(withoutModis, { data: set, fetchedAt: NOW }, NOW + H)).toBeNull()
+  })
+
+  it('yes, when the last copy’s detections are past this one’s window; one satellite gone after a thinned copy too', () => {
     expect(heatImplausible({ ...empty, madeAt: NOW + 3 * 24 * H }, { data: busy, fetchedAt: NOW }, NOW + 3 * 24 * H)).toBeNull()
-    expect(heatImplausible({ ...empty, thinned: 'repeats' }, { data: busy, fetchedAt: NOW }, NOW + H)).toBeNull()
-    expect(heatImplausible(empty, { data: { ...busy, thinned: 'oldest' }, fetchedAt: NOW }, NOW + H)).toBeNull()
+    const next = { ...from('NOAA-21', 300), madeAt: NOW + H }
+    expect(heatImplausible(next, { data: { ...both(from('NOAA-20', 300), from('NOAA-21', 300)), thinned: 'repeats' }, fetchedAt: NOW }, NOW + H)).toBeNull()
   })
 })
 

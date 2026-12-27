@@ -125,22 +125,44 @@ export function heatImplausible(next: HeatSet, prev: { data: HeatSet; fetchedAt:
   if (next.madeAt > now + H) return 'The heat detections say they were made in the future.'
   if (!prev) return null
   if (next.madeAt + 5 * 60_000 < prev.data.madeAt) return 'These heat detections are older than the ones already kept.'
-  // NASA's 7-day files keep a detection for 7 days. A satellite whose
-  // detections the last copy had, still inside this copy's window, and that
-  // now gives none at all: its file has lost them (a gap at NASA), not "the
-  // fires went out". Judged file by file, so one satellite missing can't
-  // pass for less heat. Not when either copy was thinned: thinning keeps the
-  // newest of a spot, whichever satellite saw it.
-  if (next.thinned !== 'none' || prev.data.thinned !== 'none') return null
+  // NASA's 7-day files keep a detection for 7 days. Detections the last copy
+  // had that are still inside this copy's window, and now gone, are a gap at
+  // NASA, not "the fires went out", once there are enough of them: NASA
+  // reprocesses a pass now and then and withdraws a detection or a few,
+  // which must not turn every run red (and hold the other satellites' heat
+  // back) until that detection's time leaves the window.
   const from = feedWindowStart(next.madeAt)
+  const due = (sats?: readonly string[]) => prev.data.detections.filter((d) => d.t >= from && (!sats || (d.sat != null && sats.includes(d.sat)))).length
+  // Nothing at all in BC where 20 or more are still due: whatever either copy was thinned to.
+  const stillDue = due()
+  if (next.detections.length === 0 && stillDue >= GAP_AT_NASA) {
+    return `NASA's files came back with no heat detections in BC, though the last copy had ${stillDue} that should still be in them: most likely a gap at NASA.${ACCEPT}`
+  }
+  // File by file, so one satellite missing can't pass for less heat. Not when
+  // either copy was thinned: thinning keeps the newest of a spot, whichever
+  // satellite saw it.
+  if (next.thinned !== 'none' || prev.data.thinned !== 'none') return null
   for (const file of FIRMS_CANADA_7D) {
-    const had = prev.data.detections.filter((d) => d.t >= from && d.sat != null && file.sats.includes(d.sat)).length
-    if (had > 0 && !next.detections.some((d) => d.sat != null && file.sats.includes(d.sat))) {
-      return `${file.what} gave none of the ${had} detections the last copy had from it that should still be in it: most likely a gap at NASA.`
+    const had = due(file.sats)
+    if (had >= GAP_AT_NASA && !next.detections.some((d) => d.sat != null && file.sats.includes(d.sat))) {
+      return `${file.what} gave none of the ${had} detections the last copy had from it that should still be in it: most likely a gap at NASA.${ACCEPT}`
     }
   }
   return null
 }
+
+/**
+ * How many of the last copy's detections, still due, must be gone before it
+ * is a gap at NASA rather than detections NASA withdrew: 20, the rule the
+ * first version had. A handful going missing is believable; in winter a
+ * satellite has a handful in BC at most (MODIS: 38 rows in all of Canada's
+ * 7-day file on 26 December 2026), so its file emptying is caught by the
+ * "no rows at all" check instead (firmsFileProblem).
+ */
+export const GAP_AT_NASA = 20
+
+/** Said with every refusal: how a person who has looked takes the copy anyway. */
+const ACCEPT = " If NASA FIRMS's own map agrees, run the workflow by hand with accept_drop ticked to take it."
 
 /**
  * The same data as before, apart from when it was fetched: then the job

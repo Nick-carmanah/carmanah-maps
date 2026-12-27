@@ -79,9 +79,10 @@ export interface RefreshDeps {
    */
   current?: StoredCopy<unknown> | null
   /**
-   * Still fetch earlier days? Asked before each one starts (default yes): a
-   * layer switched off meanwhile (heat detections) starts no more of them.
-   * One already coming finishes.
+   * Still fetch earlier days? Asked right before each one would start
+   * (default yes), so a no means one was left: a layer switched off
+   * meanwhile (heat detections) starts no more of them. One already coming
+   * finishes.
    */
   fillEarlierDays?: () => boolean
 }
@@ -290,9 +291,10 @@ async function fillDays<D>(
   const have = await readDayShas(source.id)
   const filled: string[] = []
   for (const entry of index.days) {
-    if (!more()) break
     if (entry.day === shown || !isKept(entry.day, today)) continue
     if (have.has(entry.day) && have.get(entry.day) === entry.sha256) continue
+    // Asked only when a day would be fetched: an answer of no means one was left.
+    if (!more()) break
     try {
       const { doc, data } = await fetchDay(source, base, entry, fetchImpl)
       await writeDay({ feed: source.id, day: entry.day, fetchedAt: Date.parse(doc.fetchedAt), data: source.history(data), sha256: entry.sha256 })

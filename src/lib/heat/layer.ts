@@ -290,7 +290,7 @@ export function heatStatus(set: HeatSet | null, now: number, opts: HeatStatusOpt
     const left = set ? ` · ${count(shown)} older shown, updated ${agoOrWhen(updatedAt(set), now)}` : ''
     return { line: `Some are dated after this phone's clock and aren't shown: check its date and time${left}.`, warn: true, shown }
   }
-  if (!set) return { line: 'None on this phone yet', warn: false, shown: 0 }
+  if (!set) return { line: 'No heat data on this phone yet', warn: false, shown: 0 }
   const at = updatedAt(set)
   const updated = `updated ${agoOrWhen(at, now)}`
   if (now - at > SHOWN_HOURS * 3_600_000) {
@@ -298,14 +298,17 @@ export function heatStatus(set: HeatSet | null, now: number, opts: HeatStatusOpt
   }
   const old = now - at > HEAT_OLD_AFTER_MS
   const span = heatSpan(set, now)
+  // "No heat seen" only over time looked at without a break: with a gap, from its end ("the last 5
+  // days" with a gap would claim the days the gap says are missing). The gap itself is said below.
+  const looked = span.gaps.length ? span.gaps[span.gaps.length - 1].to : span.from
   const what =
     shown > 0
       ? `${count(shown)} shown${span.full ? '' : `, data from ${whenLabel(span.from)}`}`
       : old
-        ? `no heat seen ${whenLabel(span.from)} to ${whenLabel(at)}`
-        : span.full
+        ? `no heat seen ${whenLabel(looked)} to ${whenLabel(at)}`
+        : span.full && !span.gaps.length
           ? 'no heat seen in the last 5 days'
-          : `no heat seen since ${whenLabel(span.from)}`
+          : `no heat seen since ${whenLabel(looked)}`
   // A gap: heat then has no mark, and must not read as "no heat here".
   const gaps = span.gaps.length ? ` · no data ${span.gaps.map((g) => `${whenLabel(g.from)} to ${whenLabel(g.to)}`).join(', ')}` : ''
   // Cut to the newest: places seen only earlier have no mark, and must not read as "no heat here".

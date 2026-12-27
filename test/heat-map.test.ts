@@ -144,7 +144,7 @@ describe('what the layer says', () => {
   })
 
   it('says how old the set on the phone is, and how many are shown', () => {
-    expect(heatStatus(null, NOW)).toEqual({ line: 'None on this phone yet', warn: false, shown: 0 })
+    expect(heatStatus(null, NOW)).toEqual({ line: 'No heat data on this phone yet', warn: false, shown: 0 })
     expect(heatStatus(null, NOW, { reading: true })).toEqual({ line: 'Reading the heat kept on this phone…', warn: false, shown: 0 })
     expect(heatStatus(SET, NOW + 2 * H)).toEqual({ line: 'Updated 2 h ago · 8 shown', warn: false, shown: 8 })
     expect(heatStatus(SET, NOW, { refreshing: true }).line).toBe('Updating…')
@@ -180,6 +180,18 @@ describe('what the layer says', () => {
     const status = heatStatus({ ...SET, covers: { from: NOW - 120 * H, gaps: [gap] } }, NOW + H)
     expect(status.line).toBe(`Updated 1 h ago · 8 shown · no data ${whenLabel(gap.from)} to ${whenLabel(gap.to)}`)
     expect(status.warn).toBe(true)
+  })
+
+  it('"in the last 5 days" is never said with a gap: "no heat seen" only since the gap, the gap still said', () => {
+    // Last updated on the 23rd, today's file came, the days between didn't.
+    const gap = { from: NOW - 69 * H, to: NOW - 12 * H }
+    const held = { ...SET, detections: [], covers: { from: NOW - 120 * H, gaps: [gap] } }
+    const status = heatStatus(held, NOW + 13 * 60_000)
+    expect(status.line).not.toContain('in the last 5 days')
+    expect(status.line).toBe(`Updated 13 min ago · no heat seen since ${whenLabel(gap.to)} · no data ${whenLabel(gap.from)} to ${whenLabel(gap.to)}`)
+    expect(status.warn).toBe(true)
+    // Old, with a gap: from the gap's end to the last check.
+    expect(heatStatus(held, NOW + 30 * H).line).toMatch(new RegExp(`^Old: updated 30 h ago · no heat seen ${whenLabel(gap.to)} to ${whenLabel(NOW)} · no data `))
   })
 
   it('a copy 4 days old with nothing left: "no heat seen" only over the time it looked at, never "the last 5 days"', () => {

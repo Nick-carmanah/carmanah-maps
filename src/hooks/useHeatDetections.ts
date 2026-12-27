@@ -60,6 +60,8 @@ export function useHeatDetections(notify: (message: string, isError?: boolean) =
   const notifyRef = useRef(notify)
   notifyRef.current = notify
   const toldNotSaved = useRef(false)
+  /** An earlier day was left because the layer was switched off: asked for again when it is switched on. */
+  const daysLeft = useRef(false)
 
   const onResult = useCallback((r: RefreshResult<HeatFileJson>, why: RefreshWhy) => {
     // Said when asked for (↻), or on switching on / opening with the layer on, if it is still on;
@@ -77,7 +79,12 @@ export function useHeatDetections(notify: (message: string, isError?: boolean) =
     read: enabled,
     onResult,
     // Earlier days (up to ~4.5 MB each) only while the layer is on: switched off, no more start.
-    deps: { fillEarlierDays: () => enabledRef.current },
+    deps: {
+      fillEarlierDays: () => {
+        if (!enabledRef.current) daysLeft.current = true
+        return enabledRef.current
+      },
+    },
   })
 
   // Which copy is on the phone: an hourly check that finds nothing new hands back the same copy as a new
@@ -165,9 +172,13 @@ export function useHeatDetections(notify: (message: string, isError?: boolean) =
     setEnabled(next)
     if (!next) return
     // Switched on, the copy is read and, if it is old, refreshed (useFeed). With none on the phone (a first
-    // download that failed), it is asked for at once, not 15 minutes after the last try.
+    // download that failed), or earlier days left when it was switched off, it is asked for at once, not 15
+    // minutes after the last try: a crew may drive out of signal first.
     askedOn.current = true
-    if (loaded && !held && navigator.onLine) void feedRefresh('start')
+    if (loaded && (!held || daysLeft.current) && navigator.onLine) {
+      daysLeft.current = false
+      void feedRefresh('start')
+    }
   }, [configured, loaded, held, feedRefresh])
 
   const refresh = useCallback(async () => {

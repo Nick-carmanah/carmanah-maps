@@ -122,9 +122,9 @@ function bucket() {
 const jobSource = heatFeedSource(Date.now, 0) as FeedSource<unknown, unknown>
 
 /** One run of the daily job for the heat feed, as the workflows run it. */
-async function job(root: string, nasa: ReturnType<typeof fakeNasa>, now: number) {
+async function job(root: string, nasa: ReturnType<typeof fakeNasa>, now: number, acceptDrop = false) {
   nasa.state.now = now
-  const [r] = await runFeeds({ root, sources: [jobSource], now, fetchImpl: nasa.fetch as typeof fetch, log: () => {} })
+  const [r] = await runFeeds({ root, sources: [jobSource], now, acceptDrop, fetchImpl: nasa.fetch as typeof fetch, log: () => {} })
   return r
 }
 
@@ -341,12 +341,48 @@ describe('each of NASA’s files judged on its own: a satellite missing never pa
     expect(r.reason).toBe("couldn't fetch from NASA FIRMS: NASA FIRMS's NOAA-20 file: 3 of its 3 rows couldn't be read, so NASA may have changed its layout.")
   })
 
-  it('a file that still has rows but has lost its satellite’s detections that should still be in it: not believable, and named', async () => {
-    const r = await secondRun((n) => n.state.lostBc.add(1))
+  it('NASA withdrew one detection (a pass reprocessed): written, the run green, the other satellites’ heat goes out', async () => {
+    const nasa = fakeNasa(seen)
+    const b = bucket()
+    await job(b.root, nasa, bc(20, 12, 17))
+    nasa.state.lostBc.add(1)
+    const r = await job(b.root, nasa, bc(20, 13, 17))
+    expect(r.status).toBe('written')
+    expect(dayFile(b.root, '2026-07-20').detections.map((d) => d.sat).sort()).toEqual(['Aqua', 'NOAA-20', 'NOAA-20'])
+    // And green the hour after.
+    expect((await job(b.root, nasa, bc(20, 14, 17))).status).toBe('unchanged')
+  })
+
+  /** 300 detections from NOAA-21 in BC, and NOAA-20's two. */
+  const busy: Seen[] = [...seen.filter((s) => s.sat !== 'N21' && s.sat !== 'A'), ...Array.from({ length: 300 }, (_, i): Seen => ({ lon: -120 - i * 0.002, lat: 52, seen: bc(20, 4), posted: bc(20, 7), sat: 'N21' }))]
+
+  it('300 from one satellite gone while the others stay: not believable, named, and the log says how to take it anyway', async () => {
+    const nasa = fakeNasa(busy)
+    const b = bucket()
+    await job(b.root, nasa, bc(20, 12, 17))
+    const before = readFileSync(join(b.root, 'feeds/heat/2026-07-20.json'), 'utf8')
+    nasa.state.lostBc.add(1)
+    const r = await job(b.root, nasa, bc(20, 13, 17))
     expect(r.status).toBe('failed')
     expect(r.reason).toBe(
-      "not believable, so nothing was changed: NASA FIRMS's NOAA-21 file gave none of the 1 detections the last copy had from it that should still be in it: most likely a gap at NASA.",
+      "not believable, so nothing was changed: NASA FIRMS's NOAA-21 file gave none of the 300 detections the last copy had from it that should still be in it: most likely a gap at NASA. If NASA FIRMS's own map agrees, run the workflow by hand with accept_drop ticked to take it.",
     )
+    expect(readFileSync(join(b.root, 'feeds/heat/2026-07-20.json'), 'utf8')).toBe(before)
+  })
+
+  it('accept_drop takes the refused copy, and the next run is green', async () => {
+    const nasa = fakeNasa(busy)
+    const b = bucket()
+    await job(b.root, nasa, bc(20, 12, 17))
+    nasa.state.lostBc.add(1)
+    const refused = await job(b.root, nasa, bc(20, 13, 17))
+    expect(refused.status).toBe('failed')
+    expect(refused.reason).toContain('run the workflow by hand with accept_drop ticked to take it')
+    // A person looked at NASA FIRMS's map, and ran it by hand with accept_drop.
+    expect((await job(b.root, nasa, bc(20, 13, 30), true)).status).toBe('written')
+    expect(dayFile(b.root, '2026-07-20').detections.every((d) => d.sat === 'NOAA-20')).toBe(true)
+    // The next hourly run (an hour after the one by hand): green.
+    expect((await job(b.root, nasa, bc(20, 15, 17))).status).toBe('unchanged')
   })
 
   it('a web page in place of a file: names which of the three', async () => {

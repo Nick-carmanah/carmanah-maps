@@ -232,6 +232,25 @@ describe('the Heat detections switch', () => {
     expect(fake.refreshes).toHaveLength(2)
   })
 
+  it('switched off and on again within 15 minutes: the earlier days left when it was switched off are asked for at once', async () => {
+    await mount()
+    await act(async () => state.toggle())
+    await settle()
+    expect(fake.refreshes).toHaveLength(1)
+    await act(async () => state.toggle())
+    // The refresh's earlier days, still to come, ask whether to go on: no, one is left.
+    expect(fake.deps[0].fillEarlierDays?.()).toBe(false)
+    await act(async () => void (await vi.advanceTimersByTimeAsync(60_000)))
+    await act(async () => state.toggle())
+    await settle()
+    expect(fake.refreshes).toHaveLength(2)
+    // Nothing left this time: switched off and on again, not asked again.
+    await act(async () => state.toggle())
+    await act(async () => state.toggle())
+    await settle()
+    expect(fake.refreshes).toHaveLength(2)
+  })
+
   it('before the earlier days are read, nothing is claimed about what the phone holds', async () => {
     let letGo!: () => void
     fake.holdDays = new Promise<void>((ok) => (letGo = ok))
