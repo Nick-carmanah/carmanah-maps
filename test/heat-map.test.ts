@@ -1,0 +1,447 @@
+/**
+ * Heat detections on the map: what is shown and how (src/map/heat-layers.ts),
+ * what is said about it (src/lib/heat/layer.ts), what a tap opens
+ * (src/map/tap-target.ts), the credit, and getting the file (src/lib/heat/load.ts).
+ */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { convertFiles } from '../src/lib/heat/convert'
+import { encodeHeatFile, MAX_FILE_BYTES, type HeatDetection, type HeatSet } from '../src/lib/heat/format'
+import {
+  AGE_STEPS,
+  ageStep,
+  agoText,
+  confidenceText,
+  detectionNotes,
+  frpText,
+  HEAT_CREDIT,
+  HEAT_NOTE,
+  heatPrintCredit,
+  heatProblem,
+  heatStatus,
+  LANCE_DISCLAIMER_URL,
+  localTimeText,
+  satelliteText,
+  squareText,
+  thinnedText,
+} from '../src/lib/heat/layer'
+import { fetchHeat, readSaved } from '../src/lib/heat/load'
+import { netError } from '../src/lib/net'
+import { attributionLines } from '../src/lib/send-area'
+import { formatDistance } from '../src/lib/units'
+import {
+  addHeatLayers,
+  HEAT_COLOURS_DEFAULT,
+  HEAT_LAYER_IDS,
+  HEAT_POINTS_SOURCE,
+  HEAT_SQUARES_SOURCE,
+  setHeatData,
+  HEAT_MAX_SQUARES,
+  HEAT_SQUARE_ZOOM,
+  HEAT_TAP_LAYERS,
+  heatLayerSpecs,
+  heatPointData,
+  heatSquareData,
+  squareRing,
+} from '../src/map/heat-layers'
+import { distanceM as geodesicDistance } from '../src/lib/geodesic'
+import { pickTapTarget, tapKind, tapRank } from '../src/map/tap-target'
+
+const fixture = (name: string) => readFileSync(join(import.meta.dirname, 'fixtures/heat', name), 'utf8')
+const NOW = Date.UTC(2026, 6, 20, 12, 0)
+const H = 3_600_000
+const { set: SET } = convertFiles([fixture('firms-viirs.csv'), fixture('firms-modis.csv')], { madeAt: NOW })
+const metres = (m: number) => formatDistance(m, { distance: 'metric' } as never)
+
+const det = (over: Partial<HeatDetection> = {}): HeatDetection => ({
+  lon: -121.5,
+  lat: 50.5,
+  t: NOW - H,
+  sensor: 'viirs',
+  sat: 'NOAA-20',
+  conf: 'nominal',
+  frp: 12.3,
+  scanKm: 0.41,
+  trackKm: 0.45,
+  ...over,
+})
+
+describe('age: four steps, never colour alone', () => {
+  it('puts a detection in its step by how old it is now, and leaves out what is older than 5 days', () => {
+    expect([0, 11.9, 12, 23.9, 24, 47.9, 48, 119.9, 120, 500].map((h) => ageStep(NOW - h * H, NOW))).toEqual([0, 0, 1, 1, 2, 2, 3, 3, -1, -1])
+    // A detection a little ahead of the phone's clock is new, not lost.
+    expect(ageStep(NOW + 10 * 60_000, NOW)).toBe(0)
+  })
+
+  it('gives each step its own size, and the newest a white middle, so the age shows without colour', () => {
+    const radii = AGE_STEPS.map((s) => s.radius)
+    expect(radii).toEqual([...radii].sort((a, b) => b - a))
+    expect(new Set(radii).size).toBe(4)
+    expect(AGE_STEPS.map((s) => s.core)).toEqual([true, false, false, false])
+    // Up close: the square gets fainter as it ages, and the oldest has a dashed edge.
+    expect(AGE_STEPS.map((s) => s.fillOpacity)).toEqual([...AGE_STEPS.map((s) => s.fillOpacity)].sort((a, b) => b - a))
+    expect(AGE_STEPS.map((s) => s.dashed)).toEqual([false, false, false, true])
+    expect(AGE_STEPS.map((s) => s.label)).toEqual(['Last 12 hours', '12 to 24 hours ago', '1 to 2 days ago', '2 to 5 days ago'])
+  })
+
+  it('says how long ago in words', () => {
+    expect([0, 0.4 * H, 25 * 60_000, 5 * H, 47 * H, 50 * H].map((ago) => agoText(NOW - ago, NOW))).toEqual([
+      'just now',
+      '24 min ago',
+      '25 min ago',
+      '5 h ago',
+      '47 h ago',
+      '2 days ago',
+    ])
+  })
+
+  it('says the local time, with its zone', () => {
+    expect(localTimeText(Date.UTC(2026, 8, 23, 10, 28), 'en-CA', 'America/Vancouver')).toMatch(/Wed.*Sep.*23.*3:28.*PDT/)
+    expect(localTimeText(Date.UTC(2026, 8, 23, 10, 28), 'en-CA', 'America/Edmonton')).toMatch(/4:28.*MDT/)
+  })
+})
+
+describe('one detection, in plain words', () => {
+  it('says the fire is somewhere inside the square, and how big the square is', () => {
+    expect(squareText(det(), metres)).toBe(
+      "Heat somewhere inside this square, about 410 m by 450 m. The mark is the square's middle, not the fire.",
+    )
+    expect(squareText(det({ scanKm: 0.38, trackKm: 0.37 }), metres)).toMatch(/^Heat somewhere inside this square, about 375 m across\./)
+    // A source that doesn't give the size: the sensor's own.
+    expect(squareText(det({ scanKm: null, trackKm: null }), metres)).toMatch(/about 375 m across/)
+    expect(squareText(det({ sensor: 'modis', scanKm: null, trackKm: null }), metres)).toMatch(/about 1.00 km across/)
+  })
+
+  it('names the satellite, the confidence and the heat', () => {
+    expect(satelliteText(det())).toBe('VIIRS on NOAA-20')
+    expect(satelliteText(det({ sensor: 'modis', sat: null }))).toBe('MODIS')
+    expect(confidenceText('high')).toMatch(/^High/)
+    expect(confidenceText('low')).toMatch(/may be something else/)
+    expect(confidenceText(null)).toBe('Not given by this source')
+    expect([frpText(57.6), frpText(4.44), frpText(null)]).toEqual(['58 MW', '4.4 MW', null])
+  })
+
+  it('writes the notes of a pin made from it: what, when, by which satellite, and that the fire is inside the square', () => {
+    const notes = detectionNotes(det({ t: Date.UTC(2026, 6, 20, 9, 48) }), 'nasa-firms', metres)
+    expect(notes).toContain('Satellite heat detection (NASA FIRMS), seen 2026-07-20 09:48 UTC by VIIRS on NOAA-20.')
+    expect(notes).toContain('Heat somewhere inside this square')
+    expect(notes).toContain('Confidence: nominal.')
+    expect(notes).toContain('Fire radiative power: 12 MW.')
+  })
+})
+
+describe('what the layer says', () => {
+  it('has the note people need: not live, a few passes a day, cloud and smoke, not all wildfire, no mark isn’t no fire', () => {
+    const note = HEAT_NOTE.join(' ')
+    for (const words of ['Not live', 'a few times a day', 'Cloud and thick smoke hide heat', "aren't wildfire", "No mark doesn't mean no fire", 'not to make tactical calls']) {
+      expect(note).toContain(words)
+    }
+  })
+
+  it('says how old the set on the phone is, and how many are shown', () => {
+    expect(heatStatus(null, NOW)).toEqual({ line: 'Not loaded yet', warn: false, shown: 0 })
+    expect(heatStatus(SET, NOW + 2 * H)).toEqual({ line: 'Updated 2 h ago · 8 shown', warn: false, shown: 8 })
+    expect(heatStatus(SET, NOW, true).line).toBe('Updating…')
+  })
+
+  it('says when it is old, and when it is too old to show anything', () => {
+    // A day and a half later: the oldest ones have passed 5 days.
+    const old = heatStatus(SET, NOW + 36 * H)
+    expect(old.warn).toBe(true)
+    expect(old.line).toBe('Old: updated 36 h ago · 7 shown. Tap ↻ with signal.')
+    const gone = heatStatus(SET, NOW + 6 * 24 * H)
+    expect(gone).toEqual({ line: 'Nothing to show: updated 6 days ago, older than 5 days. Tap ↻ with signal.', warn: true, shown: 0 })
+    expect(heatStatus({ ...SET, detections: [] }, NOW).line).toBe('Updated just now · no heat seen in the last 5 days')
+  })
+
+  it('says when some were left out to keep the file small', () => {
+    expect(thinnedText(SET)).toBeNull()
+    expect(thinnedText({ ...SET, thinned: 'repeats', found: 211_865 })).toBe(
+      'A busy few days: where a spot was seen more than once, only the newest is shown (8 of 211,865 detections kept).',
+    )
+    expect(thinnedText({ ...SET, thinned: 'oldest', found: 300_000 })).toMatch(/only the newest are shown/)
+  })
+
+  it('says why it couldn’t update, and whether a saved set is still on the map', () => {
+    expect(heatProblem(netError('offline', 'x'), NOW - 3 * H, NOW)).toBe(
+      "Couldn't update heat detections: there is no signal. Showing the ones saved 3 h ago.",
+    )
+    expect(heatProblem(netError('no-answer', 'x'), null, NOW)).toMatch(/^Couldn't load heat detections: the signal is too weak.*None are saved on this phone yet/)
+    expect(heatProblem(netError('server', 'x', 503), null, NOW)).toMatch(/the server isn't working right now/)
+    expect(heatProblem(new Error('The heat detections file is from a newer version of the app.'), null, NOW)).toMatch(
+      /^Couldn't load heat detections: the heat detections file is from a newer version of the app\. None/,
+    )
+  })
+})
+
+describe('the credit', () => {
+  it('NASA FIRMS: "NASA FIRMS", linked, with the LANCE disclaimer', () => {
+    expect(HEAT_CREDIT['nasa-firms'].replace(/<[^>]+>/g, '')).toBe('Heat detections: NASA FIRMS (disclaimer)')
+    expect(HEAT_CREDIT['nasa-firms']).toContain(`href="${LANCE_DISCLAIMER_URL}"`)
+  })
+
+  it('NRCan CWFIS: the citation CWFIS asks for and the Open Government Licence – Canada, linked', () => {
+    const text = HEAT_CREDIT['nrcan-cwfis'].replace(/<[^>]+>/g, '')
+    expect(text).toContain(
+      'Canadian Forest Service. Canadian Wildland Fire Information System (CWFIS), Natural Resources Canada, Canadian Forest Service, Northern Forestry Centre, Edmonton, Alberta.',
+    )
+    expect(text).toContain('Contains information licensed under the Open Government Licence – Canada')
+    expect(HEAT_CREDIT['nrcan-cwfis']).toContain('href="https://open.canada.ca/en/open-government-licence-canada"')
+  })
+
+  it('goes on both of the map’s heat sources, which are hidden with nothing to show', () => {
+    const src = readFileSync(join(import.meta.dirname, '../src/map/heat-layers.ts'), 'utf8')
+    expect(src).toContain("map.addSource(HEAT_POINTS_SOURCE, { type: 'geojson', data: EMPTY, attribution: credit })")
+    expect(src).toContain("map.addSource(HEAT_SQUARES_SOURCE, { type: 'geojson', data: EMPTY, attribution: credit })")
+    expect(src).toContain('setHeatVisible(map, shownCount(set, now) > 0)')
+  })
+
+  it('is printed on a sent map with the time the set is from', () => {
+    expect(heatPrintCredit(SET)).toBe(
+      'Heat detections: NASA FIRMS, as of 2026-07-20 12:00 UTC, newest detection 2026-07-20 11:05 UTC. Each square is the satellite pixel that saw heat. Not for tactical decisions (LANCE disclaimer, earthdata.nasa.gov).',
+    )
+    const lines = attributionLines({ features: { type: 'FeatureCollection', features: [] }, liveFires: null, heat: { set: SET, at: NOW } })
+    expect(lines[lines.length - 1]).toBe(heatPrintCredit(SET))
+    expect(attributionLines({ features: { type: 'FeatureCollection', features: [] }, liveFires: null }).join(' ')).not.toContain('Heat')
+    expect(heatPrintCredit({ ...SET, source: 'nrcan-cwfis' })).toContain('Open Government Licence – Canada')
+  })
+})
+
+describe('on the map', () => {
+  it('draws one mark per detection, the newest last (on top), with its place in the set and when it was seen', () => {
+    const fc = heatPointData(SET)
+    expect(fc.features).toHaveLength(8)
+    expect(fc.features[fc.features.length - 1].properties).toEqual({ i: 0, t: SET.detections[0].t / 60_000 })
+    expect(fc.features[0].properties).toEqual({ i: 7, t: SET.detections[7].t / 60_000 })
+    expect(heatPointData(null).features).toEqual([])
+  })
+
+  /** What a layer's style makes of a detection seen `ago` before the clock: [shown, colour, radius]. */
+  const styled = (ago: number) => {
+    const specs = heatLayerSpecs(HEAT_COLOURS_DEFAULT, NOW)
+    const pt = specs.find((s) => s.id === 'heat-pt') as { filter: unknown[]; paint: Record<string, unknown> }
+    const t = (NOW - ago) / 60_000
+    const age = NOW / 60_000 - t
+    // The style's own expressions, worked by hand: ['<', age, 7200] and ['step', age, v0, 720, v1, …].
+    const [, , limit] = pt.filter as [string, unknown, number]
+    const step = (expr: unknown[]) => {
+      const [, , first, ...rest] = expr as [string, unknown, unknown, ...unknown[]]
+      let v = first
+      for (let k = 0; k < rest.length; k += 2) if (age >= (rest[k] as number)) v = rest[k + 1]
+      return v
+    }
+    return [age < limit, step(pt.paint['circle-color'] as unknown[])]
+  }
+
+  it('works out each mark’s age from the clock: newer marks red, then orange, yellow and grey; gone after 5 days', () => {
+    expect(styled(H)).toEqual([true, '#ef4444'])
+    expect(styled(13 * H)).toEqual([true, '#f97316'])
+    expect(styled(30 * H)).toEqual([true, '#facc15'])
+    expect(styled(100 * H)).toEqual([true, '#a8a29e'])
+    expect(styled(121 * H)[0]).toBe(false)
+    // Ahead of the phone's clock: new.
+    expect(styled(-10 * 60_000)).toEqual([true, '#ef4444'])
+  })
+
+  it('draws up close the square the satellite saw, its own size, around the reported middle', () => {
+    const ring = squareRing(det())
+    expect(ring).toHaveLength(5)
+    expect(ring[0]).toEqual(ring[4])
+    const ew = geodesicDistance(ring[0], ring[1])
+    const ns = geodesicDistance(ring[1], ring[2])
+    expect(ew).toBeGreaterThan(405)
+    expect(ew).toBeLessThan(415)
+    expect(ns).toBeGreaterThan(445)
+    expect(ns).toBeLessThan(455)
+    // MODIS with no size given: 1 km.
+    const modis = squareRing(det({ sensor: 'modis', scanKm: null, trackKm: null }))
+    expect(geodesicDistance(modis[0], modis[1])).toBeGreaterThan(990)
+    expect(geodesicDistance(modis[0], modis[1])).toBeLessThan(1010)
+  })
+
+  it('makes squares only for what is in view, newest on top, at most HEAT_MAX_SQUARES', () => {
+    const near = heatSquareData(SET, NOW, [-121.6, 50.4, -121.4, 50.6])
+    expect(near.features.map((f) => f.properties!.i)).toEqual([7, 6, 3, 2, 1])
+    expect(near.features[near.features.length - 1].properties).toEqual({ i: 1, t: SET.detections[1].t / 60_000, ago: '2 h' })
+    // Three days on, the two oldest there are past 5 days: no squares.
+    expect(heatSquareData(SET, NOW + 3 * 24 * H, [-121.6, 50.4, -121.4, 50.6]).features.map((f) => f.properties!.i)).toEqual([3, 2, 1])
+    expect(heatSquareData(SET, NOW, [-121.6, 50.4, -121.4, 50.6], 2).features.map((f) => f.properties!.i)).toEqual([2, 1])
+    expect(heatSquareData(SET, NOW, [0, 0, 1, 1]).features).toEqual([])
+    expect(HEAT_MAX_SQUARES).toBe(20_000)
+  })
+
+  it('shows marks zoomed out and squares from HEAT_SQUARE_ZOOM in, with a white ring under a dark edge', () => {
+    const specs = heatLayerSpecs(HEAT_COLOURS_DEFAULT, NOW)
+    const byId = Object.fromEntries(specs.map((s) => [s.id, s]))
+    for (const id of ['heat-pt-halo', 'heat-pt', 'heat-pt-core']) expect(byId[id].maxzoom).toBe(HEAT_SQUARE_ZOOM)
+    for (const id of ['heat-sq-fill', 'heat-sq-halo', 'heat-sq-line', 'heat-sq-line-old']) expect(byId[id].minzoom).toBe(HEAT_SQUARE_ZOOM)
+    // The ring is drawn under the mark, the white middle over it.
+    const order = specs.map((s) => s.id)
+    expect(order.indexOf('heat-pt-halo')).toBeLessThan(order.indexOf('heat-pt'))
+    expect(order.indexOf('heat-pt')).toBeLessThan(order.indexOf('heat-pt-core'))
+    expect(order.indexOf('heat-sq-halo')).toBeLessThan(order.indexOf('heat-sq-line'))
+    expect(JSON.stringify(byId['heat-sq-line-old'])).toContain('line-dasharray')
+    expect(HEAT_LAYER_IDS).toEqual(order)
+    // The printed map's are its own.
+    expect(heatLayerSpecs(HEAT_COLOURS_DEFAULT, NOW, 'print-').every((s) => s.id.startsWith('print-heat-') && 'source' in s && String(s.source).startsWith('print-heat-'))).toBe(true)
+  })
+
+  it('takes its colours from src/theme.css', () => {
+    const theme = readFileSync(join(import.meta.dirname, '../src/theme.css'), 'utf8')
+    AGE_STEPS.forEach((s, i) => expect(theme).toContain(`--heat-${s.key}: ${HEAT_COLOURS_DEFAULT.steps[i]};`))
+    expect(theme).toContain(`--heat-edge: ${HEAT_COLOURS_DEFAULT.edge};`)
+    expect(theme).toContain(`--heat-halo: ${HEAT_COLOURS_DEFAULT.halo};`)
+  })
+})
+
+describe('on a map, as time passes', () => {
+  /** Just enough of a MapLibre map to count what is sent to it. */
+  function fakeMap(zoom = 8) {
+    const sources = new Map<string, { attribution?: string; data: unknown; sent: number }>()
+    const layers = new Map<string, { visibility?: string; filter?: unknown; paint: Record<string, unknown> }>()
+    const map = {
+      getSource: (id: string) => {
+        const src = sources.get(id)
+        return (
+          src && {
+            setData: (data: unknown) => {
+              src.data = data
+              src.sent++
+            },
+          }
+        )
+      },
+      addSource: (id: string, spec: { attribution?: string; data: unknown }) => void sources.set(id, { ...spec, sent: 0 }),
+      removeSource: (id: string) => void sources.delete(id),
+      getLayer: (id: string) => layers.get(id),
+      addLayer: (spec: { id: string; filter?: unknown; paint?: Record<string, unknown> }) => void layers.set(spec.id, { filter: spec.filter, paint: { ...spec.paint } }),
+      removeLayer: (id: string) => void layers.delete(id),
+      setLayoutProperty: (id: string, _name: string, value: string) => void (layers.get(id)!.visibility = value),
+      setFilter: (id: string, filter: unknown) => void (layers.get(id)!.filter = filter),
+      setPaintProperty: (id: string, name: string, value: unknown) => void (layers.get(id)!.paint[name] = value),
+      getZoom: () => zoom,
+      getBounds: () => ({ getWest: () => -122, getEast: () => -121, getSouth: () => 50, getNorth: () => 51 }),
+    }
+    return { map: map as unknown as Parameters<typeof setHeatData>[0], sources, layers }
+  }
+
+  it('sends the points to the map once per set, and only re-ages them as the clock moves', () => {
+    const { map, sources, layers } = fakeMap()
+    addHeatLayers(map, NOW)
+    expect(layers.get('heat-pt')!.visibility).toBe('none')
+    setHeatData(map, SET, NOW)
+    expect(sources.get(HEAT_POINTS_SOURCE)!.sent).toBe(1)
+    expect(layers.get('heat-pt')!.visibility).toBe('visible')
+    const filterThen = JSON.stringify(layers.get('heat-pt')!.filter)
+    setHeatData(map, SET, NOW + 5 * 60_000)
+    setHeatData(map, SET, NOW + 10 * 60_000)
+    expect(sources.get(HEAT_POINTS_SOURCE)!.sent).toBe(1)
+    expect(JSON.stringify(layers.get('heat-pt')!.filter)).not.toBe(filterThen)
+    // A new set goes to the map.
+    setHeatData(map, { ...SET }, NOW + 10 * 60_000)
+    expect(sources.get(HEAT_POINTS_SOURCE)!.sent).toBe(2)
+  })
+
+  it('hides the layers, and so the credit, with nothing to show: off, or all older than 5 days', () => {
+    const { map, layers } = fakeMap()
+    addHeatLayers(map, NOW)
+    setHeatData(map, SET, NOW)
+    setHeatData(map, SET, NOW + 6 * 24 * H)
+    expect(layers.get('heat-pt')!.visibility).toBe('none')
+    setHeatData(map, null, NOW)
+    expect(HEAT_LAYER_IDS.every((id) => layers.get(id)!.visibility === 'none')).toBe(true)
+  })
+
+  it('credits the set’s own source, and changes the credit when the source does', () => {
+    const { map, sources } = fakeMap()
+    addHeatLayers(map, NOW)
+    setHeatData(map, SET, NOW)
+    expect(sources.get(HEAT_POINTS_SOURCE)!.attribution).toBe(HEAT_CREDIT['nasa-firms'])
+    setHeatData(map, { ...SET, source: 'nrcan-cwfis' }, NOW)
+    expect(sources.get(HEAT_POINTS_SOURCE)!.attribution).toBe(HEAT_CREDIT['nrcan-cwfis'])
+    expect(sources.get(HEAT_SQUARES_SOURCE)!.attribution).toBe(HEAT_CREDIT['nrcan-cwfis'])
+  })
+
+  it('makes squares only when zoomed in', () => {
+    const out = fakeMap(8)
+    addHeatLayers(out.map, NOW)
+    setHeatData(out.map, SET, NOW)
+    expect((out.sources.get(HEAT_SQUARES_SOURCE)!.data as { features: unknown[] }).features).toEqual([])
+    const close = fakeMap(12)
+    addHeatLayers(close.map, NOW)
+    setHeatData(close.map, SET, NOW)
+    expect((close.sources.get(HEAT_SQUARES_SOURCE)!.data as { features: unknown[] }).features.length).toBeGreaterThan(0)
+  })
+})
+
+describe('a tap', () => {
+  const hits = (...layerIds: string[]) => layerIds.map((id) => ({ layer: { id } }))
+  const opened = (...layerIds: string[]) => pickTapTarget(hits(...layerIds))?.layer.id
+
+  it('opens a heat detection’s details', () => {
+    for (const id of HEAT_TAP_LAYERS) expect(tapKind(id)).toBe('heat')
+    expect(tapRank('heat-sq-label')).toBeNull()
+    for (const id of ['heat-pt-halo', 'heat-pt-core', 'heat-sq-halo', 'heat-sq-line']) expect(tapRank(id), id).toBeNull()
+  })
+
+  it('opens a detection inside one of the person’s areas, under a line, or inside a fire’s perimeter', () => {
+    expect(opened('uf-fill', 'heat-sq-fill')).toBe('heat-sq-fill')
+    expect(opened('uf-line', 'heat-pt')).toBe('heat-pt')
+    expect(opened('live-perim-fill', 'heat-pt')).toBe('heat-pt')
+  })
+
+  it('leaves the person’s own pins, built-in pins and a fire’s point to win over the heat around them', () => {
+    expect(opened('heat-pt', 'uf-sym')).toBe('uf-sym')
+    expect(opened('heat-sq-fill', 'ref-pts')).toBe('ref-pts')
+    expect(opened('heat-pt', 'live-pts')).toBe('live-pts')
+  })
+
+  it('is caught a little way off: the map asks for heat marks near the finger too, nearest first', () => {
+    const view = readFileSync(join(import.meta.dirname, '../src/map/MapView.tsx'), 'utf8')
+    expect(view).toContain('pickTapTarget([...map.queryRenderedFeatures(e.point), ...heatNear(map, e.point)])')
+  })
+})
+
+describe('getting the file', () => {
+  const text = encodeHeatFile(SET)
+  const answer = (body: string, init: ResponseInit = {}) => (async () => new Response(body, init)) as unknown as typeof fetch
+
+  it('downloads and reads it', async () => {
+    const { set, text: kept } = await fetchHeat('https://example.test/heat.json', answer(text))
+    expect(set.detections).toHaveLength(8)
+    expect(kept).toBe(text)
+  })
+
+  it('says when the server fails', async () => {
+    await expect(fetchHeat('https://example.test/heat.json', answer('nope', { status: 503 }))).rejects.toMatchObject({ failure: 'server', status: 503 })
+  })
+
+  it('doesn’t read a file that says it is too big', async () => {
+    const big = answer(text, { headers: { 'content-length': String(MAX_FILE_BYTES + 1) } })
+    await expect(fetchHeat('https://example.test/heat.json', big)).rejects.toThrow(/too big/)
+  })
+
+  it('refuses something that isn’t a heat detections file', async () => {
+    await expect(fetchHeat('https://example.test/heat.json', answer('<html>Sign in</html>'))).rejects.toThrow(/isn't readable/)
+  })
+
+  it('reads the saved copy back, and nothing from one it can’t read', () => {
+    expect(readSaved({ text, savedAt: NOW })?.detections).toHaveLength(8)
+    expect(readSaved({ text: '{"format":"carmanah-heat-detections","version":9}', savedAt: NOW })).toBeNull()
+    expect(readSaved(undefined)).toBeNull()
+    expect(readSaved({ savedAt: NOW } as never)).toBeNull()
+  })
+})
+
+describe('with nowhere to get them from', () => {
+  it('isn’t offered at all: no row in Layers, nothing on the map', () => {
+    const app = readFileSync(join(import.meta.dirname, '../src/App.tsx'), 'utf8')
+    expect(app).toMatch(/heat=\{\s*heat\.configured && \(/)
+    const hook = readFileSync(join(import.meta.dirname, '../src/hooks/useHeatDetections.ts'), 'utf8')
+    expect(hook).toContain("const [enabled, setEnabled] = useState(() => configured && localStorage.getItem(ENABLED_KEY) === '1')")
+  })
+})
+
+// A set shaped as the app keeps it, for the type checker.
+export const _typed: HeatSet = SET

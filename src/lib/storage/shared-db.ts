@@ -19,9 +19,10 @@ export const SHARED_DB = 'carmanah-maps'
 /**
  * getCached/setCached keys (store.ts) that are shared caches, not anyone's
  * data. Every other key is personal and goes in the owner's database.
- * 'livefires' is App.tsx's LIVE_CACHE_KEY (BC Wildfire Service data).
+ * 'livefires' is App.tsx's LIVE_CACHE_KEY (BC Wildfire Service data);
+ * 'heatdetections' is useHeatDetections's (satellite heat, src/lib/heat).
  */
-export const SHARED_CACHE_KEYS: ReadonlySet<string> = new Set(['livefires'])
+export const SHARED_CACHE_KEYS: ReadonlySet<string> = new Set(['livefires', 'heatdetections'])
 
 /** Untyped: the legacy stores may or may not exist, depending on the phone's history. */
 export type SharedDB = IDBPDatabase<unknown>

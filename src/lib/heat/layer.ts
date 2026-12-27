@@ -1,0 +1,251 @@
+/**
+ * Heat detections on the map: what is shown, and what is said about it
+ * (docs/heat-detections.md). No drawing here: src/map/heat-layers.ts draws,
+ * components/HeatSheet.tsx and the Layers row say. This is the thinking.
+ */
+import { netFailure } from '../net'
+import { lowerFirst } from '../plain-errors'
+import { NOMINAL_KM, type Confidence, type HeatDetection, type HeatSet, type HeatSourceId } from './format'
+
+// ---- Age ---------------------------------------------------------------------------
+
+/**
+ * How old a detection is now, in four steps. Counted from the phone's clock,
+ * so a set downloaded yesterday shows yesterday's heat as a day old. Older
+ * than the last step isn't shown at all: Nick's rule, 4 or 5 days.
+ */
+export type AgeClass = 'h12' | 'h24' | 'd2' | 'd5'
+
+export interface AgeStep {
+  key: AgeClass
+  /** Up to this many hours old. */
+  upToH: number
+  /** For the key in Layers. */
+  label: string
+  /** The mark's size on the map, px, when zoomed out. Smaller as it gets older: not colour alone. */
+  radius: number
+  /** The newest have a white middle. */
+  core: boolean
+  /** How solid its square is up close. */
+  fillOpacity: number
+  /** The square's edge is dashed for the oldest. */
+  dashed: boolean
+}
+
+export const AGE_STEPS: readonly AgeStep[] = [
+  { key: 'h12', upToH: 12, label: 'Last 12 hours', radius: 6, core: true, fillOpacity: 0.7, dashed: false },
+  { key: 'h24', upToH: 24, label: '12 to 24 hours ago', radius: 5, core: false, fillOpacity: 0.55, dashed: false },
+  { key: 'd2', upToH: 48, label: '1 to 2 days ago', radius: 4, core: false, fillOpacity: 0.4, dashed: false },
+  { key: 'd5', upToH: 120, label: '2 to 5 days ago', radius: 3, core: false, fillOpacity: 0.25, dashed: true },
+]
+
+/** The oldest shown, hours. */
+export const SHOWN_HOURS = AGE_STEPS[AGE_STEPS.length - 1].upToH
+
+/** Index into AGE_STEPS, or -1 when it's too old to show. A time ahead of the clock counts as new. */
+export function ageStep(t: number, now: number): number {
+  const hours = (now - t) / 3_600_000
+  return AGE_STEPS.findIndex((s) => hours < s.upToH)
+}
+
+// ---- Saying when ---------------------------------------------------------------------
+
+/** "just now", "25 min ago", "5 h ago", "2 days ago". */
+export function agoText(t: number, now: number): string {
+  const mins = Math.round((now - t) / 60_000)
+  if (mins < 1) return 'just now'
+  if (mins < 60) return `${mins} min ago`
+  const hours = Math.floor(mins / 60)
+  if (hours < 48) return `${hours} h ago`
+  const days = Math.floor(hours / 24)
+  return `${days} days ago`
+}
+
+/** "Sat 23 Sep, 3:28 a.m. PDT" in the phone's time zone. */
+export function localTimeText(t: number, locale?: string, timeZone?: string): string {
+  const fmt = new Intl.DateTimeFormat(locale ?? 'en-CA', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+    timeZone,
+  })
+  return fmt.format(new Date(t))
+}
+
+// ---- One detection ----------------------------------------------------------------
+
+const SENSOR_NAME = { viirs: 'VIIRS', modis: 'MODIS' } as const
+
+/** "VIIRS on NOAA-20", or "VIIRS" when the source doesn't say which satellite. */
+export function satelliteText(d: Pick<HeatDetection, 'sensor' | 'sat'>): string {
+  return d.sat ? `${SENSOR_NAME[d.sensor]} on ${d.sat}` : SENSOR_NAME[d.sensor]
+}
+
+const CONFIDENCE_TEXT: Record<Confidence, string> = {
+  high: 'High: the satellite is sure it saw heat',
+  nominal: 'Nominal: most likely heat',
+  low: 'Low: may be something else, or nothing',
+}
+
+export function confidenceText(conf: Confidence | null): string {
+  return conf ? CONFIDENCE_TEXT[conf] : 'Not given by this source'
+}
+
+/** The pixel's east–west and north–south size, metres: the source's, or the sensor's nominal size. */
+export function pixelMetres(d: Pick<HeatDetection, 'sensor' | 'scanKm' | 'trackKm'>): { ew: number; ns: number; nominal: boolean } {
+  const nominal = d.scanKm == null || d.trackKm == null
+  return {
+    ew: Math.round((d.scanKm ?? NOMINAL_KM[d.sensor]) * 1000),
+    ns: Math.round((d.trackKm ?? NOMINAL_KM[d.sensor]) * 1000),
+    nominal,
+  }
+}
+
+/**
+ * The one plain line about where the fire is: "Heat somewhere inside this
+ * square, about 410 m by 450 m." `distance` writes a length in the person's units.
+ */
+export function squareText(d: Pick<HeatDetection, 'sensor' | 'scanKm' | 'trackKm'>, distance: (m: number) => string): string {
+  const { ew, ns } = pixelMetres(d)
+  const size = Math.abs(ew - ns) < 25 ? `about ${distance(Math.round((ew + ns) / 2))} across` : `about ${distance(ew)} by ${distance(ns)}`
+  return `Heat somewhere inside this square, ${size}. The mark is the square's middle, not the fire.`
+}
+
+/** "58 MW". Fire radiative power: how much heat the satellite saw coming off the square. */
+export function frpText(frp: number | null): string | null {
+  if (frp == null) return null
+  return `${frp < 10 ? frp.toFixed(1) : Math.round(frp)} MW`
+}
+
+/** What a pin made from a detection says in its notes. */
+export function detectionNotes(d: HeatDetection, source: HeatSourceId, distance: (m: number) => string): string {
+  const lines = [
+    `Satellite heat detection (${SOURCE_NAME[source]}), seen ${new Date(d.t).toISOString().slice(0, 16).replace('T', ' ')} UTC by ${satelliteText(d)}.`,
+    squareText(d, distance),
+    `Confidence: ${d.conf ?? 'not given'}.`,
+  ]
+  const frp = frpText(d.frp)
+  if (frp) lines.push(`Fire radiative power: ${frp}.`)
+  return lines.join('\n')
+}
+
+// ---- The source and its credit --------------------------------------------------------
+
+export const SOURCE_NAME: Record<HeatSourceId, string> = {
+  'nasa-firms': 'NASA FIRMS',
+  'nrcan-cwfis': 'NRCan CWFIS',
+}
+
+export const LANCE_DISCLAIMER_URL = 'https://www.earthdata.nasa.gov/data/projects/lance/disclaimer'
+export const OGL_CANADA_URL = 'https://open.canada.ca/en/open-government-licence-canada'
+
+/**
+ * The credit in the map's corner while heat detections are shown, as each
+ * source asks. NASA: "cite it as 'NASA FIRMS'", and read the LANCE
+ * disclaimer, which is linked. NRCan: the Open Government Licence – Canada
+ * with the citation CWFIS's licence.txt asks for.
+ */
+export const HEAT_CREDIT: Record<HeatSourceId, string> = {
+  'nasa-firms':
+    'Heat detections: <a href="https://firms.modaps.eosdis.nasa.gov/" target="_blank">NASA FIRMS</a> ' +
+    `(<a href="${LANCE_DISCLAIMER_URL}" target="_blank">disclaimer</a>)`,
+  'nrcan-cwfis':
+    'Heat detections: Canadian Forest Service. Canadian Wildland Fire Information System (CWFIS), Natural Resources Canada, ' +
+    'Canadian Forest Service, Northern Forestry Centre, Edmonton, Alberta. Contains information licensed under the ' +
+    `<a href="${OGL_CANADA_URL}" target="_blank">Open Government Licence – Canada</a>`,
+}
+
+/** The same on a printed map, with the time the set is from. */
+export function heatPrintCredit(set: HeatSet): string {
+  const utc = (t: number) => `${new Date(t).toISOString().slice(0, 16).replace('T', ' ')} UTC`
+  const newest = set.detections[0]?.t
+  const asOf = `as of ${utc(set.madeAt)}${newest != null ? `, newest detection ${utc(newest)}` : ''}`
+  return set.source === 'nasa-firms'
+    ? `Heat detections: NASA FIRMS, ${asOf}. Each square is the satellite pixel that saw heat. Not for tactical decisions (LANCE disclaimer, earthdata.nasa.gov).`
+    : `Heat detections: Canadian Forest Service. Canadian Wildland Fire Information System (CWFIS), Natural Resources Canada, Canadian Forest Service, Northern Forestry Centre, Edmonton, Alberta; ${asOf}. Contains information licensed under the Open Government Licence – Canada.`
+}
+
+// ---- What the layer says ---------------------------------------------------------------
+
+/**
+ * The short note people see beside the layer and under a detection. NASA's
+ * own disclaimer says these data aren't advised "for tactical
+ * decision-making or informing about conditions at a local scale".
+ */
+export const HEAT_NOTE = [
+  'Not live: satellites pass over a few times a day, and the data arrive hours later.',
+  'Cloud and thick smoke hide heat.',
+  "Some marks aren't wildfire: a gas flare, a slash pile, a hot roof.",
+  "No mark doesn't mean no fire.",
+  'Use it to know where to look, not to make tactical calls.',
+]
+
+/** The same, short enough to stay in view under a tapped detection. */
+export const HEAT_NOTE_SHORT =
+  "Not live: seen from orbit, hours ago. Cloud and smoke hide heat, some marks aren't wildfire, and no mark doesn't mean no fire."
+
+/** A set older than this is called old. */
+export const HEAT_OLD_AFTER_MS = 24 * 3_600_000
+
+export interface HeatStatus {
+  /** The line under the layer's name. */
+  line: string
+  /** Old, or nothing left to show: said in the warning colour. */
+  warn: boolean
+  /** Detections shown now. */
+  shown: number
+}
+
+const count = (n: number) => n.toLocaleString('en-CA')
+
+/** What the layer's row says about the set on the phone. */
+export function heatStatus(set: HeatSet | null, now: number, refreshing = false): HeatStatus {
+  if (refreshing) return { line: 'Updating…', warn: false, shown: shownCount(set, now) }
+  if (!set) return { line: 'Not loaded yet', warn: false, shown: 0 }
+  const shown = shownCount(set, now)
+  const updated = `updated ${agoText(set.madeAt, now)}`
+  if (now - set.madeAt > SHOWN_HOURS * 3_600_000) {
+    return { line: `Nothing to show: ${updated}, older than 5 days. Tap ↻ with signal.`, warn: true, shown: 0 }
+  }
+  const what = shown === 0 ? 'no heat seen in the last 5 days' : `${count(shown)} shown`
+  if (now - set.madeAt > HEAT_OLD_AFTER_MS) return { line: `Old: ${updated} · ${what}. Tap ↻ with signal.`, warn: true, shown }
+  return { line: `${updated[0].toUpperCase()}${updated.slice(1)} · ${what}`, warn: false, shown }
+}
+
+export function shownCount(set: HeatSet | null, now: number): number {
+  if (!set) return 0
+  const from = now - SHOWN_HOURS * 3_600_000
+  let n = 0
+  for (const d of set.detections) if (d.t >= from) n++
+  return n
+}
+
+/** When some were left out to keep the file small: said under the key. */
+export function thinnedText(set: HeatSet): string | null {
+  if (set.thinned === 'none') return null
+  const of = `${count(set.detections.length)} of ${count(set.found)} detections kept`
+  return set.thinned === 'repeats'
+    ? `A busy few days: where a spot was seen more than once, only the newest is shown (${of}).`
+    : `A very busy few days: only the newest are shown (${of}).`
+}
+
+/** What to say when heat detections couldn't be updated, and whether a saved set is still shown. */
+export function heatProblem(err: unknown, savedAt: number | null, now: number): string {
+  const failure = netFailure(err)
+  const why =
+    failure === 'no-answer'
+      ? "the signal is too weak: the server didn't answer"
+      : failure === 'server'
+        ? "the server isn't working right now"
+        : failure === 'offline'
+          ? 'there is no signal'
+          : err instanceof Error && err.message
+            ? lowerFirst(err.message.replace(/\.$/, ''))
+            : 'something went wrong'
+  return savedAt != null
+    ? `Couldn't update heat detections: ${why}. Showing the ones saved ${agoText(savedAt, now)}.`
+    : `Couldn't load heat detections: ${why}. None are saved on this phone yet. Tap ↻ in Layers to try again when you have signal.`
+}
