@@ -349,14 +349,14 @@ export async function checkTiles(area: MapArea): Promise<TileCheck> {
  * listed directly (from the TileJSON already read), so the hidden map doesn't
  * fetch the TileJSON again.
  */
-function printStyle(tilesUrl: string): StyleSpecification {
+function printStyle(tilesUrl: string, hillshade = true): StyleSpecification {
   return {
     ...MAP_STYLE,
     sources: {
       openmaptiles: { type: 'vector', tiles: [tilesUrl], minzoom: 0, maxzoom: VECTOR_MAX_Z },
-      terrain: MAP_STYLE.sources.terrain,
+      ...(hillshade ? { terrain: MAP_STYLE.sources.terrain } : {}),
     },
-    layers: MAP_STYLE.layers.filter((layer) => layer.id !== 'satellite'),
+    layers: MAP_STYLE.layers.filter((layer) => layer.id !== 'satellite' && (hillshade || layer.id !== 'hillshade')),
   }
 }
 
@@ -555,7 +555,10 @@ async function renderAreaOnce(options: RenderOptions & { maxCanvas: number }): P
     registerNetProtocol(maplibregl)
     map = new maplibregl.Map({
       container,
-      style: printStyle(options.tiles.tilesUrl),
+      // Terrain's server known not to answer (the check said so, and the sheet
+      // said hill shading won't be on it): leave hill shading out rather than
+      // wait for each tile, and each coarser one, to give up.
+      style: printStyle(options.tiles.tilesUrl, !options.tiles.terrainWhy || options.tiles.offline),
       transformRequest: mapTransformRequest,
       center: centreOf(plan[0]),
       zoom: area.zoom,
