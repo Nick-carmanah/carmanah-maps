@@ -302,3 +302,98 @@ describe('the counts are real, not only ceilings', () => {
     void STATUS_EVERY_MS
   })
 })
+
+describe('third review: a Stop is proof only where it can be', () => {
+  it('1. "gone" from another deployment isn’t proof: the note stays as it was, and says it may still be shared on the one it was made on', async () => {
+    const { crew, store, standin } = setup()
+    await crew.start()
+    crew.setPanelOpen(true)
+    await crew.share(track())
+    const [rec] = [...store.records.values()]
+    expect(rec.crewKey).toBe(standin.state.crewKey)
+    // Another deployment is shown now; the crew app looks there and doesn't find it.
+    standin.changeCrewKey()
+    crew.refresh('visible')
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    const out = await crew.stopSharing(rec.id)
+    expect(out).toMatchObject({ ok: false, code: 'gone' })
+    if (!out.ok) expect(out.message).toMatch(/can’t find it from this deployment.*may still be shared on the one it was made on/)
+    expect(store.records.get(rec.id)).toMatchObject({ state: 'sent' })
+    expect(crew.state.stopped).toEqual([])
+    expect(crew.mine().find((m) => m.id === rec.id)).toMatchObject({ elsewhere: true, state: 'sent' })
+  })
+
+  it('1. "removed" is proof anywhere; a note on this deployment, or with none, takes "gone" as before', async () => {
+    const { crew, store, standin, raw } = setup()
+    await crew.start()
+    await crew.share(track())
+    const [rec] = [...store.records.values()]
+    standin.changeCrewKey()
+    crew.refresh('visible')
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    raw.remove = (id: unknown) => Promise.resolve({ id, state: 'removed' })
+    expect(await crew.stopSharing(rec.id)).toEqual({ ok: true, removed: true })
+    expect(store.records.has(rec.id)).toBe(false)
+  })
+
+  it('2. with no signal after a Stop, the phone’s copy of the list (made before it) doesn’t bring "Shared" back; a reload neither', async () => {
+    const { crew, store, standin, raw } = setup()
+    await crew.start()
+    crew.setPanelOpen(true)
+    await crew.share(track())
+    const [rec] = [...store.records.values()]
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    const stale = crew.state.list!
+    expect(await crew.stopSharing(rec.id)).toEqual({ ok: true, removed: true })
+    // No signal now: the app's copy on the phone, from before the Stop, still holds it.
+    raw.list = () => Promise.resolve({ asOf: new Date(T0).toISOString(), fromServer: false, crewKey: stale.crewKey, items: stale.items.map((i) => ({ ...i, sharedAt: new Date(i.sharedAt ?? T0).toISOString(), madeAt: new Date(i.madeAt ?? T0).toISOString() })) })
+    crew.refresh('visible')
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    expect(crew.state.list?.fromServer).toBe(false)
+    expect(crew.mine().find((m) => m.id === rec.id)).toBeUndefined()
+    // The page reloads: no note of it, the same copy.
+    const next = setup({ items: standin.state.items, me: standin.state.me }, [...store.records.values()])
+    next.raw.list = raw.list
+    await next.crew.start()
+    next.crew.setPanelOpen(true)
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    expect(next.crew.mine().find((m) => m.id === rec.id)).toBeUndefined()
+  })
+
+  it('the stopped mark is set before the note goes: nothing says "Shared" even while the phone is slow to delete the note', async () => {
+    const { crew, store } = setup()
+    await crew.start()
+    crew.setPanelOpen(true)
+    await crew.share(track())
+    const [rec] = [...store.records.values()]
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    store.drop = () => new Promise(() => {})
+    const seen: string[] = []
+    crew.subscribe(() => {
+      const row = crew.mine().find((m) => m.id === rec.id)
+      if (row && !crew.state.records.some((r) => r.id === rec.id)) seen.push(row.state)
+    })
+    void crew.stopSharing(rec.id)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(seen).toEqual([])
+    expect(crew.mine().find((m) => m.id === rec.id)).toBeUndefined()
+    expect(crew.state.stopped.map((s) => s.id)).toEqual([rec.id])
+  })
+
+  it('a fast second tap doesn’t send remove() twice, and a late answer can’t bring the note back', async () => {
+    const { crew, store, calls, raw } = setup()
+    await crew.start()
+    await crew.share(track())
+    const [rec] = [...store.records.values()]
+    const remove = raw.remove
+    raw.remove = (id: unknown) => new Promise((done) => setTimeout(done, 3000)).then(() => remove(id))
+    const first = crew.stopSharing(rec.id)
+    const second = crew.stopSharing(rec.id)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(await first).toEqual({ ok: true, removed: true })
+    expect(await second).toMatchObject({ ok: false })
+    expect(calls('remove')).toBe(1)
+    expect(store.records.has(rec.id)).toBe(false)
+    expect(crew.state.records).toEqual([])
+  })
+})

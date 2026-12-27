@@ -280,6 +280,8 @@ export class CrewSession {
   private readonly replacing = new Set<string>()
   /** Shares whose share() is on its way. */
   private readonly sharing = new Set<string>()
+  /** Shares whose remove() is on its way: a second Stop waits for the first. */
+  private readonly stoppingNow = new Set<string>()
   /** Shares this page stopped, confirmed, and the epoch of it: not "Shared" until a list asked after says so. */
   private readonly removedAt = new Map<string, number>()
 
@@ -749,17 +751,23 @@ export class CrewSession {
     await this.opts.store.drop(id).catch(() => {})
   }
 
-  /** remove() answered removed or gone: the note goes, and nothing says "Shared" until a list asked after this does. */
+  /**
+   * remove() answered removed, or gone where that proves it: the note goes,
+   * and nothing says "Shared" until a list from the server asked after this
+   * does. The mark is set first, so nothing says "Shared" in between, even
+   * while the phone is slow to delete the note.
+   */
   private async confirmedStopped(id: string, rec: ShareRecord | undefined): Promise<void> {
     const listItem = this.snap.list?.items.find((i) => i.id === id)
-    await this.dropRecord(id)
-    this.removedAt.set(id, this.epoch)
+    // The epoch the note's dropping is about to make: lists asked from then on are after the Stop.
+    this.removedAt.set(id, this.epoch + 1)
     this.set({
       stopped: [
         ...this.snap.stopped.filter((s) => s.id !== id),
         { id, featureId: rec?.featureId ?? '', sharedAt: rec?.sharedAt ?? listItem?.sharedAt ?? listItem?.madeAt ?? null },
       ],
     })
+    await this.dropRecord(id)
   }
 
   /** The share of this track to show on its sheet: the newest that isn't on its way out, else the newest. */
@@ -799,9 +807,12 @@ export class CrewSession {
   /** Everything this person shared that this phone knows of, newest first: their notes, and the crew's list. */
   mine(): MyShare[] {
     const out = new Map<string, MyShare>()
-    for (const item of this.snap.list?.items ?? []) {
+    const list = this.snap.list
+    for (const item of list?.items ?? []) {
       if (!item.by.me || item.kind !== 'track') continue
-      // Stopped here, confirmed: the list in hand is older than that.
+      // Without a note of it, only the server's list says it's shared: the phone's copy may be from before a Stop.
+      if (!list?.fromServer) continue
+      // Stopped here, confirmed: only a list from the server asked after that can show it again.
       const removed = this.removedAt.get(item.id)
       if (removed !== undefined && this.listEpoch < removed) continue
       out.set(item.id, {
@@ -810,7 +821,7 @@ export class CrewSession {
         sharedAt: item.sharedAt ?? item.madeAt,
         state: item.state === 'sent' ? 'sent' : 'waiting',
         busy: false,
-        listed: this.snap.list?.fromServer && this.snap.list.crewKey === this.key ? item.state === 'sent' : null,
+        listed: list.crewKey === this.key ? item.state === 'sent' : null,
         elsewhere: false,
       })
     }
@@ -902,12 +913,15 @@ export class CrewSession {
 
   /** Stop sharing: the app removes it from the crew, now or when it has signal. */
   async stopSharing(id: string): Promise<StopOutcome> {
+    // A second tap while the first is on its way sends nothing: one remove(), one answer.
+    if (this.stoppingNow.has(id)) return { ok: false, code: 'busy', message: 'Stopping is already on its way.' }
+    this.stoppingNow.add(id)
+    this.setBusy(id, true)
     const rec = this.snap.records.find((r) => r.id === id)
     const marked: ShareRecord = rec
       ? { ...rec, state: 'stopping' }
       : { id, featureId: '', sharedAt: this.now(), state: 'stopping', fingerprint: '', ...(this.key ? { crewKey: this.key } : {}) }
     await this.putRecord(marked).catch(() => {})
-    this.setBusy(id, true)
     try {
       const answer = await this.bridge.remove(id)
       if (answer.state === 'removed') {
@@ -922,6 +936,16 @@ export class CrewSession {
         // Its share is still on its way: "not there" proves nothing yet.
         if (this.sharing.has(id))
           return { ok: false, code: 'gone', message: 'The crew app hasn’t got it yet, so stopping isn’t confirmed. Stop again in a moment.' }
+        // Shared on another deployment than the one shown: "not there" is about this one only. The note stays as it was.
+        if (rec?.crewKey && this.key !== undefined && rec.crewKey !== this.key) {
+          await this.putRecord(rec).catch(() => {})
+          return {
+            ok: false,
+            code: 'gone',
+            message:
+              'The crew app can’t find it from this deployment. It may still be shared on the one it was made on: stop it from there.',
+          }
+        }
         // Not there: nothing is shared under this id.
         await this.confirmedStopped(id, rec)
         return { ok: true, removed: true }
@@ -933,6 +957,7 @@ export class CrewSession {
       }
       return { ok: false, message: (err as Error).message, code: problem }
     } finally {
+      this.stoppingNow.delete(id)
       this.setBusy(id, false)
       this.statusPacer.ask()
       this.waitingPacer.ask()
