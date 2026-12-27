@@ -1,0 +1,354 @@
+// @vitest-environment jsdom
+/**
+ * Locate following, on the installed MapLibre's own map, camera and location
+ * control (src/map/locate.ts), with a clock the test moves: one fix a second,
+ * 5, 30 and 300 m apart, at zoom 15 and at zooms of the person's own.
+ *
+ * The map's tiles are a streets-like vector source (to zoom 14, as the
+ * streets map's are). MapLibre hands each tile to its worker to fetch, and
+ * tells the worker when it no longer wants one; here the worker is a
+ * stand-in that writes both down and never answers, so every tile stays on
+ * its way. A follow that cancels one whose ground is still on screen, or
+ * asks for one twice, shows up here. (Nothing is drawn: WebGL is a stand-in.)
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { GeolocateControl, Map as MlMap } from 'maplibre-gl'
+import type { LocateState } from '../src/map/locate'
+
+/** Every tile MapLibre asked its workers for (by URL, as the server would see it), and every one it cancelled. */
+let asked: string[] = []
+let cancelled: { url: string; onScreen: boolean }[] = []
+const loads = new Map<string, string>()
+let current: MlMap | null = null
+
+/** A tile's ground, from its z/x/y. */
+function tileBox(z: number, x: number, y: number) {
+  const n = 2 ** z
+  const lat = (row: number) => (180 / Math.PI) * Math.atan(Math.sinh(Math.PI * (1 - (2 * row) / n)))
+  return { west: (x / n) * 360 - 180, east: ((x + 1) / n) * 360 - 180, north: lat(y), south: lat(y + 1) }
+}
+
+/** MapLibre's worker, standing in: notes what it is asked to load and to cancel, and never answers. */
+class StandInWorker {
+  postMessage(m: { id: string; type: string; data?: { request?: { url?: string } } }) {
+    const url = m.data?.request?.url
+    if (m.type === 'LT' && url) {
+      asked.push(url)
+      loads.set(m.id, url)
+    }
+    if (m.type === '<cancel>' && loads.has(m.id)) {
+      const url = loads.get(m.id)!
+      const [z, x, y] = new URL(url).pathname.split('/').slice(1).map((v) => parseInt(v))
+      const tile = tileBox(z, x, y)
+      const b = current!.getBounds()
+      const onScreen = tile.east > b.getWest() && tile.west < b.getEast() && tile.north > b.getSouth() && tile.south < b.getNorth()
+      cancelled.push({ url, onScreen })
+    }
+  }
+  addEventListener() {}
+  removeEventListener() {}
+  terminate() {}
+}
+
+// What jsdom lacks and MapLibre asks for.
+vi.stubGlobal('ResizeObserverEntry', class {})
+vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+vi.stubGlobal('Worker', StandInWorker)
+vi.stubGlobal('ImageData', class { constructor(public data: unknown, public width = 0, public height = 0) {} })
+vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }))
+URL.createObjectURL ??= () => 'blob:'
+
+/** A WebGL that does nothing and says yes to everything. */
+function fakeGl(canvas: HTMLCanvasElement): unknown {
+  const consts = new Map<string, number>()
+  const known: Record<string, unknown> = {
+    canvas,
+    drawingBufferWidth: 390,
+    drawingBufferHeight: 700,
+    getExtension: () => null,
+    getSupportedExtensions: () => [],
+    getParameter: () => 4096,
+    getShaderParameter: () => true,
+    getProgramParameter: () => true,
+    isContextLost: () => false,
+    getAttribLocation: () => 0,
+    getContextAttributes: () => ({}),
+  }
+  return new Proxy(known, {
+    get(t, p) {
+      if (typeof p !== 'string') return undefined
+      if (p in t) return t[p]
+      if (/^[A-Z0-9_]+$/.test(p)) {
+        if (!consts.has(p)) consts.set(p, consts.size + 1)
+        return consts.get(p)
+      }
+      return () => ({})
+    },
+  })
+}
+
+type Fix = { lng: number; lat: number; accuracy?: number }
+const START: Fix = { lng: -120.8, lat: 53.9 } // made up: nowhere in particular
+const SECOND = 1000
+/** Metres north and east, as degrees, near START. */
+const north = (m: number) => m / 111_320
+const east = (m: number) => m / (111_320 * Math.cos((START.lat * Math.PI) / 180))
+
+let maplibregl: typeof import('maplibre-gl')
+let watchLocate: typeof import('../src/map/locate').watchLocate
+
+beforeAll(async () => {
+  // MapLibre reads the clock when it loads: the test's clock from the start.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'Date'] })
+  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string) {
+    return type.startsWith('webgl') ? fakeGl(this) : null
+  } as never
+  maplibregl = (await import('maplibre-gl')).default
+  ;({ watchLocate } = await import('../src/map/locate'))
+})
+
+afterAll(() => {
+  current?.remove()
+  vi.useRealTimers()
+})
+
+beforeEach(() => {
+  current?.remove()
+  current = null
+  document.body.innerHTML = ''
+  asked = []
+  cancelled = []
+  loads.clear()
+})
+
+/** A phone-sized map as MapView makes it, its Locate control as MapView makes it, and a GPS the test drives. */
+async function setup() {
+  let watch: PositionCallback | null = null
+  Object.defineProperty(navigator, 'geolocation', {
+    configurable: true,
+    value: {
+      watchPosition: (ok: PositionCallback) => ((watch = ok), 1),
+      clearWatch: () => {},
+    },
+  })
+  const container = document.createElement('div')
+  Object.defineProperty(container, 'clientWidth', { value: 390 })
+  Object.defineProperty(container, 'clientHeight', { value: 700 })
+  document.body.append(container)
+  const map = new maplibregl.Map({
+    container,
+    style: {
+      version: 8,
+      sources: { streets: { type: 'vector', tiles: ['https://tiles.example.test/{z}/{x}/{y}.pbf'], maxzoom: 14 } },
+      layers: [{ id: 'water', type: 'fill', source: 'streets', 'source-layer': 'water' }],
+    },
+    center: [-123.37, 48.43],
+    zoom: 6,
+    attributionControl: false,
+  })
+  current = map
+  const control: GeolocateControl = new maplibregl.GeolocateControl({
+    positionOptions: { enableHighAccuracy: true, timeout: 20_000 },
+    trackUserLocation: true,
+  })
+  const states: LocateState[] = []
+  watchLocate(control, map, (s) => states.push(s), () => {})
+  await vi.advanceTimersByTimeAsync(100)
+  const t = {
+    map,
+    control,
+    state: () => states.at(-1),
+    /** A position from the phone. */
+    fix: ({ lng, lat, accuracy = 5 }: Fix) =>
+      watch!({ coords: { longitude: lng, latitude: lat, accuracy }, timestamp: Date.now() } as GeolocationPosition),
+    wait: (ms: number) => vi.advanceTimersByTimeAsync(ms),
+    centre: () => map.getCenter(),
+    /** Metres from the middle of the map to a place. */
+    off: (to: Fix) => map.getCenter().distanceTo(new maplibregl.LngLat(to.lng, to.lat)),
+    /** Tap Locate and let the map get to you. */
+    async locate(at: Fix = START) {
+      control.trigger()
+      t.fix(at)
+      await t.wait(6 * SECOND)
+    },
+    /** From now on: what is asked for and cancelled. */
+    clearLog() {
+      asked = []
+      cancelled = []
+    },
+  }
+  return t
+}
+
+/** Tiles asked for more than once. */
+const askedAgain = () => [...new Set(asked.filter((u, i) => asked.indexOf(u) !== i))]
+
+describe('Locate, first tap', () => {
+  it('brings the map to you, at zoom 15', async () => {
+    const t = await setup()
+    await t.locate()
+    expect(t.state()).toBe('following')
+    expect(t.off(START)).toBeLessThan(0.5)
+    expect(t.map.getZoom()).toBeCloseTo(15, 6)
+    // MapLibre's dot and accuracy circle, on the map.
+    const box = t.map.getContainer()
+    expect(box.querySelector('.maplibregl-user-location-dot')).not.toBeNull()
+    expect(box.querySelector('.maplibregl-user-location-accuracy-circle')).not.toBeNull()
+  })
+
+  it('a first fix from cell towers, then the GPS: the map comes in to 15', async () => {
+    const t = await setup()
+    t.control.trigger()
+    t.fix({ ...START, accuracy: 1500 })
+    await t.wait(6 * SECOND)
+    const coarse = t.map.getZoom()
+    expect(coarse).toBeLessThan(13.5)
+    const next = { lng: START.lng, lat: START.lat + north(5) }
+    t.fix(next)
+    await t.wait(4 * SECOND)
+    expect(t.map.getZoom()).toBeCloseTo(15, 6)
+    expect(t.off(next)).toBeLessThan(0.5)
+  })
+
+  it('while the map flies a long way to you, the fixes that come meanwhile take it to the last one', async () => {
+    const t = await setup()
+    t.control.trigger()
+    let at = START
+    for (let i = 0; i < 4; i++) {
+      at = { lng: START.lng, lat: START.lat + north(30 * i) }
+      t.fix(at)
+      await t.wait(SECOND)
+    }
+    await t.wait(6 * SECOND)
+    t.fix(at)
+    await t.wait(SECOND)
+    expect(t.map.getZoom()).toBeCloseTo(15, 6)
+    expect(t.off(at)).toBeLessThan(0.5)
+  })
+})
+
+describe('Locate following, one fix a second', () => {
+  for (const zoom of [15, 13.5, 16.2]) {
+    for (const metres of [5, 30, 300]) {
+      it(`${metres} m apart at zoom ${zoom}: the zoom stays, and no tile still on screen is cancelled or asked for twice`, async () => {
+        const t = await setup()
+        await t.locate()
+        if (zoom !== 15) {
+          // As a pinch or the zoom buttons do: MapLibre's control keeps following through a zoom.
+          t.map.zoomTo(zoom, { duration: 0 })
+          await t.wait(SECOND)
+        }
+        expect(t.state()).toBe('following')
+        await t.wait(SECOND)
+        t.clearLog()
+        let at = START
+        for (let i = 1; i <= 10; i++) {
+          // Mostly north, a little east: a drive, a quad or a helicopter.
+          at = { lng: START.lng + east(metres * i * 0.3), lat: START.lat + north(metres * i) }
+          t.fix(at)
+          await t.wait(SECOND)
+          expect(t.map.getZoom()).toBeCloseTo(zoom, 6)
+          expect(t.off(at)).toBeLessThan(0.5)
+        }
+        expect(t.state()).toBe('following')
+        expect(cancelled.filter((c) => c.onScreen)).toEqual([])
+        expect(askedAgain()).toEqual([])
+      })
+    }
+  }
+
+  it('a poorer fix (cell towers again) moves the map to it and leaves the zoom as it is', async () => {
+    const t = await setup()
+    await t.locate()
+    const at = { lng: START.lng, lat: START.lat + north(30), accuracy: 1500 }
+    t.fix(at)
+    await t.wait(SECOND)
+    expect(t.map.getZoom()).toBeCloseTo(15, 6)
+    expect(t.off(at)).toBeLessThan(0.5)
+  })
+
+  it('the zoom buttons while following: the map zooms and keeps following at that zoom', async () => {
+    const t = await setup()
+    await t.locate()
+    t.map.zoomIn()
+    await t.wait(SECOND)
+    expect(t.state()).toBe('following')
+    expect(t.map.getZoom()).toBeCloseTo(16, 6)
+    const at = { lng: START.lng, lat: START.lat + north(30) }
+    t.fix(at)
+    await t.wait(SECOND)
+    expect(t.map.getZoom()).toBeCloseTo(16, 6)
+    expect(t.off(at)).toBeLessThan(0.5)
+  })
+
+  it('course-up turning the map keeps following, and the turn stays', async () => {
+    const t = await setup()
+    await t.locate()
+    t.clearLog()
+    let at = START
+    for (let i = 1; i <= 5; i++) {
+      // As compass-control.ts turns it: marked as the location control's own move.
+      t.map.jumpTo({ bearing: 20 * i }, { geolocateSource: true })
+      at = { lng: START.lng, lat: START.lat + north(30 * i) }
+      t.fix(at)
+      await t.wait(SECOND)
+      expect(t.map.getBearing()).toBeCloseTo(20 * i, 6)
+    }
+    expect(t.state()).toBe('following')
+    expect(t.map.getZoom()).toBeCloseTo(15, 6)
+    expect(t.off(at)).toBeLessThan(0.5)
+    expect(cancelled.filter((c) => c.onScreen)).toEqual([])
+    expect(askedAgain()).toEqual([])
+  })
+})
+
+describe('Locate, moved by hand', () => {
+  /** A drag with the mouse across the middle of the map. */
+  async function drag(map: MlMap, dx: number) {
+    const canvas = map.getCanvas()
+    const at = (type: string, x: number, target: EventTarget) =>
+      target.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, buttons: type === 'mouseup' ? 0 : 1, clientX: x, clientY: 300 }))
+    at('mousedown', 200, canvas)
+    for (let i = 1; i <= 5; i++) {
+      at('mousemove', 200 + (dx * i) / 5, document)
+      await vi.advanceTimersByTimeAsync(20)
+    }
+    at('mouseup', 200 + dx, document)
+    await vi.advanceTimersByTimeAsync(SECOND)
+  }
+
+  it('a pan by hand stops the following; a tap brings the map back to you at 15', async () => {
+    const t = await setup()
+    await t.locate()
+    await drag(t.map, 120)
+    expect(t.state()).toBe('showing')
+    const left = t.centre()
+    expect(t.off(START)).toBeGreaterThan(50)
+    const next = { lng: START.lng, lat: START.lat + north(30) }
+    t.fix(next)
+    await t.wait(SECOND)
+    expect(t.centre()).toEqual(left)
+    t.map.zoomTo(13, { duration: 0 })
+    t.control.trigger()
+    await t.wait(6 * SECOND)
+    expect(t.state()).toBe('following')
+    expect(t.off(next)).toBeLessThan(0.5)
+    expect(t.map.getZoom()).toBeCloseTo(15, 6)
+  })
+
+  it('turned off and on again: the tap brings the map to you at 15 again', async () => {
+    const t = await setup()
+    await t.locate()
+    t.map.zoomTo(12, { duration: 0 })
+    await t.wait(SECOND)
+    t.control.trigger() // off
+    expect(t.state()).toBe('off')
+    t.control.trigger() // on
+    const next = { lng: START.lng, lat: START.lat + north(300) }
+    t.fix(next)
+    await t.wait(6 * SECOND)
+    expect(t.state()).toBe('following')
+    expect(t.map.getZoom()).toBeCloseTo(15, 6)
+    expect(t.off(next)).toBeLessThan(0.5)
+  })
+})

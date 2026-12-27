@@ -1,9 +1,11 @@
 /**
  * What the app reads of MapLibre beyond its documented API
- * (hooks/useBasemapStatus.ts, drawnTiles), checked against the installed
- * library itself: a MapLibre update that renames any of it fails here, not
- * quietly on a phone. (The app falls back without them, but "No map saved
- * here" would then go by its own record of tiles instead of what is drawn.)
+ * (hooks/useBasemapStatus.ts, drawnTiles; map/locate.ts, the follow),
+ * checked against the installed library itself: a MapLibre update that
+ * renames any of it fails here, not quietly on a phone. (useBasemapStatus
+ * falls back without them, but "No map saved here" would then go by its own
+ * record of tiles instead of what is drawn. Without the location control's
+ * camera hook, Locate would follow as MapLibre does: test/locate-follow.)
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -50,5 +52,18 @@ describe('the installed MapLibre', () => {
     expect(types).toMatch(/isSourceLoaded\(id: string\): boolean;/)
     expect(types).toMatch(/setUrl\(url: string\): this;/)
     expect(types).toMatch(/\n\ttiles: string\[\];/)
+  })
+
+  it("the location control moves the map only through its _updateCamera, which Locate's follow takes over", () => {
+    const gc = classBody('GeolocateControl')
+    // Its one camera move: a fly to the fix, fitted to its accuracy, marked as its own (kept for the tap).
+    expect(gc.match(/fitBounds\(/g)).toHaveLength(1)
+    expect(gc).toMatch(/this\._updateCamera = \(position\) => \{[\s\S]{0,600}?this\._map\.fitBounds\(newBounds, options, \{\s*geolocateSource: true/)
+    expect(types).toMatch(/_updateCamera: \(position: GeolocationPosition\) => void;/)
+    // Called at each fix while following, and by the tap that comes back to you.
+    expect(gc).toMatch(/this\._updateCamera\(position\);/)
+    expect(gc).toMatch(/this\._updateCamera\(this\._lastKnownPosition\);/)
+    // A move marked as its own, or any zoom, doesn't stop following; a pan by hand does, and says so.
+    expect(gc).toMatch(/if \(!event\.geolocateSource && this\._watchState === 'ACTIVE_LOCK' && !fromResize && !this\._map\.isZooming\(\)\) \{[\s\S]{0,600}?this\.fire\(new symbol_layout\.Event\('trackuserlocationend'\)\)/)
   })
 })
