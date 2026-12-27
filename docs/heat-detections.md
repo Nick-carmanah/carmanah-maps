@@ -57,6 +57,15 @@ not every heat detection is a wildfire.
   otherwise all fit: a letter page standing up with the grid, live fires and
   heat on needs it.
 
+  | Page, with the UTM grid and live fires on | No heat | NASA heat | NRCan heat, cut, squares capped |
+  |---|---|---|---|
+  | Letter or Legal, standing up | 5.6 pt | 4.8 pt | 4.4 pt |
+  | Letter or Legal on its side; Tabloid either way | 5.6 pt | 5.6 pt | 5.6 pt |
+
+  The smallest, rendered at 232 dpi (a made-up page: a plain grey map):
+
+  ![The footer's notes at 4.4 pt](heat-detections/print-footer-smallest.png)
+
 ### The note, word for word
 
 > Up close, each is the square the satellite saw: the fire is somewhere
@@ -98,8 +107,11 @@ The last set downloaded stays on the phone (the shared cache, beside Live
 fires) and is shown with its age. After a day the row says "Old: updated
 36 h ago … Tap ↻ with signal." in the warning colour; after 5 days nothing
 is left to show and it says so. A file dated more than a day after the
-phone's clock isn't read ("dated in the future. Check the phone's date and
-time"): its heat would all show as new. The marks re-age every few minutes as the
+phone's clock isn't read ("Couldn't update heat detections: the heat
+detections file is dated in the future. Check the phone's date and time.
+Showing the ones saved 3 h ago."): its heat would all show as new. The heat
+already on the phone stays, and so does a saved copy if the phone's clock is
+later set back: it is checked against when it was saved. The marks re-age every few minutes as the
 clock moves, with no download. The download uses the app's time limit
 (docs/no-signal.md): one weak bar gives up after about 8 s of silence and
 says so ("Couldn't update heat detections: the signal is too weak…

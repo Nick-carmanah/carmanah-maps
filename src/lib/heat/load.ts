@@ -34,11 +34,17 @@ export async function fetchHeat(url: string, fetchFn?: typeof fetch): Promise<{ 
   return { text, set: decodeHeatFile(text).set }
 }
 
-/** A saved copy read back, or null if it can't be read any more (a newer app wrote it, say). */
+/**
+ * A saved copy read back, or null if it can't be read any more (a newer app
+ * wrote it, say). Its date is checked against when it was saved, not against
+ * the phone's clock now: heat already on the phone stays if the clock has
+ * since been set back.
+ */
 export function readSaved(saved: SavedHeat | undefined | null): HeatSet | null {
   if (!saved || typeof saved.text !== 'string') return null
+  const savedAt = Number.isFinite(saved.savedAt) ? saved.savedAt : Date.now()
   try {
-    return decodeHeatFile(saved.text).set
+    return decodeHeatFile(saved.text, savedAt).set
   } catch {
     return null
   }

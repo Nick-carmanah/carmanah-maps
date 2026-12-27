@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { convertFiles } from '../src/lib/heat/convert'
-import { encodeHeatFile, MAX_FILE_BYTES, type HeatDetection, type HeatSet } from '../src/lib/heat/format'
+import { decodeHeatFile, encodeHeatFile, MAX_FILE_BYTES, type HeatDetection, type HeatSet } from '../src/lib/heat/format'
 import {
   AGE_STEPS,
   ageStep,
@@ -474,6 +474,29 @@ describe('getting the file', () => {
 
   it('refuses something that isn’t a heat detections file', async () => {
     await expect(fetchHeat('https://example.test/heat.json', answer('<html>Sign in</html>'))).rejects.toThrow(/isn't readable/)
+  })
+
+  it('refuses a file dated more than a day after the phone’s clock, says to check the date and time, and keeps the heat already shown', async () => {
+    const ahead = encodeHeatFile({ ...SET, madeAt: Date.now() + 30 * H, detections: [] })
+    const err = await fetchHeat('https://example.test/heat.json', answer(ahead)).catch((e: unknown) => e)
+    expect(heatProblem(err, NOW - 3 * H, NOW)).toBe(
+      "Couldn't update heat detections: the heat detections file is dated in the future. Check the phone's date and time. Showing the ones saved 3 h ago.",
+    )
+    // With none saved yet: no advice to wait for signal, which isn't the trouble.
+    expect(heatProblem(err, null, NOW)).toBe(
+      "Couldn't load heat detections: the heat detections file is dated in the future. Check the phone's date and time. None are saved on this phone yet.",
+    )
+  })
+
+  it('keeps heat already saved on the phone when the phone’s clock has since been set back', () => {
+    // Saved when the phone's clock said two days from now; the clock since set back to today.
+    const shift = Date.now() + 48 * H - SET.madeAt
+    const later = { ...SET, madeAt: SET.madeAt + shift, detections: SET.detections.map((d) => ({ ...d, t: d.t + shift })) }
+    const saved = { text: encodeHeatFile(later), savedAt: later.madeAt + H }
+    expect(() => decodeHeatFile(saved.text)).toThrow(/dated in the future/)
+    expect(readSaved(saved)?.detections).toHaveLength(SET.detections.length)
+    // A copy that was already wrong when it was saved isn't read.
+    expect(readSaved({ text: encodeHeatFile({ ...SET, madeAt: Date.now() + 30 * H }), savedAt: Date.now() })).toBeNull()
   })
 
   it('reads the saved copy back, and nothing from one it can’t read', () => {

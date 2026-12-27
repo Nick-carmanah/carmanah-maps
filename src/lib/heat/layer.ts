@@ -255,9 +255,12 @@ export function heatProblem(err: unknown, savedAt: number | null, now: number): 
         : failure === 'offline'
           ? 'there is no signal'
           : err instanceof Error && err.message
-            ? lowerFirst(err.message.replace(/\.$/, ''))
+            ? lowerFirst(err.message)
             : 'something went wrong'
+  // A file that came but can't be used: signal isn't what to wait for.
+  const again = failure ? ' Tap ↻ in Layers to try again when you have signal.' : ''
+  const why2 = /[.!?]$/.test(why) ? why : `${why}.`
   return savedAt != null
-    ? `Couldn't update heat detections: ${why}. Showing the ones saved ${agoText(savedAt, now)}.`
-    : `Couldn't load heat detections: ${why}. None are saved on this phone yet. Tap ↻ in Layers to try again when you have signal.`
+    ? `Couldn't update heat detections: ${why2} Showing the ones saved ${agoText(savedAt, now)}.`
+    : `Couldn't load heat detections: ${why2} None are saved on this phone yet.${again}`
 }
