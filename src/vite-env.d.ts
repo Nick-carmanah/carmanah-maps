@@ -3,6 +3,8 @@
 interface ImportMetaEnv {
   /** Our Sentinel-2 satellite PMTiles file (src/map/satellite-source.ts). */
   readonly VITE_SATELLITE_PMTILES_URL?: string
+  /** Where the heat detections file is (docs/heat-detections.md). Unset: the layer isn't offered. */
+  readonly VITE_HEAT_DETECTIONS_URL?: string
 }
 
 /** Index files of the built-in layers this build has, relative to

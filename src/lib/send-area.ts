@@ -13,6 +13,7 @@ import {
 } from './geopdf-write'
 import { renderArea, type PrintLayers, type TileCheck } from '../map/print-render'
 import { throwIfAborted } from './compat'
+import { heatPrintCredit } from './heat/layer'
 
 export { areaMapProblems, madeWithoutHills, tileNote, tilesFailedUnwarned } from './send-area-problems'
 
@@ -47,6 +48,7 @@ export function attributionLines(layers: PrintLayers): string[] {
       `Fire locations${layers.liveFires.perimeters ? ' and perimeters' : ''}: BC Wildfire Service, as of ${asOf.toISOString().slice(0, 16).replace('T', ' ')} UTC. Contains information licensed under the Open Government Licence – British Columbia.`,
     )
   }
+  if (layers.heat) lines.push(heatPrintCredit(layers.heat.set))
   return lines
 }
 

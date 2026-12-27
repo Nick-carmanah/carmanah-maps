@@ -12,6 +12,8 @@ interface LayerPanelProps {
   onRefreshLive: () => void
   livePerimetersEnabled: boolean
   onToggleLivePerimeters: () => void
+  /** Heat detections (HeatLayerRow), under Live fires; left out when there is nowhere to get them from. */
+  heat?: ReactNode
   gridOn: boolean
   onToggleGrid: () => void
   basemap: 'streets' | 'satellite'
@@ -35,6 +37,7 @@ export default function LayerPanel({
   onRefreshLive,
   livePerimetersEnabled,
   onToggleLivePerimeters,
+  heat,
   gridOn,
   onToggleGrid,
   basemap,
@@ -112,6 +115,7 @@ export default function LayerPanel({
           <span className="name">Fire perimeters</span>
         </div>
       )}
+      {!collapsed && heat}
       {!collapsed && (
         <div className="layer-row">
           <input

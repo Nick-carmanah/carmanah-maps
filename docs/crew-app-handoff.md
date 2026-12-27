@@ -1258,6 +1258,10 @@ screen are credited (live fires only while they are on).
   sources for BC: USGS, NOAA and Canada's statement.
 - Live fires: "BC Wildfire Service. Contains information licensed under the
   Open Government Licence – British Columbia", linked to the licence.
+- Heat detections, while that layer is on: "Heat detections: NASA FIRMS
+  (disclaimer)", linked to FIRMS and NASA's LANCE disclaimer; or, if the
+  file comes from NRCan, CWFIS's citation and the Open Government Licence –
+  Canada ([heat-detections.md](heat-detections.md#the-credit)).
 - Satellite: "Powered by Esri" and its sources.
 
 Measured on the smallest phones the page runs on (320 px wide), with
