@@ -164,10 +164,10 @@ describe('fetchWithin', () => {
     expect((await reading).byteLength).toBe(10)
   })
 
-  it('no request waits past 30 s, however busy its server is', async () => {
+  it('a request stuck for good while its server keeps sending to others ends at 90 s', async () => {
     vi.useFakeTimers()
-    expect(REQUEST_CAP_MS).toBe(30_000)
-    const trickle = vi.fn(async () => new Response(slowBody(30, 2000))) // 60 s of steady arrivals
+    expect(REQUEST_CAP_MS).toBe(90_000)
+    const trickle = vi.fn(async () => new Response(slowBody(70, 2000))) // 140 s of steady arrivals
     void (await fetchWithin('https://s3.amazonaws.com/a.png', {}, { fetch: trickle as unknown as typeof fetch })).arrayBuffer()
     let out: unknown = 'pending'
     fetchWithin('https://s3.amazonaws.com/b.png', {}, { fetch: neverAnswers as unknown as typeof fetch }).catch((e) => (out = netFailure(e)))
@@ -189,14 +189,79 @@ describe('fetchWithin', () => {
     expect(out).toBe('no-answer')
   })
 
-  it('an answer that stalls part way ends 8 s after its own last part, whatever else its server sends', async () => {
+  it('over HTTP/2: answers whose bodies wait their turn behind others aren’t failed while the server is sending', async () => {
+    vi.useFakeTimers()
+    // 16 answers, headers at once; one shared slow link sends their bodies in
+    // turn: 32 parts each, one part every 0.1 s, so the last starts after 48 s.
+    const PARTS = 32
+    let turn = 0
+    const inTurn = (n: number) =>
+      new ReadableStream<Uint8Array>({
+        async pull(out) {
+          while (turn < n) await new Promise((r) => setTimeout(r, 100))
+          await new Promise((r) => setTimeout(r, 100))
+          out.enqueue(new Uint8Array(1024))
+          if (++sent[n] === PARTS) {
+            out.close()
+            turn++
+          }
+        },
+      })
+    const sent = Array(16).fill(0)
+    const answers = await Promise.all(
+      Array.from({ length: 16 }, (_, n) =>
+        fetchWithin(`https://tiles.openfreemap.org/t/${n}.pbf`, {}, { fetch: (async () => new Response(inTurn(n))) as unknown as typeof fetch }),
+      ),
+    )
+    const bodies = answers.map((r) => r.arrayBuffer().then((b) => b.byteLength, (e) => netFailure(e)))
+    await vi.advanceTimersByTimeAsync(16 * PARTS * 100 + 5000)
+    expect(await Promise.all(bodies)).toEqual(Array(16).fill(PARTS * 1024))
+  })
+
+  it('an answer stopped part way ends 8 s after its server goes quiet, or at 90 s while the server sends others', async () => {
     vi.useFakeTimers()
     const stalls = vi.fn(async () => new Response(slowBody(1, 100, true)))
-    const busy = vi.fn(async () => new Response(slowBody(20, 1000)))
-    const stalled = (await fetchWithin('https://s3.amazonaws.com/a.png', {}, { fetch: stalls as unknown as typeof fetch })).arrayBuffer().catch((e) => netFailure(e))
-    void (await fetchWithin('https://s3.amazonaws.com/b.png', {}, { fetch: busy as unknown as typeof fetch })).arrayBuffer()
+    const quiet = (await fetchWithin('https://a.test/x', {}, { fetch: stalls as unknown as typeof fetch })).arrayBuffer().catch((e) => netFailure(e))
     await vi.advanceTimersByTimeAsync(100 + ANSWER_WAIT_MS + 200)
-    expect(await stalled).toBe('no-answer')
+    expect(await quiet).toBe('no-answer')
+
+    const busy = vi.fn(async () => new Response(slowBody(70, 2000)))
+    const stuck = (await fetchWithin('https://b.test/a', {}, { fetch: stalls as unknown as typeof fetch })).arrayBuffer().catch((e) => netFailure(e))
+    void (await fetchWithin('https://b.test/b', {}, { fetch: busy as unknown as typeof fetch })).arrayBuffer()
+    let out: unknown = 'pending'
+    stuck.then((v) => (out = v))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(out).toBe('pending')
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(out).toBe('no-answer')
+  })
+
+  it('a timer that runs long after it was due (the app was asleep) gives a fresh wait, not a failure', async () => {
+    vi.useFakeTimers()
+    const realNow = performance.now.bind(performance)
+    let asleep = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => realNow() + asleep)
+    let out: unknown = 'pending'
+    fetchWithin('https://x.test/', {}, { fetch: neverAnswers as unknown as typeof fetch }).catch((e) => (out = netFailure(e)))
+    await vi.advanceTimersByTimeAsync(3000)
+    asleep = 10 * 60_000 // ten minutes locked; the timer runs as the app wakes, before the page is told
+    await vi.advanceTimersByTimeAsync(5100)
+    expect(out).toBe('pending')
+    await vi.advanceTimersByTimeAsync(8100)
+    expect(out).toBe('no-answer')
+    vi.restoreAllMocks()
+  })
+
+  it('coming back to the front renews a wait twice at most', async () => {
+    vi.useFakeTimers()
+    let out: unknown = 'pending'
+    fetchWithin('https://x.test/', {}, { fetch: neverAnswers as unknown as typeof fetch }).catch((e) => (out = netFailure(e)))
+    for (let i = 0; i < 4; i++) {
+      await vi.advanceTimersByTimeAsync(6000)
+      noteResumed()
+    }
+    // Two fresh waits (to 6 + 6 + 8 = 20 s); the later returns don't extend it.
+    expect(out).toBe('no-answer')
   })
 
   it('goes by a clock that only moves forward: the phone’s date set back an hour changes nothing', async () => {

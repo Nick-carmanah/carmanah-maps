@@ -21,9 +21,10 @@ const KEEP_MAX = 64
 const kept = new Map<string, { data: ArrayBuffer; at: number }>()
 
 /** Fetch a tile and keep it for the map. True when it came. */
-export async function prefetchTile(url: string, fetchImpl?: typeof fetch): Promise<boolean> {
+export async function prefetchTile(url: string, fetchImpl?: typeof fetch, signal?: AbortSignal): Promise<boolean> {
+  if (!/^https:\/\//.test(url)) return false
   try {
-    const res = await fetchWithin(url, {}, fetchImpl ? { fetch: fetchImpl } : {})
+    const res = await fetchWithin(url, signal ? { signal } : {}, fetchImpl ? { fetch: fetchImpl } : {})
     if (!res.ok) {
       void res.body?.cancel().catch(() => {})
       return false

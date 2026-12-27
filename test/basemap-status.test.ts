@@ -39,8 +39,10 @@ class FakeMap implements StatusMap {
   emit(type: string, e: object = {}) {
     for (const fn of this.listeners.get(type) ?? []) fn(e as never)
   }
+  /** How many tiles wide the view is, at its own zoom. */
+  span = 1
   getBounds() {
-    const half = 360 / 2 ** this.zoom / 2
+    const half = (this.span * 360) / 2 ** this.zoom / 2
     const { lng, lat } = this.center
     return { getWest: () => lng - half, getEast: () => lng + half, getSouth: () => lat - half / 2, getNorth: () => lat + half / 2 }
   }
@@ -62,7 +64,12 @@ class FakeMap implements StatusMap {
   getSource(id: string) {
     if (id === 'openmaptiles') return { setUrl: this.setUrl, tiles: [STREETS] }
     if (id === 'terrain') return { tiles: [TERRAIN] }
+    if (id === 'satellite') return { tiles: [SATELLITE] }
     return undefined
+  }
+  satellite = 'none'
+  getLayoutProperty(layer: string) {
+    return layer === 'satellite' ? this.satellite : undefined
   }
   get style() {
     const drawn = this.drawn
@@ -88,6 +95,7 @@ class FakeMap implements StatusMap {
 
 const STREETS = 'https://tiles.openfreemap.org/planet/b/{z}/{x}/{y}.pbf'
 const TERRAIN = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'
+const SATELLITE = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
 const urlOf = (template: string, t: Tile) => template.replace('{z}', String(t.z)).replace('{x}', String(t.x)).replace('{y}', String(t.y))
 
 /** The network, for the tiles the hook fetches itself: these URLs answer, the rest never do. */
@@ -193,11 +201,11 @@ describe('Try again', () => {
     answering.add(urlOf(STREETS, t(comes)))
     await act(() => status.retry())
     expect(status.retrying).toBe(true)
-    // Nothing is asked of the map while the tiles are on their way.
+    // The one that came is handed over at once; the one still on its way, and the drawn one, are not.
     await wait(100)
-    expect(map.refreshed).toEqual([])
+    expect(map.refreshed).toEqual([['openmaptiles', [t(comes)]]])
     expect(network.mock.calls.map((c) => String(c[0])).sort()).toEqual([urlOf(STREETS, t(comes)), urlOf(STREETS, t(never))].sort())
-    // The one that never answers gives up at 8 s; the map is handed only the one that came.
+    // The one that never answers gives up at 8 s, and is never handed to the map.
     await wait(8100)
     expect(map.refreshed).toEqual([['openmaptiles', [t(comes)]]])
     expect(status.retrying).toBe(false)
@@ -300,6 +308,74 @@ describe('tiles that failed while their server was slow', () => {
     await fire('sourcedata', tileEvent('openmaptiles', { z: 12, x: a[0], y: a[1] }))
     await wait(1600)
     expect(network).not.toHaveBeenCalled()
+    expect(map.refreshed).toEqual([])
+  })
+})
+
+describe('asking again on one bar', () => {
+  /** A wide view at zoom 13 whose streets tiles all failed: many to ask for. */
+  async function failMany() {
+    map.zoom = 13
+    map.span = 5
+    const tiles = map.view().tiles.map(([x, y]) => ({ z: 13, x, y }))
+    for (const t of tiles) await fire('error', tileEvent('openmaptiles', t, noAnswer))
+    return tiles
+  }
+
+  it('fetches a few at a time, at most 12', async () => {
+    const failed = await failMany()
+    expect(failed.length).toBeGreaterThan(4)
+    await act(() => status.retry())
+    await wait(50)
+    expect(network).toHaveBeenCalledTimes(4)
+    await wait(8100)
+    expect(network.mock.calls.length).toBeLessThanOrEqual(12)
+    expect(network.mock.calls.length).toBeGreaterThan(4)
+  })
+
+  it('drops the batch when the map moves (MapLibre asks for the new view itself)', async () => {
+    await failMany()
+    const [x, y] = map.view().tiles[0]
+    answering.add(urlOf(STREETS, { z: 13, x, y }))
+    await act(() => status.retry())
+    await fire('movestart')
+    const started = network.mock.calls.length
+    await wait(10_000)
+    expect(network).toHaveBeenCalledTimes(started) // none started after the move
+    expect(started).toBeLessThan(12)
+    // What was in flight when the map moved is dropped, not handed to the map.
+    expect(map.refreshed.flatMap(([, t]) => t).length).toBeLessThanOrEqual(1)
+  })
+
+  it('a batch that brings some tiles but not all is followed by another, 10 s later', async () => {
+    const failed = await failMany()
+    answering.add(urlOf(STREETS, failed[0]))
+    await act(() => status.retry())
+    await wait(100)
+    // Handed to the map as soon as it came, not when the batch ends.
+    expect(map.refreshed).toEqual([['openmaptiles', [failed[0]]]])
+    await wait(30_000) // the rest of the batch gives up
+    const after = network.mock.calls.length
+    answering.add(urlOf(STREETS, failed[1]))
+    await wait(10_100)
+    expect(network.mock.calls.length).toBeGreaterThan(after)
+    await wait(100)
+    expect(map.refreshed).toContainEqual(['openmaptiles', [failed[1]]])
+  })
+
+  it('satellite tiles that failed in view are asked for again too, while satellite is showing', async () => {
+    map.satellite = 'visible'
+    const [x, y] = tileAt(map.center.lng, map.center.lat, 13)
+    await fire('error', tileEvent('satellite', { z: 13, x, y }, noAnswer))
+    answering.add(urlOf(SATELLITE, { z: 13, x, y }))
+    await act(() => status.retry())
+    await wait(100)
+    expect(map.refreshed).toEqual([['satellite', [{ z: 13, x, y }]]])
+    map.satellite = 'none'
+    map.refreshed = []
+    await fire('error', tileEvent('satellite', { z: 13, x: x + 1, y }, noAnswer))
+    await act(() => status.retry())
+    await wait(100)
     expect(map.refreshed).toEqual([])
   })
 })

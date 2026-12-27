@@ -5,14 +5,16 @@
  *
  * With one weak bar a phone often gets a connection that is accepted and then
  * never answered. A plain fetch() waits for that forever, so the app looked
- * busy, or blank, and said nothing. fetchWithin() gives up waiting for an
- * answer when its server has sent nothing over the network for
- * ANSWER_WAIT_MS, to this request or any other, and at REQUEST_CAP_MS (30 s)
- * in all; and reading an answer, when it has sent nothing more for
- * ANSWER_WAIT_MS. A slow answer that keeps arriving is never cut off, so a
- * big file on a weak signal still downloads, and requests waiting their turn
- * behind it aren't given up on early. Time is measured with a clock that only
- * moves forward; coming back from the background gives a fresh wait.
+ * busy, or blank, and said nothing. fetchWithin() gives up when its server
+ * has sent nothing over the network for ANSWER_WAIT_MS (8 s), to this request
+ * or any other, before its answer starts or part way through it; or when this
+ * request alone has heard nothing of its own for REQUEST_CAP_MS (90 s) while
+ * its server kept sending to others. A slow answer that keeps arriving is
+ * never cut off, so a big file on a weak signal still downloads, and requests
+ * waiting their turn behind others (before or after their headers) aren't
+ * given up on while their server is sending. Time is measured with a clock
+ * that only moves forward; coming back from the background gives a fresh
+ * wait, twice at most.
  *
  * Some waits are strict, with their own limit whatever the server is doing:
  * the map's TileJSON (4 s, a saved copy is ready), a file behind a link (30 s,
@@ -82,8 +84,18 @@ function hostOf(url: string): string {
   }
 }
 
-/** How long any one request may wait for an answer, however busy its server is. */
-export const REQUEST_CAP_MS = 30_000
+/**
+ * The longest one request may go without hearing anything of its own, while
+ * its server keeps sending to others. Only a request stuck for good while
+ * everything else arrives meets it: on a slow, working connection (12 kB/s,
+ * 16 satellite tiles of 32 kB at once, taken in turn) the last waits about
+ * 45 s for its turn and must not fail. A dead connection ends at 8 s.
+ */
+export const REQUEST_CAP_MS = 90_000
+/** A timer this late means the app was put away (asleep, locked), not that the server is slow. */
+const SUSPENDED_MS = 2500
+/** How many times coming back to the front may give one request a fresh wait. */
+const MAX_FRESH_WAITS = 2
 
 /**
  * The header the website's service worker puts on an answer it took from its
@@ -148,18 +160,18 @@ export interface WaitOptions {
 /**
  * fetch(), with an end to the wait.
  *
- * Waiting for the answer, it gives up when its server has sent nothing over
- * the network for `ms` (to this request or any other), or when it has waited
- * `capMs` (30 s) in all. The browser makes requests to one server wait their
- * turn (about six at a time), and on a slow connection the waiting ones hear
- * nothing for a while as the others arrive: those aren't failed while the
- * server is still sending, but none waits past the cap. A connection that is
- * accepted and never answers sends nothing to anyone, and everything to that
- * server gives up together, at `ms`. A strict wait ignores the server's other
- * answers: no answer to this request for `ms` and it gives up.
- *
- * Reading the answer, it gives up when this answer has sent nothing more for
- * `ms`; a slow answer that keeps coming is never cut off.
+ * It gives up when its server has sent nothing over the network for `ms`, to
+ * this request or to any other, whether the answer hasn't started or has
+ * stopped part way; or when this request alone has heard nothing of its own
+ * for `capMs`. Requests to one server take turns: the browser opens about six
+ * connections to an HTTP/1.1 server and makes the rest wait, and over HTTP/2
+ * the answers share one connection and their bodies come in turn. On a slow
+ * connection a request can hear nothing of its own for a long while as the
+ * others arrive; it isn't failed while its server is still sending. A
+ * connection that is accepted and never answers sends nothing to anyone, and
+ * everything to that server gives up together, at `ms`. A strict wait
+ * ignores the server's other answers: nothing to this request for `ms` and
+ * it gives up. A slow answer that keeps coming is never cut off.
  *
  * The caller's own `signal` still cancels it (an AbortError, as with fetch).
  * Giving up rejects with a NetError, 'no-answer'; no connection at all is
@@ -180,18 +192,35 @@ export async function fetchWithin(url: string, init: RequestInit = {}, opts: Wai
   let gaveUp = false
   let saidSlow = false
   let answered = false
-  let waitingSince = clock()
+  const startedAt = clock()
+  let waitingSince = startedAt
+  // Coming back to the front gives a fresh wait, at most MAX_FRESH_WAITS times.
+  let freshFrom = -Infinity
+  let freshWaits = 0
   let timer: ReturnType<typeof setTimeout> | undefined
+  let dueAt = 0
+  const arm = (delay: number) => {
+    dueAt = clock() + delay
+    timer = setTimeout(check, delay)
+  }
   const stopClock = () => {
     clearTimeout(timer)
     timer = undefined
   }
   const check = () => {
     const now = clock()
-    // This request's own wait, from when it started (or the app came back).
-    const own = now - Math.max(waitingSince, resumedAt)
-    // Silence from its server: nothing to this request, nor to any other.
-    const quiet = strict || answered ? own : now - Math.max(waitingSince, resumedAt, heardFrom.get(host) ?? -Infinity)
+    // Back from the background: the page said so, or this timer ran far
+    // later than asked (it can run before the page hears it is back).
+    const back = now - dueAt > SUSPENDED_MS ? now : resumedAt > Math.max(startedAt, freshFrom) ? resumedAt : -Infinity
+    if (back > freshFrom && freshWaits < MAX_FRESH_WAITS) {
+      freshFrom = back
+      freshWaits++
+    }
+    const from = Math.max(waitingSince, freshFrom)
+    // This request's own silence: nothing to it since it started, or since its last part.
+    const own = now - from
+    // Its server's silence: nothing to this request, nor to any other.
+    const quiet = strict ? own : now - Math.max(from, heardFrom.get(host) ?? -Infinity)
     if (!saidSlow && !answered && own >= slowMs) {
       saidSlow = true
       opts.onSlow?.()
@@ -201,13 +230,12 @@ export async function fetchWithin(url: string, init: RequestInit = {}, opts: Wai
       controller.abort()
       return
     }
-    const next = Math.min(ms - quiet, capMs - own, saidSlow || answered ? Infinity : slowMs - own)
-    timer = setTimeout(check, Math.max(1, next))
+    arm(Math.max(1, Math.min(ms - quiet, capMs - own, saidSlow || answered ? Infinity : slowMs - own)))
   }
   const startClock = () => {
     stopClock()
     waitingSince = clock()
-    timer = setTimeout(check, Math.min(ms, slowMs))
+    arm(Math.min(ms, slowMs))
   }
   let fromNetwork = true
   const heard = () => {
@@ -242,7 +270,7 @@ export async function fetchWithin(url: string, init: RequestInit = {}, opts: Wai
     // The browser giving up on its own after a long silence (its own limit
     // for a secure connection that never finishes is 30 s) is no answer too,
     // not no signal.
-    if (clock() - Math.max(waitingSince, resumedAt) >= Math.min(ms, ANSWER_WAIT_MS)) {
+    if (clock() - Math.max(waitingSince, freshFrom) >= Math.min(ms, ANSWER_WAIT_MS)) {
       throw netError('no-answer', `No answer from ${host}: ${(err as Error)?.message ?? err}`)
     }
     throw netError('offline', `Couldn't reach ${host}: ${(err as Error)?.message ?? err}`)

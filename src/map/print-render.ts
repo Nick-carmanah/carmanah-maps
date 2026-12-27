@@ -574,6 +574,10 @@ async function renderAreaOnce(options: RenderOptions & { maxCanvas: number }): P
       const { tile, sourceId } = e as unknown as { tile?: { tileID?: { key?: string } }; sourceId?: string }
       if (tile) failed.add(`${sourceId}/${tile.tileID?.key}`)
       else console.warn('[send area] map error', e.error?.message ?? e)
+      // MapLibre fires 'load' (and settles) only when it draws, and a failed
+      // tile changes nothing on screen: without this, a terrain server that
+      // never answers held the map until the 90 s limit.
+      if (sourceId) map?.triggerRepaint()
     })
     await withTimeout(map.once('load') as Promise<unknown>, PIECE_TIMEOUT_MS, 'the map style never finished loading')
     const symbolsNotDrawn = await addPrintLayers(map, options.layers)
