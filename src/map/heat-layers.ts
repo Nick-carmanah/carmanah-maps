@@ -1,7 +1,7 @@
 import type { GeoJSONSource, LayerSpecification, Map as MlMap, ExpressionSpecification, FilterSpecification } from 'maplibre-gl'
 import type { Feature, FeatureCollection, Point, Polygon, Position } from 'geojson'
 import { NOMINAL_KM, type HeatDetection, type HeatSet } from '../lib/heat/format'
-import { AGE_STEPS, ageStep, agoText, HEAT_CREDIT, shownCount } from '../lib/heat/layer'
+import { AGE_STEPS, ageStep, agoText, HEAT_CREDIT, HEAT_MAX_SQUARES_DRAWN, shownCount } from '../lib/heat/layer'
 
 /**
  * Heat detections on the map (docs/heat-detections.md).
@@ -34,7 +34,7 @@ export const HEAT_TAP_LAYERS = ['heat-pt', 'heat-sq-fill'] as const
 /** A tap this close to a mark (px) opens it: the marks are small, and fingers in gloves are not. */
 export const HEAT_TAP_SLOP_PX = 14
 /** At most this many squares at once (the newest in view). */
-export const HEAT_MAX_SQUARES = 20_000
+export const HEAT_MAX_SQUARES = HEAT_MAX_SQUARES_DRAWN
 /** Where heat goes in the stack: under the live fire points. */
 export const HEAT_BEFORE = 'live-pts'
 
@@ -106,14 +106,29 @@ export function heatSquareData(
   bounds: [number, number, number, number],
   max = HEAT_MAX_SQUARES,
 ): FeatureCollection<Polygon> {
+  return heatSquares(set, now, bounds, max).data
+}
+
+/** The same, and whether there were more than `max` (the oldest of them left out). */
+export function heatSquares(
+  set: HeatSet | null,
+  now: number,
+  bounds: [number, number, number, number],
+  max = HEAT_MAX_SQUARES,
+): { data: FeatureCollection<Polygon>; capped: boolean } {
   const features: Feature<Polygon>[] = []
+  let capped = false
   if (set) {
     const [w, s, e, n] = bounds
     // Newest first in the set: walk it until there are enough, then draw them oldest first.
-    for (let i = 0; i < set.detections.length && features.length < max; i++) {
+    for (let i = 0; i < set.detections.length; i++) {
       const d = set.detections[i]
       if (d.lon < w || d.lon > e || d.lat < s || d.lat > n) continue
       if (ageStep(d.t, now) < 0) break // newest first: the rest are older still
+      if (features.length >= max) {
+        capped = true
+        break
+      }
       features.push({
         type: 'Feature',
         properties: { i, t: minutes(d.t), ago: agoText(d.t, now).replace(' ago', '') },
@@ -122,7 +137,7 @@ export function heatSquareData(
     }
     features.reverse()
   }
-  return { type: 'FeatureCollection', features }
+  return { data: { type: 'FeatureCollection', features }, capped }
 }
 
 /** The view, and as much again around it, so a small pan still has its squares. */

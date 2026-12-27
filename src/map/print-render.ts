@@ -28,7 +28,7 @@ import {
   type MapImagePiece,
 } from '../lib/geopdf-write'
 import type { HeatSet } from '../lib/heat/format'
-import { heatColours, heatLayerSpecs, heatPointData, heatSquareData } from './heat-layers'
+import { HEAT_SQUARE_ZOOM, heatColours, heatLayerSpecs, heatPointData, heatSquares } from './heat-layers'
 import { throwIfAborted } from '../lib/compat'
 
 /**
@@ -379,8 +379,12 @@ const LABEL_PAINT = { 'text-color': '#ffffff', 'text-halo-color': '#000000', 'te
 
 /** The user's layers, styled as MapView draws them on screen (uf-* layers
  * there). Returns the symbol keys whose picture could not be drawn. */
-/** Heat detections as the screen draws them (heat-layers.ts): marks zoomed out, squares up close. */
-function addHeatPrintLayers(map: MlMap, heat: { set: HeatSet; at: number }, area: MapArea): void {
+/**
+ * Heat detections as the screen draws them (heat-layers.ts): marks zoomed
+ * out, squares up close. Returns whether the squares were too many and only
+ * the newest HEAT_MAX_SQUARES were drawn (the credits say so).
+ */
+function addHeatPrintLayers(map: MlMap, heat: { set: HeatSet; at: number }, area: MapArea): boolean {
   const c = areaCorners(area)
   const lons = [c.nw[0], c.ne[0], c.se[0], c.sw[0]]
   const lats = [c.nw[1], c.ne[1], c.se[1], c.sw[1]]
@@ -394,12 +398,19 @@ function addHeatPrintLayers(map: MlMap, heat: { set: HeatSet; at: number }, area
     Math.max(...lats) + padLat,
   ]
   map.addSource('print-heat-points', { type: 'geojson', data: heatPointData(heat.set) })
-  map.addSource('print-heat-squares', { type: 'geojson', data: heatSquareData(heat.set, heat.at, bounds) })
+  const squares = heatSquares(heat.set, heat.at, bounds)
+  map.addSource('print-heat-squares', { type: 'geojson', data: squares.data })
   const before = map.getLayer('print-live-pts') ? 'print-live-pts' : undefined
   for (const spec of heatLayerSpecs(heatColours(), heat.at, 'print-')) map.addLayer(spec, before)
+  // Squares are drawn only from HEAT_SQUARE_ZOOM in: further out, a cut one isn't missed.
+  return squares.capped && area.zoom >= HEAT_SQUARE_ZOOM
 }
 
-async function addPrintLayers(map: MlMap, layers: PrintLayers, area: MapArea): Promise<string[]> {
+async function addPrintLayers(
+  map: MlMap,
+  layers: PrintLayers,
+  area: MapArea,
+): Promise<{ symbolsNotDrawn: string[]; heatSquaresCapped: boolean }> {
   // The symbols these pins use, drawn and sized as MapView draws them.
   const symbolsNotDrawn = await addSymbolImagesForPrint(
     map,
@@ -451,7 +462,7 @@ async function addPrintLayers(map: MlMap, layers: PrintLayers, area: MapArea): P
     })
   }
 
-  if (layers.heat) addHeatPrintLayers(map, layers.heat, area)
+  const heatSquaresCapped = layers.heat ? addHeatPrintLayers(map, layers.heat, area) : false
 
   map.addSource('print-uf', { type: 'geojson', data: layers.features })
   map.addLayer({
@@ -507,7 +518,7 @@ async function addPrintLayers(map: MlMap, layers: PrintLayers, area: MapArea): P
     },
     paint: LABEL_PAINT,
   })
-  return symbolsNotDrawn
+  return { symbolsNotDrawn, heatSquaresCapped }
 }
 
 // ---- Drawing -----------------------------------------------------------------
@@ -536,6 +547,8 @@ export interface RenderResult {
   incomplete: boolean
   /** Symbol keys whose picture could not be drawn: their pins are plain grey pins on this map. */
   symbolsNotDrawn: string[]
+  /** Heat detections' squares were too many: only the newest were drawn. */
+  heatSquaresCapped: boolean
 }
 
 /** Draw the area, halving the canvas size if the device can't give us a big enough one. */
@@ -613,7 +626,7 @@ async function renderAreaOnce(options: RenderOptions & { maxCanvas: number }): P
       if (sourceId) map?.triggerRepaint()
     })
     await withTimeout(map.once('load') as Promise<unknown>, PIECE_TIMEOUT_MS, 'the map style never finished loading')
-    const symbolsNotDrawn = await addPrintLayers(map, options.layers, area)
+    const { symbolsNotDrawn, heatSquaresCapped } = await addPrintLayers(map, options.layers, area)
 
     const pieces: MapImagePiece[] = []
     for (let i = 0; i < plan.length; i++) {
@@ -637,6 +650,7 @@ async function renderAreaOnce(options: RenderOptions & { maxCanvas: number }): P
       failedBySource: { basemap: count('openmaptiles'), terrain: count('terrain') },
       incomplete,
       symbolsNotDrawn,
+      heatSquaresCapped,
     }
   } finally {
     map?.remove()
