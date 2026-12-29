@@ -15,6 +15,7 @@ import {
   manifestJson,
   parseManifest,
   perimeterOf,
+  type KeptMap,
   type PackFile,
   type PackManifest,
   type PackSource,
@@ -92,6 +93,8 @@ export interface PackJob extends JobSummary {
   areaHa?: number
   /** An update: the old map's tiles, planned in too (kept here so a resume plans the same). */
   keep?: KeepTiles
+  /** An update: the maps kept beside the old map's line when it was planned (AreaRequest). */
+  keptBeside?: KeptMap[]
 }
 
 export interface Progress {
@@ -214,6 +217,8 @@ export interface AreaRequest {
   areaHa?: number
   /** An update: the old map's own tiles, which the new one is to hold too (./follow.ts keepTilesOf). */
   keep?: KeepTiles
+  /** An update: the maps kept beside the old map's line when it was planned (./follow.ts keptBesideLineOf), into its pack.json. */
+  keptBeside?: KeptMap[]
 }
 
 /** Tile ids an update must hold, by source: the old map's own. */
@@ -288,6 +293,7 @@ export async function planCut(
     ...(req.bufferKm != null ? { bufferKm: req.bufferKm } : {}),
     ...(req.areaHa != null ? { areaHa: req.areaHa } : {}),
     ...(req.keep ? { keep: req.keep } : {}),
+    ...(req.keptBeside?.length ? { keptBeside: req.keptBeside } : {}),
     state: 'paused',
     bytesTotal: b.plan.totalLength + t.plan.totalLength,
     files: [
@@ -522,6 +528,7 @@ function manifestFor(job: PackJob): PackManifest {
     attribution: [...new Set(files.map((f) => f.attribution))].join('. '),
     madeBy: 'app',
     ...(job.replaces ? { replaces: job.replaces } : {}),
+    ...(job.replaces && job.keptBeside?.length ? { keptBeside: job.keptBeside } : {}),
   }
 }
 
@@ -587,6 +594,7 @@ export async function downloadSmallArea(
     ...(req.bufferKm != null ? { bufferKm: req.bufferKm } : {}),
     ...(req.areaHa != null ? { areaHa: req.areaHa } : {}),
     ...(req.keep ? { keep: req.keep } : {}),
+    ...(req.keptBeside?.length ? { keptBeside: req.keptBeside } : {}),
     state: 'running',
     wasRunning: true,
     bytesTotal: 0,

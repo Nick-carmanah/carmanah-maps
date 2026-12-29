@@ -1,6 +1,6 @@
 import type { FeatureCollection } from 'geojson'
 import { bboxRing, coverZoom, ringsFromGeoJSON, ringsHectares, simplifyArea, type LonLat, type PackArea } from './area.ts'
-import { isPackId, parseManifest, perimeterOf, type PackManifest } from './manifest.ts'
+import { isPackId, keptMaps, parseManifest, perimeterOf, type KeptMap, type PackManifest } from './manifest.ts'
 import { allTileIds, idsInZooms, openArchive } from './archive.ts'
 import type { AreaRequest, KeepTiles } from './download'
 import type { FileStore } from '../storage/files'
@@ -306,17 +306,16 @@ export async function holdsAll(store: FileStore, next: PackManifest, old: PackMa
 /** The file that says an update is done: the old map removed, or kept beside the new one. */
 const DONE = 'replaced.json'
 /**
- * The same, written first: a stop while replaced.json is written (a file
- * being written can be there, empty, from the moment it is created) still
- * leaves one whole copy, and none at all means the update isn't done.
+ * The same, written first and kept: a stop while replaced.json is written
+ * (a file being written can be there, empty, from the moment it is created)
+ * still leaves one whole copy, none at all means the update isn't done, and
+ * a replaced.json that is damaged later is read from this one.
  */
 const DONE_FIRST = 'replaced.json.first'
+/** The files an old map's folder keeps after its map files are given back: what its line kept beside it. */
+const RECORD_FILES = new Set([DONE, DONE_FIRST])
 
-/** A map kept beside an update's line, as it was then: the same id and date are the same map (ids come back). */
-export interface KeptMap {
-  id: string
-  created: string
-}
+export type { KeptMap }
 
 /** How an update ended, as its replaced.json says. */
 export interface ReplacedRecord {
@@ -332,7 +331,6 @@ export interface ReplacedRecord {
   beside: KeptMap[] | null
 }
 
-const isDate = (v: unknown): v is string => typeof v === 'string' && v.length <= 40
 /** At most this many maps are carried in one record. */
 const BESIDE_MAX = 200
 
@@ -340,12 +338,7 @@ function parseRecord(raw: unknown): Omit<ReplacedRecord, 'outcome'> & { outcome:
   const r = raw as Record<string, unknown> | null
   const outcome = r?.outcome
   if (outcome !== 'removed' && outcome !== 'kept') throw new Error('not a finished update')
-  const beside = Array.isArray(r!.beside)
-    ? r!.beside.flatMap((k: unknown) => {
-        const e = k as Record<string, unknown> | null
-        return e && isPackId(e.id) && isDate(e.created) ? [{ id: e.id, created: e.created }] : []
-      }).slice(0, BESIDE_MAX)
-    : null
+  const beside = Array.isArray(r!.beside) ? keptMaps(r!.beside) : null
   return { outcome, ...(isPackId(r!.replaces) ? { replaces: r!.replaces } : {}), beside }
 }
 
@@ -367,15 +360,16 @@ async function readRecordFile(store: FileStore, path: string): Promise<ReturnTyp
 
 /**
  * How an update ended; null if it hasn't (no replaced.json). One that can't
- * be read is read from the copy written before it, else "unknown".
+ * be read (damaged, or reading it failed) is read from the copy written
+ * before it, else "unknown". Nothing ever writes over one that can't be read.
  */
-export async function readReplaced(store: FileStore, packId: string): Promise<(ReplacedRecord & { whole: boolean }) | null> {
+export async function readReplaced(store: FileStore, packId: string): Promise<ReplacedRecord | null> {
   const done = await readRecordFile(store, `${packId}/${DONE}`)
   if (done === null) return null
-  if (done !== 'unreadable') return { ...done, whole: true }
+  if (done !== 'unreadable') return done
   const first = await readRecordFile(store, `${packId}/${DONE_FIRST}`)
-  if (first && first !== 'unreadable') return { ...first, whole: false }
-  return { outcome: 'unknown', beside: null, whole: false }
+  if (first && first !== 'unreadable') return first
+  return { outcome: 'unknown', beside: null }
 }
 
 /** How an update ended: the old map removed, kept beside the new one, or not known; null if it hasn't. */
@@ -392,16 +386,15 @@ async function done(store: FileStore, next: PackManifest): Promise<boolean> {
  * Mark the update done, so no later start can remove a map on its account
  * (a map of the same fire put back under the old name: a ready-made pack
  * downloaded again, a clock set back). A file of its own: pack.json is never
- * rewritten, so the new map can't drop off the list. Written twice, the
- * first copy removed last: whenever the app stops, either there is no
- * replaced.json (the next start works the update out again and writes it)
- * or one of the two is whole.
+ * rewritten, so the new map can't drop off the list. Written twice, both
+ * kept: whenever the app stops, either there is no replaced.json (the next
+ * start works the update out again and writes it) or one of the two is
+ * whole; and either is enough if the other is damaged later.
  */
 async function markDone(store: FileStore, next: PackManifest, outcome: 'removed' | 'kept', beside: KeptMap[]): Promise<void> {
   const text = JSON.stringify({ replaces: next.replaces, outcome, beside: beside.slice(0, BESIDE_MAX) })
   await store.write(`${next.id}/${DONE_FIRST}`, [text])
   await store.write(`${next.id}/${DONE}`, [text])
-  await store.remove(`${next.id}/${DONE_FIRST}`)
 }
 
 /**
@@ -422,6 +415,11 @@ async function besideOf(store: FileStore, oldId: string, fireNumber: string, not
     const k = await readPack(store, named)
     list = k && k.created <= notAfter ? [{ id: k.id, created: k.created }] : []
   }
+  return stillHere(store, list, fireNumber)
+}
+
+/** Of these maps, those still on the phone as they were (same id and date), of the same fire, each once. */
+async function stillHere(store: FileStore, list: KeptMap[], fireNumber: string): Promise<KeptMap[]> {
   const out: KeptMap[] = []
   for (const e of list) {
     if (out.some((o) => o.id === e.id)) continue
@@ -429,6 +427,31 @@ async function besideOf(store: FileStore, oldId: string, fireNumber: string, not
     if (m && m.created === e.created && m.fireNumber && sameFire(m.fireNumber, fireNumber)) out.push(e)
   }
   return out
+}
+
+/**
+ * What a map's line keeps beside it, for an update of it to carry from the
+ * moment it is planned (AreaRequest.keptBeside, then its job and its
+ * pack.json): so the update keeps that list whatever happens to this map
+ * before it is complete (deleted meanwhile, say).
+ */
+export async function keptBesideLineOf(store: FileStore, pack: PackManifest): Promise<KeptMap[]> {
+  return pack.fireNumber ? besideOf(store, pack.id, pack.fireNumber, pack.created, pack.replaces) : []
+}
+
+/**
+ * Give back the space of an old map whose update couldn't be recorded (the
+ * phone full): its map files go, and only its own small record of what its
+ * line kept stays, for the next start to carry on. With no record, the
+ * whole folder goes.
+ */
+async function giveBackOld(store: FileStore, old: string): Promise<void> {
+  const names = await store.list(old)
+  if (!names.some((n) => RECORD_FILES.has(n))) {
+    await store.removeDir(old)
+    return
+  }
+  for (const n of names) if (!RECORD_FILES.has(n)) await store.remove(`${old}/${n}`)
 }
 
 /** The old map's folder holds a download, or a pack.json being rewritten (my-area.ts): not ours to touch. */
@@ -446,42 +469,61 @@ const replacesOk = (next: PackManifest): next is PackManifest & { replaces: stri
  * only if the new one holds every tile the old one does; otherwise both are
  * kept. Its pack.json goes first, so it leaves the list at once; then the
  * new map records the update done, with the maps the old one's line kept
- * beside it (read from the old map's folder, which still has them); then
- * the folder goes. A stop before the record leaves a folder that is no
- * longer listed, which the next start finishes the same way; a stop after
- * it, one that the next start removes (finishReplacements).
+ * beside it (read from the old map's folder, which still has them, and as
+ * the new map carried them from when it was planned: `keptBeside`, which
+ * holds even if the old map was deleted meanwhile); then the folder goes.
+ * A stop before the record leaves a folder that is no longer listed, which
+ * the next start finishes the same way; a stop after it, one that the next
+ * start removes (finishReplacements). If the record can't be written (the
+ * phone full), the old map's space is given back all the same (giveBackOld).
  */
 export async function removeReplaced(store: FileStore, next: PackManifest): Promise<boolean> {
   if (!replacesOk(next)) return false
   const old = next.replaces
   if (!(await complete(store, next)) || (await done(store, next))) return false
   if (await busy(store, old)) return false
+  const planned = next.keptBeside ?? []
   const m = await readPack(store, old)
   if (m) {
     // Same fire, and not newer than the map that replaces it (a folder name used again later is left alone).
     if (!m.fireNumber || !sameFire(m.fireNumber, next.fireNumber) || m.created > next.created) return false
     if (!(await complete(store, m))) return false
-    const carried = await besideOf(store, old, next.fireNumber, m.created, m.replaces)
+    const carried = await stillHere(store, [...(await besideOf(store, old, next.fireNumber, m.created, m.replaces)), ...planned], next.fireNumber)
     // Never less ground: if the new map lacks any tile of the old one (part of it outside the hosted maps), both stay.
     if (!(await holdsAll(store, next, m))) {
+      // If this can't be written, both maps stay on the list, deletable, and the next start tries again.
       await markDone(store, next, 'kept', [{ id: m.id, created: m.created }, ...carried.filter((k) => k.id !== m.id)])
       return false
     }
     await store.remove(`${old}/${MANIFEST}`)
-    await markDone(store, next, 'removed', carried)
+    await doneOrGiveBack(store, next, carried)
   } else {
     // There, but it can't be read: not ours to touch.
     if ((await store.size(`${old}/${MANIFEST}`).catch(() => 0)) !== null) return false
     if (!(await store.list(old)).length) {
-      // Nothing there: the update finished before.
-      await markDone(store, next, 'removed', [])
+      // Nothing there: the update finished before, or the old map was deleted while this one downloaded.
+      await markDone(store, next, 'removed', await stillHere(store, planned, next.fireNumber))
       return false
     }
     // Cut short after the old map left the list: its folder still has what its line kept.
-    await markDone(store, next, 'removed', await besideOf(store, old, next.fireNumber, next.created))
+    await doneOrGiveBack(store, next, await stillHere(store, [...(await besideOf(store, old, next.fireNumber, next.created)), ...planned], next.fireNumber))
   }
   await store.removeDir(old)
   return true
+}
+
+/**
+ * Record a "removed" update whose old map has left the list. If that can't
+ * be written (the phone full), the old map's space is given back anyway, its
+ * own record kept (giveBackOld), and the next start records it.
+ */
+async function doneOrGiveBack(store: FileStore, next: PackManifest & { replaces: string }, carried: KeptMap[]): Promise<void> {
+  try {
+    await markDone(store, next, 'removed', carried)
+  } catch (err) {
+    await giveBackOld(store, next.replaces).catch((e) => console.warn(`Old offline map ${next.replaces}: space not given back:`, e))
+    throw err
+  }
 }
 
 /**
@@ -499,37 +541,10 @@ async function removeLeftover(store: FileStore, next: PackManifest): Promise<boo
 }
 
 /**
- * An update whose replaced.json can't be read: written again, whole, from
- * the copy written before it, or else worked out again from the maps, in
- * the cases where that can only give the answer it had (the old map gone:
- * removed; the old map here and the new one not holding all of it: kept).
- * Nothing is removed. Otherwise it stays not known.
- */
-async function settleUnknown(store: FileStore, next: PackManifest, rec: ReplacedRecord & { whole: boolean }): Promise<void> {
-  if (!replacesOk(next)) return
-  if (rec.outcome !== 'unknown') {
-    await markDone(store, next, rec.outcome, rec.beside ?? [])
-    return
-  }
-  const old = next.replaces
-  if (await busy(store, old)) return
-  const m = await readPack(store, old)
-  if (!m) {
-    if ((await store.size(`${old}/${MANIFEST}`).catch(() => 0)) !== null) return
-    await markDone(store, next, 'removed', [])
-    return
-  }
-  if (!m.fireNumber || !sameFire(m.fireNumber, next.fireNumber) || m.created > next.created) return
-  if (!(await complete(store, m)) || !(await complete(store, next)) || (await holdsAll(store, next, m))) return
-  const carried = await besideOf(store, old, next.fireNumber, m.created, m.replaces)
-  await markDone(store, next, 'kept', [{ id: m.id, created: m.created }, ...carried.filter((k) => k.id !== m.id)])
-}
-
-/**
  * At start: an update whose new map was complete when the app stopped, but
- * whose old map wasn't removed yet, is finished; a record of one that can't
- * be read is written again where it can be. Only folders a complete map
- * names in `replaces` are ever removed.
+ * whose old map wasn't removed yet, is finished. A record that can't be read
+ * is left as it is: nothing written over it, nothing removed on its
+ * account. Only folders a complete map names in `replaces` are ever removed.
  */
 export async function finishReplacements(store: FileStore): Promise<string[]> {
   const removed: string[] = []
@@ -540,8 +555,6 @@ export async function finishReplacements(store: FileStore): Promise<string[]> {
       const rec = await readReplaced(store, id)
       if (!rec) {
         if (await removeReplaced(store, m)) removed.push(m.replaces)
-      } else if (!rec.whole) {
-        await settleUnknown(store, m, rec)
       } else if (rec.outcome === 'removed' && (await removeLeftover(store, m))) {
         removed.push(m.replaces)
       }
