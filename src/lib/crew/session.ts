@@ -1033,7 +1033,8 @@ export class CrewSession {
     }
     if (rest.elsewhere) return
     // Broken (or not had, after a whole first run): what the second would have said stands as before, and is asked again.
-    this.set({ listBroken: true, dangerFresh: dangerWhole })
+    // Danger trees are said up to date only while that run's list is still held (a deployment change since drops it).
+    this.set({ listBroken: true, dangerFresh: dangerWhole && this.dangerList !== null })
     this.listPacer.ask()
   }
 

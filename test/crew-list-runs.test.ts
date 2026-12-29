@@ -327,3 +327,34 @@ describe('carried from #50’s last review', () => {
     expect(missed).toHaveBeenCalledWith(2)
   })
 })
+
+describe('found in the browser run', () => {
+  it('the danger trees’ run whole on one deployment, the deployment changing before the rest’s run breaks: danger trees aren’t said to be shown', async () => {
+    const { CrewLayerSection } = await import('../src/components/CrewShare')
+    const made = await started(setup({ withMarks: true, pageSize: 2 }))
+    let moved = false
+    made.listAs((ask) => {
+      if (!moved && ask.next && !isDangerRun(ask)) {
+        moved = true
+        made.standin.changeCrewKey()
+        // A slow page: status() names the new deployment before this page's answer (refused: its run is over) comes.
+        return new Promise((done) => setTimeout(() => done(made.realList(ask)), 6_000))
+      }
+      return made.realList(ask)
+    })
+    // What the page holds and says at the moment the run breaks (the next whole run, on the new deployment, comes later).
+    let atBreak: { dangerFresh: boolean; list: unknown; words: string } | null = null
+    await act(async () => root.render(createElement(CrewLayerSection, { session: made.crew, onOpenTrack: () => {} })))
+    made.crew.subscribe(() => {
+      if (made.crew.state.listBroken && !atBreak) atBreak = { dangerFresh: made.crew.state.dangerFresh, list: made.crew.state.list, words: '' }
+    })
+    made.crew.askList()
+    await act(async () => void (await vi.advanceTimersByTimeAsync(8_000)))
+    expect(moved).toBe(true)
+    expect(atBreak).toMatchObject({ dangerFresh: false, list: null })
+    expect(made.crew.state.listBroken).toBe(true)
+    expect(text()).toContain('The crew’s list couldn’t be read whole just now, so nothing of the crew’s is shown yet.')
+    expect(text()).not.toContain('danger trees are shown')
+    expect(text()).not.toContain('danger trees are up to date')
+  })
+})
