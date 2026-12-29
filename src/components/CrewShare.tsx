@@ -172,13 +172,18 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
           <div className="crew-note">Not shared: you stopped sharing this one. Your other {kindName} are kept shared.</div>
         )}
         {view.kept === 'held' && view.held && <div className="crew-note">Not shared by itself: {view.held}</div>}
-        {view.refused && (
+        {view.refused && !view.replaceGone && (
           <div className="crew-note" role="status">
             Not shared: the crew app refused it. {view.refused}
           </div>
         )}
+        {view.replaceGone && (
+          <div className="crew-note" role="status">
+            {view.refused}
+          </div>
+        )}
         <button className="btn primary crew-share-btn" onClick={() => setConfirm('new')}>
-          Share with crew
+          {view.replaceGone ? 'Share it as it is now' : 'Share with crew'}
         </button>
         {textStays}
         {assessment}

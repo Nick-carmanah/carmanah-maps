@@ -283,49 +283,34 @@ describe('a moved or retyped mark names the version it replaces', () => {
     expect([...made.store.records.values()].map((r) => r.id)).toEqual([sent!.id])
   })
 
-  it('edited twice with no signal: the unsent version is taken back first, the latest names the sent one; after signal only the latest', async () => {
+  it('edited twice with no signal: no take-back; each version names the newest handed over; the queued one is skipped; after signal only the latest', async () => {
     const h1 = pin('h1')
     const made = await started(setup(), [h1])
     await made.crew.share(h1)
-    const [first] = made.mine()
     made.standin.setMode('no-signal')
     made.crew.setFeatures([{ ...h1, symbol: 'structure' }], [])
     await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS)
+    const [second] = made.standin.state.queue
     made.crew.setFeatures([{ ...h1, symbol: 'camp' }], [])
     await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS)
-    expect(made.standin.state.queue.map((q) => [props(q.item!).type, q.replaces])).toEqual([['camp', first.id]])
-    expect(made.calls('remove')).toBe(1)
+    // The structure version hadn't started going: the camp one took its place, naming it.
+    expect(made.standin.state.queue.map((q) => [props(q.item!).type, q.replaces])).toEqual([['camp', second.id]])
+    expect(made.calls('remove')).toBe(0)
     made.standin.setMode('signal')
     made.standin.sendWaiting()
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     expect(made.mine().map((i) => props(i).type)).toEqual(['camp'])
-    expect(made.calls('remove')).toBe(1)
+    expect(made.calls('remove')).toBe(0)
+    expect([...made.store.records.values()].map((r) => r.state)).toEqual(['sent'])
   })
 
-  it('an unsent version not taken back: nothing newer goes (it would name a version that may already be replaced)', async () => {
-    const h1 = pin('h1')
-    const made = await started(setup(), [h1])
-    await made.crew.share(h1)
-    made.standin.setMode('no-signal')
-    made.crew.setFeatures([{ ...h1, symbol: 'structure' }], [])
-    await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS)
-    const realRemove = made.raw.remove as (id: unknown) => Promise<unknown>
-    made.raw.remove = () => Promise.reject({ code: 'unavailable', message: 'Not now (made up).' })
-    const before = made.calls('share')
-    made.crew.setFeatures([{ ...h1, symbol: 'camp' }], [])
-    await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS)
-    expect(made.calls('share')).toBe(before)
-    expect(made.standin.state.queue.map((q) => props(q.item!).type)).toEqual(['structure'])
-    made.raw.remove = realRemove
-  })
-
-  it('a `replaces` naming anything but the sharer’s own item on the deployment is refused', async () => {
+  it('a `replaces` naming anything but the sharer’s own versions is refused `nothing-to-replace`', async () => {
     const made = await started(setup({ withMarks: true }), [pin('h1')])
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     const theirs = made.crew.state.list!.items.find((i) => i.kind === 'mark' && !i.by.me)!
     const built = buildMarkItem(pin('h2'), '00000000-0000-4000-8000-0000000000bb', new Date(T0), theirs.id)
     if (!built.ok) throw new Error(built.message)
-    await expect((made.raw.share as (i: unknown) => Promise<unknown>)(built.item)).rejects.toMatchObject({ code: 'not-valid' })
+    await expect((made.raw.share as (i: unknown) => Promise<unknown>)(built.item)).rejects.toMatchObject({ code: 'nothing-to-replace' })
   })
 })
 

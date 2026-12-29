@@ -50,7 +50,7 @@ export const V1_KINDS: ReadonlySet<ItemKind> = new Set<ItemKind>(['track'])
 export const BATCH_MAX = 100
 
 /** Refusals the join defines; anything else the app says is `unavailable`. */
-export const REFUSAL_CODES = ['unavailable', 'not-on-a-crew', 'too-big', 'not-allowed', 'gone', 'not-valid', 'full'] as const
+export const REFUSAL_CODES = ['unavailable', 'not-on-a-crew', 'too-big', 'not-allowed', 'gone', 'not-valid', 'full', 'nothing-to-replace'] as const
 export type RefusalCode = (typeof REFUSAL_CODES)[number]
 /**
  * Why a call came to nothing: the app refused (one of the join's codes), it
@@ -77,6 +77,7 @@ const OWN_WORDS: Record<CrewProblem, string> = {
   gone: 'That isn’t there any more.',
   'not-valid': 'The crew app couldn’t take this.',
   full: 'The crew app has no room for more right now.',
+  'nothing-to-replace': 'What this replaces isn’t shared any more.',
   'no-answer': 'The crew app didn’t answer. Try again in a moment.',
   nonsense: 'The crew app’s answer couldn’t be read.',
   broken: 'The crew app’s script ran into a problem.',

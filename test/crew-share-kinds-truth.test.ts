@@ -98,11 +98,11 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
-// ---- R1: exactly one version, whatever the order of answers (waits on the crew app's answer about `replaces`) ----
-// These state the outcome wanted. They fail today (`it.fails`): turn each into `it` when R1 is built.
+// ---- R1: exactly one version, whatever the order of answers ----
+// The page never takes a version back as part of an edit: each new version names the newest it handed over (§16.9 `replaces`).
 
 describe('a mark edited again and again: the crew has exactly one version, the latest', () => {
-  it.fails('the version waiting was sent before the page heard: edited again before a list, the crew still has exactly one, the latest', async () => {
+  it('the version waiting was sent before the page heard: edited again before a list, the crew still has exactly one, the latest', async () => {
     const h1 = pin('h1')
     const made = await started(setup(), [h1])
     await made.crew.share(h1)
@@ -117,7 +117,7 @@ describe('a mark edited again and again: the crew has exactly one version, the l
     expect(coordsOf(made.mine()[0])).toEqual(moved(h1, 2).coordinates)
   })
 
-  it.fails('a version stored with no answer, then edited again: exactly one, the latest', async () => {
+  it('a version stored with no answer, then edited again: exactly one, the latest', async () => {
     const h1 = pin('h1')
     const made = await started(setup(), [h1])
     await made.crew.share(h1)
@@ -132,7 +132,7 @@ describe('a mark edited again and again: the crew has exactly one version, the l
     expect(coordsOf(made.mine()[0])).toEqual(moved(h1, 2).coordinates)
   })
 
-  it.fails('a take-back that gets no answer, edits, a reopen, then signal: exactly one version, the latest', async () => {
+  it('a take-back that gets no answer, edits, a reopen, then signal: exactly one version, the latest', async () => {
     const h1 = pin('h1')
     const first = await started(setup(), [h1])
     await first.crew.share(h1)

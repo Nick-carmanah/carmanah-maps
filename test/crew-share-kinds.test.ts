@@ -867,7 +867,7 @@ describe('the proof rules hold for marks as for tracks', () => {
     expect(store.records.get(r2.id)).toMatchObject({ state: 'sent' })
   })
 
-  it('a changed mark whose share isn’t confirmed has no Try again (same id, old item): its change goes as a new version', async () => {
+  it('a changed mark whose share isn’t confirmed has no Try again (same id, old item): its change goes as a new version naming it; a script that never took it answers nothing-to-replace, and the plain share is offered', async () => {
     const h1 = pin('h1')
     const made = await started(setup(), [h1])
     made.standin.setMode('never-answers')
@@ -885,6 +885,10 @@ describe('the proof rules hold for marks as for tracks', () => {
     made.crew.refresh('online')
     await vi.advanceTimersByTimeAsync(10_000 + STATUS_EVERY_MS)
     await settle()
+    // The stand-in in "never answers" never took the first: the new version names it, and nothing is there to replace.
+    expect(made.mine()).toHaveLength(0)
+    expect(made.crew.view(moved)).toMatchObject({ kind: 'none', replaceGone: true })
+    expect(await made.crew.share(moved)).toEqual({ ok: true, state: 'sent' })
     expect(made.mine()).toHaveLength(1)
     expect(made.crew.view(moved)).toMatchObject({ kind: 'shared', state: 'sent', changed: false })
   })

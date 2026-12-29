@@ -303,9 +303,17 @@ export function conditionLine(c: { state: 'danger' | 'safe'; by?: string; byLeft
   return c.state === 'safe' ? `Marked safe by ${who}${at}.` : `Marked a danger tree again by ${who}${at}.`
 }
 
-/** A change the crew app answered `gone`: our words (the tree is off the crew's list, or not on this deployment). */
+/**
+ * A change the crew app answered `gone`: our words. The tree it named is no
+ * longer the one the crew has: moved or replaced (a change never follows to
+ * the new one), taken off, or not on this deployment.
+ */
 export const CHANGE_GONE =
-  'This tree isn’t shared with the crew here any more (taken off, or not on this deployment), so nothing was changed.'
+  'That tree was moved, replaced or taken off (or isn’t on this deployment), so the change wasn’t applied. A tree moved is a danger tree at its new place until someone marks it.'
+
+/** A new version of a mark refused `nothing-to-replace`: our words, and the plain share offered instead. */
+export const NOTHING_TO_REPLACE =
+  'This mark isn’t shared with the crew any more (it was stopped, cleared, or shared on another deployment), so this change wasn’t sent. Share it as it is now if the crew should have it.'
 
 /** The question before a change, which goes to the whole crew. */
 export function changeConfirmWords(to: 'danger' | 'safe'): string {

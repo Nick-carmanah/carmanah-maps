@@ -1602,6 +1602,12 @@ none of them:
 - What `remove(id)` answers for a change already stored (the page reads
   anything but `removed` as *may have gone*, and the list says what the tree
   is).
+- What `remove(id)` does on a version of a mark that was refused after
+  queuing (kept in `waiting()` until `remove(id)`): clear only that entry,
+  or take off the live version too, as for any version of a mark (§16.9
+  item 6). Until the join says, the page doesn't call it while another
+  version of that mark is shared on the deployment shown; it lets go of its
+  own note, and the refused entry stays in your queue.
 - Whether your own pages show crew marks; if they do, by the same type keys
   (docs/symbols.md), which never change meaning.
 
@@ -1829,12 +1835,18 @@ page.
   shared on another deployment sends nothing by itself.
 - **A shared mark that changes** (moved, or another type) is never changed
   in place: once its sheet closes, the page shares it as it is now under a
-  new id naming the version it replaces (`replaces`, item 3), and your side
-  takes that one off as it stores the new one; the page asks no take-off of
-  its own. A version not sent yet is taken back first (`remove(id)` cancels
-  it), and the newer one goes only once that is confirmed, so the crew never
-  gets two. A new name or note changes nothing the crew has, so nothing is
-  sent.
+  new id naming the newest version it handed over, sent or not (`replaces`,
+  item 3); your side swaps out whichever version is live as it stores the
+  new one. The page never takes a version back as part of an edit. Once the
+  new one is stored, the page lets go of every earlier version's note. On
+  `nothing-to-replace` it says the mark isn't shared any more and offers
+  *Share it as it is now*. A new name or note changes nothing the crew has,
+  so nothing is sent.
+- **Stop on a mark's sheet**, and deleting a mark that doesn't stay, is one
+  `remove(id)` on its newest version (item 6): stopped is said only on
+  `removed` (or `gone` from every version), *Stopping* on `waiting`, and each
+  note keeps that the person asked to stop it, so nothing of it goes again
+  by itself, across a reopen too.
 - **A shared mark that is deleted** stops being shared, said only as far as
   it is known (*Deleted, and stopped sharing it* only on `removed`, or
   `gone` on the deployment it was shared on). **A danger tree is the
@@ -1985,16 +1997,34 @@ page.
 
    **A moved or retyped mark, in one step:** its new version carries
    `replaces`, an id only, beside `madeAt` and outside the Feature's four
-   properties. When it names the sharer's own item on that deployment, your
-   side stores the new one and takes the old one off together; when it names
-   anything else, the item is refused. So the page asks no take-off of its
-   own for an old version that was sent; one never sent it takes back first
-   with `remove(id)`, and only once that is confirmed does the newer one go
-   (naming the version that was sent). The same id sent again, `replaces`
-   and all, answers the same as the first time, even once the version it
-   names is gone. A shared danger tree given another
-   type is not sent at all (the page behaviour above). Nothing carries over
-   to a new place: a tree moved starts as a danger tree.
+   properties. The page names the newest version of that mark it handed to
+   the script, sent or not (it never needs to know which), and never calls
+   `remove()` as part of an edit. What the script promises the page:
+   - **Once the newest version is stored, the crew has exactly that one;
+     until then, the last stored one. Never two, never none.**
+   - `replaces` may name any earlier version of the mark: the swap takes out
+     whichever version is live (naming v1 after v2 went in still swaps v2
+     out).
+   - Versions go in the order handed over, each id once; one sent with no
+     answer is sent again under the same id before anything after it. A
+     queued version that hasn't started going may be skipped: the new one
+     takes its place and what it named. When a queued version is refused or
+     cancelled, the one after it takes over what it named.
+   - A swap is one in, one out: it never counts against a limit, so an edit
+     of a shared mark is never refused as `full`.
+   - **`nothing-to-replace`**: what `replaces` names, and every version
+     after it, is no longer shared (stopped, cleared, or on another
+     deployment) or was never this person's. Nothing is stored. It can come
+     at once or after queuing, in `waiting()` with `refused`. The page says
+     so in its own words and offers *Share it as it is now*: a plain share,
+     with no `replaces`.
+   - The same id sent again, `replaces` and all, answers the same as the
+     first time.
+
+   A shared danger tree given another type is not sent at all (the page
+   behaviour above). Nothing carries over to a new place: a tree moved
+   starts as a danger tree, and a change of a tree never follows to its new
+   version (item 7).
 4. **`shareMany(items)`**: up to 100 items in one call, each with its own id.
    It answers one outcome per item: `{ id, state: "waiting" | "sent" }` as
    `share()` does, or `{ id, refused: { code, message } }`. A limit takes
@@ -2013,6 +2043,15 @@ page.
 6. **Types that stay** with the crew, whatever their maker does, are named
    here one by one: `danger-tree`. Only its maker takes one off
    (`remove(id)`, as for every item).
+
+   **`remove(id)` on any version of a mark** takes off whichever version is
+   live and cancels the queued ones after it; a queued newer version is
+   cancelled, never sent. So Stop is one call on the newest version: on
+   `removed` every version is off, on `waiting` every one is on its way off.
+   Asked of another version of the same mark, it answers `removed` or
+   `gone`, and there (a mark on the deployment shown) `gone` counts as done;
+   everywhere else `gone` is proof only for the deployment shown, as in
+   §16.4.
 7. **A tree's condition.** A danger tree's item never changes. Its condition
    is a list of changes that is only ever added to. Its list entry carries:
    - `condition`: `"danger"` or `"safe"` (a fixed list), the state the crew
@@ -2061,7 +2100,11 @@ page.
    has stored it, or a refusal: `not-allowed`, `gone` (the tree was taken
    off, or isn't on this deployment: the page says so in its own words) or
    `full` (the tree has taken all the changes it can: the page shows your
-   words). **`sent` means stored, never "this is the tree's state now"**: a
+   words). **A change does not follow a mark's versions:** a change naming a
+   tree that has since been moved or replaced answers `gone` and is not
+   applied to the new one; the page says so (*That tree was moved, replaced
+   or taken off, so the change wasn't applied. A tree moved is a danger tree
+   at its new place until someone marks it.*). **`sent` means stored, never "this is the tree's state now"**: a
    stored change may not stand. The page reads the state only from the list:
    once a list asked after the change was stored says otherwise, it says so
    plainly (*Your "safe" was stored, but it doesn't stand: the crew's list has
