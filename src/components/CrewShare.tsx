@@ -163,7 +163,8 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
         {live && !isMark && <div className="crew-note">If you delete this track, the crew keeps it until you stop sharing it.</div>}
         {live && isMark && <div className="crew-note">Deleting it stops sharing it with the crew too.</div>}
         <div className="crew-actions">
-          {state === 'sending' && !busy && (!changed || isMark) && (
+          {/* Try again sends the same id, which the crew app counts as the item it may already have: never for one changed since. */}
+          {state === 'sending' && !busy && !changed && (
             <button className="btn" onClick={() => setConfirm('again')}>
               Try again
             </button>

@@ -380,6 +380,8 @@ export class CrewSession {
   private readonly autoTried = new Map<string, string>()
   private autoRunning = false
   private autoAgain = false
+  /** This person's share notes have been read on this page: before that, nothing is known to be shared, and nothing is shared by itself. */
+  private recordsRead = false
 
   constructor(bridge: CrewBridge, opts: CrewSessionOptions) {
     this.bridge = bridge
@@ -476,6 +478,7 @@ export class CrewSession {
   private async readRecords(): Promise<void> {
     try {
       const records = await this.opts.store.list()
+      this.recordsRead = true
       this.set({ records, recordsUnreadable: false })
     } catch {
       // Their database can't be read just now: nothing is said to be shared or not.
@@ -1492,6 +1495,7 @@ export class CrewSession {
     return (
       !this.stopped &&
       this.takesMarks &&
+      this.recordsRead &&
       !this.snap.recordsUnreadable &&
       !this.snap.keptUnreadable &&
       this.snap.status?.canShare === true &&

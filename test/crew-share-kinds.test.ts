@@ -15,7 +15,7 @@ import type { Position } from 'geojson'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCrewStandin, type StandinOptions } from '../dev/crew-share-standin'
 import { wrapBridge, readKinds, V1_KINDS } from '../src/lib/crew/bridge'
-import { CrewSession, LIST_EVERY_MS, MAX_DRAWN_MARKS, type CrewSessionOptions } from '../src/lib/crew/session'
+import { CrewSession, LIST_EVERY_MS, MAX_DRAWN_MARKS, STATUS_EVERY_MS, type CrewSessionOptions } from '../src/lib/crew/session'
 import { memoryShareStore, type ShareRecord } from '../src/lib/crew/shares'
 import { keptShared, kindOf, memoryKindStore, NO_KINDS, readKindSettings, sortKinds, TRACK_KIND } from '../src/lib/crew/kinds'
 import { buildMarkItem, checkCrewMark, markFingerprint, NOTES_MAX, plainName, plainNotes } from '../src/lib/crew/mark-item'
@@ -495,6 +495,45 @@ describe('edit and delete of a shared mark', () => {
     expect(await made.crew.deleted(['trk-1'])).toEqual({ stopped: 0, waiting: 0, notConfirmed: 0 })
     expect(made.mine()).toHaveLength(1)
     expect(made.crew.sharesOf(['trk-1'])).toEqual(['sent'])
+  })
+})
+
+describe('nothing is shared by itself before it is known what is', () => {
+  it('until the person’s share notes are read, a kind kept shared sends nothing, even with the status in hand', async () => {
+    let release: (() => void) | null = null
+    const store = memoryShareStore()
+    const slow = { ...store, list: () => new Promise<ShareRecord[]>((done) => (release = () => done([]))) }
+    const made = setup({}, { store: slow, kindStore: memoryKindStore({ kept: { 'm:hotspot': { since: 0, except: [] } } }) })
+    made.crew.setFeatures([pin('h1')], [])
+    const starting = made.crew.start()
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    expect(made.calls('share')).toBe(0)
+    release!()
+    await starting
+    await settle()
+    expect(made.mine()).toHaveLength(1)
+  })
+
+  it('a changed mark whose share isn’t confirmed has no Try again (same id, old item): its change goes as a new version once closed', async () => {
+    const h1 = pin('h1')
+    const made = await started(setup({ mode: 'never-answers' }), [h1])
+    const sharing = made.crew.share(h1)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await sharing).toEqual({ ok: true, state: 'sending' })
+    const edited = { ...h1, notes: 'changed' }
+    const { shareStateLine } = await import('../src/lib/crew/words')
+    const view = made.crew.view(edited)
+    expect(view).toMatchObject({ kind: 'shared', state: 'sending', changed: true })
+    expect(shareStateLine(view as Extract<typeof view, { kind: 'shared' }>, null)).toMatch(/goes again, as it is now, when you close this sheet/)
+    // Signal again: once the app's status says it can share, the change goes, as a new version.
+    made.standin.setMode('signal')
+    made.crew.setFeatures([edited], [])
+    made.crew.refresh('online')
+    // The status asked while it had no signal runs out its 10 s first.
+    await vi.advanceTimersByTimeAsync(10_000 + STATUS_EVERY_MS)
+    await settle()
+    expect(made.mine().map((i) => props(i).notes)).toEqual(['changed'])
+    expect(made.crew.view(edited)).toMatchObject({ kind: 'shared', state: 'sent', changed: false })
   })
 })
 

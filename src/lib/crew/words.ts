@@ -102,8 +102,10 @@ export function shareStateLine(view: Extract<ShareView, { kind: 'shared' }>, sta
   switch (view.state) {
     case 'sending':
       if (view.busy) return 'Sending to the crew app…'
-      // A mark's change follows by itself once its sheet closes: its button is Try again, as for one unchanged.
-      return view.changed && view.item !== 'mark'
+      // A mark's change goes by itself, as a new version, once its sheet closes.
+      if (view.changed && view.item === 'mark')
+        return 'Not confirmed: the crew app hasn’t said it has this. It goes again, as it is now, when you close this sheet.'
+      return view.changed
         ? 'Not confirmed: the crew app hasn’t said it has this. Share this version, or stop sharing it.'
         : 'Not confirmed: the crew app hasn’t said it has this. Try again, or stop sharing it.'
     case 'waiting':
