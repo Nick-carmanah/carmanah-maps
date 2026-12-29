@@ -17,7 +17,7 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCrewStandin, type StandinOptions } from '../dev/crew-share-standin'
-import { LEFT_LABEL, wrapBridge } from '../src/lib/crew/bridge'
+import { NO_NAME_LABEL, wrapBridge } from '../src/lib/crew/bridge'
 import { memoryKindStore } from '../src/lib/crew/kinds'
 import { CrewSession, LIST_EVERY_MS, type CrewSessionOptions, type DrawnMark } from '../src/lib/crew/session'
 import { memoryShareStore } from '../src/lib/crew/shares'
@@ -379,12 +379,15 @@ describe('a crew-mate’s mark and the Crew layer', () => {
     expect(text()).toContain('Read-only: it stays theirs.')
   })
 
-  it('a mark whose maker left the crew: titled so, never empty or "undefined"', async () => {
+  it('a mark that came with no name: titled “no name given”, never empty, "undefined" or "no longer on the crew"', async () => {
     const { CrewMarkSheet } = await import('../src/components/CrewKinds')
     await act(async () =>
-      root.render(createElement(CrewMarkSheet, { drawn: drawnOf('danger-tree', true, { label: LEFT_LABEL, key: '~left', me: false, left: true }), onClose: () => {} })),
+      root.render(
+        createElement(CrewMarkSheet, { drawn: drawnOf('danger-tree', true, { label: NO_NAME_LABEL, key: '~left', me: false, left: true, noName: true }), onClose: () => {} }),
+      ),
     )
-    expect(host.querySelector('h2')!.textContent).toBe('Danger tree, shared by someone no longer on the crew')
+    expect(host.querySelector('h2')!.textContent).toBe('Danger tree, shared by a crew-mate (no name given)')
+    expect(text()).not.toMatch(/no longer on the crew/)
     expect(text()).not.toMatch(/undefined/)
   })
 

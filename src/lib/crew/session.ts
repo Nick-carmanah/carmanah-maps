@@ -61,6 +61,7 @@ import {
   keptShared,
   kindOf,
   kindSymbol,
+  kindWords,
   markKind,
   memoryKindStore,
   TRACK_KIND,
@@ -70,7 +71,8 @@ import {
 import { changeItem, hasCondition, memoryChangeStore, type ChangeNote, type ChangeStore, type Condition } from './condition'
 import type { ShareRecord, ShareState, ShareStore } from './shares'
 import { crewStyles, type CrewStyle } from './styles'
-import { isImportedIcon } from '../symbol-set'
+import { CHANGE_GONE } from './words'
+import { isImportedIcon, symbolLabel } from '../symbol-set'
 
 /** list() at most this often. */
 export const LIST_EVERY_MS = 60_000
@@ -112,6 +114,11 @@ export interface DrawnMark {
 /** Live: the crew has it, or may, or is about to. */
 const LIVE: readonly ShareState[] = ['sending', 'waiting', 'sent']
 const isLive = (r: ShareRecord) => LIVE.includes(r.state) && !r.refused
+/** A change on its way or stored and not yet in a list: this phone shows a change to danger ahead of the list. */
+const isOpen = (n: ChangeNote) => n.state === 'sending' || n.state === 'waiting' || n.state === 'stored'
+/** A change said until the person dismisses it: refused, or stored and overruled by the list. */
+const isSaid = (n: ChangeNote) => n.state === 'refused' || n.state === 'overruled'
+
 /** A share note's item: a mark's, or a track's (every note from before marks could be shared). */
 const recordIsMark = (r: ShareRecord) => r.kind === 'mark'
 /** A shared mark of a type that stays (a danger tree) whose pin now has another type on this phone: the crew's stays as it was. */
@@ -543,6 +550,21 @@ export class CrewSession {
     return this.snap.kinds.has('mark')
   }
 
+  /**
+   * Does the crew app's script take marks of this type? Only the types its
+   * status() lists (`markTypes`): the type list binds both sides, and the
+   * page offers, counts and sends no other. A script that takes marks and
+   * lists none: none (anything else could be refused in bulk).
+   */
+  takesType(type: string): boolean {
+    return this.takesMarks && !!this.snap.status?.markTypes.has(type)
+  }
+
+  /** A script that takes marks but hasn't said which types: none is shared, and the share screen says so. */
+  get noTypeList(): boolean {
+    return this.takesMarks && !!this.snap.status && this.snap.status.markTypes.size === 0
+  }
+
   private get keepSharingNew(): boolean {
     return this.opts.keepSharingNew ?? KEEP_SHARING_NEW_MARKS
   }
@@ -853,7 +875,7 @@ export class CrewSession {
    * kept in their database).
    */
   private ownDanger(itemId: string): boolean {
-    return this.snap.changes.some((n) => n.item === itemId && n.to === 'danger' && n.state !== 'refused')
+    return this.snap.changes.some((n) => n.item === itemId && n.to === 'danger' && isOpen(n))
   }
 
   /** What a crew mark is drawn as: its type, or a safe tree for a danger tree the list says is safe. */
@@ -879,7 +901,7 @@ export class CrewSession {
 
   /** For the maker's own tree's sheet: what the crew's list says, with their own change back to danger shown ahead of it. */
   conditionShownFor(view: Extract<ShareView, { kind: 'shared' }>): Condition {
-    if (view.pendingChange?.to === 'danger' && view.pendingChange.state !== 'refused') return 'danger'
+    if (view.pendingChange?.to === 'danger' && isOpen(view.pendingChange)) return 'danger'
     return view.condition?.state ?? 'danger'
   }
 
@@ -1191,13 +1213,14 @@ export class CrewSession {
       void this.changeStore.put(next).catch(() => {})
     }
     for (const note of this.snap.changes) {
-      if (this.snap.changing.has(note.id) || note.state === 'stored') continue
+      if (this.snap.changing.has(note.id) || note.state === 'stored' || note.state === 'overruled') continue
       const handed = this.handedSeq.get(note.id)
       const after = handed === undefined ? note.page !== this.pageId : this.waitingAnswerSeq > handed
       if (!after) continue
       const queued = waiting.entries.find((e) => e.id === note.id)
       if (queued?.refused) {
-        if (note.state !== 'refused') put(this.refusedNote(note, queued.refused.code, queued.refused.message))
+        if (note.state !== 'refused')
+          put(this.refusedNote(note, queued.refused.code, queued.refused.code === 'gone' ? CHANGE_GONE : queued.refused.message))
         void this.clearChange(note.id)
       } else if (note.state === 'refused') {
         continue
@@ -1222,21 +1245,26 @@ export class CrewSession {
    */
   private settleStoredChanges(list: CrewList, seq: number): void {
     if (!list.fromServer) return
-    const done = this.snap.changes.filter((n) => {
-      if (n.state !== 'stored') return false
+    const done = new Set<string>()
+    const overruled: ChangeNote[] = []
+    for (const n of this.snap.changes) {
+      if (n.state !== 'stored') continue
       const at = this.storedSeq.get(n.id)
       const after = at === undefined ? n.storedPage !== this.pageId : seq > at
-      if (!after) return false
-      if (list.items.some((i) => i.id === n.item)) return true
-      return list.skipped === 0 && list.crewKey !== null && !!n.crewKey && list.crewKey === n.crewKey
-    })
-    if (!done.length) return
-    const ids = new Set(done.map((n) => n.id))
-    this.set({ changes: this.snap.changes.filter((n) => !ids.has(n.id)) })
-    for (const id of ids) {
-      this.storedSeq.delete(id)
-      void this.changeStore.drop(id).catch(() => {})
+      if (!after) continue
+      const there = list.items.find((i) => i.id === n.item)
+      if (there) {
+        // `sent` means stored, never "this is the tree now": what the list says is what stands.
+        if ((there.condition?.state ?? 'danger') === n.to) done.add(n.id)
+        else overruled.push({ ...n, state: 'overruled' })
+      } else if (list.skipped === 0 && list.crewKey !== null && !!n.crewKey && list.crewKey === n.crewKey) done.add(n.id)
     }
+    if (!done.size && !overruled.length) return
+    const next = new Map(overruled.map((n) => [n.id, n]))
+    this.set({ changes: this.snap.changes.filter((n) => !done.has(n.id)).map((n) => next.get(n.id) ?? n) })
+    for (const id of [...done, ...next.keys()]) this.storedSeq.delete(id)
+    for (const id of done) void this.changeStore.drop(id).catch(() => {})
+    for (const n of overruled) void this.changeStore.put(n).catch(() => {})
   }
 
   private storedNote(note: ChangeNote): ChangeNote {
@@ -1294,8 +1322,8 @@ export class CrewSession {
       return { ok: false, code: 'not-allowed', message: 'The crew app doesn’t let you change this tree for the crew.' }
     const earlier = this.pendingChange(itemId)
     if (earlier && this.snap.changing.has(earlier.id)) return { ok: false, code: 'busy', message: 'A change of this tree is already on its way.' }
-    // A refusal the person has seen: a new choice now.
-    if (earlier?.state === 'refused') await this.dropChange(earlier.id)
+    // A refusal, or a stored change the list overruled, the person has seen: a new choice now.
+    if (earlier && isSaid(earlier)) await this.dropChange(earlier.id)
     else if (earlier?.state === 'stored')
       return { ok: false, code: 'busy', message: 'Your last change of this tree is with the crew app. Once the crew’s list says what the tree is now, you can change it again.' }
     else if (earlier && earlier.to === to) return this.sendChange(earlier)
@@ -1328,7 +1356,7 @@ export class CrewSession {
   /** Try again: the same change, the same id, with how long it has waited. */
   async retryChange(id: string): Promise<ChangeOutcome> {
     const note = this.snap.changes.find((n) => n.id === id)
-    if (!note || note.state === 'refused' || note.state === 'stored') return { ok: false, code: 'gone', message: 'That change isn’t waiting any more.' }
+    if (!note || !(note.state === 'sending' || note.state === 'waiting')) return { ok: false, code: 'gone', message: 'That change isn’t waiting any more.' }
     return this.sendChange(note)
   }
 
@@ -1339,7 +1367,7 @@ export class CrewSession {
    */
   async cancelChange(id: string): Promise<{ ok: true } | { ok: false; message: string }> {
     const note = this.snap.changes.find((n) => n.id === id)
-    if (!note || note.state === 'stored' || note.state === 'refused') return { ok: false, message: 'That change isn’t waiting any more.' }
+    if (!note || !(note.state === 'sending' || note.state === 'waiting')) return { ok: false, message: 'That change isn’t waiting any more.' }
     if (this.snap.changing.has(id)) return { ok: false, message: 'That change is on its way just now.' }
     this.setChanging(id, true)
     try {
@@ -1363,9 +1391,10 @@ export class CrewSession {
     }
   }
 
-  /** A refused change, read: its note goes. */
+  /** A refused or overruled change, read: its note goes. */
   async dismissChange(id: string): Promise<void> {
-    if (this.snap.changes.find((n) => n.id === id)?.state === 'refused') await this.dropChange(id)
+    const note = this.snap.changes.find((n) => n.id === id)
+    if (note && isSaid(note)) await this.dropChange(id)
   }
 
   private mono(): number {
@@ -1389,8 +1418,11 @@ export class CrewSession {
     } catch (err) {
       const problem = crewProblem(err)
       const message = (err as Error).message
-      if (wasRefused(problem) && !note.unanswered) {
-        // Refused: nothing was changed. Kept, with the app's words, until the person has read them.
+      if (problem === 'gone') {
+        // The tree is off the crew's list, or not on this deployment: nothing to change, whatever an earlier try did.
+        await this.putChange(this.refusedNote(note, problem, CHANGE_GONE))
+      } else if (wasRefused(problem) && !note.unanswered) {
+        // Refused (a tree that has taken all the changes it can, `full`, in the app's words): nothing was changed. Kept until read.
         await this.putChange(this.refusedNote(note, problem, message))
       } else if (!wasRefused(problem)) {
         // Silence, nonsense or a fault: it may have gone. Not confirmed, kept for Try again under the same id.
@@ -1445,6 +1477,16 @@ export class CrewSession {
   private takeOffReplaced(): void {
     for (const rec of this.snap.records) {
       if (rec.state !== 'sent' || !rec.replaces) continue
+      if (recordIsMark(rec)) {
+        // A mark's new version named the one it replaces: the crew app took that one off with it. Its note goes; nothing is asked.
+        const old = this.snap.records.find((r) => r.id === rec.replaces)
+        if (old && !this.replacing.has(old.id) && !this.snap.busy.has(old.id)) {
+          this.replacing.add(old.id)
+          this.removedAt.set(old.id, this.epoch + 1)
+          void this.dropRecord(old.id)
+        }
+        continue
+      }
       const seen = new Set<string>([rec.id])
       let old: string | undefined = rec.replaces
       while (old && !seen.has(old)) {
@@ -1502,7 +1544,15 @@ export class CrewSession {
 
   /** Why this track or mark can't be shared now, in plain words, or null. */
   problemOf(feature: UserFeature): string | null {
-    if (isMark(feature)) return this.takesMarks ? (markShareProblem(feature, this.now())?.message ?? null) : 'The crew app on this phone shares tracks only.'
+    if (isMark(feature)) {
+      if (!this.takesMarks) return 'The crew app on this phone shares tracks only.'
+      const problem = markShareProblem(feature, this.now())?.message
+      if (problem) return problem
+      if (this.noTypeList) return 'The crew app on this phone hasn’t said which kinds of mark it takes, so none is shared from here yet.'
+      const type = markSymbol(feature)
+      if (!this.takesType(type)) return `The crew app on this phone doesn’t take ${symbolLabel(type)} marks yet, so this one can’t be shared from here.`
+      return null
+    }
     return trackShareProblem(feature, this.now())?.message ?? null
   }
 
@@ -1631,10 +1681,14 @@ export class CrewSession {
       return { ok: false, message: 'The phone can’t read what you’ve shared just now, so nothing new is shared. Try again in a moment.' }
     const mark = isMark(feature)
     if (mark && !this.takesMarks) return { ok: false, message: 'The crew app on this phone shares tracks only.', code: 'not-valid' }
+    // A type the crew app doesn't take is never sent.
+    const notTaken = mark ? this.problemOf(feature) : null
+    if (notTaken && !markShareProblem(feature, this.now())) return { ok: false, message: notTaken, code: 'not-valid' }
     const id = again?.id ?? this.opts.newId()
-    const built = mark ? buildMarkItem(feature, id, new Date(this.now())) : buildTrackItem(feature, id, new Date(this.now()))
-    if (!built.ok) return { ok: false, message: built.message, code: built.problem }
     const replacing = again?.replaces ?? replaces
+    // A mark's new version names the one it replaces, and the crew app takes that one off with it (§16.9).
+    const built = mark ? buildMarkItem(feature, id, new Date(this.now()), replacing) : buildTrackItem(feature, id, new Date(this.now()))
+    if (!built.ok) return { ok: false, message: built.message, code: built.problem }
     const crewKey = again?.crewKey ?? this.key
     // A later share of the same thing is always later, even in the same millisecond or after the clock went back: newest is newest.
     const before = this.snap.records.filter((r) => r.featureId === feature.id).reduce((m, r) => Math.max(m, r.sharedAt), -Infinity)
@@ -1791,7 +1845,8 @@ export class CrewSession {
     const out = new Map<string, UserFeature[]>()
     for (const f of this.features) {
       const kind = kindOf(f)
-      if (!kind || (isMarkKind(kind) && !this.takesMarks)) continue
+      // A mark of a type the crew app doesn't take: not a kind here (the share screen says so).
+      if (!kind || (isMarkKind(kind) && !this.takesType(kindSymbol(kind)))) continue
       const list = out.get(kind)
       if (list) list.push(f)
       else out.set(kind, [f])
@@ -1903,8 +1958,18 @@ export class CrewSession {
   }
 
   /** What can't be shared by kind at all, for the share screen: drawn lines and areas, and pins whose picture came in a file. */
-  unshareable(): { linesAndAreas: number; pictures: number; plain: number; otherSymbols: number; marksNotTaken: number; safeTrees: number } {
+  unshareable(): {
+    linesAndAreas: number
+    pictures: number
+    plain: number
+    otherSymbols: number
+    marksNotTaken: number
+    safeTrees: number
+    /** Marks of the join's types that this crew app's script doesn't list as taken, by type. */
+    typesNotTaken: Map<string, number>
+  } {
     let safeTrees = 0
+    const typesNotTaken = new Map<string, number>()
     let linesAndAreas = 0
     let pictures = 0
     let plain = 0
@@ -1920,8 +1985,9 @@ export class CrewSession {
       else if (!markSymbol(f)) plain++
       else if (markSymbol(f) === 'safe-tree') safeTrees++
       else if (!kindOf(f)) otherSymbols++
+      else if (!this.takesType(markSymbol(f))) typesNotTaken.set(markSymbol(f), (typesNotTaken.get(markSymbol(f)) ?? 0) + 1)
     }
-    return { linesAndAreas, pictures, plain, otherSymbols, marksNotTaken, safeTrees }
+    return { linesAndAreas, pictures, plain, otherSymbols, marksNotTaken, safeTrees, typesNotTaken }
   }
 
   /**
@@ -1970,6 +2036,8 @@ export class CrewSession {
     if (this.snap.recordsUnreadable)
       return { ok: false, message: 'The phone can’t read what you’ve shared just now, so nothing new is shared. Try again in a moment.', ...none }
     if (isMarkKind(kind) && !this.takesMarks) return { ok: false, message: 'The crew app on this phone shares tracks only.', ...none }
+    if (isMarkKind(kind) && !this.takesType(kindSymbol(kind)))
+      return { ok: false, message: `The crew app on this phone doesn’t take ${kindWords(kind)} yet.`, ...none }
     if (isMarkKind(kind) && this.keepSharingNew) {
       if (this.snap.keptUnreadable || !this.snap.kept)
         return { ok: false, message: 'The phone can’t read which kinds you keep shared just now. Try again in a moment.', ...none }
@@ -2074,7 +2142,7 @@ export class CrewSession {
         const chunk = features
           .slice(at, at + batchSize)
           .map(current)
-          .filter((f): f is UserFeature => !!f && !sharedHere(f) && keptStill(f, crewKey))
+          .filter((f): f is UserFeature => !!f && !sharedHere(f) && keptStill(f, crewKey) && this.takesType(markSymbol(f)))
         const now = new Date(this.now())
         const items: ShareItem[] = []
         const recs = new Map<string, { rec: ShareRecord; f: UserFeature }>()
@@ -2431,6 +2499,16 @@ export class CrewSession {
       if (!this.features.some((x) => x.id === f.id) || this.open.has(f.id)) continue
       this.autoTried.set(f.id, now)
       const unsent = newest.state !== 'sent'
+      if (unsent) {
+        // The version not sent yet is taken back first, so the new one never names a version already replaced and the crew never gets two.
+        const back = await this.stopSharing(newest.id)
+        if (!(back.ok && back.removed)) {
+          // Not taken back (yet): nothing new goes now; tried again on a later round.
+          this.autoTried.delete(f.id)
+          continue
+        }
+      }
+      // The new version names the sent one it replaces: the crew app stores it and takes that one off together.
       const out = await this.share(f, undefined, unsent ? newest.replaces : newest.id)
       if (!out.ok) {
         this.autoRefusedNow(f, out)
@@ -2441,8 +2519,6 @@ export class CrewSession {
         refused.delete(f.id)
         this.set({ autoRefused: refused })
       }
-      // Never sent: taken back, so the crew never has the two.
-      if (unsent) await this.stopSharing(newest.id)
     }
   }
 }

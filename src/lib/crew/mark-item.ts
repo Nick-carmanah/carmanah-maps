@@ -70,6 +70,12 @@ export interface CrewMarkItem {
   kind: 'mark'
   /** The phone's clock when it was shared, ISO. */
   madeAt: string
+  /**
+   * A moved or retyped mark: the id of the version it replaces, the sharer's
+   * own item on that deployment. The crew app stores this one and takes that
+   * one off together (§16.9); anything else named is refused. An id only.
+   */
+  replaces?: string
   geojson: CrewMarkFeature
 }
 
@@ -135,8 +141,9 @@ export function markShareProblem(f: UserFeature, now = Date.now()): { problem: M
 export type MarkBuildResult = { ok: true; item: CrewMarkItem; bytes: number } | { ok: false; problem: MarkShareProblem; message: string }
 
 /** The item to send for this pin under `id` (a UUID the caller made): from its named fields alone. */
-export function buildMarkItem(f: UserFeature, id: string, now: Date = new Date()): MarkBuildResult {
+export function buildMarkItem(f: UserFeature, id: string, now: Date = new Date(), replaces?: string): MarkBuildResult {
   if (!ITEM_ID_RE.test(id)) throw new Error('A share id is 8 to 64 letters, digits, dashes or underscores')
+  if (replaces !== undefined && (!ITEM_ID_RE.test(replaces) || replaces === id)) throw new Error('A version replaces another share id')
   if (!(now.getTime() >= EARLIEST_TIME))
     return {
       ok: false,
@@ -150,6 +157,7 @@ export function buildMarkItem(f: UserFeature, id: string, now: Date = new Date()
     id,
     kind: 'mark',
     madeAt: now.toISOString(),
+    ...(replaces ? { replaces } : {}),
     geojson: {
       type: 'Feature',
       geometry: { type: 'Point', coordinates: [round(lon), round(lat)] },

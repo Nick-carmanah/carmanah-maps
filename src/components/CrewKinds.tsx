@@ -178,6 +178,19 @@ export function CrewKindsSheet({ session, onClose }: { session: CrewSession; onC
               />
             ))}
           </ul>
+          {session.noTypeList && (
+            <p className="crew-note">
+              The crew app on this phone takes marks but hasn’t said which kinds, so none is shared from here yet: a kind it doesn’t take would
+              be refused.
+            </p>
+          )}
+          {!session.noTypeList &&
+            [...unshareable.typesNotTaken].map(([type, count]) => (
+              <p className="crew-note" key={`not-taken-${type}`}>
+                {countOf(count, `${symbolLabel(type)} mark`, `${symbolLabel(type)} marks`)}: not shareable with this crew app yet, so{' '}
+                {count === 1 ? 'it isn’t' : 'they aren’t'} listed.
+              </p>
+            ))}
           {unshareable.marksNotTaken > 0 && (
             <p className="crew-note">The crew app on this phone shares tracks only, so your marks can’t be shared from here yet.</p>
           )}
@@ -415,14 +428,14 @@ export function TreeConditionControls({
           </button>
         </div>
       )}
-      {note && note.state === 'refused' && (
+      {note && (note.state === 'refused' || note.state === 'overruled') && (
         <div className="crew-actions">
           <button className="btn" onClick={() => void session.dismissChange(note.id)}>
             Dismiss
           </button>
         </div>
       )}
-      {canChange && !busy && (!open || note.state === 'refused') && (
+      {canChange && !busy && (!open || note.state === 'refused' || note.state === 'overruled') && (
         <>
           {!asking ? (
             <div className="crew-actions">

@@ -15,7 +15,7 @@ import { resolve } from 'node:path'
 import type { Position } from 'geojson'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCrewStandin, type StandinOptions } from '../dev/crew-share-standin'
-import { BATCH_MAX, LEFT_LABEL, readKinds, readStatus, V1_KINDS, wrapBridge } from '../src/lib/crew/bridge'
+import { BATCH_MAX, NO_NAME_LABEL, readKinds, readStatus, V1_KINDS, wrapBridge } from '../src/lib/crew/bridge'
 import { CrewSession, LIST_EVERY_MS, MAX_DRAWN_MARKS, STATUS_EVERY_MS, type CrewSessionOptions } from '../src/lib/crew/session'
 import { memoryShareStore, type ShareRecord } from '../src/lib/crew/shares'
 import { keptShared, kindOf, memoryKindStore, readKindSettings, sortKinds, TRACK_KIND } from '../src/lib/crew/kinds'
@@ -691,7 +691,7 @@ describe('danger trees stay; anyone on the crew can mark one safe, and back', ()
   })
 
   it('the script says this person may not change it: nothing is offered and nothing is sent', async () => {
-    const made = await started(setup({ withMarks: true, left: ['standin-me'] }))
+    const made = await started(setup({ withMarks: true, nameGone: ['standin-me'] }))
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     const tree = made.crew.state.list!.items.find((i) => i.symbol === 'danger-tree')!
     expect(tree.canChange).toBe(false)
@@ -726,28 +726,35 @@ describe('danger trees stay; anyone on the crew can mark one safe, and back', ()
     expect(conditionLine(back.condition)).toMatch(/^Marked a danger tree again by You \(stand-in\)/)
   })
 
-  it('the maker has left the crew: their danger tree can still be marked safe; a change whose maker has left shows without a name', async () => {
+  it('the maker has left the crew: their danger tree stays with their name and can still be marked safe; a name no longer available reads “no name given”', async () => {
     const maker = await started(setup(), [pin('d1', 'danger-tree')])
     await maker.crew.shareKind('m:danger-tree')
     maker.standin.leave()
     maker.crew.refresh('change')
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     expect(maker.calls('remove')).toBe(0)
-    const mate = await started(
-      setup({ items: maker.standin.state.items, left: maker.standin.state.left, me: { label: 'Crew-mate B (stand-in)', key: 'standin-person-b' } }),
-    )
+    const mate = await started(setup({ items: maker.standin.state.items, me: { label: 'Crew-mate B (stand-in)', key: 'standin-person-b' } }))
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
-    const left = mate.crew.state.drawnMarks.find((d) => d.mark.type === 'danger-tree')!
-    expect(left.item.by).toMatchObject({ label: LEFT_LABEL, left: true, me: false })
-    expect(await mate.crew.changeCondition(left.item.id, 'safe')).toEqual({ ok: true, stored: true })
-    // Crew-mate B leaves too: the change stays, its name goes.
+    const tree = mate.crew.state.drawnMarks.find((d) => d.mark.type === 'danger-tree')!
+    // Someone who has only come off the crew keeps their name.
+    expect(tree.item.by).toMatchObject({ label: 'You (stand-in)', me: false })
+    expect(tree.item.by.noName).toBeUndefined()
+    expect(await mate.crew.changeCondition(tree.item.id, 'safe')).toEqual({ ok: true, stored: true })
+    // Names no longer available at all (accounts deleted): the tree and the change stay; the names go, said only as "no name given".
     const third = await started(
-      setup({ items: mate.standin.state.items, changes: mate.standin.state.changes, left: [...maker.standin.state.left, 'standin-person-b'], me: { label: 'Crew-mate C (stand-in)', key: 'standin-person-c' } }),
+      setup({
+        items: mate.standin.state.items,
+        changes: mate.standin.state.changes,
+        nameGone: ['standin-me', 'standin-person-b'],
+        me: { label: 'Crew-mate C (stand-in)', key: 'standin-person-c' },
+      }),
     )
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
-    const seen = third.crew.state.list!.items.find((i) => i.id === left.item.id)!
+    const seen = third.crew.state.list!.items.find((i) => i.id === tree.item.id)!
+    expect(seen.by).toMatchObject({ label: NO_NAME_LABEL, left: true, noName: true })
     expect(seen.condition).toMatchObject({ state: 'safe', byLeft: true })
-    expect(conditionLine(seen.condition)).toMatch(/^Marked safe by someone no longer on the crew/)
+    expect(conditionLine(seen.condition)).toMatch(/^Marked safe by a crew-mate \(no name given\)/)
+    expect(conditionLine(seen.condition)).not.toMatch(/no longer on the crew/)
   })
 
   it('the maker’s own sheet says what the crew sees: safe, by whom and when', async () => {
@@ -941,12 +948,12 @@ describe('receiving: the Crew layer has a switch per kind there is', () => {
     expect(made.store.records.size).toBe(0)
   })
 
-  it('a maker with no name and no key: shown as someone no longer on the crew, never empty or "undefined"', async () => {
-    const made = await started(setup({ withMarks: true, left: ['standin-person-a'] }))
+  it('a maker with no name and no key: shown as “no name given”, never empty, "undefined" or "no longer on the crew"', async () => {
+    const made = await started(setup({ withMarks: true, nameGone: ['standin-person-a'] }))
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     const theirs = made.crew.state.drawnMarks.filter((d) => d.item.by.left)
     expect(theirs.length).toBe(2)
-    for (const d of theirs) expect(d.item.by.label).toBe(LEFT_LABEL)
+    for (const d of theirs) expect(d.item.by).toMatchObject({ label: NO_NAME_LABEL, noName: true })
     expect(JSON.stringify(made.crew.state.drawnMarks)).not.toMatch(/undefined/)
   })
 

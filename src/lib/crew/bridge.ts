@@ -118,6 +118,12 @@ export interface CrewStatus {
   syncNote?: string
   /** The kinds this script takes (`kinds`), tracks only when it doesn't say. */
   kinds: ReadonlySet<ItemKind>
+  /**
+   * The mark types this script takes (`markTypes`, keys of the join's fixed
+   * list that this page knows too). The page offers, counts and sends only
+   * these. None given: none (anything else could be refused in bulk).
+   */
+  markTypes: ReadonlySet<string>
 }
 
 export interface CrewListItem {
@@ -131,7 +137,8 @@ export interface CrewListItem {
   /** The crew app says this person may change its condition (danger ↔ safe). */
   canChange?: boolean
   /** `left`: its maker is no longer on the crew (no name, no key from the app). */
-  by: { label: string; key: string; me: boolean; left?: boolean }
+  /** `noName`: no name came with it (none given, or `left`: the crew app says it is no longer available at all). */
+  by: { label: string; key: string; me: boolean; left?: boolean; noName?: boolean }
   sharedAt: number | null
   madeAt: number | null
   state: string
@@ -152,9 +159,9 @@ export interface CrewList {
 /** A tree's condition, from the list: the state the crew sees (the newest change's), and that change's who and when. */
 export interface CrewCondition {
   state: Condition
-  /** Who made the standing change, as the app names them; undefined with no change yet, no name given, or a maker who left. */
+  /** Who made the standing change, as the app names them; undefined with no change yet or no name given. */
   by?: string
-  /** The standing change was made by someone the crew app says is no longer on the crew. */
+  /** The standing change came as `by: { left: true }`: its maker's name is no longer available. Worded as "no name given". */
   byLeft?: boolean
   /** When the newest change was made, and stored. */
   madeAt: number | null
@@ -302,19 +309,33 @@ export function readStatus(value: unknown, now = Date.now()): CrewStatus {
     appWaiting: count(field(value, 'appWaiting'), 999),
     syncNote: cleanText(field(value, 'syncNote'), MESSAGE_MAX),
     kinds: readKinds(field(value, 'kinds')),
+    markTypes: readMarkTypes(field(value, 'markTypes')),
   }
 }
 
-/** What a mark whose maker is no longer on the crew is shared by: never an empty space. */
-export const LEFT_LABEL = 'Someone no longer on the crew'
-/** The look (colour) all such marks share. */
+/** The mark types a script says it takes: keys of the join's list this page knows; anything else is left out. Missing or unreadable: none. */
+export function readMarkTypes(value: unknown): ReadonlySet<string> {
+  const list = listOf(value, 500)
+  const out = new Set<string>()
+  for (const k of list?.items ?? []) if (isMarkType(k)) out.add(k)
+  return out
+}
+
+/**
+ * Who shared or changed something when no name comes with it: none given, or
+ * `by: { left: true }`, which the crew app sends when the name is no longer
+ * available at all. Never worded as "no longer on the crew": someone who has
+ * only come off the crew keeps their name.
+ */
+export const NO_NAME_LABEL = 'A crew-mate (no name given)'
+/** The look (colour) all marks with no name and no key share. */
 export const LEFT_KEY = '~left'
 
 function readListItem(value: unknown, now: number): CrewListItem | null {
   const id = cleanId(field(value, 'id'))
   const kind = cleanId(field(value, 'kind'))
   const by = field(value, 'by')
-  // A maker no longer on the crew comes with no name and no key (§16.9): kept, as such.
+  // A maker whose name is no longer available comes with no name and no key (§16.9): kept, as such.
   const left = field(by, 'left') === true
   const key = opaqueKey(field(by, 'key')) ?? (left ? LEFT_KEY : undefined)
   if (!id || !kind || !key) return null
@@ -325,12 +346,7 @@ function readListItem(value: unknown, now: number): CrewListItem | null {
     kind,
     symbol,
     ...(hasCondition(symbol) ? { condition: readCondition(value, now), canChange: field(value, 'canChange') === true } : {}),
-    by: {
-      label: (left ? undefined : cleanText(field(by, 'label'), LABEL_MAX)) ?? (left ? LEFT_LABEL : 'A crew-mate'),
-      key,
-      me: !left && field(by, 'me') === true,
-      ...(left ? { left: true } : {}),
-    },
+    by: byOf(by, left, key),
     sharedAt: isoTime(field(value, 'sharedAt'), now),
     madeAt: isoTime(field(value, 'madeAt'), now),
     state: cleanId(field(value, 'state')) ?? '',
@@ -369,6 +385,18 @@ function readCondition(value: unknown, now: number): CrewCondition {
   }
 }
 
+
+/** Who, as the list says: their name as text, or "no name given" (never empty, never guessed). */
+function byOf(by: unknown, left: boolean, key: string): CrewListItem['by'] {
+  const label = left ? undefined : cleanText(field(by, 'label'), LABEL_MAX)
+  return {
+    label: label ?? (left ? NO_NAME_LABEL : 'A crew-mate'),
+    key,
+    me: !left && field(by, 'me') === true,
+    ...(left ? { left: true } : {}),
+    ...(label ? {} : { noName: true }),
+  }
+}
 
 export function readList(value: unknown, now = Date.now()): CrewList {
   if (!isRecord(value)) throw new Error('list: not an object')

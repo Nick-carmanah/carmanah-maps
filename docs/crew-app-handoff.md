@@ -1830,10 +1830,12 @@ page.
   shared on another deployment sends nothing by itself.
 - **A shared mark that changes** (moved, or another type) is never changed
   in place: once its sheet closes, the page shares it as it is now under a
-  new id and takes the old one off once the new one is sent, as *Share this
-  version* does for a track (§16.4). A version not sent yet is taken back
-  first (`remove(id)` cancels it), so the crew never gets two. A new name or
-  note changes nothing the crew has, so nothing is sent.
+  new id naming the version it replaces (`replaces`, item 3), and your side
+  takes that one off as it stores the new one; the page asks no take-off of
+  its own. A version not sent yet is taken back first (`remove(id)` cancels
+  it), and the newer one goes only once that is confirmed, so the crew never
+  gets two. A new name or note changes nothing the crew has, so nothing is
+  sent.
 - **A shared mark that is deleted** stops being shared, said only as far as
   it is known (*Deleted, and stopped sharing it* only on `removed`, or
   `gone` on the deployment it was shared on). **A danger tree is the
@@ -1871,8 +1873,8 @@ page.
   it is drawn as a **safe tree** (`safe-tree`: a white circle with a
   standing, leafy tree and a check mark, unlike the danger tree's yellow
   diamond and bare tree, in shape, colour and picture) with *Marked safe by
-  <name>, <time>* on every phone, a name that is gone said as *someone no
-  longer on the crew*, one with no name *a crew-mate (no name given)*.
+  <name>, <time>* on every phone; a change with no name, or one whose name is
+  no longer available, as *a crew-mate (no name given)*.
   *Mark it a danger tree again…* works the same way back; that one shows as
   danger on this phone at once (the safe way to be wrong) and stays danger
   here, through a reopen too, until a list from the server asked after it
@@ -1900,8 +1902,19 @@ page.
   time and steady count, the page it was made on, the deployment) is kept in
   the person's own database: while on its way, once stored until a list
   asked after says what the tree is, and once refused until read.
-- **A maker no longer on the crew** (`by: { left: true }`): the mark is shown
-  as shared by *someone no longer on the crew*, never an empty space.
+- **A maker with no name** (none given, or `by: { left: true }`: the name is
+  no longer available at all): the mark is shown as shared by *a crew-mate
+  (no name given)*, never an empty space, and never as *no longer on the
+  crew* (someone who has only come off the crew keeps their name).
+- **A stored change that doesn't stand** (`sent` means stored): once a list
+  asked after it says the tree is otherwise, the sheet says so plainly
+  (*Your "safe" was stored, but it doesn't stand…*), with *Dismiss*; a change
+  answered `gone` is said in the page's own words, one answered `full` in
+  yours.
+- **Mark types this crew app doesn't take** (`markTypes`): not offered, not
+  counted, never sent; the share screen says *2 Structure marks: not
+  shareable with this crew app yet*, and with no list at all *…hasn't said
+  which kinds, so none is shared from here yet*.
 - **Proof** is §16.4's, for marks as for tracks. A list from a script that
   doesn't take marks carries none, so it says nothing of a mark.
 - **What the page keeps**, per person (owner-data.md): a share note per mark
@@ -1918,10 +1931,18 @@ page.
 1. **Kinds** come from a fixed list the join names: `"track"` and `"mark"`.
    `status()` says which this script takes: `kinds: ["track", "mark"]`. An
    answer without it is a script of version 1 as first agreed: tracks only.
-   A new kind is a new entry in the join, never free text.
+   A new kind is a new entry in the join, never free text. A script that
+   takes marks also says which types: `markTypes: ["hotspot", …]`, keys of
+   item 2's list. **The type list binds both sides**: your side holds the
+   same table and refuses any key not on it. The page offers, counts and
+   sends only the types listed; one not listed is said on the share screen
+   as not shareable with this crew app yet, never sent and never counted as
+   waiting. A script that takes marks and lists no types: the page shares
+   none and says so, since anything else could be refused in bulk.
 2. **A mark** is one kind, `"mark"`, whose `type` is one of a fixed list: the
-   app's field symbols by key (docs/symbols.md). A key is forever; a new type
-   is a new entry here.
+   app's field symbols by key (docs/symbols.md). A key is forever; a new key
+   is a change to the join, shareable only once the script lists it in
+   `markTypes`.
 
    | Group | Types |
    |---|---|
@@ -1945,6 +1966,7 @@ page.
      "id": "<UUID the page made, once>",
      "kind": "mark",
      "madeAt": "2026-08-02T18:00:00.000Z",
+     "replaces": "<the id of the version it replaces, only for a moved or retyped mark>",
      "geojson": {
        "type": "Feature",
        "geometry": { "type": "Point", "coordinates": [-120.61, 50.41] },
@@ -1960,6 +1982,17 @@ page.
    when it was shared; both ISO UTC with milliseconds and `Z`, from 2020 to a
    day ahead. Each item is built from these named fields alone, never passed
    through as a file brought it in.
+
+   **A moved or retyped mark, in one step:** its new version carries
+   `replaces`, an id only, beside `madeAt` and outside the Feature's four
+   properties. When it names the sharer's own item on that deployment, your
+   side stores the new one and takes the old one off together; when it names
+   anything else, the item is refused. So the page asks no take-off of its
+   own for an old version that was sent; one never sent it takes back first
+   with `remove(id)`, and only once that is confirmed does the newer one go
+   (naming the version that was sent). A shared danger tree given another
+   type is not sent at all (the page behaviour above). Nothing carries over
+   to a new place: a tree moved starts as a danger tree.
 4. **`shareMany(items)`**: up to 100 items in one call, each with its own id.
    It answers one outcome per item: `{ id, state: "waiting" | "sent" }` as
    `share()` does, or `{ id, refused: { code, message } }`. A limit takes
@@ -1967,8 +2000,11 @@ page.
    page sends batches one after another, never side by side; a script
    without it gets marks one at a time through `share()`.
 5. **`list()`**: a mark's entry also carries `type` (the same value). A
-   maker no longer on the crew comes as `by: { left: true }`, with no name
-   or key.
+   maker whose name is no longer available at all comes
+   as `by: { left: true }`, with no name or key; someone who has only come
+   off the crew keeps their name on what they shared and changed. The page
+   says neither that flag nor a missing name as *no longer on the crew*:
+   only that no name is given.
 6. **Types that stay** with the crew, whatever their maker does, are named
    here one by one: `danger-tree`. Only its maker takes one off
    (`remove(id)`, as for every item).
@@ -1977,14 +2013,17 @@ page.
    - `condition`: `"danger"` or `"safe"` (a fixed list), the state the crew
      sees; an entry without it is a danger tree;
    - `changes`: `[{ state, by: { label } | { left: true } | {}, madeAt, storedAt }]`,
-     no typed text, **in the order your script decides: the last one stands**
-     (the later-made of two made with no signal; danger when that can't be
-     told). The page never orders changes by a clock. A tree reads safe only
-     when `condition` is `"safe"` and the last change says `"safe"` too, and
-     then with that change's who and when; anything else reads as danger. A
-     change may come with no name (`by: {}`): the page says *no name given*.
-     One whose maker you say is no longer on the crew comes as
-     `by: { left: true }`;
+     no typed text, **in the order your script decides: the last one stands**,
+     and `condition` always equals the last change. An entry with no changes
+     is a danger tree; a safe tree never arrives without the change that made
+     it safe. The page never sorts them, and reads a tree as safe only when
+     `condition` is `"safe"` and the last change says `"safe"` too, with that
+     change's who and when; anything else reads as danger. Every allowed
+     change is stored, one that repeats the standing state too (two people
+     marking the same tree safe both show). A tree takes a bounded number of
+     changes, then answers `full`. A change with no name (`by: {}`, or
+     `by: { left: true }` for a name no longer available) is said as *a
+     crew-mate (no name given)*;
    - `canChange`: this person may change it (anyone on that deployment's crew
      for as long as they may share, as the crew app decides per item).
 
@@ -1997,30 +2036,59 @@ page.
 
    `waitedMs` covers only the time before the page handed the change to the
    script: how long it waited on the phone before the page's `share()` or
-   `shareMany()` call. **The script adds the time the change spends in its
-   own queue** before the server has it. The page sends a number only when it
-   can stand behind it (on the page the change was made on, with the page's
-   own steady count and the phone's clock agreeing, never negative, at most a
-   week) and `null` otherwise, a reopen included; with `null`, danger stands.
-   The same id again changes nothing and answers the same. It answers `sent` only once the server has it stored, `waiting`
-   while it is queued (shown in `waiting()` as a queued share, kind
-   `"change"`; `remove(id)` cancels one not yet sent), or a refusal (for
-   instance `not-allowed`). Of two changes made with no signal the
-   later-made stands; when that can't be told, danger stands. The script
-   reports "safe" only from the server's own answer, and the page keeps no
-   "safe" of its own: it reads what the tree is from the list.
+   `shareMany()` call. The page sends a number only when it can stand behind
+   it (on the page the change was made on, with the page's own steady count
+   and the phone's clock agreeing, never negative, at most a week) and `null`
+   otherwise, a reopen included. **The script adds the time the change spends
+   in its own queue** and sends the total. A `null` from the page, a clock
+   that went back while it was queued, or a total over 30 days all go as
+   *not known*. On the server, of two changes the later-made stands; a change
+   to danger of unknown age counts as made when it arrives, so it stands; a
+   change to safe of unknown age stands only when no change back to danger
+   is stored for that tree, and otherwise is stored behind that change and
+   doesn't stand.
+
+   The same id again changes nothing and answers the same. It answers
+   `waiting` while it is queued (shown in `waiting()` as a queued share, kind
+   `"change"`; `remove(id)` cancels one not yet sent), `sent` once the server
+   has stored it, or a refusal: `not-allowed`, `gone` (the tree was taken
+   off, or isn't on this deployment: the page says so in its own words) or
+   `full` (the tree has taken all the changes it can: the page shows your
+   words). **`sent` means stored, never "this is the tree's state now"**: a
+   stored change may not stand. The page reads the state only from the list:
+   once a list asked after the change was stored says otherwise, it says so
+   plainly (*Your "safe" was stored, but it doesn't stand: the crew's list has
+   this tree as a danger tree*), never that it is still waiting, until the
+   person dismisses it.
 8. **Limits** are by kind, the crew app's to set (working numbers: about
    2,000 marks per person per deployment beside the 100 tracks); a refusal
    carries the words the page shows. `get(id)` answers `{ id, kind: "mark",
    geojson }` for a mark; the page reads only its point, type and
-   `markedAt`.
+   `markedAt`. (Item 9 replaces this for marks.)
+9. **Agreed direction, not built on the page yet: marks come whole in the
+   list.** Your side limits requests per connection, and a camp on one Wi-Fi
+   is one connection, so hundreds of `get()` calls from one phone could get
+   the crew refused. So a mark's list entry will carry all of it: its point,
+   `type`, `markedAt`, `by`, `sharedAt`, and for a danger tree `condition`,
+   `changes` and `canChange`; `get(id)` stays for tracks. The list pages:
+   about 500 entries a page, `next` in the answer, handed back by the page
+   for the next one. The page names the types it wants (the ones switched on
+   in its Crew layer), and danger trees that aren't safe come first. A
+   script of version 1 keeps answering tracks as now. **Until the page is
+   built to this, it still asks `get(id)` per mark as above; nobody should
+   build to the `get()`-per-mark text.** What holds either way: of what the
+   map draws, danger trees not marked safe come first, and a list longer
+   than the page reads is said on screen.
 
-The stand-in plays all of this (`dev/crew-share-standin.ts`): `kinds` in
-`status()`, `shareMany`, the checks above, 2,000 marks per person, made-up
-crew-mates' marks, a share refused after it was queued, conditions and
-changes of danger trees (the later-made stands, danger when that can't be
-told), a crew-mate marking one of yours safe, leaving the deployment, and
-*An older crew app: tracks only* on `/crew-standin.html`.
+The stand-in plays all of this but item 9 (`dev/crew-share-standin.ts`):
+`kinds` and `markTypes` in `status()` (its own copy of the type table,
+refusing any key not on it; *The crew app takes only Hotspot and Danger tree
+marks* on `/crew-standin.html`), `shareMany`, `replaces`, the checks above,
+2,000 marks per person, made-up crew-mates' marks, a share refused after it
+was queued, conditions and changes of danger trees in the order above (its
+queue time added, 30 days at most, 50 changes a tree), a crew-mate marking
+one of yours safe, leaving the deployment (names kept), a name no longer
+available, and *An older crew app: tracks only*.
 
 **Checked against the page on `main`** (answers 1, 2, 5 and 7 of 2026-12-29):
 

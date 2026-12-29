@@ -57,7 +57,8 @@ export const STANDIN_PAGE_HTML = `<!doctype html>
 <p><button id="send">Send what is waiting now</button><button id="add">A crew-mate shares a track</button></p>
 <p><button id="addmark">A crew-mate shares a mark</button> <select id="marksym"><option value="hotspot">Hotspot</option><option value="danger-tree">Danger tree</option><option value="hazard">Hazard</option></select></p>
 <p><button id="refusewaiting">The server refuses what is waiting (full)</button></p>
-<p><button id="marksafe">A crew-mate marks your newest danger tree safe</button> <button id="leave">You leave the deployment (your items stay)</button></p>
+<p><button id="marksafe">A crew-mate marks your newest danger tree safe</button> <button id="leave">You leave the deployment (your items stay, with your name)</button> <button id="forget">Your name is no longer available</button></p>
+<p><label><input type="checkbox" id="fewtypes"> The crew app takes only Hotspot and Danger tree marks (<code>markTypes</code>; takes effect when the map next opens)</label></p>
 <p>Other things waiting in the crew app (the Home count): <button id="less">−</button><span id="other"></span><button id="more">+</button></p>
 <p><button id="reset">Start again</button></p>
 <p><a href="/">Open the map</a></p>
@@ -113,9 +114,15 @@ export const STANDIN_PAGE_HTML = `<!doctype html>
     write({ changes })
   }
   document.getElementById('leave').onclick = () => {
-    const s = read()
-    write({ left: [...(s.left || []), s.me && s.me.key].filter(Boolean), crewKey: 'standin-key-left-' + Date.now() })
+    write({ crewKey: 'standin-key-left-' + Date.now() })
   }
+  document.getElementById('forget').onclick = () => {
+    const s = read()
+    write({ nameGone: [...(s.nameGone || []), s.me && s.me.key].filter(Boolean) })
+  }
+  const few = document.getElementById('fewtypes')
+  few.checked = Array.isArray(read().markTypes) && read().markTypes.length === 2
+  few.onchange = () => write({ markTypes: few.checked ? ['hotspot', 'danger-tree'] : undefined })
   code.onchange = () => write({ refuseCode: code.value })
   document.getElementById('key').onclick = () => { const s = read(); write({ crewKey: 'standin-key-' + Date.now() }) }
   document.getElementById('send').onclick = () => {

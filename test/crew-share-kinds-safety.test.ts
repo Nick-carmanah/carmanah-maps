@@ -201,7 +201,7 @@ describe('the person’s own change back to danger: a danger tree on this phone 
     expect(conditionLine(listed().condition)).toMatch(/^Marked a danger tree again by You \(stand-in\)/)
   })
 
-  it('a saved copy of the list (not from the server) never stands for a change: still danger; a server list asked after does', async () => {
+  it('a saved copy of the list (not from the server) never stands for a change: still danger; a server list asked after does, and an overruled change is said', async () => {
     const made = await started(setup({ withMarks: true }))
     const listed = await safeCrewTree(made)
     const id = listed().id
@@ -214,8 +214,12 @@ describe('the person’s own change back to danger: a danger tree on this phone 
     expect(made.crew.conditionShown(listed())).toBe('danger')
     made.standin.setMode('signal')
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
-    expect(made.crew.pendingChange(id)).toBeUndefined()
+    // Stored, but the list asked after says otherwise: that stands, and it is said plainly until dismissed.
+    expect(made.crew.pendingChange(id)).toMatchObject({ state: 'overruled' })
     expect(made.crew.conditionShown(listed())).toBe('safe')
+    expect(pendingChangeWords('danger', 'overruled', false)).toMatch(/was stored, but a change made later stands/)
+    await made.crew.dismissChange(made.crew.pendingChange(id)!.id)
+    expect(made.crew.pendingChange(id)).toBeUndefined()
   })
 
   it('across a reopen: a stored change to danger stays danger until the new page’s first list from the server', async () => {
@@ -646,7 +650,8 @@ describe('the list, read as the script gives it', () => {
     const c = entry({ condition: 'safe', changes: [{ state: 'safe', by: {}, madeAt: new Date(T0).toISOString(), storedAt: new Date(T0).toISOString() }] })
     expect(c.byLeft).toBeFalsy()
     expect(conditionLine(c)).toMatch(/^Marked safe by a crew-mate \(no name given\)/)
-    expect(conditionLine({ state: 'safe', byLeft: true, madeAt: T0, storedAt: T0 })).toMatch(/^Marked safe by someone no longer on the crew/)
+    // A name the crew app says is no longer available: also only "no name given" (someone who has only come off the crew keeps theirs).
+    expect(conditionLine({ state: 'safe', byLeft: true, madeAt: T0, storedAt: T0 })).toMatch(/^Marked safe by a crew-mate \(no name given\)/)
   })
 
   it('a list longer than the page reads is said on screen', async () => {

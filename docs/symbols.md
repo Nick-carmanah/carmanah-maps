@@ -5,6 +5,12 @@ a nest, a tower, a bridge, a locked gate. There are 67, drawn for this app,
 the same on every phone, and a pin keeps its symbol whichever way it is sent
 from one Carmanah Maps to another.
 
+Shared with the crew (crew-app-handoff.md §16.9), a mark goes by its key,
+and the crew app holds the same table and refuses any key not on it: **a new
+key is a change to the join**, shareable with the crew only once the crew
+app's script lists it (`markTypes`). The safe tree is never shared as a mark:
+the crew sees one only as a danger tree someone marked safe.
+
 ![Every symbol at map size on a streets map, dark ground and a white map](symbols/contact-sheet.jpg)
 
 | On the map | In the Layers list |

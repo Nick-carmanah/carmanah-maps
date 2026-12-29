@@ -64,8 +64,11 @@ export interface ChangeNote {
    *          after that, so a change back to danger never reads safe again
    *          from an older list.
    * refused: not made; the crew app's words, kept until the person dismisses them.
+   * overruled: stored, but a list asked after says the tree is otherwise
+   *          (`sent` means stored, never "this is the tree now"): said
+   *          plainly until the person dismisses it.
    */
-  state: 'sending' | 'waiting' | 'stored' | 'refused'
+  state: 'sending' | 'waiting' | 'stored' | 'refused' | 'overruled'
   /** The crew app's code and words, for a refused one. */
   refused?: { code: string; message: string }
   /** When it was stored (the phone's clock), and on which page. */
@@ -121,7 +124,7 @@ export function readChangeNote(raw: unknown): ChangeNote | null {
   const state = field(raw, 'state')
   if (!id || !item || !CONDITIONS.includes(to as Condition)) return null
   if (typeof tappedAt !== 'number' || !Number.isFinite(tappedAt) || typeof mono !== 'number' || !Number.isFinite(mono)) return null
-  if (typeof page !== 'string' || !(state === 'sending' || state === 'waiting' || state === 'stored' || state === 'refused')) return null
+  if (typeof page !== 'string' || !(state === 'sending' || state === 'waiting' || state === 'stored' || state === 'refused' || state === 'overruled')) return null
   const refused = field(raw, 'refused')
   const code = cleanId(field(refused, 'code'))
   const message = field(refused, 'message')
