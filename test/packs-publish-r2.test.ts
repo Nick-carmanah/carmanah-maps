@@ -10,9 +10,10 @@
  * (RCLONE_CONFIG names an empty file) and the remote's name is made up.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 type Publish = typeof import('../scripts/packs/publish.ts')
@@ -409,11 +410,22 @@ describe('the catalog is read again right before it is written', () => {
     expect(() => publish.publishArea(publish.r2Target(), area())).toThrow(
       new RegExp(
         `^catalog\\.json in ${WHERE} was there before the uploads and isn't now, so no new one was written: it would list only this publish\\. ` +
-          `The files are uploaded, but catalog\\.json was not changed\\. Publishing again skips the files already up and finishes, once catalog\\.json is back`,
+          `The files are uploaded\\. Don't publish again until catalog\\.json is back: a publish now would start a new catalog listing only itself\\. ` +
+          `See "catalog\\.json is missing" in docs/hosting-r2\\.md §6\\.$`,
       ),
     )
     expect(uploads()).toEqual(['basemap/bc/b2.pmtiles', 'terrain/bc/v1.pmtiles'])
     expect(existsSync(inBucket('catalog.json'))).toBe(false)
+  })
+
+  it('none at the first read and one there by the second (another publish started it): that one is used and kept', () => {
+    const meanwhile = join(built, 'meanwhile.json')
+    writeFileSync(meanwhile, JSON.stringify(withOther()))
+    vi.stubEnv('STANDIN_MEANWHILE', meanwhile)
+    publish.publishArea(publish.r2Target(), area())
+    const c = catalogIn()
+    expect(c.packs.map((p) => p.id)).toEqual(['other-pack', 'earlier-pack'])
+    expect(c.sources.basemap.map((s) => s.url)).toEqual(['basemap/bc/b2.pmtiles'])
   })
 
   it('one that can’t be read by then: the files are up, the catalog isn’t changed, and publishing again finishes', () => {
@@ -435,6 +447,18 @@ describe('the catalog is read again right before it is written', () => {
     expect(uploads()).toEqual(['basemap/bc/b2.pmtiles', 'terrain/bc/v1.pmtiles', 'catalog.json'])
     expect(catalogIn().sources.basemap.map((s) => s.url)).toEqual(['basemap/bc/b2.pmtiles'])
     expect(catalogIn().packs.map((p) => p.id)).toEqual(['earlier-pack'])
+  })
+})
+
+describe('the catalog written goes up from a temporary file, which is removed after', () => {
+  const temp = () => join(tmpdir(), `catalog-${process.pid}.json`)
+  it('after a publish, and after one whose upload of the catalog failed', () => {
+    publish.publishArea(publish.r2Target(), area())
+    expect(existsSync(inBucket('catalog.json'))).toBe(true)
+    expect(existsSync(temp())).toBe(false)
+    vi.stubEnv('STANDIN_FAIL', 'copyto:catalog.json')
+    expect(() => publish.publishPack(publish.r2Target(), pack())).toThrow(/rclone copyto failed/)
+    expect(existsSync(temp())).toBe(false)
   })
 })
 
@@ -486,6 +510,59 @@ describe('from the command line, as the docs run it: plain node, which only stri
     expect(r.status).toBe(1)
     expect(r.stderr).toContain(`No pack with the id "none-such" is listed in ${l.folder}'s catalog.json: nothing was changed.`)
     expect(l.bytes().equals(before)).toBe(true)
+  })
+
+  it('publish.ts --pack --to <folder>, catalog.json gone by the second read: stops, writes no catalog, says not to publish again', () => {
+    const l = local([kept])
+    // As if someone deleted catalog.json during the uploads: a hook loaded before the script deletes it after the first file copied.
+    const hook = join(built, 'gone-hook.mjs')
+    writeFileSync(
+      hook,
+      [
+        "import fs from 'node:fs'",
+        "import { syncBuiltinESMExports } from 'node:module'",
+        'const catalog = process.env.GONE_CATALOG',
+        'const copy = fs.copyFileSync',
+        "fs.copyFileSync = (from, to, mode) => { copy(from, to, mode); if (!String(to).endsWith('catalog.json') && fs.existsSync(catalog)) fs.unlinkSync(catalog) }",
+        'syncBuiltinESMExports()',
+      ].join('\n'),
+    )
+    const tmp = join(built, 'tmp')
+    mkdirSync(tmp)
+    const r = spawnSync(process.execPath, ['--import', pathToFileURL(hook).href, 'scripts/packs/publish.ts', '--pack', pack(), '--to', l.folder], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      env: { ...process.env, GONE_CATALOG: join(l.folder, 'catalog.json'), TMPDIR: tmp },
+    })
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain(
+      `catalog.json in ${l.folder} was there before the uploads and isn't now, so no new one was written: it would list only this publish. ` +
+        `The files are uploaded. Don't publish again until catalog.json is back: a publish now would start a new catalog listing only itself. ` +
+        `See "catalog.json is missing" in docs/hosting-r2.md §6.`,
+    )
+    expect(existsSync(join(l.folder, 'catalog.json'))).toBe(false)
+    expect(existsSync(join(l.folder, 'packs/made-up-pack/pack.json'))).toBe(true)
+    expect(readdirSync(tmp)).toEqual([])
+  })
+
+  it('publish.ts --remove-pack with no catalog.json at all: says so, writes nothing; no temporary file left', () => {
+    const folder = join(built, 'empty-bucket')
+    const tmp = join(built, 'tmp')
+    mkdirSync(folder)
+    mkdirSync(tmp)
+    const r = spawnSync(process.execPath, ['scripts/packs/publish.ts', '--remove-pack', 'none-such', '--to', folder], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      env: { ...process.env, TMPDIR: tmp },
+    })
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain(`There is no catalog.json in ${folder}, so no pack "none-such" to remove: nothing was changed.`)
+    expect(readdirSync(folder)).toEqual([])
+    // And a publish that writes one leaves no temporary file behind.
+    const ok = spawnSync(process.execPath, ['scripts/packs/publish.ts', '--area', area(), '--to', folder], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, TMPDIR: tmp } })
+    expect(ok.status).toBe(0)
+    expect(existsSync(join(folder, 'catalog.json'))).toBe(true)
+    expect(readdirSync(tmp)).toEqual([])
   })
 
   it('publish.ts --area to the bucket, and upload.ts <file> <key>, through rclone', () => {
