@@ -146,6 +146,21 @@ export interface CrewListItem {
   sharedAt: number | null
   madeAt: number | null
   state: string
+  /**
+   * A mark's body, whole in its entry (§16.9 item 9: `geojson`, the mark's
+   * Feature as shared), read as a get() answer would be; undefined when it
+   * can't be read. The page never asks get() for a mark.
+   */
+  mark?: CrewMarkShape
+  /** A mark entry with no body at all: a script that lists marks the old way (headers only). Nothing of it is drawn. */
+  bodyless?: true
+}
+
+/** What the page asks of list() (§16.9 item 9, proposed): the kinds and mark types it wants, and the page after `next`. */
+export interface ListAsk {
+  kinds?: string[]
+  markTypes?: string[]
+  next?: string
 }
 
 export interface CrewList {
@@ -158,6 +173,8 @@ export interface CrewList {
   skipped: number
   /** Of those, past LIST_MAX: the list was longer than the page reads (said on screen). */
   cut: number
+  /** More of the list: handed back as `next` for the following page. None: this was the last page. */
+  next?: string
 }
 
 /** A tree's condition, from the list: the state the crew sees (the newest change's), and that change's who and when. */
@@ -212,7 +229,9 @@ export interface CrewBridge {
   share(item: ShareItem): Promise<ShareAnswer>
   /** Up to BATCH_MAX items in one call, each with its own outcome; only from a script that has it (§16.9). */
   shareMany?: (items: ShareItem[]) => Promise<BatchOutcome[]>
-  list(): Promise<CrewList>
+  /** One page of the list (§16.9 item 9). A script of version 1 takes no argument and answers the whole list at once. */
+  list(ask?: ListAsk): Promise<CrewList>
+  /** A track's body. Never asked for a mark: a mark comes whole in the list. */
   get(id: string): Promise<CrewBody>
   remove(id: string): Promise<RemoveAnswer>
   waiting(): Promise<WaitingList>
@@ -347,10 +366,24 @@ function readListItem(value: unknown, now: number): CrewListItem | null {
   if (!id || !kind || !key) return null
   const type = field(value, 'type')
   const symbol = kind === 'mark' && isMarkType(type) ? type : ''
+  // A mark comes whole: its body read as a get() answer would be. None at all: listed the old way.
+  let body: { mark?: CrewMarkShape; bodyless?: true } = {}
+  if (kind === 'mark') {
+    const geojson = field(value, 'geojson')
+    if (geojson === undefined) body = { bodyless: true }
+    else {
+      try {
+        body = { mark: checkCrewMark(geojson, now) }
+      } catch {
+        // Unreadable: listed, never drawn.
+      }
+    }
+  }
   return {
     id,
     kind,
     symbol,
+    ...body,
     ...(hasCondition(symbol) ? { condition: readCondition(value, now), canChange: field(value, 'canChange') === true } : {}),
     by: byOf(by, left || !given, key),
     sharedAt: isoTime(field(value, 'sharedAt'), now),
@@ -424,6 +457,7 @@ export function readList(value: unknown, now = Date.now()): CrewList {
     seen.add(item.id)
     items.push(item)
   }
+  const next = opaqueKey(field(value, 'next'))
   return {
     asOf: isoTime(field(value, 'asOf'), now),
     fromServer: field(value, 'fromServer') === true,
@@ -431,6 +465,7 @@ export function readList(value: unknown, now = Date.now()): CrewList {
     items,
     skipped,
     cut: list.more,
+    ...(next ? { next } : {}),
   }
 }
 
@@ -536,7 +571,8 @@ export function wrapBridge(
                 : call('shareMany', [JSON.parse(JSON.stringify(items))], (v) => readBatch(items, v)),
           }
         : {}),
-      list: () => call('list', [], (v) => readList(v)),
+      // The ask as a copy: nothing the script does to it can change ours.
+      list: (ask) => call('list', ask ? [JSON.parse(JSON.stringify(ask))] : [], (v) => readList(v)),
       get: (id) => call('get', [id], (v) => readBody(id, v, Date.now())),
       remove: (id) => call('remove', [id], (v) => readAnswer(id, v, ['waiting', 'removed'] as const)),
       waiting: () => call('waiting', [], (v) => readWaiting(v, Date.now())),

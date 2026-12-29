@@ -158,6 +158,12 @@ export interface StandinState {
   /** Things saved in the crew app, of other kinds, not sent yet. */
   otherWaiting: number
   sendAfterMs: number
+  /** Entries in one page of list() (§16.9 item 9): about 500. */
+  pageSize: number
+  /** A script that lists marks the old way: their entries without bodies. */
+  oldList: boolean
+  /** The page of a run (1, 2, …) that fails, to play a run broken half way; 0: none. */
+  breakAtPage: number
 }
 
 export interface StandinOptions extends Partial<StandinState> {
@@ -287,6 +293,9 @@ function defaults(now: number, withMarks: boolean): StandinState {
     queue: [],
     otherWaiting: 0,
     sendAfterMs: 20_000,
+    pageSize: 500,
+    oldList: false,
+    breakAtPage: 0,
   }
 }
 
@@ -414,6 +423,8 @@ function hostileList(now: number, withMarks: boolean): unknown {
     items.push({
       id: `hostile-mark-${i}`,
       kind: 'mark',
+      // Whole in the list (§16.9 item 9): bodies of every wrong shape.
+      geojson: (hostileMarkBody(`hostile-mark-${i}`) as { geojson?: unknown }).geojson,
       type: ['hotspot', '<script>', 'constructor', '__proto__', 42, 'danger-tree', '', 'x'.repeat(500)][i],
       by: { label: evil[i % evil.length], key: `hostile-mark-key-${i}`, me: false },
       sharedAt: iso(now - i * 60_000),
@@ -722,46 +733,65 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
         ...(state.tracksOnly ? {} : { kinds: ['track', 'mark'], markTypes: state.markTypes }),
       })),
     share: (item: unknown) => call('share', () => shareOne(item)),
-    list: () =>
+    list: (ask?: unknown) =>
       call('list', () => {
         if (state.mode === 'hostile') return hostileList(now(), state.withMarks)
+        const a = (typeof ask === 'object' && ask !== null ? ask : {}) as { next?: unknown; kinds?: unknown; markTypes?: unknown }
         const mine = state.queue
           .filter((q) => q.action === 'share' && q.item)
           .map((q) => ({ ...q.item!, state: 'waiting' }))
-        // A mark's entry carries its type and whether this person may take it off (§16.9); a script of version 1 lists no marks.
-        const typeOfItem = (i: ServerItem) => (i.kind === 'mark' ? { type: typeOf(i) } : {})
+        // A mark's entry carries its type and, whole (§16.9 item 9), its body; a script listing the old way carries no body.
+        const typeOfItem = (i: ServerItem) => (i.kind === 'mark' ? { type: typeOf(i), ...(state.oldList ? {} : { geojson: i.geojson }) } : {})
         const shown = (i: ServerItem) => !state.tracksOnly || i.kind === 'track'
+        // The kinds and mark types asked for; the person's own items whatever is named.
+        const kinds = Array.isArray(a.kinds) ? (a.kinds as unknown[]) : null
+        const types = Array.isArray(a.markTypes) ? (a.markTypes as unknown[]) : null
+        const wanted = (i: ServerItem) =>
+          i.by.key === state.me.key || ((!kinds || kinds.includes(i.kind)) && (i.kind !== 'mark' || !types || types.includes(typeOf(i))))
         // A name no longer available at all comes as { left: true }; someone who has only come off the crew keeps theirs.
         const by = (i: ServerItem) =>
           state.nameGone.includes(i.by.key) ? { left: true } : { label: i.by.label, key: i.by.key, me: i.by.key === state.me.key }
+        const entry = (i: ServerItem) => ({
+          id: i.id,
+          kind: i.kind,
+          ...typeOfItem(i),
+          ...(i.kind === 'mark' && STANDIN_STAYING.includes(typeOf(i))
+            ? {
+                condition: conditionOf(i.id),
+                canChange: canChange(i),
+                changes: inOrder(i.id).map((c) => ({
+                  state: c.state,
+                  by: c.by && !state.nameGone.includes(c.by.key) ? { label: c.by.label } : { left: true },
+                  madeAt: c.madeAt,
+                  storedAt: c.storedAt,
+                })),
+              }
+            : {}),
+          by: by(i),
+          sharedAt: i.sharedAt,
+          madeAt: i.madeAt,
+          state: 'sent',
+        })
+        const stored = state.items.filter(shown).filter(wanted)
+        // Danger trees that aren't safe first, so a list cut short still shows them.
+        const dangerFirst = (i: ServerItem) => (i.kind === 'mark' && STANDIN_STAYING.includes(typeOf(i)) && conditionOf(i.id) === 'danger' ? 0 : 1)
+        const all = [
+          ...[...stored].sort((x, y) => dangerFirst(x) - dangerFirst(y)).map(entry),
+          ...mine
+            .filter(shown)
+            .map((i) => ({ id: i.id, kind: i.kind, ...typeOfItem(i), by: { ...i.by, me: true }, sharedAt: i.sharedAt, madeAt: i.madeAt, state: 'waiting' })),
+        ]
+        // Pages of about pageSize; `next` is handed back for the following one.
+        const at = typeof a.next === 'string' ? Number(a.next.split(':').pop()) || 0 : 0
+        const pageNo = Math.floor(at / state.pageSize) + 1
+        if (state.breakAtPage && pageNo === state.breakAtPage) return refuse('unavailable', 'Stand-in: that page couldn’t be had.')
+        const end = at + state.pageSize
         return {
           asOf: online() ? iso(now()) : state.reachedAt,
           fromServer: online(),
           crewKey: state.crewKey,
-          items: [
-            ...state.items.filter(shown).map((i) => ({
-              id: i.id,
-              kind: i.kind,
-              ...typeOfItem(i),
-              ...(i.kind === 'mark' && STANDIN_STAYING.includes(typeOf(i))
-                ? {
-                    condition: conditionOf(i.id),
-                    canChange: canChange(i),
-                    changes: inOrder(i.id).map((c) => ({
-                      state: c.state,
-                      by: c.by && !state.nameGone.includes(c.by.key) ? { label: c.by.label } : { left: true },
-                      madeAt: c.madeAt,
-                      storedAt: c.storedAt,
-                    })),
-                  }
-                : {}),
-              by: by(i),
-              sharedAt: i.sharedAt,
-              madeAt: i.madeAt,
-              state: 'sent',
-            })),
-            ...mine.filter(shown).map((i) => ({ id: i.id, kind: i.kind, ...typeOfItem(i), by: { ...i.by, me: true }, sharedAt: i.sharedAt, madeAt: i.madeAt, state: 'waiting' })),
-          ],
+          items: all.slice(at, end),
+          ...(end < all.length ? { next: `${state.crewKey}:${end}` } : {}),
         }
       }),
     get: (id: unknown) =>

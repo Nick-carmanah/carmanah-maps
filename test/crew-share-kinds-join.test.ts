@@ -327,8 +327,9 @@ describe('§16.9 says what was agreed', () => {
     expect(proposal).toMatch(/`replaces`/)
     expect(proposal).toMatch(/no longer available at all/)
   })
-  it('marks whole in the list, paged: the agreed direction, plainly not built on the page yet', () => {
-    expect(proposal).toMatch(/Agreed direction, not built on the page yet/)
+  it('marks whole in the list, paged: what the page does (§16.9 item 9)', () => {
+    expect(proposal).toMatch(/Marks come whole in the list, so the page needs few calls/)
+    expect(proposal).not.toMatch(/not built on the page yet/)
     expect(proposal).toMatch(/`next`/)
   })
 })

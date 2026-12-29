@@ -193,6 +193,11 @@ export function CrewKindsSheet({ session, onClose }: { session: CrewSession; onC
                 {count === 1 ? 'it isn’t' : 'they aren’t'} listed.
               </p>
             ))}
+          {snap.marksNotListed && (
+            <p className="crew-note">
+              This crew app can’t list crew-mates’ marks yet, so none of theirs is shown on your map. Sharing yours works as below.
+            </p>
+          )}
           {unshareable.marksNotTaken > 0 && (
             <p className="crew-note">The crew app on this phone shares tracks only, so your marks can’t be shared from here yet.</p>
           )}

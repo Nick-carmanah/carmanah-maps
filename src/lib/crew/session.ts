@@ -50,6 +50,7 @@ import {
   type CrewCondition,
   type CrewStatus,
   type ItemKind,
+  type ListAsk,
   type ShareItem,
   type WaitingList,
 } from './bridge'
@@ -88,6 +89,8 @@ export const MAX_DRAWN = 100
 export const MAX_DRAWN_POSITIONS = 300_000
 /** Crew-mates' marks drawn at most, newest first. */
 export const MAX_DRAWN_MARKS = 500
+/** Entries read in one run of list() pages at most (§16.9 item 9); past it the run is cut, and the page says so. */
+export const LIST_RUN_MAX = 10_000
 
 /** Said after the crew app's own words when it has no room for another share ("full"). */
 export const FULL_WAY_OUT = 'To make room, stop sharing one of your tracks: Layers → Crew tracks → Shared by you.'
@@ -163,8 +166,12 @@ export interface CrewSnapshot {
   kinds: ReadonlySet<ItemKind>
   /** Crew-mates' marks on the map, newest first. */
   drawnMarks: DrawnMark[]
-  /** Crew-mates' marks of the kinds shown that aren't drawn: not here yet, or past MAX_DRAWN_MARKS. */
+  /** Crew-mates' marks of the kinds shown that aren't drawn: `notYet` whose body in the list couldn't be read, or past MAX_DRAWN_MARKS. */
   marksNotDrawn: { notYet: number; overLimit: number }
+  /** The last run of list() pages broke half way (a page not answered, or another deployment): it proved and removed nothing; the list before it stands. */
+  listBroken: boolean
+  /** The crew app's list gives crew-mates' marks without their bodies (the old way): none is drawn, and the page says so. */
+  marksNotListed: boolean
   /** Crew-mates' mark types (symbols, '' a plain pin) this person switched off on their map. */
   marksOff: ReadonlySet<string>
   /** The kinds of mark this person keeps shared; null until read. */
@@ -274,6 +281,8 @@ export interface CrewSessionOptions {
   keepSharingNew?: boolean
   /** The person's changes of a tree's condition not yet stored (condition.ts). In memory when not given. */
   changeStore?: ChangeStore
+  /** Entries read in one run of list() pages at most; LIST_RUN_MAX when not given (tests make it small). */
+  listRunMax?: number
   /** Make a new share id (a UUID). */
   newId: () => string
   now?: () => number
@@ -493,6 +502,8 @@ export class CrewSession {
   /** Not before then is a passing hold lifted by itself; a timer asks status() again then. */
   private retryAt: number | null = null
   private retryTimer: ReturnType<typeof setTimeout> | null = null
+  /** The last list() run named kinds without marks: once status() says marks are taken, the list is asked again soon. */
+  private askedWithoutMarks = false
   /** The retry timer fired and asked status(): its answer (or failure) decides whether, and when, to look again. */
   private retryAsked = false
   private readonly statusPacer: Pacer
@@ -528,8 +539,6 @@ export class CrewSession {
   private readonly stoppingNow = new Set<string>()
   /** Shares this page stopped, confirmed, and the epoch of it: not "Shared" until a list asked after says so. */
   private readonly removedAt = new Map<string, number>()
-  /** Crew-mates' marks here, by share id. */
-  private readonly markBodies = new Map<string, CrewMarkShape>()
   private readonly kindStore: KindStore
   /** The person's own things (App), and which of them are open in a sheet now. */
   private features: readonly UserFeature[] = []
@@ -583,6 +592,8 @@ export class CrewSession {
       kinds: V1_KINDS,
       drawnMarks: [],
       marksNotDrawn: { notYet: 0, overLimit: 0 },
+      listBroken: false,
+      marksNotListed: false,
       marksOff: new Set(opts.marksOff ?? []),
       kept: null,
       keptUnreadable: false,
@@ -757,10 +768,8 @@ export class CrewSession {
     this.opts.saveMarksOff?.([...off].sort())
     this.set({ marksOff: off })
     this.redraw()
-    if (on) {
-      this.listPacer.ask()
-      void this.fetchBodies(true)
-    }
+    // Switched on: the list names the types it wants, so this one is asked for soon.
+    if (on) this.listPacer.soon(STATUS_EVERY_MS)
   }
 
   /** Ask for the list again, at the list's pace. */
@@ -789,8 +798,9 @@ export class CrewSession {
         }
         this.armRetry()
         if ((status.canShare && !could) || (this.takesMarks && !marksBefore)) {
-          // Crew-mates' marks are wanted now: the list, if it hasn't been asked for at all yet.
+          // Crew-mates' marks are wanted now: the list, if it hasn't been asked for at all yet, or soon if it was asked without marks.
           if (this.takesMarks && !marksBefore && this.snap.listAskedAt === null) this.listPacer.ask()
+          else if (this.takesMarks && !marksBefore && this.askedWithoutMarks) this.listPacer.soon(STATUS_EVERY_MS)
           this.runAuto()
         }
       },
@@ -835,7 +845,6 @@ export class CrewSession {
     if (key === this.key) return
     this.key = key
     this.bodies.clear()
-    this.markBodies.clear()
     this.unavailable.clear()
     this.tooBig.clear()
     const none = { drawn: [], notDrawn: { notYet: 0, overLimit: 0 }, drawnMarks: [], marksNotDrawn: { notYet: 0, overLimit: 0 } }
@@ -850,27 +859,85 @@ export class CrewSession {
 
   // ---- list ----
 
-  private runList(): Promise<void> {
+  /**
+   * What the page asks of list() (§16.9 item 9): the kinds this script takes,
+   * and of marks only the types switched on in the Crew layer (a danger tree
+   * for either its danger or its safe switch). The person's own items come
+   * whatever is named.
+   */
+  private listAsk(): ListAsk {
+    // Before status() has said what this script takes, nothing is named: the whole list.
+    if (!this.snap.status) return {}
+    const kinds = [...this.snap.kinds]
+    if (!this.takesMarks) return { kinds }
+    const markTypes: string[] = []
+    for (const t of this.snap.status?.markTypes ?? []) {
+      const shown = t === 'danger-tree' ? ['danger-tree', 'safe-tree'] : [t]
+      if (shown.some((k) => !this.snap.marksOff.has(k))) markTypes.push(t)
+    }
+    return { kinds, markTypes }
+  }
+
+  /**
+   * One run of list(): the first page, then each `next` handed back, one
+   * page at a time, until there is no `next` or LIST_RUN_MAX entries are in
+   * (then cut, and said). The run stands as one list only when every page
+   * came, in order, for one deployment and from one origin (all from the
+   * server or all the app's kept copy); a run broken half way proves
+   * nothing and removes nothing: the list before it stands.
+   */
+  private async runList(): Promise<void> {
     const epoch = this.epoch
     const seq = ++this.listSeq
     this.set({ listAskedAt: this.now() })
-    return this.bridge.list().then(
-      (list) => {
-        // For another deployment than the one status() last named (a saved copy, a late answer): not shown, and status() asked again.
-        if (this.statusKey !== undefined && list.crewKey !== null && list.crewKey !== this.statusKey) {
+    const ask = this.listAsk()
+    this.askedWithoutMarks = !!ask.kinds && !ask.kinds.includes('mark')
+    const max = this.opts.listRunMax ?? LIST_RUN_MAX
+    const pages: CrewList[] = []
+    let next: string | undefined
+    let count = 0
+    let cut = false
+    try {
+      do {
+        const page = await this.bridge.list(next ? { ...ask, next } : ask)
+        const first = pages[0]
+        if (first && (page.crewKey !== first.crewKey || page.fromServer !== first.fromServer)) {
+          // Another deployment, or another origin, between pages: broken.
+          this.set({ listBroken: true })
           this.statusPacer.ask()
           return
         }
-        this.settleStoredChanges(list, seq)
-        this.noteKey(list.crewKey, 'list')
-        this.listEpoch = epoch
-        this.set({ list, listProblem: null })
-        this.reconcile()
-        this.redraw()
-        void this.fetchBodies(true)
-      },
-      (err: unknown) => this.set({ listProblem: err instanceof CrewError ? err : new CrewError('broken') }),
-    )
+        pages.push(page)
+        count += page.items.length + page.skipped
+        next = page.next
+        if (next && count >= max) {
+          cut = true
+          break
+        }
+      } while (next && !this.stopped)
+    } catch (err) {
+      if (!pages.length) {
+        this.set({ listProblem: err instanceof CrewError ? err : new CrewError('broken') })
+        return
+      }
+      // Broken half way: the pages that came prove nothing and remove nothing.
+      this.set({ listBroken: true })
+      return
+    }
+    if (this.stopped) return
+    const list = joinPages(pages, cut)
+    // For another deployment than the one status() last named (a saved copy, a late answer): not shown, and status() asked again.
+    if (this.statusKey !== undefined && list.crewKey !== null && list.crewKey !== this.statusKey) {
+      this.statusPacer.ask()
+      return
+    }
+    this.settleStoredChanges(list, seq)
+    this.noteKey(list.crewKey, 'list')
+    this.listEpoch = epoch
+    this.set({ list, listProblem: null, listBroken: false })
+    this.reconcile()
+    this.redraw()
+    void this.fetchBodies(true)
   }
 
   // ---- waiting ----
@@ -929,9 +996,11 @@ export class CrewSession {
   /** Crew-mates' marks in the list, by type (symbol), whether shown or not: the Crew layer's switches, only for types there are. */
   crewMarkTypes(): Map<string, number> {
     const out = new Map<string, number>()
-    if (!this.takesMarks) return out
+    if (!this.takesMarks || this.snap.marksNotListed) return out
     for (const i of this.snap.list?.items ?? [])
       if (i.kind === 'mark' && !i.by.me) out.set(this.shownAs(i), (out.get(this.shownAs(i)) ?? 0) + 1)
+    // A type switched off isn't asked for (the list names the types wanted): its switch stays, so it can be switched on again.
+    for (const k of this.snap.marksOff) if (!out.has(k)) out.set(k, 0)
     return out
   }
 
@@ -989,9 +1058,9 @@ export class CrewSession {
     return this.snap.changes.find((n) => n.item === itemId)
   }
 
-  /** Something of the crew's is to be shown: their tracks, or marks of a type switched on. */
+  /** Something of the crew's is to be fetched: their tracks (marks come whole in the list). */
   private anyShown(): boolean {
-    return this.snap.layerOn || this.wantedMarks().length > 0
+    return this.snap.layerOn
   }
 
   /**
@@ -1005,17 +1074,17 @@ export class CrewSession {
     // Stopped sharing, or gone from the list: no longer kept.
     for (const id of [...this.bodies.keys()]) if (!ids.has(id)) this.bodies.delete(id)
     for (const id of [...this.tooBig.keys()]) if (!ids.has(id)) this.tooBig.delete(id)
-    const marks = this.wantedMarks()
-    const markIds = new Set(marks.map((i) => i.id))
-    for (const id of [...this.markBodies.keys()]) if (!markIds.has(id)) this.markBodies.delete(id)
-    for (const id of [...this.unavailable.keys()]) if (!ids.has(id) && !markIds.has(id)) this.unavailable.delete(id)
+    // Crew-mates' marks come whole in the list; one listed the old way (no bodies) draws none of them.
+    const crewMarks = (this.snap.list?.items ?? []).filter((i) => i.kind === 'mark' && !i.by.me)
+    const marksNotListed = this.takesMarks && crewMarks.length > 0 && crewMarks.every((i) => i.bodyless)
+    const marks = marksNotListed ? [] : this.wantedMarks()
+    for (const id of [...this.unavailable.keys()]) if (!ids.has(id)) this.unavailable.delete(id)
     // One look per person, the same on their tracks and their marks.
     const styles = crewStyles([...wanted, ...marks].map((i) => i.by.key))
     const drawnMarks: DrawnMark[] = []
     let marksNotYet = 0
     for (const item of marks.slice(0, MAX_DRAWN_MARKS)) {
-      const mark = this.markBodies.get(item.id)
-      if (mark) drawnMarks.push({ item, mark, style: styles.get(item.by.key)!, shownAs: this.shownAs(item) })
+      if (item.mark) drawnMarks.push({ item, mark: item.mark, style: styles.get(item.by.key)!, shownAs: this.shownAs(item) })
       else marksNotYet++
     }
     const drawn: DrawnTrack[] = []
@@ -1041,6 +1110,7 @@ export class CrewSession {
       notDrawn: { notYet, overLimit },
       drawnMarks,
       marksNotDrawn: { notYet: marksNotYet, overLimit: Math.max(0, marks.length - MAX_DRAWN_MARKS) },
+      marksNotListed,
     })
     this.redrawOwn()
   }
@@ -1151,35 +1221,7 @@ export class CrewSession {
       }
       this.redraw()
     }
-    // Then crew-mates' marks of the types shown, newest first, one at a time, by the same rules.
-    for (const item of this.wantedMarks().slice(0, MAX_DRAWN_MARKS)) {
-      if (this.stopped || this.key !== key) return waitLeft
-      if (this.markBodies.has(item.id) || !this.wantedMarks().some((i) => i.id === item.id)) continue
-      const failedAt = this.unavailable.get(item.id)
-      if (failedAt !== undefined && !this.waited(failedAt, RETRY_BODY_MS)) {
-        skip(failedAt)
-        continue
-      }
-      try {
-        const body = await this.bridge.get(item.id)
-        if (this.key !== key) return waitLeft
-        if (body.kind !== 'mark') throw new CrewError('nonsense')
-        silentInARow = 0
-        this.unavailable.delete(item.id)
-        this.markBodies.set(item.id, body.mark)
-      } catch (err) {
-        this.unavailable.set(item.id, this.now())
-        if (crewProblem(err) === 'no-answer') {
-          if (++silentInARow >= SILENT_IN_A_ROW) {
-            this.bodiesQuietSince = this.now()
-            this.redraw()
-            skip(this.bodiesQuietSince)
-            return waitLeft
-          }
-        } else silentInARow = 0
-      }
-      this.redraw()
-    }
+    // Marks come whole in the list: never a get() for a mark (§16.9 item 9).
     this.redraw()
     return waitLeft
   }
@@ -2879,4 +2921,38 @@ export class CrewSession {
     }
   }
 
+}
+
+/**
+ * The pages of one unbroken run as one list: the items of every page in
+ * order (an id twice counts as unreadable), from the oldest page's time; cut
+ * when the run stopped at LIST_RUN_MAX with more to come. Whole (nothing
+ * skipped, nothing cut) only when every page was.
+ */
+function joinPages(pages: readonly CrewList[], cut: boolean): CrewList {
+  const items: CrewListItem[] = []
+  const seen = new Set<string>()
+  let skipped = cut ? 1 : 0
+  let cutCount = cut ? 1 : 0
+  for (const page of pages) {
+    skipped += page.skipped
+    cutCount += page.cut
+    for (const item of page.items) {
+      if (seen.has(item.id)) {
+        skipped++
+        continue
+      }
+      seen.add(item.id)
+      items.push(item)
+    }
+  }
+  const times = pages.map((p) => p.asOf).filter((t): t is number => t !== null)
+  return {
+    asOf: times.length === pages.length ? Math.min(...times) : null,
+    fromServer: pages.every((p) => p.fromServer),
+    crewKey: pages[0].crewKey,
+    items,
+    skipped,
+    cut: cutCount,
+  }
 }

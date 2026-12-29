@@ -649,15 +649,28 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
               <span className="name">
                 Crew: {label}
                 <div className="meta">
-                  {countOf(n, 'shared', 'shared')}, {on ? 'shown on your map' : 'hidden on your map only'}
+                  {/* A type switched off isn't asked for, so how many isn't known: only that it's hidden here. */}
+                  {n > 0 ? `${countOf(n, 'shared', 'shared')}, ` : ''}
+                  {on ? 'shown on your map' : 'hidden on your map only'}
                 </div>
               </span>
             </label>
           )
         })}
+      {snap.marksNotListed && (
+        <div className="meta crew-more" role="status">
+          This crew app can’t list crew-mates’ marks yet, so none is shown on your map.
+        </div>
+      )}
       {marksNotDrawn.notYet > 0 && (
         <div className="meta crew-more">
-          {countOf(marksNotDrawn.notYet, 'crew mark', 'crew marks')} can’t be shown right now. They’re asked for again when the crew app has them.
+          {countOf(marksNotDrawn.notYet, 'crew mark', 'crew marks')} couldn’t be read from the crew’s list, so {marksNotDrawn.notYet === 1 ? 'it isn’t' : 'they aren’t'}{' '}
+          shown.
+        </div>
+      )}
+      {snap.listBroken && (
+        <div className="meta crew-more" role="status">
+          The crew’s list couldn’t be read whole just now, so what is shown is from before. It’s asked for again.
         </div>
       )}
       {marksNotDrawn.overLimit > 0 && (
