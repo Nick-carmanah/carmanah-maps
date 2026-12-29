@@ -337,14 +337,16 @@ npm run packs:check -- https://pub-XXXX.r2.dev/ --key LICENSE.txt
 
 It checks, for every origin in `r2-cors.json`: the CORS preflight, a
 `Range` read answered with `206` and the exact bytes, the ETag, and the
-cache headers. Once `catalog.json` and an archive are up (§6), run it
-without `--key`: it then also reads the catalog and tests the first
-archive it lists, including that it really is a PMTiles file. Run it again
-after any change in §3.
+cache headers. There is no `catalog.json` to make by hand: the first
+publish (§6) starts it. Once that has put up an archive and the catalog,
+run the check without `--key`: it then also reads the catalog and tests the
+first archive it lists, including that it really is a PMTiles file. Run it
+again after any change in §3.
 
 `upload.ts` refuses to overwrite an immutable file (a different size under
 the same name stops it; the same size is skipped), and checks the size in
-the bucket after each upload.
+the bucket after each upload. If it can't list the folder a file goes in,
+it stops without uploading: it never takes "couldn't look" for "not there".
 
 ---
 
@@ -362,6 +364,21 @@ node scripts/packs/build-pack.ts --area bc
 ```bash
 node scripts/packs/publish.ts --area samples/packs/area-bc
 ```
+
+**The first publish** to a bucket with no `catalog.json` starts one. Every
+publish after that reads the catalog in the bucket and updates it.
+
+**If publish stops** because `catalog.json` is there but can't be read
+(empty, cut short, not a catalog), or because rclone can't list the bucket,
+it says why and stops there: nothing more is uploaded, and `catalog.json`
+stays as it is. It never puts a new catalog in place of one it couldn't
+read: that would drop every map the old one lists. If rclone couldn't reach
+the bucket, try again later. If the catalog itself is broken, look at it in
+the dashboard (**R2 → carmanah-maps → Objects → catalog.json**). If it
+should list nothing yet, delete it and publish again. If it listed maps,
+delete it and publish each of them again from the builder's output
+(`--area`, `--pack`): their files are already up and are skipped, and the
+new catalog lists them all.
 
 Refresh rhythm: the vector archive monthly in fire season (OSM edits to
 roads and trails show up), terrain never. Keep the previous vector archive
@@ -390,8 +407,28 @@ The map page reads `catalog.json` from one base URL, set when the app is
 built: `VITE_PACKS_URL`, e.g.
 `VITE_PACKS_URL=https://pub-XXXX.r2.dev/ npm run build:embedded`. Unset,
 the app saves small areas only, straight from OpenFreeMap
-([fire-packs.md §5](fire-packs.md#5-in-the-app)). For the website build, set
-it as a repository variable in the deploy workflow once the bucket is live.
+([fire-packs.md §5](fire-packs.md#5-in-the-app)).
+
+**The test site** takes it from a repository variable of the same name,
+which the deploy workflow (`.github/workflows/deploy.yml`) passes to its
+build:
+
+1. Open <https://github.com/Nick-carmanah/carmanah-maps> → **Settings** →
+   **Secrets and variables** → **Actions** → **Variables** tab.
+2. **New repository variable**: name `VITE_PACKS_URL`, value the bucket's
+   public address ending in `/`, e.g. `https://pub-XXXX.r2.dev/`.
+3. The next deploy uses it. To deploy now: **Actions → Deploy to GitHub
+   Pages → Run workflow**.
+
+Not set, or empty: the site is built exactly as before, without hosted
+maps. The variable changes where maps come from, not the daily fire data:
+while `PAGES_FEEDS` is on, the site still carries its own copy of that.
+With `PAGES_FEEDS` off, phones read the fire data from this same bucket
+(§9.4), so turn it off only once the bucket's own job is running (§9.3);
+before that, fires would come straight from BC Wildfire Service and heat
+detections would stop updating. The site's origin,
+`https://nick-carmanah.github.io`, is already in `r2-cors.json` (§3.4), so
+a bucket set up as there lets it read the files.
 
 For local testing without R2, `npm run packs:serve` serves a folder laid out
 like the bucket (default `samples/bucket/`, which git ignores) on

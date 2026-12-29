@@ -17,7 +17,7 @@ import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { emptyCatalog, parseCatalog, parseManifest, type Catalog, type CatalogSource } from '../../src/lib/packs/manifest.ts'
 import { objectHeaders } from './layout.ts'
-import { BUCKET, REMOTE, uploadOne } from './upload.ts'
+import { BUCKET, REMOTE, listFolder, uploadOne, type BucketFile } from './upload.ts'
 
 export interface Target {
   describe: string
@@ -25,12 +25,43 @@ export interface Target {
   put(file: string, key: string): void
 }
 
+/** A catalog.json that is there but couldn't be read: the publish stops, and the file stays as it is. */
+function catalogUnreadable(where: string, why: string): Error {
+  return new Error(
+    `catalog.json in ${where} is there, but couldn't be read: ${why}. Nothing was published and it was left as it is, ` +
+      `since a new one in its place would drop every map it lists. Put it right (or, if it should list nothing yet, ` +
+      `delete it), then publish again (docs/hosting-r2.md §6).`,
+  )
+}
+
+/**
+ * The catalog from the bytes of a catalog.json that is there. Empty, not
+ * JSON, or not a catalog: the publish stops, and the file is left as it is.
+ * Never an empty catalog in its place: written back, that would drop every
+ * map the one there lists.
+ */
+function catalogFrom(bytes: Uint8Array, where: string): Catalog {
+  const unreadable = (why: string) => catalogUnreadable(where, why)
+  if (!bytes.length) throw unreadable('it is empty (0 bytes)')
+  let json: unknown
+  try {
+    json = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+  } catch {
+    throw unreadable("it isn't JSON")
+  }
+  try {
+    return parseCatalog(json)
+  } catch (err) {
+    throw unreadable(`it isn't a catalog this tool can read (${(err as Error).message})`)
+  }
+}
+
 export function localTarget(root: string): Target {
   return {
     describe: root,
     getCatalog() {
       const path = join(root, 'catalog.json')
-      return existsSync(path) ? parseCatalog(JSON.parse(readFileSync(path, 'utf8'))) : emptyCatalog()
+      return existsSync(path) ? catalogFrom(readFileSync(path), root) : emptyCatalog()
     },
     put(file, key) {
       const headers = objectHeaders(key)
@@ -51,12 +82,31 @@ export function r2Target(): Target {
   return {
     describe: `${REMOTE}:${BUCKET}`,
     getCatalog() {
-      const out = spawnSync('rclone', ['cat', `${REMOTE}:${BUCKET}/catalog.json`], { encoding: 'utf8' })
-      if (out.status !== 0) {
-        if (/not found|doesn't exist|NoSuchKey|404/i.test(out.stderr)) return emptyCatalog()
-        throw new Error(`can't read catalog.json from ${REMOTE}:${BUCKET}`)
+      const where = `${REMOTE}:${BUCKET}`
+      // Whether there is a catalog.json at all comes from a listing of the
+      // bucket's top, never from `rclone cat`: rclone 1.76 answers a cat of a
+      // file that isn't there with nothing, and success, just as it would an
+      // empty file. A first publish to an empty bucket starts a new catalog;
+      // one that is there must be read whole.
+      let listed: BucketFile | undefined
+      try {
+        listed = listFolder('').find((o) => o.name === 'catalog.json')
+      } catch (err) {
+        throw new Error(`Couldn't see whether ${where} has a catalog.json yet (${(err as Error).message}). Nothing was published.`)
       }
-      return parseCatalog(JSON.parse(out.stdout))
+      if (!listed) return emptyCatalog()
+      const out = spawnSync('rclone', ['cat', `${where}/catalog.json`], { maxBuffer: 64 * 1024 * 1024 })
+      if (out.error) throw catalogUnreadable(where, `rclone couldn't read it (${out.error.message})`)
+      if (out.status !== 0) {
+        const said = out.stderr.toString().trim().split('\n').pop()
+        throw catalogUnreadable(where, `rclone couldn't read it (${said || `code ${out.status}`})`)
+      }
+      // All of it, or none of it is used: a read cut short (or the file
+      // changing meanwhile) stops here. Publishing again reads it afresh.
+      if (out.stdout.length !== listed.size) {
+        throw catalogUnreadable(where, `the listing says ${listed.size} bytes, but rclone read ${out.stdout.length}`)
+      }
+      return catalogFrom(out.stdout, where)
     },
     put(file, key) {
       uploadOne(file, key)
@@ -73,12 +123,13 @@ function putCatalog(target: Target, catalog: Catalog) {
 
 export function publishPack(target: Target, dir: string): void {
   const manifest = parseManifest(JSON.parse(readFileSync(join(dir, 'pack.json'), 'utf8')))
+  // Read first, as publishArea does: a catalog that can't be read stops the publish before anything is uploaded.
+  const catalog = target.getCatalog()
   for (const f of manifest.files) {
     if (statSync(join(dir, f.name)).size !== f.bytes) throw new Error(`${f.name} isn't the size pack.json says`)
     target.put(join(dir, f.name), `packs/${manifest.id}/${f.name}`)
   }
   target.put(join(dir, 'pack.json'), `packs/${manifest.id}/pack.json`)
-  const catalog = target.getCatalog()
   catalog.packs = catalog.packs.filter((p) => p.id !== manifest.id)
   catalog.packs.unshift({
     id: manifest.id,

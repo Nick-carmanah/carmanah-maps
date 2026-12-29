@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildFeed, folderBytes } from '../scripts/feeds/build'
 import { logSafe, runFeeds, runState } from '../scripts/feeds/daily'
 import { pullFeed } from '../scripts/feeds/pull'
@@ -615,6 +615,40 @@ describe('the deploy workflow', () => {
     expect(feeds).toContain("if: vars.PAGES_FEEDS != 'false'")
     expect(deploy).toContain("(github.event_name != 'schedule' || vars.PAGES_FEEDS != 'false')")
     expect(failed).toContain("needs.feeds.result != 'skipped'")
+  })
+
+  it('hosted maps from the repository variable VITE_PACKS_URL; the fire data comes from where it did', async () => {
+    // The build step's settings, as written.
+    const build = deploy.slice(deploy.indexOf('- run: npm run build'), deploy.indexOf('actions/download-artifact'))
+    expect(Object.fromEntries([...build.matchAll(/^ {10}(VITE_\w+): (.*)$/gm)].map((m) => [m[1], m[2]]))).toEqual({
+      VITE_SATELLITE_PMTILES_URL: "''",
+      VITE_FEEDS_URL: "${{ vars.PAGES_FEEDS != 'false' && '/carmanah-maps/' || '' }}",
+      VITE_PACKS_URL: '${{ vars.VITE_PACKS_URL }}',
+    })
+    // What those give (a variable that isn't set reads as ''), and where the app then reads from.
+    const bucket = 'https://pub-XXXX.r2.dev/'
+    const cases = [
+      // As today.
+      { PAGES_FEEDS: undefined, VITE_PACKS_URL: undefined, feeds: '/carmanah-maps/', packs: '' },
+      // Hosted maps from the bucket; the fire data still from this site's own copy.
+      { PAGES_FEEDS: undefined, VITE_PACKS_URL: bucket, feeds: '/carmanah-maps/', packs: bucket },
+      // As today with PAGES_FEEDS off: fires straight from BC Wildfire Service.
+      { PAGES_FEEDS: 'false', VITE_PACKS_URL: undefined, feeds: '', packs: '' },
+      // docs/hosting-r2.md §9.4: the fire data from the bucket's feeds/, once its job runs.
+      { PAGES_FEEDS: 'false', VITE_PACKS_URL: bucket, feeds: bucket, packs: bucket },
+    ]
+    try {
+      for (const c of cases) {
+        vi.stubEnv('VITE_FEEDS_URL', c.PAGES_FEEDS !== 'false' ? '/carmanah-maps/' : '')
+        vi.stubEnv('VITE_PACKS_URL', c.VITE_PACKS_URL ?? '')
+        vi.resetModules()
+        const { FEEDS_URL } = await import('../src/lib/feeds/client')
+        const { PACKS_URL } = await import('../src/lib/packs/catalog')
+        expect({ feeds: FEEDS_URL, packs: PACKS_URL }, JSON.stringify(c)).toEqual({ feeds: c.feeds, packs: c.packs })
+      }
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 })
 
