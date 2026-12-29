@@ -15,7 +15,7 @@
 // removed changes, and `updated`; every other entry, field and key goes back
 // as it was. A catalog with anything the app couldn't read stops the publish.
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -223,9 +223,12 @@ function catalogToChange(target: Target, before: StoredCatalog | null): StoredCa
   }
   if (now) return now
   if (before) {
+    // Not "publish again": that would find no catalog at either read, count
+    // as a first publish, and write one listing only itself.
     throw new Error(
       `catalog.json in ${target.describe} was there before the uploads and isn't now, so no new one was written: it would list only this publish. ` +
-        `${UPLOADED_NOT_CHANGED}, once catalog.json is back (docs/hosting-r2.md §6).`,
+        `The files are uploaded. Don't publish again until catalog.json is back: a publish now would start a new catalog listing only itself. ` +
+        `See "catalog.json is missing" in docs/hosting-r2.md §6.`,
     )
   }
   return freshCatalog()
@@ -235,7 +238,11 @@ function putCatalog(target: Target, catalog: StoredCatalog) {
   catalog.updated = new Date().toISOString().replace(/\.\d+Z$/, 'Z')
   const file = join(tmpdir(), `catalog-${process.pid}.json`)
   writeFileSync(file, `${JSON.stringify(catalog, null, 2)}\n`)
-  target.put(file, 'catalog.json')
+  try {
+    target.put(file, 'catalog.json')
+  } finally {
+    rmSync(file, { force: true })
+  }
 }
 
 export function publishPack(target: Target, dir: string): void {
@@ -287,8 +294,9 @@ export function publishArea(target: Target, dir: string): void {
 export function removePack(target: Target, id: string): void {
   // Nothing is uploaded first, so one read is both the check and the copy to change.
   const catalog = checkCatalog(target)
-  const packs = catalog ? entries(catalog, 'packs') : []
-  if (!catalog || !packs.some((p) => p.id === id)) {
+  if (!catalog) throw new Error(`There is no catalog.json in ${target.describe}, so no pack ${JSON.stringify(id)} to remove: nothing was changed.`)
+  const packs = entries(catalog, 'packs')
+  if (!packs.some((p) => p.id === id)) {
     throw new Error(`No pack with the id ${JSON.stringify(id)} is listed in ${target.describe}'s catalog.json: nothing was changed.`)
   }
   setEntries(catalog, 'packs', packs.filter((p) => p.id !== id))
