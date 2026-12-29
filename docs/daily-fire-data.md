@@ -111,11 +111,14 @@ still taken from it (better than none, and by the next run the phone may
 be out of signal). Which is older is told by the job's own clock where it
 can be: each copy keeps the job's check time of the newest index the phone
 had read when it kept it (`indexAt`), and an index checked no later is
-older, however wrong the phone's clock is (one that is slow stamps the
+older, even when the phone's clock is slow (one that is slow stamps the
 copies it fetches itself too early). A check time more than a day ahead of
 the phone's clock is never kept as the newest seen, so one job run with a
 wrong clock can't hold phones off later copies (heat detections have no
-other way in). An earlier day the phone took from the bucket is replaced
+other way in). So on a phone whose clock is more than a day behind, no
+check time is kept at all (every index looks more than a day ahead of it),
+and an older index served again can be taken again there; it never gets
+stuck, as any newer index is still taken. An earlier day the phone took from the bucket is replaced
 only by a copy the job fetched later. A check time ahead of the phone's
 clock (stamped while the clock was fast) counts for nothing, so it can't
 hold newer copies off once the clock is right.
@@ -451,9 +454,13 @@ checked again and held until it is on the list
 (`claimId` in `src/lib/packs/manager.ts`); if a map has been saved, updated
 or is downloading under it since, it starts under a free one (`-2`, `-3`…).
 A ready-made map's name is its own: if it is downloading or saved, or its
-folder holds any download's job (a paused or failed download, of that map
-or another the same name: the builder names maps the same way), it doesn't
-start, and says so; that folder is left exactly as it is. So a size panel left open while the same fire's
+folder holds a download the list shows (a paused or failed download, of
+that map or another the same name: the builder names maps the same way), it
+doesn't start, and says so; that folder is left exactly as it is. A job file
+the list wouldn't show (empty, broken, or naming another folder: a first
+write cut short by a full phone or a stop) is no download: the ready-made map
+starts over it. If reading the folder fails, it doesn't start, and says
+that. So a size panel left open while the same fire's
 map was updated under that name downloads beside the update, never over
 it. A name picked for an update being planned is held for it, and a name
 is never handed out while a download has it. "Downloading" and "Updating"
