@@ -270,8 +270,11 @@ describe('sharing a saved track', () => {
   })
 
   it('the app never answers: "not confirmed" at 10 s, the id kept, and Try again sends the same id, which the app counts once', async () => {
-    const { crew, store, standin, calls } = setup({ mode: 'never-answers' })
+    const { crew, store, standin, calls } = setup()
     await crew.start()
+    // The deployment named once (a write always names one, §16.9 item 10); from then on nothing answers.
+    await settle()
+    standin.setMode('never-answers')
     const sharing = crew.share(track())
     await vi.advanceTimersByTimeAsync(CREW_CALL_MS)
     expect(await sharing).toEqual({ ok: true, state: 'sending' })
@@ -288,17 +291,25 @@ describe('sharing a saved track', () => {
   })
 
   it('a script that throws on every call: not a refusal, so a share is "not confirmed" with its note kept; nothing else breaks', async () => {
-    const { crew, store } = setup({ mode: 'throws' })
+    const { crew, store, standin } = setup()
     await crew.start()
+    // The deployment named once (a write always names one, §16.9 item 10); from then on every call throws.
     await settle()
+    standin.setMode('throws')
+    crew.refresh('visible')
+    // status() asked again at its pace (5 s).
+    await vi.advanceTimersByTimeAsync(5_000)
     expect(crew.state.statusProblem?.code).toBe('broken')
     expect(await crew.share(track())).toEqual({ ok: true, state: 'sending' })
     expect([...store.records.values()].map((r) => r.state)).toEqual(['sending'])
   })
 
   it('nonsense answers: the share is "not confirmed", never shown as sent', async () => {
-    const { crew } = setup({ mode: 'nonsense' })
+    const { crew, standin } = setup()
     await crew.start()
+    // The deployment named once (a write always names one, §16.9 item 10); from then on every answer is nonsense.
+    await settle()
+    standin.setMode('nonsense')
     expect(await crew.share(track())).toEqual({ ok: true, state: 'sending' })
     await settle()
     expect(crew.view(track())).toMatchObject({ state: 'sending' })
@@ -416,6 +427,8 @@ describe('what the crew app refuses, as the person meets it', () => {
     const good = {
       id: '7d0c1b4e-2f5a-4c39-9a51-3e8f6b2d1c04',
       kind: 'track',
+      // The deployment it is for (§16.9 item 10), taken off before the server's checks.
+      crewKey: 'standin-key-1',
       madeAt: '2026-08-02T18:00:00.000Z',
       geojson: {
         type: 'Feature',

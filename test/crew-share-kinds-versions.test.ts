@@ -16,7 +16,7 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCrewStandin, STANDIN_MAX_MARKS, type StandinOptions } from '../dev/crew-share-standin'
-import { wrapBridge } from '../src/lib/crew/bridge'
+import { wrapBridge, forDeployment } from '../src/lib/crew/bridge'
 import { memoryKindStore } from '../src/lib/crew/kinds'
 import { buildMarkItem } from '../src/lib/crew/mark-item'
 import { memoryChangeStore } from '../src/lib/crew/condition'
@@ -51,7 +51,8 @@ let idN = 900
 const item = (f: UserFeature, replaces?: string) => {
   const built = buildMarkItem(f, `00000000-0000-4000-8000-${String(++idN).padStart(12, '0')}`, new Date(T0), replaces)
   if (!built.ok) throw new Error(built.message)
-  return built.item
+  // A write names the deployment it is for (§16.9 item 10).
+  return forDeployment(built.item, 'standin-key-1')
 }
 
 function setup(standin: StandinOptions = {}, opts: Partial<CrewSessionOptions> = {}) {

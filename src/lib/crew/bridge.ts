@@ -50,7 +50,7 @@ export const V1_KINDS: ReadonlySet<ItemKind> = new Set<ItemKind>(['track'])
 export const BATCH_MAX = 100
 
 /** Refusals the join defines; anything else the app says is `unavailable`. */
-export const REFUSAL_CODES = ['unavailable', 'not-on-a-crew', 'too-big', 'not-allowed', 'gone', 'not-valid', 'full', 'nothing-to-replace'] as const
+export const REFUSAL_CODES = ['unavailable', 'not-on-a-crew', 'too-big', 'not-allowed', 'gone', 'not-valid', 'full', 'nothing-to-replace', 'crew-changed'] as const
 export type RefusalCode = (typeof REFUSAL_CODES)[number]
 /**
  * Why a call came to nothing: the app refused (one of the join's codes), it
@@ -78,6 +78,7 @@ const OWN_WORDS: Record<CrewProblem, string> = {
   'not-valid': 'The crew app couldn’t take this.',
   full: 'The crew app has no room for more right now.',
   'nothing-to-replace': 'What this replaces isn’t shared any more.',
+  'crew-changed': 'The crew app is on another deployment now, so nothing was sent.',
   'no-answer': 'The crew app didn’t answer. Try again in a moment.',
   nonsense: 'The crew app’s answer couldn’t be read.',
   broken: 'The crew app’s script ran into a problem.',
@@ -210,8 +211,18 @@ export interface CrewCondition {
 
 export type CrewBody = { id: string; kind: 'track'; track: CrewTrackShape } | { id: string; kind: 'mark'; mark: CrewMarkShape }
 
-/** One `share(item)`: a track (item.ts), a mark (mark-item.ts), or a change of a tree's condition (condition.ts). */
-export type ShareItem = CrewItem | CrewMarkItem | CrewChangeItem
+/**
+ * One `share(item)`: a track (item.ts), a mark (mark-item.ts), or a change of
+ * a tree's condition (condition.ts), naming the deployment it is meant for
+ * (§16.9 item 10): the `crewKey` the person's confirm showed. The page never
+ * writes without one (forDeployment()).
+ */
+export type ShareItem = (CrewItem | CrewMarkItem | CrewChangeItem) & { crewKey: string }
+
+/** An item for the deployment it is meant for (§16.9 item 10). */
+export function forDeployment<T extends CrewItem | CrewMarkItem | CrewChangeItem>(item: T, crewKey: string): T & { crewKey: string } {
+  return { ...item, crewKey }
+}
 
 export interface WaitingEntry {
   id: string

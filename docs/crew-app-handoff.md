@@ -1323,7 +1323,8 @@ This section is our half, built against a stand-in for your script
 any change to it goes through both. Sharing marks as well as tracks (§16.9:
 `kinds` in `status()`, a seventh call `shareMany(items)` for batches, marks,
 and a danger tree's condition) is a proposal to add to it, not agreed yet,
-except §16.9 item 9 (marks whole in the list), agreed on 2026-12-29.
+except §16.9 item 9 (marks whole in the list) and item 10 (writes name their
+deployment), agreed on 2026-12-29.
 
 ### 16.1 The script and when it loads
 
@@ -1374,7 +1375,8 @@ What the script promises the page (answered by the crew app on 2026-12-29):
   properties.
 - **Refusals** reject with `{ code, message }`, `code` one of `unavailable`,
   `not-on-a-crew`, `too-big`, `not-allowed`, `gone`, `not-valid`, `full`
-  (and, proposed in §16.9 for a mark's new version, `nothing-to-replace`).
+  (and, proposed in §16.9 for a mark's new version, `nothing-to-replace`;
+  agreed in §16.9 item 10, `crew-changed`).
   The page shows `message` as it is, as text. Anything else thrown or
   rejected counts as `unavailable` and the page says so in its own words, so
   a script's own error text never reaches a crew member.
@@ -1419,6 +1421,7 @@ What the script promises the page (answered by the crew app on 2026-12-29):
 {
   "id": "<UUID the page made>",
   "kind": "track",
+  "crewKey": "<the crewKey of the status() the person's confirm showed>",
   "madeAt": "2026-08-02T18:00:00.000Z",
   "geojson": {
     "type": "Feature",
@@ -1430,6 +1433,8 @@ What the script promises the page (answered by the crew app on 2026-12-29):
 
 - One GeoJSON Feature, WGS84. `LineString`, or `MultiLineString` for a
   paused recording (one line per leg, none across a pause).
+- `crewKey` names the deployment the write is for (§16.9 item 10); your
+  script takes it off before the item is kept or sent as content.
 - Positions `[lon, lat]` rounded to 5 decimals, or `[lon, lat, elevation]`
   (metres, 1 decimal) when every position has an elevation from -500 to
   9,000 m; one outside that sends no heights at all, never a mix. No time
@@ -1723,6 +1728,15 @@ none of them:
   tracks from the danger trees' run alone; a newer type the script names
   asked for with a switch off; the first list on opening beginning with the
   danger trees' run; another origin or another deployment between pages.
+- `test/crew-writes-deployment.test.ts` (jsdom, §16.9 item 10): every write
+  (a share, a batch of a kind, a danger tree's change) naming the deployment
+  shown, and nothing stored or listed carrying it; the stand-in's refusals
+  (none named, two in a batch, another deployment, with the event that
+  follows); `crew-changed` on a tap (the confirm stays, showing who would get
+  it now), on a batch (none kept, nothing more sent, no mark said refused)
+  and on a change (said until read), none tried again by itself; and a
+  script that doesn't take the field yet, where the tap's own check keeps a
+  tap after a change event from reaching the new deployment.
 - `test/crew-list-follow-ups.test.ts` (jsdom, §16.9 item 9): with both
   danger-tree switches off crew-mates' trees not counted or listed, and
   none drawn from memory when switched on; a tree gone or replaced not
@@ -2402,7 +2416,52 @@ page.
      no `get()` in their place. A script of version 1 (no `kinds`) answers
      tracks as first agreed and ignores what is named.
 
-The stand-in plays all of this (`dev/crew-share-standin.ts`), item 9 too:
+10. **Writes name their deployment** (agreed on 2026-12-29). Every write the
+   page makes, `share(item)`, each item of `shareMany(items)` and a danger
+   tree's change, carries `crewKey`: a text, the `crewKey` of the `status()`
+   the person's confirm showed (for marks that go by themselves, the one the
+   kind was switched on for). What the script promises the page:
+   - A write with no `crewKey`, or one that isn't a text: refused
+     `not-valid`. `remove(id)` takes none (by id alone).
+   - It compares the write's `crewKey` at the call with the one it holds
+     then. Different: refused `crew-changed`, nothing kept on the phone,
+     nothing sent; if the page hadn't had a change event for that move, one
+     follows.
+   - A batch carries one `crewKey`: items naming different ones are refused
+     whole as `not-valid`, before anything is compared or kept; a mismatch
+     refuses the whole batch as `crew-changed`, never part of it.
+   - The field is taken off before the item is kept or sent as content: no
+     `list()` or `get()` carries it, the page's own items included. The page
+     keeps its own note of the deployment.
+   - Once taken, a share belongs to that deployment for good (sent only
+     there, however late). If that deployment no longer takes it, it is a
+     refused entry in `waiting()` with its outcome (`crew-changed` can be
+     one), cleared by `remove(id)`.
+   - A replacement names its `crewKey` like any share; one whose earlier
+     version sits on another deployment is refused `nothing-to-replace` (to
+     stop the earlier one, `remove(id)`).
+   - `status()` asked right after a change event already has the new
+     `crewKey`.
+
+   What the page does with it: `crew-changed` is a refusal of the whole
+   call, never a hold that tries again by itself. Nothing is noted as
+   shared; the confirm stays open, showing who would get it now, to be
+   asked again; for marks that go by themselves, the rest isn't sent and the
+   kind reads as ended for that deployment, as on any change of deployment,
+   with no mark said refused; a danger tree's change is said refused until
+   read. A write never goes without a `crewKey`: with none named yet, the
+   page waits for `status()`, and with none then, nothing goes. The tap's own
+   check stays (a `status()` asked after the last change the page was told
+   of, up to about 5 s of "Sharing…"): the page can't tell a script that
+   checks `crewKey` from one that doesn't yet, and with one that doesn't,
+   that check is what keeps a tap from reaching another deployment. Such a
+   script gets the field all the same, and the page's checks are as before.
+
+The stand-in plays all of this (`dev/crew-share-standin.ts`), items 9 and 10
+too: a write naming no deployment, or a batch naming two, refused `not-valid`;
+one for another deployment `crew-changed`, whole, with a change event if none
+was fired for the move; the field taken off before anything is kept; and with
+`ignoresCrewKey`, a script that doesn't take it yet. For item 9:
 pages of `pageSize` with `next`, the kinds and types asked for, runs in the
 order things were stored, oldest first, that hold still (one stored during a
 run at its end, a moved mark's new version with `replaces`), marks whole (or,

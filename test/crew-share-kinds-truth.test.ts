@@ -18,7 +18,7 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCrewStandin, type StandinOptions } from '../dev/crew-share-standin'
-import { readList, wrapBridge } from '../src/lib/crew/bridge'
+import { readList, wrapBridge, forDeployment } from '../src/lib/crew/bridge'
 import { memoryKindStore } from '../src/lib/crew/kinds'
 import { buildMarkItem } from '../src/lib/crew/mark-item'
 import { memoryChangeStore, waitedFor } from '../src/lib/crew/condition'
@@ -547,8 +547,9 @@ describe('the list and the published text', () => {
     const built = buildMarkItem(pin('h2'), '00000000-0000-4000-8000-0000000000cc', new Date(T0), v1.id)
     if (!built.ok) throw new Error(built.message)
     const share = made.raw.share as (i: unknown) => Promise<unknown>
-    expect(await share(built.item)).toEqual({ id: built.item.id, state: 'sent' })
-    expect(await share(built.item)).toEqual({ id: built.item.id, state: 'sent' })
+    const named = forDeployment(built.item, 'standin-key-1')
+    expect(await share(named)).toEqual({ id: built.item.id, state: 'sent' })
+    expect(await share(named)).toEqual({ id: built.item.id, state: 'sent' })
   })
 
   it('the docs say what the code does, and nothing of the other side’s protections', () => {

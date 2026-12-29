@@ -367,6 +367,8 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
                 : confirm === 'again' && current
                   ? await session.share(feature, current, undefined, crewKey)
                   : await session.share(feature, undefined, undefined, crewKey)
+            // The crew app is on another deployment now: the confirm stays, showing who would get it now.
+            if (!out.ok && out.code === 'crew-changed') return out
             setConfirm(null)
             // Said only where it adds to the state shown ("Waiting for signal" says it all).
             if (!out.ok) say(out.message, true)
@@ -405,8 +407,12 @@ interface ConfirmProps {
   action?: string
   /** The other button's words ("Cancel"). */
   cancel?: string
-  /** Share tapped, with the deployment this confirm showed (its crewKey; null when the crew app named none): what is shared goes there only. */
-  onShare: (crewKey: string | null) => Promise<void>
+  /**
+   * Share tapped, with the deployment this confirm showed (its crewKey; null when the crew app named none): what is shared
+   * goes there only. An answer that the crew app is on another deployment now (`crew-changed`) keeps this open, showing
+   * who would get it now, to be asked again.
+   */
+  onShare: (crewKey: string | null) => Promise<void | { ok: boolean; code?: string }>
   onCancel: () => void
 }
 
@@ -481,7 +487,13 @@ export function CrewShareConfirm({ session, title, lines, action = 'Share with c
                   return
                 }
                 setMoved(false)
-                await onShare(status.crewKey)
+                const out = await onShare(status.crewKey)
+                // The crew app answered that it is on another deployment now (§16.9 item 10): nothing went; shown as it is now.
+                if (out && !out.ok && out.code === 'crew-changed') {
+                  setStatus(await session.statusForTap())
+                  setMoved(true)
+                  setSending(false)
+                }
               }}
             >
               {sending ? 'Sharing…' : action}

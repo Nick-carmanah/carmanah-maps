@@ -689,7 +689,8 @@ describe('danger trees stay; anyone on the crew can mark one safe, and back', ()
     raw.share = (item: unknown) => (sent.push(item), real(item))
     await vi.advanceTimersByTimeAsync(5_000)
     expect(await crew.retryChange(note.id)).toEqual({ ok: true, stored: true })
-    expect(sent).toEqual([{ id: note.id, kind: 'change', item: tree.id, state: 'safe', waitedMs: 15_000 }])
+    // Naming the deployment the tree was shown on (§16.9 item 10).
+    expect(sent).toEqual([{ id: note.id, kind: 'change', item: tree.id, state: 'safe', waitedMs: 15_000, crewKey: 'standin-key-1' }])
     // Sent once: the same id again changes nothing.
     expect(standin.state.changes[tree.id]).toHaveLength(1)
   })

@@ -414,7 +414,7 @@ describe('small', () => {
   it('the docs: no take-back on an edit, a flat 2 s, nothing-to-replace among the codes, remove() by what the id is', () => {
     const doc = readFileSync(resolve(ROOT, 'docs/crew-app-handoff.md'), 'utf8').replace(/\s+/g, ' ')
     expect(doc).not.toMatch(/one never sent taken back|relies on it when a mark changes with no signal|within 2 s and 1 %/)
-    expect(doc).toMatch(/`full` \(and, proposed in §16\.9 for a mark's new version, `nothing-to-replace`\)/)
+    expect(doc).toMatch(/`full` \(and, proposed in §16\.9 for a mark's new version, `nothing-to-replace`; agreed in §16\.9 item 10, `crew-changed`\)/)
     expect(doc).toMatch(/acts by what the id is at that moment/)
     expect(doc).not.toMatch(/Until the join says, the page doesn't call it while another version/)
     expect(readFileSync(resolve(ROOT, 'src/lib/crew/session.ts'), 'utf8')).not.toMatch(/still on its way and not sent is taken back/)
