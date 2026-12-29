@@ -483,17 +483,27 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
 
   /** Who may change a tree's condition: anyone on the crew, for as long as they may share. */
   const canChange = (i: ServerItem) => i.kind === 'mark' && STANDIN_STAYING.includes(typeOf(i)) && state.mode !== 'not-on-a-crew' && !state.left.includes(state.me.key)
-  /** The state the crew sees: the later-made change's; danger when that can't be told. */
-  const conditionOf = (id: string): 'danger' | 'safe' => {
+  /**
+   * The change that stands: the later-made one; when that can't be told (a
+   * change whose making time isn't known, stored after the newest known one),
+   * the latest-stored danger change, or none (then danger).
+   */
+  const standingChange = (id: string): StandinChange | null => {
     const all = state.changes[id] ?? []
-    if (!all.length) return 'danger'
+    if (!all.length) return null
     const known = all.filter((c) => c.madeAt !== null)
-    if (known.length !== all.length) {
-      // A change whose making time isn't known, stored after the newest known one: the order can't be told.
-      const newestKnown = known.reduce((m, c) => (Date.parse(c.storedAt) > m ? Date.parse(c.storedAt) : m), -Infinity)
-      if (all.some((c) => c.madeAt === null && Date.parse(c.storedAt) >= newestKnown)) return 'danger'
-    }
-    return known.reduce((a, b) => (Date.parse(b.madeAt!) >= Date.parse(a.madeAt!) ? b : a)).state
+    const newestKnown = known.reduce((m, c) => (Date.parse(c.storedAt) > m ? Date.parse(c.storedAt) : m), -Infinity)
+    if (known.length !== all.length && all.some((c) => c.madeAt === null && Date.parse(c.storedAt) >= newestKnown))
+      return [...all].reverse().find((c) => c.state === 'danger') ?? null
+    return known.reduce((a, b) => (Date.parse(b.madeAt!) >= Date.parse(a.madeAt!) ? b : a))
+  }
+  /** The state the crew sees: the standing change's; danger with none. */
+  const conditionOf = (id: string): 'danger' | 'safe' => standingChange(id)?.state ?? 'danger'
+  /** A tree's changes as the list gives them: in the order stored, but the standing one last (§16.9: the last stands). */
+  const changesListed = (id: string): StandinChange[] => {
+    const all = state.changes[id] ?? []
+    const stands = standingChange(id)
+    return stands ? [...all.filter((c) => c !== stands), stands] : all
   }
   const storeChange = (changeId: string, item: string, to: 'danger' | 'safe', by: Person, waitedMs: number | null, sinceMs: number) => {
     const storedAt = now()
@@ -654,7 +664,7 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
                 ? {
                     condition: conditionOf(i.id),
                     canChange: canChange(i),
-                    changes: (state.changes[i.id] ?? []).map((c) => ({
+                    changes: changesListed(i.id).map((c) => ({
                       state: c.state,
                       by: c.by && !state.left.includes(c.by.key) ? { label: c.by.label } : { left: true },
                       madeAt: c.madeAt,

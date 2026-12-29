@@ -15,6 +15,7 @@ import {
   SAFE_NOT_ASSESSMENT,
   DANGER_TREE_NOTE,
   keepWords,
+  keptLine,
   kindOutcomeWords,
   KINDS_PROMISE,
   LONG_WAITS_MANY,
@@ -92,12 +93,8 @@ export function CrewKindsSheet({ session, onClose }: { session: CrewSession; onC
     setBusy(null)
     setConfirm(null)
     const outcome = kindOutcomeWords(out)
-    const text =
-      out.ok && session.isKept(kind)
-        ? `${outcome} Kept shared on this deployment: new ${kindWords(kind)} go too.`
-        : out.ok && isMarkKind(kind)
-          ? `${outcome} New ${kindWords(kind)} aren’t shared by themselves.`
-          : outcome
+    // The row says whether new ones go: not said twice.
+    const text = out.ok && isMarkKind(kind) && !session.isKept(kind) ? `${outcome} New ${kindWords(kind)} aren’t shared by themselves.` : outcome
     setSaid((prev) => ({ ...prev, [kind]: { text, error: !out.ok } }))
   }
   const stopKind = async (kind: string) => {
@@ -105,8 +102,18 @@ export function CrewKindsSheet({ session, onClose }: { session: CrewSession; onC
     setBusy(kind)
     const out = await session.stopKind(kind)
     setBusy(null)
-    setSaid((prev) => ({ ...prev, [kind]: { text: stoppedKindWords(out, kindWords(kind)), error: out.notConfirmed > 0 } }))
+    const words = [
+      stoppedKindWords(out, kindWords(kind)),
+      out.elsewhere ? `${countOf(out.elsewhere, 'more is', 'more are')} shared on another deployment: stop ${out.elsewhere === 1 ? 'it' : 'them'} from there.` : '',
+      out.unsaved
+        ? 'The phone couldn’t save that it’s switched off (it may be out of space): it holds while the map is open, and is saved when it can be.'
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' ')
+    setSaid((prev) => ({ ...prev, [kind]: { text: words, error: out.notConfirmed > 0 || !!out.unsaved } }))
   }
+  const pause = snap && session.keptPause()
 
   const sheet = (
     <div className="sheet-wrap over-sheets crew-confirm-wrap">
@@ -138,7 +145,19 @@ export function CrewKindsSheet({ session, onClose }: { session: CrewSession; onC
             <p role="alert">The phone can’t read what you’ve shared just now, so nothing new is shared. Try again in a moment.</p>
           )}
           {snap.keptUnreadable && <p role="alert">The phone can’t read which kinds you keep shared just now, so none is shared by itself.</p>}
-          {snap.keptHeld && <p role="alert">Nothing more is shared by itself for now: {snap.keptHeld}</p>}
+          {snap.keptHeld && (
+            <p role="alert">
+              Nothing more is shared by itself for now: {snap.keptHeld}{' '}
+              <button className="btn small" onClick={() => session.resumeKept()}>
+                Try again
+              </button>
+            </p>
+          )}
+          {snap.keptUnsaved && (
+            <p role="alert">
+              The phone couldn’t save a switch-off (it may be out of space). It holds while the map is open, and is saved when it can be.
+            </p>
+          )}
           {kinds.length === 0 && <p>You have no tracks or marks to share yet.</p>}
           <ul className="crew-kinds-list">
             {kinds.map((kind) => (
@@ -148,6 +167,7 @@ export function CrewKindsSheet({ session, onClose }: { session: CrewSession; onC
                 first={here.get(kind)![0]}
                 summary={session.kindSummary(kind)}
                 canKeep={isMarkKind(kind) && keepsNew(session)}
+                pause={pause}
                 canShare={canShare && !snap.recordsUnreadable}
                 busy={busy === kind}
                 armed={armed}
@@ -165,6 +185,12 @@ export function CrewKindsSheet({ session, onClose }: { session: CrewSession; onC
             <p className="crew-note">
               {countOf(unshareable.plain, 'plain pin isn’t', 'plain pins aren’t')} listed: with its name and notes staying on this phone, the crew
               would see only a dot. Give it a type to share it.
+            </p>
+          )}
+          {unshareable.safeTrees > 0 && (
+            <p className="crew-note">
+              {countOf(unshareable.safeTrees, 'Safe tree pin isn’t', 'Safe tree pins aren’t')} listed: the crew sees a safe tree when someone marks a
+              shared danger tree safe for the crew, with who and when.
             </p>
           )}
           {unshareable.otherSymbols > 0 && (
@@ -205,15 +231,18 @@ export function CrewKindsSheet({ session, onClose }: { session: CrewSession; onC
 /** New marks of a kind switched on are shared too (kinds.ts, KEEP_SHARING_NEW_MARKS): the session knows. */
 const keepsNew = (session: CrewSession) => session.keepsNewMarks
 
+/** Not shared on this deployment, and can be: never shared, refused before, or shared on another deployment. */
+const toShare = (s: KindSummary) => s.unshared + s.refused + s.elsewhere
+
 function confirmTitle(kind: string, session: CrewSession): string {
-  const n = session.kindSummary(kind).unshared
+  const n = toShare(session.kindSummary(kind))
   if (kind === TRACK_KIND) return `Share ${countOf(n, 'track', 'tracks')} with the crew?`
   return keepsNew(session) ? `Keep your ${kindWords(kind)} shared?` : `Share your ${kindWords(kind)} with the crew?`
 }
 
 function confirmLines(kind: string, session: CrewSession): string[] {
   const summary = session.kindSummary(kind)
-  const n = summary.unshared + summary.refused
+  const n = toShare(summary)
   if (kind === TRACK_KIND)
     return [
       `This shares the ${countOf(n, 'finished track', 'finished tracks')} on your map that ${n === 1 ? 'isn’t' : 'aren’t'} shared yet. A track you’re recording isn’t, and a new track is shared only when you share it.`,
@@ -225,7 +254,7 @@ function confirmLines(kind: string, session: CrewSession): string[] {
 }
 
 function confirmAction(kind: string, session: CrewSession): string {
-  if (kind === TRACK_KIND) return `Share ${countOf(session.kindSummary(kind).unshared, 'track', 'tracks')}`
+  if (kind === TRACK_KIND) return `Share ${countOf(toShare(session.kindSummary(kind)), 'track', 'tracks')}`
   return keepsNew(session) ? `Keep ${kindWords(kind)} shared` : `Share ${kindWords(kind)}`
 }
 
@@ -234,6 +263,8 @@ interface RowProps {
   first: Parameters<typeof FeatureIcon>[0]['feature']
   summary: KindSummary
   canKeep: boolean
+  /** Why nothing kept shared goes by itself now (session.keptPause()), or null. */
+  pause: string | null
   canShare: boolean
   busy: boolean
   armed: string | null
@@ -253,15 +284,18 @@ function standing(s: KindSummary): string {
   if (s.refused) parts.push(`${s.refused} refused by the crew app (why is on each one’s sheet)`)
   if (s.pending) parts.push(`${s.pending} ${s.pending === 1 ? 'goes' : 'go'} when you close ${s.pending === 1 ? 'its sheet' : 'their sheets'}`)
   if (s.unshared - s.pending > 0) parts.push(`${s.unshared - s.pending} not shared`)
+  if (s.elsewhere) parts.push(`${s.elsewhere} shared on another deployment, not this one`)
   if (s.cant) parts.push(`${s.cant} can’t be shared`)
   if (s.notHere) parts.push(`${s.notHere} more shared that ${s.notHere === 1 ? 'isn’t' : 'aren’t'} on your map now`)
+  if (s.retyped) parts.push(`${s.retyped} more shared as this type that you’ve since given another type here`)
   return parts.join(', ') || 'None shared'
 }
 
-function KindRow({ kind, first, summary, canKeep, canShare, busy, armed, said, onShare, onArm, onStop }: RowProps) {
+function KindRow({ kind, first, summary, canKeep, pause, canShare, busy, armed, said, onShare, onArm, onStop }: RowProps) {
   const label = kindLabel(kind)
   const keepNew = summary.kept
-  const live = summary.sent + summary.waiting + summary.notConfirmed + summary.notHere > 0
+  const live = summary.sent + summary.waiting + summary.notConfirmed + summary.notHere + summary.retyped > 0
+  const shareable = toShare(summary)
   const stopId = `stop:${kind}`
   const many = kindWords(kind)
   const stopLabel = summary.stays ? 'Stop sharing new ones' : keepNew ? 'Stop sharing these' : 'Stop all'
@@ -276,19 +310,19 @@ function KindRow({ kind, first, summary, canKeep, canShare, busy, armed, said, o
         </span>
       </div>
       <div className="crew-note" role="status">
-        {standing(summary)}
-        {keepNew ? '. Kept shared on this deployment: new ones go too.' : ''}
-        {summary.ended ? '. Kept shared on another deployment, so that ended: new ones aren’t shared now.' : ''}
+        {standing(summary)}.
+        {keepNew ? ` ${keptLine(many, pause)}` : ''}
+        {summary.ended ? ' Kept shared on another deployment, so that ended: new ones aren’t shared now.' : ''}
       </div>
       {summary.stays && live && <div className="crew-note">{staysWords(many)}</div>}
       <div className="crew-actions">
-        {!keepNew && (summary.unshared > 0 || summary.refused > 0 || canKeep) && (
-          <button className={summary.unshared > 0 ? 'btn primary' : 'btn'} disabled={!canShare || busy} onClick={onShare}>
+        {!keepNew && (shareable > 0 || canKeep) && (
+          <button className={shareable > 0 ? 'btn primary' : 'btn'} disabled={!canShare || busy} onClick={onShare}>
             {kind === TRACK_KIND
-              ? `Share ${countOf(summary.unshared + summary.refused, 'track', 'tracks')}…`
+              ? `Share ${countOf(shareable, 'track', 'tracks')}…`
               : canKeep
                 ? `Keep ${many} shared…`
-                : `Share ${countOf(summary.unshared + summary.refused, kindWord(kind), many)}…`}
+                : `Share ${countOf(shareable, kindWord(kind), many)}…`}
           </button>
         )}
         {(live || keepNew) && (!summary.stays || keepNew) && (
@@ -320,21 +354,20 @@ const refusedWords = (refused: { message: string }) => refused.message
  * a danger tree to a safe tree and back, offered only where the crew app's
  * list says this person may. Asked once (it changes it for everyone), then
  * said only as far as it is known: no phone shows it safe before the crew's
- * list does.
+ * list does. A change not yet gone can be taken back with one tap; one the
+ * crew app refused stays said, in its words, until the person dismisses it.
  */
 export function TreeConditionControls({
   session,
   itemId,
   shown,
   canChange,
-  onSaid,
 }: {
   session: CrewSession
   itemId: string
   /** What this phone shows it as now. */
   shown: 'danger' | 'safe'
   canChange: boolean
-  onSaid?: (text: string, error: boolean) => void
 }) {
   const [snap, setSnap] = useState(session.state)
   useEffect(() => {
@@ -343,45 +376,53 @@ export function TreeConditionControls({
   }, [session])
   const [asking, setAsking] = useState(false)
   const [said, setSaid] = useState<{ text: string; error: boolean } | null>(null)
-  const pending = snap && session.pendingChange(itemId)
-  const busy = !!pending && snap.changing.has(pending.id)
+  const note = snap && session.pendingChange(itemId)
+  const busy = !!note && snap.changing.has(note.id)
+  // On its way, stored and not yet in a list, or refused and not yet read: said by the note, and nothing new to tap until it goes.
+  const open = !!note
   const to: 'danger' | 'safe' = shown === 'safe' ? 'danger' : 'safe'
-  // Stored, and the crew's list not in yet: said, and nothing more to tap until it is.
-  const awaiting = snap && session.storedAwaitingList(itemId)
-  const holding = !!awaiting && awaiting !== shown
   // What was said was about the tree as it was: once it shows otherwise, it goes.
   useEffect(() => setSaid(null), [shown])
   const change = async (target: 'danger' | 'safe', again?: string) => {
     setAsking(false)
     const out = again ? await session.retryChange(again) : await session.changeCondition(itemId, target)
     const words = changeOutcomeWords(target, out)
-    setSaid(words)
-    if (out.ok && out.stored) onSaid?.(words.text, false)
+    // A note says it from now on; only what no note says is said here.
+    setSaid(session.pendingChange(itemId) ? null : words)
+  }
+  const takeBack = async (id: string) => {
+    const out = await session.cancelChange(id)
+    setSaid(out.ok ? { text: 'Taken back: nothing was changed for the crew.', error: false } : { text: out.message, error: true })
   }
   return (
     <div className="crew-section crew-condition" data-crew-condition>
-      {pending && (
+      {note && (
         <div className="crew-note" role="status">
-          {pendingChangeWords(pending.to, pending.state, busy)}
+          {pendingChangeWords(note.to, note.state, busy)}
           {/* The crew app's own words for a refusal of the join's, cleaned in bridge.ts. */}
-          {pending.refused ? <span> The crew app refused it: {refusedWords(pending.refused)}</span> : null}
+          {note.refused ? <span> {refusedWords(note.refused)}</span> : null}
         </div>
       )}
-      {pending && pending.state === 'sending' && !busy && !pending.refused && (
+      {note && !busy && (note.state === 'sending' || note.state === 'waiting') && (
         <div className="crew-actions">
-          <button className="btn" onClick={() => void change(pending.to, pending.id)}>
-            Try again
+          {note.state === 'sending' && (
+            <button className="btn" onClick={() => void change(note.to, note.id)}>
+              Try again
+            </button>
+          )}
+          <button className="btn" onClick={() => void takeBack(note.id)}>
+            Don’t send this change
           </button>
         </div>
       )}
-      {holding && (
-        <div className="crew-note" role="status">
-          {awaiting === 'safe'
-            ? 'Marked safe for the crew. Maps show it as a safe tree once the crew’s list comes in.'
-            : 'Marked a danger tree again for the crew. Every map shows it so once the crew’s list comes in.'}
+      {note && note.state === 'refused' && (
+        <div className="crew-actions">
+          <button className="btn" onClick={() => void session.dismissChange(note.id)}>
+            Dismiss
+          </button>
         </div>
       )}
-      {canChange && !busy && !holding && !(pending && pending.to === to) && (
+      {canChange && !busy && (!open || note.state === 'refused') && (
         <>
           {!asking ? (
             <div className="crew-actions">
@@ -404,7 +445,7 @@ export function TreeConditionControls({
           )}
         </>
       )}
-      {said && !busy && !holding && (
+      {said && !busy && (
         <div className={said.error ? 'crew-message error' : 'crew-message'} role={said.error ? 'alert' : 'status'}>
           {said.text}
         </div>
@@ -422,13 +463,10 @@ export function CrewMarkSheet({
   drawn,
   session,
   onClose,
-  onSaid,
 }: {
   drawn: DrawnMark
   session?: CrewSession
   onClose: () => void
-  /** What a change came to, said where it is still seen once the sheet has closed. */
-  onSaid?: (text: string, error: boolean) => void
 }) {
   const { item, mark, style } = drawn
   const tree = mark.type === 'danger-tree'
@@ -437,7 +475,8 @@ export function CrewMarkSheet({
   const when = [mark.markedAt ? `Marked ${shortWhen(mark.markedAt)}` : null, item.sharedAt ? `shared ${shortWhen(item.sharedAt)}` : null]
     .filter(Boolean)
     .join(', ')
-  const condition = tree ? conditionLine(item.condition) : null
+  // The list's who and when only while this phone shows what the list says (not over this person's own change back to danger).
+  const condition = tree && shown === (item.condition?.state ?? 'danger') ? conditionLine(item.condition) : null
   return (
     <div className="feature-sheet feature-read crew-mark-sheet">
       <div className="sheet-header">
@@ -465,7 +504,7 @@ export function CrewMarkSheet({
         <div className="crew-note">Only its type, place and time are shared: what its maker wrote stays on their phone.</div>
         {tree && shown === 'danger' && <div className="crew-note">{DANGER_TREE_NOTE}</div>}
         {tree && session && shown && (
-          <TreeConditionControls session={session} itemId={item.id} shown={shown} canChange={!!item.canChange} {...(onSaid ? { onSaid } : {})} />
+          <TreeConditionControls session={session} itemId={item.id} shown={shown} canChange={!!item.canChange} />
         )}
       </div>
       <div className="read-footer">

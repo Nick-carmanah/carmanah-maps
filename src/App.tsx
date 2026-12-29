@@ -1709,7 +1709,6 @@ export default function App() {
                 drawn={mark}
                 session={crew.session ?? undefined}
                 onClose={() => setEditingId(null)}
-                onSaid={(text, error) => showToastRef.current(text, error, CREW_TOAST_MS)}
               />
             ) : null
           }

@@ -53,6 +53,10 @@ export const CREW_MARK_SOURCE = 'crew-marks'
 export const CREW_MARK_LAYERS = ['crew-mark-ring', 'crew-mark-pt', 'crew-mark-sym', 'crew-mark-label'] as const
 /** The lowest layer of the person's own pins (MapView): crew marks go just under it. */
 export const CREW_MARK_BEFORE = 'uf-pts'
+/** This person's own danger trees the crew's list says are safe: a small Safe tree beside their pin, over it, under the names. */
+export const CREW_OWN_SAFE_SOURCE = 'crew-own-safe'
+export const CREW_OWN_SAFE_LAYER = 'crew-own-safe'
+const CREW_OWN_SAFE_BEFORE = 'uf-label'
 
 /** The tracks' lines; the start points are the only points in the source. */
 const LINES = (): ExpressionSpecification => ['!=', ['geometry-type'], 'Point']
@@ -193,6 +197,43 @@ export function crewMarksGeoJSON(marks: readonly DrawnMark[]): FeatureCollection
   }
 }
 
+const OWN_SAFE_SPEC: LayerSpecification = {
+  id: CREW_OWN_SAFE_LAYER,
+  type: 'symbol',
+  source: CREW_OWN_SAFE_SOURCE,
+  layout: {
+    'icon-image': 'sym-safe-tree',
+    'icon-size': 0.55,
+    // Up and to the right of the pin, so the pin itself still shows.
+    'icon-offset': [26, -26],
+    'icon-allow-overlap': true,
+    'icon-ignore-placement': true,
+  },
+}
+
+/** Own danger trees marked safe by the crew: a point each, where the pin is. */
+export function ownSafeGeoJSON(own: ReadonlyArray<{ id: string; position: [number, number] }>): FeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: own.map(({ id, position }): Feature => ({ type: 'Feature', properties: { id }, geometry: { type: 'Point', coordinates: position } })),
+  }
+}
+
+function drawOwnSafe(map: MlMap, own: ReadonlyArray<{ id: string; position: [number, number] }>): boolean {
+  try {
+    const source = map.getSource(CREW_OWN_SAFE_SOURCE) as GeoJSONSource | undefined
+    if (!source && !own.length) return true
+    if (!map.getLayer(CREW_OWN_SAFE_BEFORE)) return false
+    const data = ownSafeGeoJSON(own)
+    if (source) source.setData(data)
+    else map.addSource(CREW_OWN_SAFE_SOURCE, { type: 'geojson', data })
+    if (!map.getLayer(CREW_OWN_SAFE_LAYER)) map.addLayer(OWN_SAFE_SPEC, CREW_OWN_SAFE_BEFORE)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** Draw these marks (an empty list clears them). False when the map can't take them yet. */
 export function drawCrewMarks(map: MlMap, marks: readonly DrawnMark[]): boolean {
   try {
@@ -251,11 +292,17 @@ export function drawCrew(map: MlMap, tracks: readonly DrawnTrack[]): boolean {
 }
 
 /** Draw now, or as soon as the map can take them. Returns a function that stops waiting. */
-export function drawCrewWhenReady(map: MlMap, tracks: readonly DrawnTrack[], marks: readonly DrawnMark[] = []): () => void {
+export function drawCrewWhenReady(
+  map: MlMap,
+  tracks: readonly DrawnTrack[],
+  marks: readonly DrawnMark[] = [],
+  ownSafe: ReadonlyArray<{ id: string; position: [number, number] }> = [],
+): () => void {
   const draw = () => {
     const a = drawCrew(map, tracks)
     const b = drawCrewMarks(map, marks)
-    return a && b
+    const c = drawOwnSafe(map, ownSafe)
+    return a && b && c
   }
   if (draw()) return () => {}
   const stop = () => {
@@ -277,6 +324,8 @@ export function removeCrew(map: MlMap): void {
     if (map.getSource(CREW_SOURCE)) map.removeSource(CREW_SOURCE)
     for (const id of [...CREW_MARK_LAYERS].reverse()) if (map.getLayer(id)) map.removeLayer(id)
     if (map.getSource(CREW_MARK_SOURCE)) map.removeSource(CREW_MARK_SOURCE)
+    if (map.getLayer(CREW_OWN_SAFE_LAYER)) map.removeLayer(CREW_OWN_SAFE_LAYER)
+    if (map.getSource(CREW_OWN_SAFE_SOURCE)) map.removeSource(CREW_OWN_SAFE_SOURCE)
   } catch {
     // Map already gone.
   }

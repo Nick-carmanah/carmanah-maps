@@ -199,7 +199,9 @@ describe('follow-ups the person reads', () => {
   it('an empty list for want of a readable copy isn’t "No crew-mate has shared a track"', async () => {
     const { CrewLayerSection } = await import('../src/components/CrewShare')
     const { s, raw } = await session()
-    raw.list = () => Promise.resolve({ asOf: new Date(T0).toISOString(), fromServer: false, crewKey: 'k', items: [null, 'x', { id: 'no by' }] })
+    // For the deployment status() named (a list for another one is never shown for this one).
+    const crewKey = s.state.status?.crewKey ?? 'k'
+    raw.list = () => Promise.resolve({ asOf: new Date(T0).toISOString(), fromServer: false, crewKey, items: [null, 'x', { id: 'no by' }] })
     await act(async () => root.render(createElement(CrewLayerSection, { session: s, onOpenTrack: () => {} })))
     await wait(LIST_EVERY_MS)
     expect(text()).not.toMatch(/No crew-mate has shared a track/)

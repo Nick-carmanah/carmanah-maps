@@ -22,12 +22,20 @@ import { field, isoTime, isRecord } from './untrusted'
 import { AHEAD_MS, DECIMALS, EARLIEST_TIME, ITEM_ID_RE, ITEM_VERSION } from './item'
 
 /**
- * The mark types the join names (§16.9): the app's field symbols, by key.
- * Keys are forever (docs/symbols.md), so this list only ever grows, and
- * each new entry is a new entry in the join. A plain pin isn't one: with no
- * name or notes it would tell a crew-mate nothing.
+ * Field symbols that are never sent as a mark. A safe tree: the crew sees one
+ * only through a recorded change of a shared danger tree (condition.ts), with
+ * who and when, which anyone on the crew can change back. A safe tree sent
+ * as a mark would have none of that.
  */
-export const MARK_TYPES: readonly string[] = FIELD_SYMBOLS.map((s) => s.key)
+export const NEVER_SENT_TYPES: readonly string[] = ['safe-tree']
+
+/**
+ * The mark types the join names (§16.9): the app's field symbols, by key,
+ * but those never sent. Keys are forever (docs/symbols.md), so this list
+ * only ever grows, and each new entry is a new entry in the join. A plain
+ * pin isn't one: with no name or notes it would tell a crew-mate nothing.
+ */
+export const MARK_TYPES: readonly string[] = FIELD_SYMBOLS.map((s) => s.key).filter((k) => !NEVER_SENT_TYPES.includes(k))
 const TYPE_SET: ReadonlySet<string> = new Set(MARK_TYPES)
 export const isMarkType = (key: unknown): key is string => typeof key === 'string' && TYPE_SET.has(key)
 
@@ -104,6 +112,12 @@ export function markShareProblem(f: UserFeature, now = Date.now()): { problem: M
     return {
       problem: 'type',
       message: 'A plain pin can’t be shared: its name and notes stay on this phone, so the crew would see nothing but a dot. Give it a type to share it.',
+    }
+  if (type === 'safe-tree')
+    return {
+      problem: 'type',
+      message:
+        'A safe tree isn’t shared as a mark. The crew sees a safe tree when someone marks a shared danger tree safe for the crew, with who and when.',
     }
   if (!isMarkType(type))
     return {

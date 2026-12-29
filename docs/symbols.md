@@ -1,7 +1,7 @@
 # Field symbols
 
 A pin can carry a picture of what it marks: a flame for a hotspot, a wasp for
-a nest, a tower, a bridge, a locked gate. There are 66, drawn for this app,
+a nest, a tower, a bridge, a locked gate. There are 67, drawn for this app,
 the same on every phone, and a pin keeps its symbol whichever way it is sent
 from one Carmanah Maps to another.
 

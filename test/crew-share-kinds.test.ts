@@ -94,6 +94,8 @@ async function started(made: ReturnType<typeof setup>, features: UserFeature[] =
 }
 
 const settle = () => vi.advanceTimersByTimeAsync(0)
+/** What goes by itself goes only after a status() answer asked for then, at status()'s pace: up to STATUS_EVERY_MS. */
+const goes = () => vi.advanceTimersByTimeAsync(STATUS_EVERY_MS)
 const props = (item: { geojson: unknown }) => (item.geojson as { properties: Record<string, unknown> }).properties
 
 beforeEach(() => {
@@ -112,8 +114,9 @@ describe('the join: status() says which kinds a script takes; one of version 1 t
     for (const kinds of ['track,mark', 42, null, {}, ['pin'], [], { length: 1e9 }]) expect(readKinds(kinds)).toBe(V1_KINDS)
   })
 
-  it('the mark types are the field symbols, written out in §16.9, and only danger trees stay', () => {
-    expect(MARK_TYPES).toEqual(FIELD_SYMBOLS.map((s) => s.key))
+  it('the mark types are the field symbols but a safe tree, written out in §16.9, and only danger trees stay', () => {
+    expect(MARK_TYPES).toEqual(FIELD_SYMBOLS.map((s) => s.key).filter((k) => k !== 'safe-tree'))
+    expect(MARK_TYPES).not.toContain('safe-tree')
     expect(STAYING_TYPES).toEqual(['danger-tree'])
     const doc = readFileSync(resolve(ROOT, 'docs/crew-app-handoff.md'), 'utf8')
     const proposal = doc.slice(doc.indexOf('### 16.9'))
@@ -264,7 +267,8 @@ describe('share a kind', () => {
     await crew.start()
     await settle()
     const sharing = crew.shareKind('m:hotspot')
-    await vi.advanceTimersByTimeAsync(1000)
+    // Each batch after the first waits for a status() answer asked for then.
+    await vi.advanceTimersByTimeAsync(3 * STATUS_EVERY_MS)
     expect(await sharing).toMatchObject({ ok: true, taken: 250, refused: [] })
     expect(sizes).toEqual([BATCH_MAX, BATCH_MAX, 50])
     expect(most).toBe(1)
@@ -308,7 +312,7 @@ describe('share a kind', () => {
     expect(mine()).toHaveLength(3)
     expect(crew.view(h4)).toEqual({ kind: 'none', item: 'mark', kept: 'pending' })
     crew.setFeatures([...h, d, h4], [])
-    await settle()
+    await goes()
     expect(mine()).toHaveLength(4)
     expect(crew.view(h4)).toMatchObject({ kind: 'shared', kept: true, state: 'sent' })
 
@@ -326,7 +330,7 @@ describe('share a kind', () => {
     expect(kindOutcomeWords(out)).toBe('1 shared, 1 goes when you close its sheet.')
     expect(made.crew.kindSummary('m:hotspot')).toMatchObject({ sent: 1, pending: 1 })
     made.crew.setFeatures(both, [])
-    await settle()
+    await goes()
     expect(made.mine()).toHaveLength(2)
   })
 
@@ -406,13 +410,14 @@ describe('share a kind', () => {
 
 describe('no signal, then signal', () => {
   it('a kind shared with no signal waits in the crew app’s queue; with signal it is sent, and the page says so only then', async () => {
-    const made = await started(setup({ mode: 'no-signal' }), [pin('h1'), pin('h2')])
+    const both = [pin('h1'), pin('h2')]
+    const made = await started(setup({ mode: 'no-signal' }), both)
     const { crew, standin, mine, queued } = made
     expect(await crew.shareKind('m:hotspot')).toMatchObject({ waiting: 2 })
     expect(queued()).toHaveLength(2)
     expect(crew.kindSummary('m:hotspot')).toMatchObject({ waiting: 2, sent: 0 })
-    crew.setFeatures([pin('h1'), pin('h2'), pin('h3')], [])
-    await settle()
+    crew.setFeatures([...both, pin('h3')], [])
+    await goes()
     expect(queued()).toHaveLength(3)
     standin.setMode('signal')
     standin.sendWaiting()
@@ -474,7 +479,7 @@ describe('stop one, stop a kind', () => {
     const { crew, kinds, mine } = made
     await crew.shareKind('m:hotspot')
     await crew.shareKind('m:structure')
-    expect(await crew.stopKind('m:hotspot')).toEqual({ stopped: 2, waiting: 0, notConfirmed: 0, stayed: 0 })
+    expect(await crew.stopKind('m:hotspot')).toEqual({ stopped: 2, waiting: 0, notConfirmed: 0, stayed: 0, elsewhere: 0 })
     expect(Object.keys(kinds.settings.kept)).toEqual(['m:structure'])
     expect(mine().map((i) => props(i).type)).toEqual(['structure'])
     crew.setFeatures([pin('h1'), pin('h2'), pin('s1', 'structure'), pin('h3')], [])
@@ -486,7 +491,7 @@ describe('stop one, stop a kind', () => {
     const made = await started(setup(), [pin('h1'), pin('h2')])
     await made.crew.shareKind('m:hotspot')
     made.standin.setMode('no-signal')
-    expect(await made.crew.stopKind('m:hotspot')).toEqual({ stopped: 0, waiting: 2, notConfirmed: 0, stayed: 0 })
+    expect(await made.crew.stopKind('m:hotspot')).toEqual({ stopped: 0, waiting: 2, notConfirmed: 0, stayed: 0, elsewhere: 0 })
     expect(made.mine()).toHaveLength(2)
     expect(made.crew.kindSummary('m:hotspot')).toMatchObject({ stopping: 2, sent: 0 })
   })
@@ -512,7 +517,7 @@ describe('edit and delete of a shared mark', () => {
     expect(mine().map((i) => i.id)).toEqual([first.id])
     expect(crew.view(moved)).toMatchObject({ kind: 'shared', changed: true })
     crew.setFeatures([moved], [])
-    await settle()
+    await goes()
     await settle()
     expect(mine()).toHaveLength(1)
     expect(mine()[0].id).not.toBe(first.id)
@@ -541,10 +546,10 @@ describe('edit and delete of a shared mark', () => {
     const [first] = mine()
     standin.setMode('no-signal')
     crew.setFeatures([{ ...h1, symbol: 'structure' }], [])
-    await settle()
+    await goes()
     expect(queued().map((q) => props(q.item!).type)).toEqual(['structure'])
     crew.setFeatures([{ ...h1, symbol: 'camp' }], [])
-    await settle()
+    await goes()
     await settle()
     expect(queued().map((q) => props(q.item!).type)).toEqual(['camp'])
     expect(mine().map((i) => i.id)).toEqual([first.id])
@@ -599,7 +604,7 @@ describe('danger trees stay; anyone on the crew can mark one safe, and back', ()
     const made = await started(setup(), [pin('d1', 'danger-tree'), pin('d2', 'danger-tree')])
     await made.crew.shareKind('m:danger-tree')
     const out = await made.crew.stopKind('m:danger-tree')
-    expect(out).toEqual({ stopped: 0, waiting: 0, notConfirmed: 0, stayed: 2 })
+    expect(out).toEqual({ stopped: 0, waiting: 0, notConfirmed: 0, stayed: 2, elsewhere: 0 })
     expect(stoppedKindWords(out, 'Danger tree marks')).toMatch(/New Danger tree marks won’t be shared\. The 2 already shared stay with the crew: anyone on it can mark one safe/)
     expect(made.calls('remove')).toBe(0)
     expect(made.mine()).toHaveLength(2)
@@ -759,7 +764,7 @@ describe('danger trees stay; anyone on the crew can mark one safe, and back', ()
     expect(made.mine()).toHaveLength(1)
   })
 
-  it('a change refused after it was held is said and cleared with remove(id); the tree stays a danger tree', async () => {
+  it('a change refused after it was held: off the app’s queue with remove(id), said in the app’s words until dismissed; the tree stays a danger tree', async () => {
     const made = await started(setup({ withMarks: true }))
     const { crew, standin } = made
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
@@ -771,8 +776,10 @@ describe('danger trees stay; anyone on the crew can mark one safe, and back', ()
     await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS)
     await settle()
     expect(standin.state.queue).toHaveLength(0)
-    expect(crew.pendingChange(tree.id)).toBeUndefined()
+    expect(crew.pendingChange(tree.id)).toMatchObject({ state: 'refused', refused: { code: 'not-allowed', message: 'You can’t change trees on this deployment (stand-in).' } })
     expect(crew.conditionShown(tree)).toBe('danger')
+    await crew.dismissChange(crew.pendingChange(tree.id)!.id)
+    expect(crew.pendingChange(tree.id)).toBeUndefined()
   })
 
   it('crew-mates can hide safe trees on their own map and keep danger trees showing', async () => {
@@ -788,11 +795,18 @@ describe('danger trees stay; anyone on the crew can mark one safe, and back', ()
     expect(crew.state.drawnMarks.map((d) => d.shownAs).sort()).toEqual(['danger-tree', 'hotspot', 'hotspot'])
   })
 
-  it('how long a change waited: the page’s steady count on the page it was made on; the clock after a reopen; null when the clock went back', () => {
+  it('how long a change waited: a number only on the page it was made on, with the steady count and the clock agreeing; never negative, at most a week; else null', () => {
     const note = { id: 'c1', item: 't1', to: 'safe' as const, tappedAt: T0, mono: 1000, page: 'p1', state: 'sending' as const }
-    expect(waitedFor(note, { page: 'p1', mono: 61_000, clock: T0 - 999_999 })).toBe(60_000)
-    expect(waitedFor(note, { page: 'p2', mono: 5, clock: T0 + 3600_000 })).toBe(3600_000)
-    expect(waitedFor(note, { page: 'p2', mono: 5, clock: T0 - 1 })).toBeNull()
+    // The same page, the two agreeing: the steady count.
+    expect(waitedFor(note, { page: 'p1', mono: 61_000, clock: T0 + 60_400 })).toBe(60_000)
+    // The steady count stopped while the phone slept (or the clock was set): the page can't stand behind a number.
+    expect(waitedFor(note, { page: 'p1', mono: 61_000, clock: T0 + 3 * 3600_000 })).toBeNull()
+    expect(waitedFor(note, { page: 'p1', mono: 61_000, clock: T0 - 999_999 })).toBeNull()
+    // After a reopen: not known.
+    expect(waitedFor(note, { page: 'p2', mono: 5, clock: T0 + 3600_000 })).toBeNull()
+    // Never negative, never past a week.
+    expect(waitedFor(note, { page: 'p1', mono: 500, clock: T0 - 500 })).toBeNull()
+    expect(waitedFor(note, { page: 'p1', mono: 1000 + 8 * 24 * 3600_000, clock: T0 + 8 * 24 * 3600_000 })).toBeNull()
     expect(changeItem(note, { page: 'p2', mono: 5, clock: T0 - 1 })).toEqual({ id: 'c1', kind: 'change', item: 't1', state: 'safe', waitedMs: null })
   })
 

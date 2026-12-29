@@ -144,7 +144,9 @@ describe('the one share screen', () => {
     await click(button('Keep Hotspot marks shared', confirm))
     await flush()
     expect(mine()).toHaveLength(2)
-    expect(text()).toContain('2 shared. Kept shared on this deployment: new Hotspot marks go too.')
+    // The row says it once: how many, and that new ones go (not said again below it).
+    expect(text()).toContain('2 shared. Sharing new Hotspot marks as you make them, on this deployment.')
+    expect(text().split('as you make them').length - 1).toBe(1)
   })
 
   it('danger trees: the words say they stay with the crew, and that a mark isn’t an assessment', async () => {
@@ -279,7 +281,8 @@ describe('a mark’s Crew part', () => {
     standin.crewMateMarks(id, 'safe', 'Crew-mate B (stand-in)')
     await act(async () => void (await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)))
     await flush()
-    expect(text()).toContain('The crew sees it as a safe tree.')
+    // What the crew sees, from the crew's list only, with the list's time.
+    expect(text()).toMatch(/The crew’s list \(as of [^)]+\) has it as a safe tree\./)
     expect(text()).toContain('Marked safe by Crew-mate B (stand-in)')
     expect(text()).toContain('Marked safe on the map isn’t a danger tree assessment.')
     expect(text()).not.toMatch(/assessed/i)

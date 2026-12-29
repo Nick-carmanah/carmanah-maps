@@ -145,14 +145,16 @@ export interface CrewList {
   items: CrewListItem[]
   /** Headers left out: unreadable, or past LIST_MAX. */
   skipped: number
+  /** Of those, past LIST_MAX: the list was longer than the page reads (said on screen). */
+  cut: number
 }
 
 /** A tree's condition, from the list: the state the crew sees (the newest change's), and that change's who and when. */
 export interface CrewCondition {
   state: Condition
-  /** Who made the newest change, as the app names them; undefined with no change yet or no name (left the crew). */
+  /** Who made the standing change, as the app names them; undefined with no change yet, no name given, or a maker who left. */
   by?: string
-  /** The newest change was made by someone no longer on the crew. */
+  /** The standing change was made by someone the crew app says is no longer on the crew. */
   byLeft?: boolean
   /** When the newest change was made, and stored. */
   madeAt: number | null
@@ -335,36 +337,38 @@ function readListItem(value: unknown, now: number): CrewListItem | null {
   }
 }
 
+/** Changes of one tree read at most; a longer list reads as danger (its last change isn't read). */
+export const CHANGES_MAX = 500
+
 /**
- * A tree's condition from its list entry: `condition` ("danger" or "safe",
- * the newest change's state, as the crew app says), and from `changes` the
- * newest one's who and when. Anything unreadable is danger: a tree never
- * reads safe on a guess.
+ * A tree's condition from its list entry. The standing change is the last
+ * one in `changes`, in the script's order (§16.9): the page never picks one
+ * by a clock. The tree reads safe only when `condition` says "safe" and that
+ * last change says "safe" too, with who and when; anything else (no change,
+ * a last change that says danger, one that can't be read, a list of changes
+ * longer than the page reads) is danger: a tree never reads safe on a guess.
  */
 function readCondition(value: unknown, now: number): CrewCondition {
   const said = field(value, 'condition')
-  const state: Condition = said === 'safe' ? 'safe' : 'danger'
-  const changes = listOf(field(value, 'changes'), 200)
-  let newest: CrewCondition | null = null
-  for (const raw of changes?.items ?? []) {
-    const changeState = field(raw, 'state')
-    if (!(CONDITIONS as readonly unknown[]).includes(changeState)) continue
-    const by = field(raw, 'by')
-    const left = field(by, 'left') === true
-    const label = left ? undefined : cleanText(field(by, 'label'), LABEL_MAX)
-    const storedAt = isoTime(field(raw, 'storedAt'), now)
-    const one: CrewCondition = {
-      state: changeState as Condition,
-      ...(label ? { by: label } : {}),
-      ...(left || !label ? { byLeft: true } : {}),
-      madeAt: isoTime(field(raw, 'madeAt'), now),
-      storedAt,
-    }
-    if (!newest || (storedAt ?? -Infinity) >= (newest.storedAt ?? -Infinity)) newest = one
+  const changes = listOf(field(value, 'changes'), CHANGES_MAX)
+  const raw = changes && changes.more === 0 && changes.items.length ? changes.items[changes.items.length - 1] : undefined
+  const lastState = field(raw, 'state')
+  const last = (CONDITIONS as readonly unknown[]).includes(lastState) ? (lastState as Condition) : null
+  const state: Condition = said === 'safe' && last === 'safe' ? 'safe' : 'danger'
+  // Who and when only from the change that made it what it is now.
+  if (!raw || last !== state) return { state, madeAt: null, storedAt: null }
+  const by = field(raw, 'by')
+  const left = field(by, 'left') === true
+  const label = left ? undefined : cleanText(field(by, 'label'), LABEL_MAX)
+  return {
+    state,
+    ...(label ? { by: label } : {}),
+    ...(left ? { byLeft: true } : {}),
+    madeAt: isoTime(field(raw, 'madeAt'), now),
+    storedAt: isoTime(field(raw, 'storedAt'), now),
   }
-  // Who and when only for the change that made it what it is now.
-  return newest && newest.state === state ? { ...newest, state } : { state, madeAt: null, storedAt: null }
 }
+
 
 export function readList(value: unknown, now = Date.now()): CrewList {
   if (!isRecord(value)) throw new Error('list: not an object')
@@ -388,6 +392,7 @@ export function readList(value: unknown, now = Date.now()): CrewList {
     crewKey: opaqueKey(field(value, 'crewKey')) ?? null,
     items,
     skipped,
+    cut: list.more,
   }
 }
 

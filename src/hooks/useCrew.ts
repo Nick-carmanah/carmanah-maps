@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Map as MlMap } from 'maplibre-gl'
-import type { CrewSession, CrewSnapshot, ShareView } from '../lib/crew/session'
+import type { CrewSession, CrewSessionOptions, CrewSnapshot, ShareView } from '../lib/crew/session'
 import { crewShareWanted } from '../lib/crew/wanted'
 import { newId } from '../lib/compat'
 import { EMBEDDED } from '../lib/embedded'
@@ -22,6 +22,25 @@ function readMarksOff(): string[] {
 }
 
 type CrewPage = typeof import('../lib/crew/page')
+
+/**
+ * What the session keeps, and where: everything of the person's own in their
+ * own database (their share notes, the kinds they keep shared, and their
+ * changes of a tree's condition, which must outlive the page), their layer
+ * choices in their prefs.
+ */
+export function crewSessionOptions(page: Pick<CrewPage, 'ownerShareStore' | 'ownerKindStore' | 'ownerChangeStore'>): CrewSessionOptions {
+  return {
+    store: page.ownerShareStore,
+    layerOn: readOwnerPref(LAYER_PREF) !== 'off',
+    saveLayerOn: (on) => writeOwnerPref(LAYER_PREF, on ? 'on' : 'off'),
+    marksOff: readMarksOff(),
+    saveMarksOff: (off) => writeOwnerPref(MARKS_OFF_PREF, JSON.stringify(off)),
+    kindStore: page.ownerKindStore,
+    changeStore: page.ownerChangeStore,
+    newId,
+  }
+}
 
 /**
  * "Share with crew" on this page (src/lib/crew/session.ts). Until the crew
@@ -49,15 +68,7 @@ export function useCrew(map: MlMap | null) {
           // After the page has started: never in the way of the map opening.
           const bridge = await page.crewBridge()
           if (!live || !bridge) return
-          const s = new page.CrewSession(bridge, {
-            store: page.ownerShareStore,
-            layerOn: readOwnerPref(LAYER_PREF) !== 'off',
-            saveLayerOn: (on) => writeOwnerPref(LAYER_PREF, on ? 'on' : 'off'),
-            marksOff: readMarksOff(),
-            saveMarksOff: (off) => writeOwnerPref(MARKS_OFF_PREF, JSON.stringify(off)),
-            kindStore: page.ownerKindStore,
-            newId,
-          })
+          const s = new page.CrewSession(bridge, crewSessionOptions(page))
           made = s
           stops.push(s.subscribe(() => setSnap(s.state)))
           setUi(page)
@@ -89,10 +100,11 @@ export function useCrew(map: MlMap | null) {
   // The Crew layer on the map, under the person's own things.
   const drawn = snap?.drawn
   const drawnMarks = snap?.drawnMarks
+  const ownSafe = snap?.ownSafe
   useEffect(() => {
     if (!map || !drawn || !ui) return
-    return ui.drawCrewWhenReady(map, drawn, drawnMarks ?? [])
-  }, [map, drawn, drawnMarks, ui])
+    return ui.drawCrewWhenReady(map, drawn, drawnMarks ?? [], ownSafe ?? [])
+  }, [map, drawn, drawnMarks, ownSafe, ui])
   useEffect(() => {
     if (!map || !ui) return
     return () => ui.removeCrew(map)

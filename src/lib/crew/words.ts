@@ -262,6 +262,16 @@ export function kindOutcomeWords(out: { taken: number; waiting: number; notConfi
   return words || 'Nothing new to share.'
 }
 
+/**
+ * A kind kept shared, said while it is on: going, or not going now and why
+ * (`pause`, from session.keptPause()).
+ */
+export function keptLine(many: string, pause: string | null): string {
+  return pause
+    ? `Your ${many} are kept shared on this deployment, but none goes now: ${pause}`
+    : `Sharing new ${many} as you make them, on this deployment.`
+}
+
 /** A crew-mate's mark: "<who>'s Hotspot"; one whose maker has left: "Danger tree, shared by someone no longer on the crew". */
 export function crewMarkTitle(by: { label: string; left?: boolean }, label: string): string {
   return by.left ? `${label}, shared by someone no longer on the crew` : `${by.label}’s ${label}`
@@ -272,10 +282,14 @@ export function crewMarkTitle(by: { label: string; left?: boolean }, label: stri
 /** Never "assessed": marking a tree safe on the map is not the crew app's assessment, done by a qualified person. */
 export const SAFE_NOT_ASSESSMENT = 'Marked safe on the map isn’t a danger tree assessment.'
 
-/** Who made the tree what it is now, and when: "Marked safe by <name>, <time>." Null when no change was ever made. */
+/**
+ * Who made the tree what it is now, and when: "Marked safe by <name>, <time>."
+ * A maker the crew app says has left is said so; a change that came with no
+ * name is said as that, never guessed. Null when no change was ever made.
+ */
 export function conditionLine(c: { state: 'danger' | 'safe'; by?: string; byLeft?: boolean; madeAt: number | null; storedAt: number | null } | undefined, now = Date.now()): string | null {
-  if (!c || (c.madeAt === null && c.storedAt === null && !c.by)) return null
-  const who = c.by ?? 'someone no longer on the crew'
+  if (!c || (c.madeAt === null && c.storedAt === null && !c.by && !c.byLeft)) return null
+  const who = c.by ?? (c.byLeft ? 'someone no longer on the crew' : 'a crew-mate (no name given)')
   const when = c.madeAt ?? c.storedAt
   const at = when ? `, ${shortWhen(when, now)}` : ''
   return c.state === 'safe' ? `Marked safe by ${who}${at}.` : `Marked a danger tree again by ${who}${at}.`
@@ -288,21 +302,31 @@ export function changeConfirmWords(to: 'danger' | 'safe'): string {
     : 'Mark this tree a danger tree again for everyone on the crew? Every crew-mate’s map will show it as a danger tree, with your name and the time.'
 }
 
-/** A change of this person's not stored yet, said only as far as it is known: a tree reads safe to no one before it is stored. */
-export function pendingChangeWords(to: 'danger' | 'safe', state: 'sending' | 'waiting', busy: boolean): string {
+/**
+ * A change of this person's that this phone keeps, said only as far as it is
+ * known: a tree reads safe to no one before it is stored. "It is a danger
+ * tree to everyone" only for a change known to be waiting: one with no
+ * answer may have been stored.
+ */
+export function pendingChangeWords(to: 'danger' | 'safe', state: 'sending' | 'waiting' | 'stored' | 'refused', busy: boolean): string {
   if (busy) return to === 'safe' ? 'Asking the crew app to mark it safe…' : 'Asking the crew app to mark it a danger tree again…'
-  const first = state === 'waiting' ? 'Waiting for signal.' : 'Not confirmed: the crew app didn’t answer.'
+  if (state === 'stored')
+    return to === 'safe'
+      ? 'Marked safe for the crew. Maps show it as a safe tree once the crew’s list comes in.'
+      : 'Marked a danger tree again for the crew. This phone shows it as one; other maps do once the crew’s list comes in.'
+  if (state === 'refused') return to === 'safe' ? 'Not marked safe: the crew app refused it.' : 'Not marked a danger tree again: the crew app refused it.'
+  if (state === 'waiting')
+    return to === 'safe'
+      ? 'Waiting for signal. Until it goes, it is a danger tree to everyone, here too.'
+      : 'Waiting for signal. This phone shows it as a danger tree now; until it goes, the crew may still see it as safe.'
   return to === 'safe'
-    ? `${first} Until it goes, it is a danger tree to everyone, here too.`
-    : `${first} Your map shows it as a danger tree now; until it goes, the crew may still see it as safe.`
+    ? 'Not confirmed: the crew app didn’t answer, so it may or may not have gone. The crew’s list will say; until it does, this phone shows a danger tree.'
+    : 'Not confirmed: the crew app didn’t answer, so it may or may not have gone. This phone shows it as a danger tree until the crew’s list says otherwise.'
 }
 
 /** What a change came to. */
 export function changeOutcomeWords(to: 'danger' | 'safe', out: { ok: true; stored: boolean } | { ok: false; message: string; code?: string }): { text: string; error: boolean } {
-  if (out.ok && out.stored)
-    return to === 'safe'
-      ? { text: 'Marked safe for the crew. Maps show it as a safe tree once the crew’s list comes in.', error: false }
-      : { text: 'Marked a danger tree again for the crew.', error: false }
+  if (out.ok && out.stored) return { text: pendingChangeWords(to, 'stored', false), error: false }
   if (out.ok) return { text: pendingChangeWords(to, 'waiting', false), error: false }
   if (out.code === 'no-answer' || out.code === 'nonsense' || out.code === 'broken') return { text: pendingChangeWords(to, 'sending', false), error: true }
   return { text: out.message, error: true }

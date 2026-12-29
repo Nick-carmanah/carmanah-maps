@@ -10,6 +10,7 @@ import {
   CREW_PROMISE,
   crewTrackTitle,
   emptyListLine,
+  keptLine,
   LONG_WAITS,
   DANGER_TREE_NOTE,
   MARK_DELETES,
@@ -98,9 +99,11 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
   const isMark = view.kind !== 'unknown' && view.item === 'mark'
   const thing = isMark ? 'mark' : 'track'
   const kind = kindOf(feature)
-  const kindName = kind ? kindWords(kind) : 'marks'
-  const type = kind ? kindSymbol(kind) : ''
-  const stays = isMark && isStayingType(type)
+  // A shared danger tree given another type here is still the crew's danger tree: its words are a danger tree's.
+  const sharedAs = view.kind === 'shared' && view.retyped ? (view.record.symbol ?? '') : ''
+  const kindName = sharedAs ? kindWords(markKind(sharedAs)) : kind ? kindWords(kind) : 'marks'
+  const type = sharedAs || (kind ? kindSymbol(kind) : '')
+  const stays = isMark && (view.kind === 'shared' ? !!view.stays : isStayingType(type))
 
   /** Say the result against the share as it is once the call is done. */
   const say = (text: string, error: boolean) => setSaid({ text, error, about: aboutOf(session.view(feature)) })
@@ -170,6 +173,28 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
         <div className="crew-note">{isMark ? CREW_PROMISE : SHARE_PROMISE}</div>
       </>
     )
+  } else if (view.elsewhere && (view.state === 'sending' || view.state === 'waiting' || view.state === 'sent')) {
+    // Shared on another deployment: nothing about it is known here, and Stop can't reach it from here.
+    const problem = session.problemOf(feature)
+    body = (
+      <>
+        <div className="crew-state" role="status">
+          <span className="crew-state-word">Shared on another deployment</span>
+          <span>
+            You shared this {thing} on another deployment than the one the crew app shows now, so nothing about it is known here. To stop it
+            there, go back to that deployment.
+          </span>
+        </div>
+        {problem ? (
+          <div className="crew-note crew-cannot">{problem}</div>
+        ) : (
+          <button className="btn primary crew-share-btn" onClick={() => setConfirm('new')}>
+            Share with this crew
+          </button>
+        )}
+        {textStays}
+      </>
+    )
   } else {
     const { record, state, changed, busy, older } = view
     const sent = state === 'sent'
@@ -185,7 +210,7 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
         </div>
         {isMark && view.kept && live && <div className="crew-note">Kept shared with your {kindName} on this deployment.</div>}
         {isMark && live && <div className="crew-note">The crew gets its type, place and time; its name and notes stay on this phone.</div>}
-        {changed && live && isMark && !view.changeRefused && (
+        {changed && live && isMark && !view.changeRefused && !view.retyped && (
           <div className="crew-note">Changed: the crew gets it as it is now when you close this sheet.</div>
         )}
         {changed && live && isMark && view.changeRefused && (
@@ -199,15 +224,26 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
         {older.length > 0 && <div className="crew-note crew-older">{olderLine(view)}</div>}
         {live && !isMark && <div className="crew-note">If you delete this track, the crew keeps it until you stop sharing it.</div>}
         {live && isMark && !stays && <div className="crew-note">Deleting it stops sharing it with the crew too.</div>}
+        {live && stays && view.retyped && (
+          <div className="crew-note" role="status">
+            You gave this pin another type on this phone. The crew still has it as a danger tree where you shared it: changing its type here
+            doesn’t change it for them. For the crew, mark it safe or take it off for the crew below.
+          </div>
+        )}
         {live && stays && <div className="crew-note">{staysWords(kindName)} To take this one off for everyone, use the button below.</div>}
-        {live && stays && (
+        {/* What the crew sees: only the crew's list says, with when it was made; nothing before the list has it. */}
+        {live && stays && view.condition && (
           <div className="crew-state" role="status">
             <span>
-              The crew sees it as {session.conditionShownFor(view) === 'safe' ? 'a safe tree' : 'a danger tree'}.
+              The crew’s list{view.conditionAsOf ? ` (as of ${shortWhen(view.conditionAsOf)})` : ''} has it as{' '}
+              {view.condition.state === 'safe' ? 'a safe tree' : 'a danger tree'}.
               {conditionLine(view.condition) ? ` ${conditionLine(view.condition)}` : ''}
             </span>
-            {view.condition?.state === 'safe' && <span className="crew-note">{SAFE_NOT_ASSESSMENT}</span>}
+            {view.condition.state === 'safe' && <span className="crew-note">{SAFE_NOT_ASSESSMENT}</span>}
           </div>
+        )}
+        {live && stays && sent && !view.condition && (
+          <div className="crew-note">What the crew sees of it shows here once the crew’s list has it.</div>
         )}
         {live && stays && sent && (
           <TreeConditionControls
@@ -491,7 +527,7 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
       {/* Plain while it is on: what goes to the crew by itself. */}
       {session.keptKinds().map((k) => (
         <div className="meta crew-more crew-kept-on" role="status" key={`kept-${k}`}>
-          Sharing new {kindWords(k)} as you make them, on this deployment.
+          {keptLine(kindWords(k), session.keptPause())}
         </div>
       ))}
       <div className="layer-row">
@@ -569,7 +605,12 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
       )}
       {marksNotDrawn.overLimit > 0 && (
         <div className="meta crew-more">
-          {countOf(marksNotDrawn.overLimit, 'older crew mark isn’t', 'older crew marks aren’t')} drawn: the map shows the newest ones only.
+          {countOf(marksNotDrawn.overLimit, 'crew mark isn’t', 'crew marks aren’t')} drawn: the map shows danger trees first, then the newest.
+        </div>
+      )}
+      {list && list.cut > 0 && (
+        <div className="meta crew-more" role="status">
+          The crew’s list is longer than this map reads at once, so some of the crew’s tracks and marks aren’t shown here.
         </div>
       )}
       {drawnMarks.length > 0 && <div className="meta crew-more">Tap a crew mark on the map to read it.</div>}

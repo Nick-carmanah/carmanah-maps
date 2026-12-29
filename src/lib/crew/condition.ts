@@ -39,7 +39,12 @@ export interface CrewChangeItem {
   waitedMs: number | null
 }
 
-/** A change this person made, kept until the crew app has it stored, refused, or it is taken back. */
+/**
+ * A change this person made, kept in their own database (crew-change/<id>):
+ * while it is on its way, once it is stored until a list from the crew app
+ * made after that says what the tree is now, and once refused until the
+ * person has read why (Dismiss).
+ */
 export interface ChangeNote {
   id: string
   /** The tree's item id. */
@@ -51,23 +56,49 @@ export interface ChangeNote {
   mono: number
   /** Which page made it (a new one each time the page opens). */
   page: string
-  /** sending: not confirmed (no answer yet); waiting: the crew app holds it to send. */
-  state: 'sending' | 'waiting'
-  /** Refused by the crew app after it held it: its words, until it is cleared. */
+  /**
+   * sending: handed over, not confirmed (no answer, or none yet): it may or
+   *          may not have gone.
+   * waiting: the crew app holds it, to send when it has signal.
+   * stored:  the crew app says the server has it; kept until a list made
+   *          after that, so a change back to danger never reads safe again
+   *          from an older list.
+   * refused: not made; the crew app's words, kept until the person dismisses them.
+   */
+  state: 'sending' | 'waiting' | 'stored' | 'refused'
+  /** The crew app's code and words, for a refused one. */
   refused?: { code: string; message: string }
+  /** When it was stored (the phone's clock), and on which page. */
+  storedAt?: number
+  storedPage?: string
+  /** The deployment the tree was shown on when the change was made (the list's crewKey). */
+  crewKey?: string
+  /** A try got no answer: it may have gone, so a later refusal of a Try again doesn't prove it didn't. */
+  unanswered?: boolean
 }
 
+/** Most a change may say it waited: a week. Past that the page can't stand behind the number. */
+export const WAITED_MAX_MS = 7 * 24 * 3600_000
+/** How far the page's steady count and the phone's clock may disagree before the number isn't trusted. */
+export const WAITED_TOLERANCE_MS = 2_000
+
 /**
- * How long this change has waited on the phone, as well as the phone can
- * tell. On the page it was made on, the page's own steady count (no clock
- * involved). After the app was closed and opened again, the phone's clock
- * from the tap to now, when it hasn't gone back. Otherwise null: not known,
- * and the crew app lets danger stand.
+ * How long this change waited on the phone before the page handed it to the
+ * crew app's script, only when the page can stand behind the number: on the
+ * page it was made on, with the page's own steady count and the phone's clock
+ * agreeing (a steady count can stop while a phone sleeps, a clock can be set),
+ * never negative, at most a week. Otherwise null, after a reopen too: not
+ * known, and the crew app lets danger stand. The time it then spends in the
+ * script's own queue is the script's to add.
  */
 export function waitedFor(note: Pick<ChangeNote, 'tappedAt' | 'mono' | 'page'>, now: { page: string; mono: number; clock: number }): number | null {
-  if (note.page === now.page) return Math.max(0, Math.round(now.mono - note.mono))
+  if (note.page !== now.page) return null
+  const bySteady = now.mono - note.mono
   const byClock = now.clock - note.tappedAt
-  return Number.isFinite(byClock) && byClock >= 0 ? Math.round(byClock) : null
+  if (!Number.isFinite(bySteady) || !Number.isFinite(byClock) || bySteady < 0 || byClock < 0) return null
+  if (Math.abs(bySteady - byClock) > WAITED_TOLERANCE_MS + byClock * 0.01) return null
+  if (bySteady > WAITED_MAX_MS) return null
+  return Math.round(bySteady)
 }
 
 /** The item to send for this change, now. */
@@ -90,10 +121,14 @@ export function readChangeNote(raw: unknown): ChangeNote | null {
   const state = field(raw, 'state')
   if (!id || !item || !CONDITIONS.includes(to as Condition)) return null
   if (typeof tappedAt !== 'number' || !Number.isFinite(tappedAt) || typeof mono !== 'number' || !Number.isFinite(mono)) return null
-  if (typeof page !== 'string' || (state !== 'sending' && state !== 'waiting')) return null
+  if (typeof page !== 'string' || !(state === 'sending' || state === 'waiting' || state === 'stored' || state === 'refused')) return null
   const refused = field(raw, 'refused')
   const code = cleanId(field(refused, 'code'))
   const message = field(refused, 'message')
+  if (state === 'refused' && !(code && typeof message === 'string')) return null
+  const storedAt = field(raw, 'storedAt')
+  const storedPage = field(raw, 'storedPage')
+  const crewKey = field(raw, 'crewKey')
   return {
     id,
     item,
@@ -103,6 +138,10 @@ export function readChangeNote(raw: unknown): ChangeNote | null {
     page,
     state,
     ...(code && typeof message === 'string' ? { refused: { code, message: message.slice(0, 240) } } : {}),
+    ...(typeof storedAt === 'number' && Number.isFinite(storedAt) ? { storedAt } : {}),
+    ...(typeof storedPage === 'string' ? { storedPage } : {}),
+    ...(typeof crewKey === 'string' && crewKey ? { crewKey: crewKey.slice(0, 200) } : {}),
+    ...(field(raw, 'unanswered') === true ? { unanswered: true } : {}),
   }
 }
 
