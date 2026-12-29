@@ -10,7 +10,10 @@ import {
   CREW_PROMISE,
   crewTrackTitle,
   emptyListLine,
+  IMPORT_DOUBLES,
+  importedSheetLine,
   keptLine,
+  LAYER_PROMISE,
   LONG_WAITS,
   NEWER_TYPE_LABEL,
   DANGER_TREE_NOTE,
@@ -77,13 +80,14 @@ interface Said {
 
 const aboutOf = (view: ShareView) => (view.kind === 'shared' ? `${view.record.id}:${view.state}:${view.busy}` : view.kind)
 
-/** What a confirm sheet says for one mark, before anything is sent. */
-export function markConfirmLines(type: string, many: string): string[] {
+/** What a confirm sheet says for one mark, before anything is sent. `imported`: it came in from outside (arrived.ts). */
+export function markConfirmLines(type: string, many: string, imported = false): string[] {
   return [
     MARK_WHAT_IS_SENT,
     markEditsWords(isStayingType(type)),
     isStayingType(type) ? staysWords(many) : MARK_DELETES,
     ...(type === 'danger-tree' ? [DANGER_TREE_NOTE] : []),
+    ...(imported ? [IMPORT_DOUBLES] : []),
     MARK_WHERE,
     LONG_WAITS,
   ]
@@ -169,6 +173,7 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
   } else if (view.kind === 'none') {
     body = (
       <>
+        {view.imported && <div className="crew-note">{importedSheetLine(kindName)}</div>}
         {view.kept === 'stopped' && (
           <div className="crew-note">Not shared: you stopped sharing this one. Your other {kindName} are kept shared.</div>
         )}
@@ -350,16 +355,17 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
         <CrewShareConfirm
           session={session}
           title={confirm === 'changed' ? 'Share this version with the crew?' : `Share this ${thing} with the crew?`}
-          {...(isMark ? { lines: markConfirmLines(type, kindName) } : {})}
+          {...(isMark ? { lines: markConfirmLines(type, kindName, feature.importedAt !== undefined) } : {})}
           onCancel={() => setConfirm(null)}
-          onShare={async () => {
+          onShare={async (crewKey) => {
             const current = view.kind === 'shared' ? view.record : undefined
+            // Only to the deployment the confirm showed.
             const out =
               confirm === 'changed' && current
-                ? await session.shareChanged(feature, current)
+                ? await session.shareChanged(feature, current, crewKey)
                 : confirm === 'again' && current
-                  ? await session.share(feature, current)
-                  : await session.share(feature)
+                  ? await session.share(feature, current, undefined, crewKey)
+                  : await session.share(feature, undefined, undefined, crewKey)
             setConfirm(null)
             // Said only where it adds to the state shown ("Waiting for signal" says it all).
             if (!out.ok) say(out.message, true)
@@ -396,14 +402,19 @@ interface ConfirmProps {
   lines?: readonly string[]
   /** The button's words ("Share with crew"). */
   action?: string
-  onShare: () => Promise<void>
+  /** The other button's words ("Cancel"). */
+  cancel?: string
+  /** Share tapped, with the deployment this confirm showed (its crewKey; null when the crew app named none): what is shared goes there only. */
+  onShare: (crewKey: string | null) => Promise<void>
   onCancel: () => void
 }
 
 /** Who will see it and what is sent, before anything is. */
-export function CrewShareConfirm({ session, title, lines, action = 'Share with crew', onShare, onCancel }: ConfirmProps) {
+export function CrewShareConfirm({ session, title, lines, action = 'Share with crew', cancel = 'Cancel', onShare, onCancel }: ConfirmProps) {
   const [status, setStatus] = useState<CrewStatus | null | 'asking'>('asking')
   const [sending, setSending] = useState(false)
+  /** At the tap the crew app named another deployment, or couldn't share: nothing was sent, and the sheet shows it as it is now. */
+  const [moved, setMoved] = useState(false)
   const sendingRef = useRef(false)
   sendingRef.current = sending
   useBackLayer(true, () => {
@@ -415,7 +426,8 @@ export function CrewShareConfirm({ session, title, lines, action = 'Share with c
   }
   useEffect(ask, [session])
 
-  const canShare = status !== 'asking' && status !== null && status.canShare
+  // Share is offered only with a deployment named: what goes is pinned to it.
+  const canShare = status !== 'asking' && status !== null && status.canShare && status.crewKey !== null
   const sheet = (
     <div className="sheet-wrap over-sheets crew-confirm-wrap">
       <div className="sheet-backdrop" onClick={() => !sending && onCancel()} />
@@ -427,8 +439,13 @@ export function CrewShareConfirm({ session, title, lines, action = 'Share with c
           <p role="alert">The crew app isn’t answering right now. Try again in a moment.</p>
         ) : !status.canShare ? (
           <p role="alert">{status.why ?? 'The crew app can’t share right now.'}</p>
+        ) : status.crewKey === null ? (
+          <p role="alert">The crew app hasn’t said which deployment you’re on yet, so nothing is shared from here. Try again in a moment.</p>
         ) : (
           <>
+            {moved && (
+              <p role="alert">Nothing was sent: the crew app’s answer changed since this opened. Check who will see it now, then share again.</p>
+            )}
             <p className="crew-confirm-who">{audienceLine(status)}</p>
             {lines ? (
               <>
@@ -453,13 +470,23 @@ export function CrewShareConfirm({ session, title, lines, action = 'Share with c
               disabled={sending}
               onClick={async () => {
                 setSending(true)
-                await onShare()
+                // What goes, goes to the deployment shown here: asked once more at the tap, and if the crew app names
+                // another (or can't share now), nothing is sent and this shows it as it is now.
+                const now = await session.statusForTap()
+                if (!now || !now.canShare || now.crewKey !== status.crewKey) {
+                  setStatus(now)
+                  setMoved(true)
+                  setSending(false)
+                  return
+                }
+                setMoved(false)
+                await onShare(status.crewKey)
               }}
             >
               {sending ? 'Sharing…' : action}
             </button>
           ) : (
-            status === null && (
+            (status === null || (status !== 'asking' && status.canShare && status.crewKey === null)) && (
               <button className="btn" onClick={ask}>
                 Try again
               </button>
@@ -467,7 +494,7 @@ export function CrewShareConfirm({ session, title, lines, action = 'Share with c
           )}
           {/* Once sent, there is nothing to cancel: the answer comes within 10 s. */}
           <button className="btn" disabled={sending} onClick={onCancel}>
-            Cancel
+            {cancel}
           </button>
         </div>
       </div>
@@ -547,7 +574,6 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
   const names = rowNames([...mine, ...stopped.filter((g) => !mine.some((m) => m.id === g.id))], trackName)
   const [armedId, setArmedId] = useState<string | null>(null)
   const [kindsOpen, setKindsOpen] = useState(false)
-  const anyKept = snap && session.anyKept()
   /** What the last Stop on each row came to, said on the row until its state moves on. */
   const [stopSaid, setStopSaid] = useState<Record<string, { text: string; state: string }>>({})
   useEffect(() => {
@@ -741,7 +767,8 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
           })}
         </div>
       )}
-      <div className="meta crew-more">{anyKept ? CREW_PROMISE : SHARE_PROMISE} Read-only here.</div>
+      {/* What goes by itself, said as it is: tracks never; a kind of mark kept shared, each new one made here; marks brought in, never. */}
+      <div className="meta crew-more">{session.takesMarks ? LAYER_PROMISE : SHARE_PROMISE} Read-only here.</div>
     </div>
   )
 }

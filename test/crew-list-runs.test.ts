@@ -297,3 +297,33 @@ describe('what is said', () => {
     expect(doc).not.toMatch(/danger trees not safe first|danger trees that aren['’]t safe come first/i)
   })
 })
+
+describe('carried from #50’s last review', () => {
+  it('the crew app never answering from the start: an import’s marks are said as unasked about, not counted out', async () => {
+    const { ImportAsks } = await import('../src/lib/import-asks')
+    const made = setup({ mode: 'never-answers' })
+    const marks: UserFeature[] = [1, 2].map((i) => ({
+      id: `brought-${i}`,
+      kind: 'pin',
+      name: `Made-up ${i}`,
+      notes: '',
+      color: '#f97316',
+      coordinates: [-120.6 + i * 0.001, 50.4],
+      symbol: 'hotspot',
+      layerId: 'made-up-import',
+      importedAt: T0 - 1000,
+      createdAt: T0 - 1000,
+      updatedAt: T0 - 1000,
+    }))
+    made.crew.setFeatures(marks, [])
+    void made.crew.start()
+    await vi.advanceTimersByTimeAsync(100)
+    const missed = vi.fn()
+    const asks = new ImportAsks(async () => made.crew, missed)
+    const asking = asks.about(marks)
+    await vi.advanceTimersByTimeAsync(30_000)
+    await asking
+    expect(made.crew.state.status).toBeNull()
+    expect(missed).toHaveBeenCalledWith(2)
+  })
+})

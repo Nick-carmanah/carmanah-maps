@@ -3,6 +3,7 @@
  * committing imports, and the read API for other modules.
  * Storage itself stays in store.ts.
  */
+import { arrivedBefore, markArrived } from './arrived'
 import { DEFAULT_LAYERS, type UserFeature } from './features'
 import { geojsonToImport } from './importers'
 import {
@@ -23,6 +24,8 @@ import {
 } from './store'
 
 export const MIGRATION_KEY = 'migrated:layers-v1'
+/** Set once things imported before UserFeature.importedAt existed have it (arrived.ts arrivedBefore). */
+export const ARRIVED_KEY = 'arrived:v1'
 
 export interface MyData {
   layers: Layer[]
@@ -85,8 +88,24 @@ export function planMigration(
   return { layers, features: migrated, overlayResults }
 }
 
-/** Load layers and features, migrating old data on first run. */
+/**
+ * Load layers and features, migrating old data on first run. On the first
+ * load of the build that marks things brought in, things imported before
+ * get the mark, once, and are stored so (arrived.ts arrivedBefore); never
+ * again after, so nothing made since is taken for one brought in.
+ */
 export async function loadMyData(): Promise<MyData> {
+  const data = await loadMyDataAsStored()
+  if (!(await getCached<boolean>(ARRIVED_KEY).catch(() => true))) {
+    const marked = arrivedBefore(data.layers, data.features)
+    // One transaction: the flag is set only if every marked record landed. Not landed (a full phone): marked for this
+    // page, and tried again at the next load.
+    await writeBatch({ features: marked, kv: { [ARRIVED_KEY]: true } }).catch(() => {})
+  }
+  return data
+}
+
+async function loadMyDataAsStored(): Promise<MyData> {
   const [layers, features, done] = await Promise.all([
     listLayers(),
     listFeatures(),
@@ -115,8 +134,14 @@ export async function loadMyData(): Promise<MyData> {
   }
 }
 
-/** Save everything an import produced, atomically. */
+/**
+ * Save everything an import produced, atomically: the one place a file, a
+ * link or a QR code's things are saved. Each comes in marked as imported
+ * (arrived.ts), so a mark of a kind kept shared never goes to the crew by
+ * itself.
+ */
 export async function commitImport(result: ImportResult): Promise<void> {
+  markArrived(result.features, Date.now())
   await writeBatch({
     layers: result.layers,
     features: result.features,

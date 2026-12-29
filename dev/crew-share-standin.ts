@@ -739,7 +739,8 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
       call('status', () => ({
         canShare: state.mode !== 'not-on-a-crew',
         why: state.mode === 'not-on-a-crew' ? 'You aren’t on a deployment right now (stand-in).' : undefined,
-        audience: 'everyone on K00000 (stand-in)',
+        // Each made-up deployment its own made-up crew: K00000 for the first, K00001 after changeCrewKey(), …
+        audience: `everyone on K${String(Math.max(0, Number(state.crewKey.split('-').pop()) - 1) || 0).padStart(5, '0')} (stand-in)`,
         crewKey: state.crewKey,
         asOf: online() ? iso(now()) : state.reachedAt,
         appWaiting: state.queue.length + state.otherWaiting,

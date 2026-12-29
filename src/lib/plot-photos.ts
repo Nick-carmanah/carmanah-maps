@@ -77,6 +77,8 @@ export function photoPlacemark(
     coordinates: [tag.lon, tag.lat],
     layerId,
     attributes: photoAttributes(tag, fileName),
+    // From a photo file, not made with Mark or drawn here: never shared with the crew by itself (arrived.ts).
+    importedAt: now,
     createdAt: now,
     updatedAt: now,
   }

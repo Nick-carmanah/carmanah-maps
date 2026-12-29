@@ -21,6 +21,7 @@
  */
 import { MARK_TYPE_KEYS } from '../mark'
 import { symbolLabel } from '../symbol-set'
+import { isImported } from '../arrived'
 import type { UserFeature } from '../features'
 import { getCached, setCached } from '../store'
 import { isShareableTrack } from './item'
@@ -153,6 +154,12 @@ export function memoryKindStore(initial: KindSettings = { kept: {} }): KindStore
  * it), can be shared, and wasn't already tried in this version on this page
  * (a refusal is said once, never sent again by itself).
  *
+ * Never a mark that came in from outside this phone's Mark and drawing tools
+ * (arrived.ts: a file, a link, a QR code, plotted photos, a built-in pin's
+ * copy), before or after an edit, a move, a restart or the kind switched off
+ * and on: it goes only when the person shares it (the import's ask, its own
+ * sheet, or "Share" for those imported on the share screen).
+ *
  * Off (`keepSharingNew` false): nothing, ever.
  */
 export function keptShared(input: {
@@ -176,6 +183,7 @@ export function keptShared(input: {
   for (const f of input.features) {
     const kind = kindOf(f)
     if (!kind || !isMarkKind(kind)) continue
+    if (isImported(f)) continue
     const kept = input.settings.kept[kind]
     // Switched on for another deployment: over. A mark made now stays on the phone, unshared.
     if (!kept || kept.crewKey !== input.crewKey || kept.except.includes(f.id)) continue

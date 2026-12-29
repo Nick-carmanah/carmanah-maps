@@ -25,7 +25,7 @@ hand-off (the website, or a signed-out phone) the owner is `guest`.
 
 | What | Where | Personal? |
 |---|---|---|
-| Layers, features (pins, lines, areas, tracks), photos, KMZ icons, personal flags | IndexedDB `carmanah-maps.<ownerId>` (stores `layers`, `features`, `photos`, `icons`, `kv`) | yes |
+| Layers, features (pins, lines, areas, tracks), photos, KMZ icons, personal flags. A feature brought in from outside (a file, a link, plotted photos, a built-in pin's copy) carries when it came in (`importedAt`), so it is never shared with the crew by itself | IndexedDB `carmanah-maps.<ownerId>` (stores `layers`, `features`, `photos`, `icons`, `kv`) | yes |
 | Tracks being recorded, until saved or discarded ([navigation.md](navigation.md#recording-a-track)) | same database, `kv`: `recording/<id>` and `recording/<id>/<page>`, one set per recording | yes |
 | Maps library records | same database, `maps` | yes |
 | Which of their own tracks and marks they shared with the crew, and under which ids ([crew-app-handoff.md §16](crew-app-handoff.md#16-share-with-crew-crew-sharejs)) | same database, `kv`: `crew-share/<share id>`, one per share: the share id, the track's or mark's id, for a mark `kind: "mark"` and its type when shared, when, how it stands (sending, waiting, sent, removing, stopping, and a refusal while it is being cleared), a short mark of the track's line or of the mark as the crew sees it (its place and type, never its name or notes), for a new version the id of the share it replaces, the crew app's `crewKey` for the deployment it was shared on (compared only), and whether the person tapped Stop on it (then nothing of that mark goes again by itself) | yes |
@@ -137,6 +137,14 @@ What it guarantees:
   three left behind.
 - Removing someone who has no data is not an error.
 - Call it with no map page open as that person, or reload the page after.
+
+What it doesn't reach: the crew app's own copy of what the person shared
+([crew-app-handoff.md §16](crew-app-handoff.md#16-share-with-crew-crew-sharejs)).
+This phone keeps only the notes in the table above (which shares, which
+kinds, which changes), and they go with the database. A danger tree they
+shared stays with the crew even after their account is deleted, then
+without their name (the join gives it as `by: { left: true }`); the page
+tells them so before they share one.
 
 If the crew app would rather not load our code for this, the same three steps
 by hand are: `Filesystem.rmdir({ path: 'maps/<ownerId>', directory:
