@@ -154,6 +154,8 @@ export interface CrewListItem {
   mark?: CrewMarkShape
   /** A mark entry with no body at all: a script that lists marks the old way (headers only). Nothing of it is drawn. */
   bodyless?: true
+  /** A mark's type as the list named it (one this page doesn't know too, drawn as a plain pin). */
+  type?: string
 }
 
 /** What the page asks of list() (§16.9 item 9, proposed): the kinds and mark types it wants, and the page after `next`. */
@@ -175,7 +177,14 @@ export interface CrewList {
   cut: number
   /** More of the list: handed back as `next` for the following page. None: this was the last page. */
   next?: string
+  /** A `next` came that the page can't read (not a text, empty, or over NEXT_MAX): this page is broken, never the last. */
+  nextUnreadable?: true
+  /** What the run that gave this list asked for (session.ts joinPages): its absence proves something only about that. */
+  asked?: ListAsk
 }
+
+/** The longest `next` the page reads (§16.9 item 9). */
+export const NEXT_MAX = 1024
 
 /** A tree's condition, from the list: the state the crew sees (the newest change's), and that change's who and when. */
 export interface CrewCondition {
@@ -366,6 +375,8 @@ function readListItem(value: unknown, now: number): CrewListItem | null {
   if (!id || !kind || !key) return null
   const type = field(value, 'type')
   const symbol = kind === 'mark' && isMarkType(type) ? type : ''
+  // The type as the list named it, a type this page doesn't know too (drawn as a plain pin), so the page can ask for it again.
+  const named = kind === 'mark' ? cleanId(type) : undefined
   // A mark comes whole: its body read as a get() answer would be. None at all: listed the old way.
   let body: { mark?: CrewMarkShape; bodyless?: true } = {}
   if (kind === 'mark') {
@@ -383,6 +394,7 @@ function readListItem(value: unknown, now: number): CrewListItem | null {
     id,
     kind,
     symbol,
+    ...(named ? { type: named } : {}),
     ...body,
     ...(hasCondition(symbol) ? { condition: readCondition(value, now), canChange: field(value, 'canChange') === true } : {}),
     by: byOf(by, left || !given, key),
@@ -457,7 +469,10 @@ export function readList(value: unknown, now = Date.now()): CrewList {
     seen.add(item.id)
     items.push(item)
   }
-  const next = opaqueKey(field(value, 'next'))
+  // `next` absent (or null): the last page. Present and not a readable text of up to NEXT_MAX: the page is broken, never the last.
+  const rawNext = field(value, 'next')
+  const next = opaqueKey(rawNext, NEXT_MAX)
+  const nextUnreadable = rawNext !== undefined && rawNext !== null && next === undefined
   return {
     asOf: isoTime(field(value, 'asOf'), now),
     fromServer: field(value, 'fromServer') === true,
@@ -466,6 +481,7 @@ export function readList(value: unknown, now = Date.now()): CrewList {
     skipped,
     cut: list.more,
     ...(next ? { next } : {}),
+    ...(nextUnreadable ? { nextUnreadable: true as const } : {}),
   }
 }
 

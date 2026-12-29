@@ -79,9 +79,12 @@ function setup(standin: StandinOptions = {}, opts: Partial<CrewSessionOptions> =
 async function started(made: ReturnType<typeof setup>, features: UserFeature[] = []) {
   made.crew.setFeatures(features, [])
   await made.crew.start()
-  await vi.advanceTimersByTimeAsync(0)
+  await pages()
   return made
 }
+
+/** Long enough for a run of pages: the page gives way between pages (a 0 ms wait each, which fake time runs 1 ms on). */
+const pages = () => vi.advanceTimersByTimeAsync(100)
 
 let root: Root
 let host: HTMLElement
@@ -144,7 +147,8 @@ describe('the list pages, and the page names what it wants', () => {
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     // 3 tracks + 3 seed marks + 3 more = 9 entries, 2 a page: 5 pages.
     expect(made.asks.length).toBe(5)
-    expect(made.asks[0]).toMatchObject({ kinds: expect.arrayContaining(['track', 'mark']), markTypes: expect.arrayContaining(['hotspot', 'danger-tree']) })
+    // Nothing switched off: the kinds named, no types (every type comes).
+    expect(made.asks[0]).toEqual({ kinds: ['track', 'mark'] })
     expect((made.asks[0] as { next?: string }).next).toBeUndefined()
     expect((made.asks[1] as { next?: string }).next).toBeTruthy()
     expect(made.crew.state.list!.items).toHaveLength(9)
@@ -168,10 +172,12 @@ describe('the list pages, and the page names what it wants', () => {
     expect(items.filter((i) => i.kind === 'mark' && !i.by.me).map((i) => i.symbol)).toEqual(['danger-tree'])
     expect(items.some((i) => i.by.me && i.symbol === 'hotspot')).toBe(true)
     expect(made.crew.crewMarkTypes().has('hotspot')).toBe(true)
-    // Switched on again: asked for soon, not at the minute.
+    // Switched on again: asked for soon, not at the minute; with nothing off, no types named.
+    const before = made.asks.length
     made.crew.setMarksShown('hotspot', true)
     await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS)
-    expect((made.asks.at(-1) as { markTypes: string[] }).markTypes).toContain('hotspot')
+    expect(made.asks.length).toBe(before + 1)
+    expect(made.asks.at(-1)).toEqual({ kinds: ['track', 'mark'] })
   })
 
   it('danger trees that aren’t safe come first: a run cut short still has them drawn, and the cut is said', async () => {
@@ -202,7 +208,7 @@ describe('a list given the old way', () => {
     await act(async () => root.render(createElement(CrewLayerSection, { session: made.crew, onOpenTrack: () => {} })))
     expect(text()).toContain('This crew app can’t list crew-mates’ marks yet, so none is shown on your map.')
     await act(async () => root.render(createElement(CrewKindsSheet, { session: made.crew, onClose: () => {} })))
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)))
+    await act(async () => void (await pages()))
     expect(text()).toContain('This crew app can’t list crew-mates’ marks yet')
   })
 })
@@ -246,20 +252,28 @@ describe('a run broken half way proves and removes nothing', () => {
       return realList(ask)
     }
     // What the page held at each moment: never a list joining two deployments.
-    let sawBroken = false
+    let atBreak: string[] | null | undefined
     const held: string[][] = []
     made.crew.subscribe(() => {
-      if (made.crew.state.listBroken) sawBroken = true
+      if (made.crew.state.listBroken && atBreak === undefined) atBreak = made.crew.state.list?.items.map((i) => i.id) ?? null
       if (made.crew.state.list) held.push(made.crew.state.list.items.map((i) => i.id))
     })
     const statuses = made.calls('status')
     made.crew.askList()
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
-    expect(sawBroken).toBe(true)
+    // Broken, holding the list before as it was or none (status() may name the new deployment first, and the old one's list goes), and status() asked again.
+    expect(atBreak).not.toBeUndefined()
+    expect(atBreak === null || atBreak?.join() === before.join()).toBe(true)
     expect(made.calls('status')).toBeGreaterThan(statuses)
-    // Until the new deployment's own run: the list before, untouched.
-    const firstOther = held.findIndex((ids) => ids.join() !== before.join())
-    if (firstOther >= 0) expect(held[firstOther].some((id) => before.includes(id) && id.startsWith('standin-mark'))).toBe(false)
+    // Then the new deployment's own whole run: never a list joining the two.
+    await vi.advanceTimersByTimeAsync(2 * LIST_EVERY_MS)
+    expect(made.crew.state.list!.crewKey).toBe('standin-key-2')
+    expect(held.length).toBeGreaterThan(0)
+    for (const ids of held) {
+      const same = ids.join() === before.join()
+      const mixed = ids.some((id) => before.includes(id) && id.startsWith('standin-mark'))
+      expect(same || !mixed).toBe(true)
+    }
   })
 
   it('a change of a tree is still settled only by a whole run asked after it, across pages', async () => {
@@ -267,7 +281,7 @@ describe('a run broken half way proves and removes nothing', () => {
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     const tree = made.crew.state.list!.items.find((i) => i.symbol === 'danger-tree')!
     made.crew.askList()
-    await vi.advanceTimersByTimeAsync(0)
+    await pages()
     expect(await made.crew.changeCondition(tree.id, 'safe')).toEqual({ ok: true, stored: true })
     made.standin.state.breakAtPage = 2
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
@@ -349,7 +363,11 @@ describe('§16.9 item 9', () => {
     expect(item9).not.toMatch(/not built on the page yet|limits requests|Wi-Fi/)
     expect(item9).toMatch(/`geojson` \*\(proposed\)\*/)
     expect(item9).toMatch(/`list\(\{ kinds, markTypes \}\)` \*\(proposed\)\*/)
-    expect(item9).toMatch(/`next` \*\(proposed/)
+    expect(item9).toMatch(/`next`(\*\*)? \*\(proposed: an opaque text of up to 1,024 characters\)/)
+    expect(item9).toMatch(/`markTypes` left out\*\* \*\(proposed\)\*: every type/)
+    expect(item9).toMatch(/An empty `markTypes`\*\*: no crew-mates' marks/)
+    expect(item9).toMatch(/A run holds still\*\* \*\(proposed\)\*: every item that exists for the whole of a run appears in it/)
+    expect(item9).toContain('at most 1,000 entries of one page')
     expect(item9).toMatch(/A list given the old way\*\* \*\(proposed/)
     expect(item9).toMatch(/never calls `get\(\)` for a mark/)
   })

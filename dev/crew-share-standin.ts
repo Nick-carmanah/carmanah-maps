@@ -536,6 +536,9 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
   const withMarks = given.withMarks ?? stored.withMarks ?? !!persist
   const state: StandinState = { ...defaults(now(), withMarks), ...stored, ...given }
   const calls: string[] = []
+  /** Runs of list() pages under way: each one's order, taken at its first page. */
+  const runs = new Map<string, string[]>()
+  let runCount = 0
   let timer: ReturnType<typeof setTimeout> | null = null
 
   /** Who may change a tree's condition: anyone on the crew, for as long as they may share. */
@@ -781,17 +784,33 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
             .filter(shown)
             .map((i) => ({ id: i.id, kind: i.kind, ...typeOfItem(i), by: { ...i.by, me: true }, sharedAt: i.sharedAt, madeAt: i.madeAt, state: 'waiting' })),
         ]
-        // Pages of about pageSize; `next` is handed back for the following one.
-        const at = typeof a.next === 'string' ? Number(a.next.split(':').pop()) || 0 : 0
+        // Pages of about pageSize; `next` is handed back for the following one. A run holds still (§16.9 item 9, proposed):
+        // its order is taken at the first page, and every item there for the whole run comes in it, as it is when its page is read,
+        // whatever changes meanwhile (an item removed meanwhile leaves no one else out; one added comes in the next run).
+        const [runKey, runId, from] = typeof a.next === 'string' ? a.next.split(':') : []
+        const run = typeof a.next === 'string' && runKey === state.crewKey ? runs.get(runId) : undefined
+        if (typeof a.next === 'string' && !run) return refuse('not-valid', 'Stand-in: that page is from a run that is over.')
+        const order = run ?? all.map((e) => e.id)
+        const id = run ? runId : String(++runCount)
+        if (!run) {
+          runs.set(id, order)
+          // A few runs at once at most.
+          if (runs.size > 8) runs.delete(runs.keys().next().value!)
+        }
+        const at = run ? Number(from) || 0 : 0
         const pageNo = Math.floor(at / state.pageSize) + 1
         if (state.breakAtPage && pageNo === state.breakAtPage) return refuse('unavailable', 'Stand-in: that page couldn’t be had.')
         const end = at + state.pageSize
+        const now_ = new Map(all.map((e) => [e.id, e]))
         return {
           asOf: online() ? iso(now()) : state.reachedAt,
           fromServer: online(),
           crewKey: state.crewKey,
-          items: all.slice(at, end),
-          ...(end < all.length ? { next: `${state.crewKey}:${end}` } : {}),
+          items: order
+            .slice(at, end)
+            .map((i) => now_.get(i))
+            .filter((e) => e !== undefined),
+          ...(end < order.length ? { next: `${state.crewKey}:${id}:${end}` } : {}),
         }
       }),
     get: (id: unknown) =>

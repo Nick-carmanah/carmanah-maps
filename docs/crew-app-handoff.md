@@ -1347,16 +1347,18 @@ Each call is asked **at most once at a time**, and no more often than its
 pace: `list()` once a minute, `status()` and `waiting()` once every 5 s. An
 ask inside the pace is answered when it is up, so a script that sends its
 change event from inside a call, or before every answer, can't make the
-page spin. One exception (§16.9): once a `waiting()` answer shows something
-of this person's has left the queue, `list()` is asked no sooner than 5 s
-after the last one rather than at the minute's pace, so what went is said
-as soon as the list can say it.
+page spin. One exception (§16.9), at most once a minute: once a `waiting()`
+answer shows something of this person's has left the queue, once the
+person switches a type of crew-mates' marks on, or once `status()` first
+says the script takes marks, `list()` is asked 5 s after the last one
+rather than at the minute's pace. So `list()` runs at most twice in any
+minute.
 
 | Call | Answer | What the page does with it |
 |---|---|---|
 | `status()` | `{ canShare, why?, audience?, crewKey, asOf, appWaiting, syncNote? }` | `audience` on the confirm sheet; `why` when `canShare` is false; `appWaiting` is the count on ‹ Home; `syncNote` beside the Crew layer's "as of"; `crewKey` compared only. |
 | `share(item)` | `{ id, state: "waiting" \| "sent" }` | Shows "Shared" or "Waiting for signal". |
-| `list()` | `{ asOf, fromServer, crewKey, items: [{ id, kind, by: { label, key, me }, sharedAt, madeAt, state }] }` (proposed in §16.9 item 9: `list({ kinds, markTypes, next })`, pages with `next`, marks whole) | The Crew layer's list. Never asked more than once a minute, whatever asks for it (one run of pages counts as one ask). |
+| `list()` | `{ asOf, fromServer, crewKey, items: [{ id, kind, by: { label, key, me }, sharedAt, madeAt, state }] }` (proposed in §16.9 item 9: `list({ kinds, markTypes, next })`, pages with `next`, marks whole) | The Crew layer's list. Asked once a minute at most, plus at most one sooner ask a minute (above): never more than twice in any minute, whatever asks for it (one run of pages counts as one ask). |
 | `get(id)` | `{ id, kind, geojson }` | Only for crew-mates' tracks about to be drawn, one at a time. Never for a mark. |
 | `remove(id)` | `{ id, state: "waiting" \| "removed" }` | Stop sharing, own items only. |
 | `waiting()` | `[{ id, kind, action: "share" \| "remove", since, refused? }]` | Whether this person's shares and removals have gone yet, and which were refused after they were taken. |
@@ -1703,6 +1705,17 @@ none of them:
   remove nothing; a change settled only by a whole run across pages; the
   kept copy drawing after a reopen with no signal; hostile entries; 2,000
   marks timed.
+- `test/crew-list-fixes.test.ts` (jsdom, §16.9 item 9): a run broken by an
+  empty page with `next`, a `next` handed back twice, 40 pages, two minutes,
+  a `next` it can't read (and one of 1,024 characters read), and pages of a
+  deployment `status()` no longer names, each with the number of calls; the
+  page giving way between pages; a change of a tree not settled by a run that
+  didn't ask for danger trees; no types named with none switched off, a type
+  the page doesn't know drawn, an empty `markTypes` only with every type off;
+  a broken run asked again by itself, and said with nothing from before; a
+  run holding still while a tree is marked danger or an item removed between
+  pages; an id twice reading danger; sooner asks at most one a minute; a
+  switch's row kept while it is asked for.
 - `test/embedded-build.test.ts`: this build asks for no script or stylesheet
   outside its own files except `/capacitor.js` and `/crew-share.js`, and has
   none of the stand-in. `test/notices.test.ts`: the website build has no
@@ -2149,27 +2162,54 @@ page.
      it; it never calls `get()` for a mark. `get(id)` stays for tracks.
    - **The list pages.** The page asks `list({ kinds, markTypes })`
      *(proposed)*: `kinds` the kinds it wants (those `status()` says the
-     script takes), `markTypes` the mark types it wants (those switched on
-     in its Crew layer; a danger tree for either its danger or its safe
-     switch). The person's own items come whatever is named. An answer may
-     carry `next` *(proposed: an opaque text)*; the page asks
-     `list({ kinds, markTypes, next })` for the following page, one page at
-     a time, about 500 entries a page, until an answer has no `next`. Every
-     page of one run carries the same `crewKey` and the same `fromServer`.
-     The whole run counts as one ask for the minute's pace, and the page
-     reads at most 10,000 entries in one run; past that it stops, draws what
-     it has and says the list was longer than it reads.
+     script takes), `markTypes` the mark types it wants. The person's own
+     items come whatever is named.
+     - **`markTypes` left out** *(proposed)*: every type, one the page
+       doesn't know too. The page leaves it out while none of its Crew
+       layer's type switches is off, so a script that lists no types in
+       `status()` still gets crew-mates' marks, and a type the page doesn't
+       know is drawn as a plain pin.
+     - **`markTypes` named** *(proposed)*: those types only. The page names
+       them once some switch is off: the types it knows (the script's
+       `markTypes`, its own table, and any type it has seen in the list on
+       this deployment) less those switched off; a danger tree for either
+       its danger or its safe switch. **An empty `markTypes`**: no
+       crew-mates' marks (the person's own still come); the page sends it
+       only when every type is switched off.
+     - **`next`** *(proposed: an opaque text of up to 1,024 characters)*:
+       an answer that has more carries it; the page asks
+       `list({ kinds, markTypes, next })` for the following page, one page
+       at a time, about 500 entries a page (the page reads at most 1,000
+       entries of one page; past that the run isn't whole), until an answer
+       has no `next` (or `next: null`). Every page of one run carries the
+       same `crewKey` and the same `fromServer`.
+     - **A run holds still** *(proposed)*: every item that exists for the
+       whole of a run appears in it, as it is when its page is read,
+       whatever changes meanwhile; one added during the run may come in the
+       next run. If the same id comes twice in one run (it changed between
+       pages), the page reads danger over safe.
+     - **Limits.** The whole run counts as one ask for the minute's pace.
+       The page reads at most 10,000 entries in one run; past that it stops,
+       draws what it has and says the list was longer than it reads. A run
+       is broken (below) by a `next` the page can't read (not a text, empty,
+       or over 1,024 characters), an empty page that carries `next`, a `next`
+       already handed back in that run, more than 40 pages, more than two
+       minutes, or pages of a deployment other than the one `status()` names
+       now. Between pages the page gives the phone its turn.
    - **Danger trees that aren't safe come first**, so a list cut short for
      any reason still has them; the page draws them first too.
    - **What the page relies on, with pages.** A run stands as one list only
      when every page came, in order, for one deployment and one origin. A
      run broken half way (a page refused or not answered, or another
-     `crewKey` or another `fromServer` between pages) proves nothing and
-     removes nothing: the list before it stands, the page says the list
-     couldn't be read whole, and asks again at the pace. Only a whole run
+     `crewKey` or another `fromServer` between pages, or a limit above)
+     proves nothing and removes nothing: the list before it stands (or, with
+     none, nothing of the crew's is shown), the page says the list couldn't
+     be read whole, and asks again at the pace, by itself, until a run comes
+     whole; what it said goes when the deployment changes. Only a whole run
      from the server for the deployment can show that something is no
-     longer shared; a change of a tree is settled only by a run asked after
-     it, as before. With no signal the script answers its kept copy the
+     longer shared, and only of what that run asked for: a type not named
+     proves nothing by its absence. A change of a tree is settled only by a
+     run asked after it that asked for danger trees. With no signal the script answers its kept copy the
      same way, pages and all (`fromServer: false`), so the crew's marks still
      draw after a reopen.
    - **A list given the old way** *(proposed: crew-mates' mark entries
@@ -2181,7 +2221,8 @@ page.
 The stand-in plays all of this (`dev/crew-share-standin.ts`), item 9 too:
 pages of `pageSize` with `next`, the kinds and types asked for, danger trees
 first, marks whole (or, with `oldList`, the old way), a run broken at a page
-(`breakAtPage`), and a deployment changed between pages;
+(`breakAtPage`), a run that holds still (its order taken at the first
+page), and a deployment changed between pages;
 `kinds` and `markTypes` in `status()` (its own copy of the type table,
 refusing any key not on it; *The crew app takes only Hotspot and Danger tree
 marks* on `/crew-standin.html`), `shareMany`, `replaces`, the checks above,

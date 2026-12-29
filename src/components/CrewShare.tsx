@@ -670,7 +670,9 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
       )}
       {snap.listBroken && (
         <div className="meta crew-more" role="status">
-          The crew’s list couldn’t be read whole just now, so what is shown is from before. It’s asked for again.
+          {snap.list
+            ? 'The crew’s list couldn’t be read whole just now, so what is shown is from before. It’s asked for again.'
+            : 'The crew’s list couldn’t be read whole just now, so nothing of the crew’s is shown yet. It’s asked for again.'}
         </div>
       )}
       {marksNotDrawn.overLimit > 0 && (
