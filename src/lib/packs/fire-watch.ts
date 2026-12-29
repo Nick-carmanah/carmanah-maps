@@ -1,4 +1,4 @@
-import { fireAreaState, sameFire, type FireAreaState, type FiresNow } from './follow.ts'
+import { fireAreaState, sameFire, type FireAreaState, type FiresNow, type ReplacedRecord } from './follow.ts'
 import { packRegistry, type PackRegistry } from './registry'
 import type { PackManifest } from './manifest'
 
@@ -21,7 +21,7 @@ export class FireAreaWatch {
   private timer: ReturnType<typeof setTimeout> | undefined
 
   constructor(
-    private registry: Pick<PackRegistry, 'packs' | 'subscribe'> & Partial<Pick<PackRegistry, 'outcomes'>> = packRegistry,
+    private registry: Pick<PackRegistry, 'packs' | 'subscribe'> & Partial<Pick<PackRegistry, 'records'>> = packRegistry,
     private now: () => number = Date.now,
   ) {
     registry.subscribe(() => this.later())
@@ -71,7 +71,7 @@ export class FireAreaWatch {
   update(): void {
     const next = new Map<string, FireAreaState>()
     const now = this.now()
-    const keeper = keepers(this.registry.packs, this.registry.outcomes ?? new Map())
+    const keeper = keepers(this.registry.packs, this.registry.records ?? new Map())
     for (const pack of this.registry.packs) {
       try {
         const by = keeper(pack)
@@ -98,31 +98,36 @@ export class FireAreaWatch {
 }
 
 /**
- * The update a map is kept beside, or null. Only when an update on the phone
- * recorded that it kept this very map (follow.ts replaced.json), of the same
- * fire, and the map is not newer than that update: ids come back (a name
- * handed out again after the map it named went, a ready-made pack downloaded
- * again), so being named proves nothing. And only while that update still
- * follows the fire: once it is itself kept beside an update of its own (or
- * gone), the map is compared with its fire like any other again.
+ * The map a map is kept beside, or null: the newest map of the fire's line
+ * of updates, which follows the fire now. Only when an update on the phone
+ * recorded that its line keeps this very map (follow.ts replaced.json: the
+ * map it kept, and those carried on from the maps it replaced, by id and
+ * date), of the same fire: ids come back (a name handed out again after the
+ * map it named went, a ready-made pack downloaded again), so being named
+ * proves nothing. That update may itself be kept beside a newer one, and so
+ * on: the map is kept beside the last. It is compared with its fire like any
+ * other only once no map on the phone comes from the update that kept it.
+ * A record of an earlier version, or one that can't be read, names only the
+ * map that update replaced, if no newer than the update.
  */
-export function keepers(packs: PackManifest[], outcomes: ReadonlyMap<string, 'removed' | 'kept'>): (pack: PackManifest) => PackManifest | null {
-  const naming = new Map<string, PackManifest[]>()
-  for (const p of packs) if (p.replaces) naming.set(p.replaces, [...(naming.get(p.replaces) ?? []), p])
-  const found = new Map<string, PackManifest | null>()
+export function keepers(packs: PackManifest[], records: ReadonlyMap<string, Pick<ReplacedRecord, 'outcome' | 'beside'>>): (pack: PackManifest) => PackManifest | null {
+  const newestFirst = [...packs].sort((a, b) => b.created.localeCompare(a.created))
+  const holds = (h: PackManifest, pack: PackManifest): boolean => {
+    if (h.id === pack.id || !h.fireNumber || !sameFire(h.fireNumber, pack.fireNumber!)) return false
+    const r = records.get(h.id)
+    if (!r) return false
+    if (r.beside) return r.beside.some((k) => k.id === pack.id && k.created === pack.created)
+    return r.outcome !== 'removed' && h.replaces === pack.id && pack.created <= h.created
+  }
   const keeper = (pack: PackManifest, seen: Set<string>): PackManifest | null => {
-    if (found.has(pack.id)) return found.get(pack.id)!
-    if (seen.has(pack.id) || !pack.fireNumber) return null
-    seen.add(pack.id)
-    let by: PackManifest | null = null
-    for (const u of naming.get(pack.id) ?? []) {
-      if (u.id === pack.id || !sameFire(u.fireNumber, pack.fireNumber) || outcomes.get(u.id) !== 'kept' || pack.created > u.created) continue
-      if (keeper(u, seen)) continue
-      by = u
-      break
+    if (!pack.fireNumber || seen.has(pack.id)) return null
+    const next = new Set(seen).add(pack.id)
+    for (const h of newestFirst) {
+      if (next.has(h.id) || !holds(h, pack)) continue
+      // A holder that is itself kept beside a newer map: that one follows the fire.
+      return keeper(h, next) ?? h
     }
-    found.set(pack.id, by)
-    return by
+    return null
   }
   return (pack) => keeper(pack, new Set())
 }

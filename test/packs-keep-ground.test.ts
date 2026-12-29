@@ -167,7 +167,7 @@ describe('when the new map can’t hold it all', () => {
     // Not removed: both maps stay, and the update is marked done so nothing later removes it either.
     expect(await t.follow.removeReplaced(t.store, next)).toBe(false)
     expect(await t.store.read(`${old.id}/pack.json`)).not.toBeNull()
-    expect(JSON.parse(await (await t.store.read(`${next.id}/replaced.json`))!.text())).toEqual({ replaces: old.id, outcome: 'kept' })
+    expect(JSON.parse(await (await t.store.read(`${next.id}/replaced.json`))!.text())).toEqual({ replaces: old.id, outcome: 'kept', beside: [{ id: old.id, created: old.created }] })
     expect(await t.follow.finishReplacements(t.store)).toEqual([])
     expect(await t.store.read(`${old.id}/pack.json`)).not.toBeNull()
   })

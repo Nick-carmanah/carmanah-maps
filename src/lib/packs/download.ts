@@ -97,6 +97,8 @@ export interface PackJob extends JobSummary {
 export interface Progress {
   done: number
   total: number
+  /** What `done` and `total` count: bytes, or tiles (a small area, whose size isn't known until it is written). */
+  unit?: 'tiles'
   /** No signal: retrying. */
   waiting: boolean
 }
@@ -594,11 +596,13 @@ export async function downloadSmallArea(
   let waiting = false
   const total = plan.basemap.length + plan.terrain.length
   let done = 0
-  const report = () => opts.onProgress?.({ done, total, waiting })
+  const report = () => opts.onProgress?.({ done, total, unit: 'tiles', waiting })
   const onWaiting = (w: boolean) => {
     waiting = w
     report()
   }
+  // How many tiles, from the start: the row says "of 520 tiles" before the first one arrives.
+  report()
 
   const tj = await retrying(
     async () => {

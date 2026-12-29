@@ -256,7 +256,7 @@ describe('nothing a person made is removed or moved', () => {
     await updateFireMap(shared, oldId)
     // Done: the old map is gone, and the update is marked done (nothing later is removed on its account).
     expect(await mapsOnPhone(shared)).toEqual({ maps: [{ id: 'k10000-20261223', complete: true, replaces: oldId }], folders: ['k10000-20261223'] })
-    expect(JSON.parse(await (await shared.read('k10000-20261223/replaced.json'))!.text())).toEqual({ replaces: oldId, outcome: 'removed' })
+    expect(JSON.parse(await (await shared.read('k10000-20261223/replaced.json'))!.text())).toEqual({ replaces: oldId, outcome: 'removed', beside: [] })
     expect(await personData(phone)).toEqual(before)
   })
 

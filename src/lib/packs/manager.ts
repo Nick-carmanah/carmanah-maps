@@ -1,7 +1,7 @@
 import type { FileStore } from '../storage/files'
 import type { PackArea } from './area.ts'
 import { packIdFor, type PackManifest } from './manifest.ts'
-import { packRegistry, type PackRegistry } from './registry'
+import { MANIFEST_FILE, packRegistry, type PackRegistry } from './registry'
 import {
   defaultDeps,
   downloadSmallArea,
@@ -30,7 +30,8 @@ import { removeReplaced, replacedOutcome } from './follow.ts'
  * working out the size, or the size with Download and Cancel.
  */
 export type UpdatePlan =
-  | { state: 'checking' }
+  /** `id`: the name picked for the new map, held for it from the moment it is picked. */
+  | { state: 'checking'; id?: string }
   | {
       state: 'ready'
       req: AreaRequest
@@ -58,6 +59,34 @@ export interface ActiveDownload {
 
 type Listener = () => void
 
+/** `base`, or `base-2`, `base-3`…: the first not taken. */
+function firstFree(base: string, taken: Set<string>): string {
+  if (!taken.has(base)) return base
+  for (let n = 2; ; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`
+}
+
+/**
+ * Start a download and resolve once it is on the list (it carries on by
+ * itself); reject with why if it ends, or fails, before it is: a download
+ * that didn't start is never said to have.
+ */
+export function onList(go: (registered: () => void) => Promise<unknown>): Promise<void> {
+  return new Promise((listed, failed) => {
+    let on = false
+    go(() => {
+      on = true
+      listed()
+    }).then(
+      () => {
+        if (!on) failed(new Error('The download didn’t start.'))
+      },
+      (err) => {
+        if (!on) failed(err)
+      },
+    )
+  })
+}
+
 export interface SmallSources {
   tileJsonUrl: string
   terrainUrl: (z: number, x: number, y: number) => string
@@ -67,6 +96,8 @@ export class PackDownloads {
   active = new Map<string, ActiveDownload>()
   /** Updates being prepared, by the map they update. One that is checking or ready holds the map. */
   updatePlans = new Map<string, UpdatePlan>()
+  /** Ids picked for downloads being put on the list: held from the moment they are picked until they are on it (or don't start). */
+  private starting = new Set<string>()
   private listeners = new Set<Listener>()
   private resumed = false
 
@@ -98,7 +129,6 @@ export class PackDownloads {
     return store
   }
 
-  /** A pack id not already on the phone: `c40983-20261118`, then `-2`, `-3`… */
   /**
    * Ids a map, download or update on the phone names as the map it
    * replaces: never handed out to a new map, which would be taken for the
@@ -108,12 +138,59 @@ export class PackDownloads {
     return [...this.registry.packs, ...this.registry.jobs, ...this.active.values()].map((x) => x.replaces).filter((r): r is string => !!r)
   }
 
+  /**
+   * Ids a new map can't be given now: every folder in the store (`listed`),
+   * downloads on the list or being put there, the names held by updates
+   * being planned, and names maps give as the map they replace.
+   */
+  private taken(listed: string[]): Set<string> {
+    const planned = [...this.updatePlans.values()].flatMap((p) => (p.state === 'ready' ? [p.req.id] : p.state === 'checking' && p.id ? [p.id] : []))
+    return new Set([...listed, ...this.active.keys(), ...this.starting, ...planned, ...this.named()])
+  }
+
+  /**
+   * A pack id nothing on the phone has, holds or names: `c40983-20261118`,
+   * then `-2`, `-3`… Not held for the caller: a download checks its id
+   * again when it starts (claimId).
+   */
   async freeId(label: string): Promise<string> {
+    const listed = await (await this.store()).list('')
+    return firstFree(packIdFor(label, new Date()), this.taken(listed))
+  }
+
+  /** The name for an update being planned, picked and held for it in one step: no other pick can come between. */
+  async pickUpdateId(mapId: string, label: string): Promise<string> {
+    const listed = await (await this.store()).list('')
+    const id = firstFree(packIdFor(label, new Date()), this.taken(listed))
+    if (this.updatePlans.get(mapId)?.state === 'checking') this.updatePlans.set(mapId, { state: 'checking', id })
+    return id
+  }
+
+  /**
+   * The id a download starts under, checked as it starts and held until it
+   * is on the list: the one it was planned with, or a free one if that has
+   * been taken since (a map updated or downloaded under it meanwhile, or
+   * downloading under it now). A ready-made map's name is its own: if it is
+   * downloading, or saved, it doesn't start.
+   */
+  private async claimId(job: { id: string; name: string; fireNumber?: string; kind?: PackJob['kind'] }): Promise<string> {
     const store = await this.store()
-    const base = packIdFor(label, new Date())
-    const taken = new Set([...(await store.list('')), ...this.named()])
-    if (!taken.has(base)) return base
-    for (let n = 2; ; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`
+    const listed = await store.list('')
+    // From here until the id is held nothing waits: no other download can be given it meanwhile.
+    if (job.kind === 'whole') {
+      if (this.active.has(job.id) || this.starting.has(job.id)) throw new Error(`${job.name} is already downloading.`)
+      this.starting.add(job.id)
+      // Any download that could finish it would be on the list: checked above.
+      if ((await store.size(`${job.id}/${MANIFEST_FILE}`).catch(() => null)) !== null) {
+        this.starting.delete(job.id)
+        throw new Error(`${job.name} is already saved.`)
+      }
+      return job.id
+    }
+    const taken = this.taken(listed)
+    const id = taken.has(job.id) ? firstFree(packIdFor(job.fireNumber ?? job.name, new Date()), taken) : job.id
+    this.starting.add(id)
+    return id
   }
 
   /**
@@ -159,27 +236,21 @@ export class PackDownloads {
 
   /**
    * Start a prepared update. Under a free id if the one picked when it was
-   * planned has since been taken (the same fire downloaded meanwhile). The
-   * map is let go if it can't start; once it is on the list, its download
-   * holds the map.
+   * planned has since been taken (the same fire downloaded meanwhile): the
+   * download checks it as it starts. The map is let go if it can't start;
+   * once it is on the list, its download holds the map. True once it is on
+   * the list (resolves then, not when it ends); false if there was nothing
+   * to start (no prepared update, or this one already being started).
    */
-  async startUpdate(mapId: string, small: SmallSources): Promise<void> {
+  async startUpdate(mapId: string, small: SmallSources): Promise<boolean> {
     const plan = this.updatePlans.get(mapId)
-    if (plan?.state !== 'ready') return
+    if (plan?.state !== 'ready') return false
     // A second tap while this one is being put on the list starts nothing and changes nothing.
     this.updatePlans.set(mapId, { state: 'starting' })
     this.notify()
     try {
-      const store = await this.store()
-      const taken = new Set([...(await store.list('')), ...this.active.keys(), ...this.named()])
-      const id = taken.has(plan.req.id) ? await this.freeId(plan.req.fireNumber ?? plan.req.name) : plan.req.id
-      // Resolves when the download is on the list (so "Updating…" is said as it starts), not when it ends.
-      await new Promise<void>((registered, failed) => {
-        const go = plan.planned
-          ? this.start({ ...plan.planned, job: { ...plan.planned.job, id } }, registered)
-          : this.startSmall({ ...plan.req, id }, small, registered)
-        go.then(() => registered(), failed)
-      })
+      await onList((registered) => (plan.planned ? this.start(plan.planned, registered) : this.startSmall(plan.req, small, registered)))
+      return true
     } catch (err) {
       this.updatePlans.set(mapId, { state: 'failed', message: plainError(err) })
       this.notify()
@@ -199,7 +270,9 @@ export class PackDownloads {
     replaces?: string,
     onRegistered?: () => void,
   ) {
-    if (this.active.has(id)) return
+    // Held for this download since its id was picked (claimId): from here it is on the list, or it didn't start.
+    this.starting.delete(id)
+    if (this.active.has(id)) throw new Error(`${name} is already downloading.`)
     if (replaces) {
       // One update of a map at a time: a second can't start beside the first (a planning claim doesn't count).
       const other =
@@ -208,7 +281,9 @@ export class PackDownloads {
       if (other) throw new Error('This map is already being updated.')
     }
     const controller = new AbortController()
-    const entry: ActiveDownload = { id, name, controller, progress: { done: 0, total: job?.bytesTotal ?? 0, waiting: false }, ...(replaces ? { replaces } : {}) }
+    // A small area (no job) counts tiles: its size isn't known until it is written.
+    const progress: Progress = job ? { done: 0, total: job.bytesTotal, waiting: false } : { done: 0, total: 0, unit: 'tiles', waiting: false }
+    const entry: ActiveDownload = { id, name, controller, progress, ...(replaces ? { replaces } : {}) }
     this.active.set(id, entry)
     // The download now holds the map: its prepared plan has done its part.
     if (replaces && this.updatePlans.get(replaces)?.state !== 'failed') this.updatePlans.delete(replaces)
@@ -228,7 +303,8 @@ export class PackDownloads {
         const store = await this.registry.store()
         if (store) {
           await removeReplaced(store, manifest).catch((err) => console.warn('Old offline map not removed yet:', err))
-          replaced = (await replacedOutcome(store, manifest.id)) ?? undefined
+          const outcome = await replacedOutcome(store, manifest.id)
+          replaced = outcome === 'removed' || outcome === 'kept' ? outcome : undefined
         }
       }
       this.onDone(manifest, replaced)
@@ -251,29 +327,35 @@ export class PackDownloads {
     }
   }
 
-  /** Start a planned cut or ready-made pack download. Resolves when it ends; `onRegistered` when it is on the list. */
+  /**
+   * Start a planned cut or ready-made pack download, under a free id if
+   * the one it was planned with has been taken since (a ready-made map's is
+   * its own). Resolves when it ends; `onRegistered` when it is on the list.
+   * Rejects, before that, if it can't start.
+   */
   async start(planned: PlannedDownload, onRegistered?: () => void): Promise<void> {
     const store = await this.store()
-    await this.run(
-      planned.job.id,
-      planned.job.name,
-      planned.job,
-      (signal, onProgress) => runJob(planned.job, { store, signal, onProgress, plans: planned.plans, deps: this.deps() }),
-      planned.job.replaces,
-      onRegistered,
-    )
+    const id = await this.claimId(planned.job)
+    // Under another name: a job of its own (runJob writes each file's checksum into its list).
+    const job = id === planned.job.id ? planned.job : { ...planned.job, id, files: planned.job.files.map((f) => ({ ...f })) }
+    await this.run(id, job.name, job, (signal, onProgress) => runJob(job, { store, signal, onProgress, plans: planned.plans, deps: this.deps() }), job.replaces, onRegistered)
   }
 
-  /** Start a small area straight from OpenFreeMap and AWS. */
+  /** Start a small area straight from OpenFreeMap and AWS, under a free id if `req.id` has been taken since it was picked. */
   async startSmall(req: AreaRequest, sources: SmallSources, onRegistered?: () => void): Promise<void> {
     const store = await this.store()
-    await this.run(req.id, req.name, null, (signal, onProgress) => downloadSmallArea(req, { store, signal, onProgress, deps: this.deps(), ...sources }), req.replaces, onRegistered)
+    const id = await this.claimId(req)
+    const r = id === req.id ? req : { ...req, id }
+    await this.run(id, r.name, null, (signal, onProgress) => downloadSmallArea(r, { store, signal, onProgress, deps: this.deps(), ...sources }), r.replaces, onRegistered)
   }
 
   /** Carry on with a paused, failed or interrupted download. */
   async resume(id: string, small?: SmallSources): Promise<void> {
+    // Already going, or being put on the list: nothing to do.
+    if (this.active.has(id) || this.starting.has(id)) return
     const store = await this.store()
     const job = await readJob(store, id)
+    if (this.active.has(id) || this.starting.has(id)) return
     if (!job) return
     if (job.kind === 'small') {
       if (!small || !job.area) return
