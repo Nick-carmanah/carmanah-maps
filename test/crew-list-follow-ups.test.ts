@@ -130,7 +130,7 @@ afterEach(async () => {
 })
 
 describe('A1: both danger-tree switches off, crew-mates’ trees aren’t counted or listed', () => {
-  it('switched off: the row says hidden with no number, whatever the crew adds; switched on: none drawn from memory until a run naming danger trees answers', async () => {
+  it('switched off: the row says hidden with no number, whatever the crew adds; switched on: none drawn from memory until the next ask’s danger trees’ run ends', async () => {
     const made = await started(setup({ withMarks: true }))
     expect(listed(made, CREW_TREE)).toBe(true)
     made.crew.setMarksShown('danger-tree', false)

@@ -109,6 +109,11 @@ interface ServerItem {
   replaces?: string
   /** Where it stands in the order the "server" stored things, oldest first: given as it is first listed, never changed. */
   seq?: number
+  /**
+   * The deployment it is kept for (the stand-in's own note, never the item's `crewKey` field, which is taken off): listed,
+   * got, changed or removed there only (none: kept before the stand-in kept them apart).
+   */
+  deployment?: string
 }
 
 export interface StandinChange {
@@ -552,6 +557,13 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
   }
   const withMarks = given.withMarks ?? stored.withMarks ?? !!persist
   const state: StandinState = { ...defaults(now(), withMarks), ...stored, ...given }
+  // Each item kept for one deployment (§16.9 item 10): the seeds for the one held at the start.
+  state.items = state.items.map((i) => (i.deployment ? i : { ...i, deployment: state.crewKey }))
+  /** Kept (or queued) for the deployment held now. */
+  const here = (i: { deployment?: string; crewKey?: string }) => {
+    const of = i.deployment ?? i.crewKey
+    return !of || of === state.crewKey
+  }
   const calls: string[] = []
   /** Runs of list() under way, by the `next` handed out: what each asked for, its deployment and origin, and where it is. */
   const runs = new Map<string, { crewKey: string; fromServer: boolean; kinds: unknown; markTypes: unknown; after: number; page: number }>()
@@ -602,7 +614,7 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
     if (it.state !== 'danger' && it.state !== 'safe') return refuse('not-valid', 'Stand-in server: a state that is not danger or safe.')
     const w = it.waitedMs
     if (w !== null && !(typeof w === 'number' && Number.isFinite(w) && w >= 0)) return refuse('not-valid', 'Stand-in server: waitedMs is not a time or null.')
-    const tree = state.items.find((i) => i.id === it.item)
+    const tree = state.items.find((i) => i.id === it.item && here(i))
     if (!tree || typeOf(tree) !== 'danger-tree') return refuse('gone', 'Stand-in: no such danger tree.')
     if (!canChange(tree)) return refuse('not-allowed', 'Stand-in: you can’t change this tree.')
     const isNewChange = !Object.values(state.changes).some((list) => list.some((c) => c.id === it.id))
@@ -733,15 +745,24 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
     if (bad) return refuse(bad.code, bad.message)
     const it = item as { id: string; kind: string; madeAt: string; geojson: unknown; replaces?: string }
     // The same id twice is one item, and answers the same (a resend with `replaces` too, its old version already gone).
-    if (state.items.some((i) => i.id === it.id)) return { id: it.id, state: 'sent' }
+    // An id is one item, on the deployment it was taken for: the same id for another one is refused, never answered as taken.
+    const taken = state.items.find((i) => i.id === it.id)
+    if (taken) return here(taken) ? { id: it.id, state: 'sent' } : refuse('not-valid', 'Stand-in: that id was taken for another deployment.')
     const inQueue = state.queue.find((q) => q.id === it.id && q.action === 'share')
-    if (inQueue && !inQueue.refused) return { id: it.id, state: 'waiting' }
+    if (inQueue && !inQueue.refused)
+      return here(inQueue) ? { id: it.id, state: 'waiting' } : refuse('not-valid', 'Stand-in: that id was taken for another deployment.')
     // A new version may name any earlier version of the mark; when the mark is no longer shared, or never was this person's, nothing is stored.
     const chain = it.kind === 'mark' ? (it.replaces !== undefined ? state.chains[it.replaces] : it.id) : undefined
     if (it.replaces !== undefined && (chain === undefined || state.stoppedChains.includes(chain)))
       return refuse('nothing-to-replace', 'Stand-in: nothing of this mark is shared any more.')
-    const liveOf = (c: string | undefined) => (c === undefined ? undefined : state.items.find((i) => i.kind === 'mark' && state.chains[i.id] === c))
-    const all = [...state.items.filter((i) => i.by.key === state.me.key), ...state.queue.filter((q) => q.action === 'share' && q.item).map((q) => q.item!)]
+    // One whose earlier version sits on another deployment (§16.9 item 10): nothing to replace here.
+    if (it.replaces !== undefined) {
+      const earlier = [...state.items, ...state.queue].filter((i) => i.id === it.replaces || (chain !== undefined && state.chains[i.id] === chain))
+      if (earlier.length && earlier.every((i) => !here(i)))
+        return refuse('nothing-to-replace', 'Stand-in: the version this replaces sits on another deployment.')
+    }
+    const liveOf = (c: string | undefined) => (c === undefined ? undefined : state.items.find((i) => i.kind === 'mark' && here(i) && state.chains[i.id] === c))
+    const all = [...state.items.filter((i) => i.by.key === state.me.key && here(i)), ...state.queue.filter((q) => q.action === 'share' && q.item && here(q)).map((q) => q.item!)]
     // Tracks and marks are counted apart (§16.9, proposed).
     const mine = all.filter((i) => (i.kind === 'mark') === (it.kind === 'mark'))
     // A swap is one in, one out: never counted against the limit.
@@ -760,6 +781,7 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
       madeAt: it.madeAt,
       geojson: it.geojson,
       ...(it.replaces !== undefined ? { replaces: it.replaces } : {}),
+      deployment: state.crewKey,
     }
     if (chain !== undefined) state.chains = { ...state.chains, [it.id]: chain }
     if (sends()) {
@@ -844,7 +866,7 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
         // everything there for the whole run comes in it once, one stored meanwhile comes at its end, one taken off meanwhile
         // just isn't there, and a mark moved meanwhile comes again later as its new version, which carries `replaces`.
         for (const i of state.items) if (i.seq === undefined) i.seq = ++state.storedSeq
-        const stored = state.items.filter(shown).filter(wanted)
+        const stored = state.items.filter(here).filter(shown).filter(wanted)
         const after = run ? run.after : -1
         const pageNo = run ? run.page : 1
         if (state.breakAtPage && pageNo === state.breakAtPage) return refuse('unavailable', 'Stand-in: that page couldn’t be had.')
@@ -880,13 +902,14 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
       call('get', () => {
         if (state.mode === 'hostile') return hostileBody(String(id))
         if (state.mode === 'bodies-unavailable') return refuse('gone', 'Stand-in: that track isn’t on the phone yet.')
-        const item = state.items.find((i) => i.id === id && (!state.tracksOnly || i.kind === 'track'))
+        const item = state.items.find((i) => i.id === id && here(i) && (!state.tracksOnly || i.kind === 'track'))
         if (!item) return refuse('gone', 'Stand-in: no such item.')
         return { id: item.id, kind: item.kind, geojson: item.geojson }
       }),
     remove: (id: unknown) =>
       call('remove', () => {
         if (state.mode === 'refuse') return refuse(state.refuseCode, `Stand-in refused: ${state.refuseCode}.`)
+        // By id alone (§16.9 item 10): an earlier version kept for another deployment is stopped this way too.
         const item = state.items.find((i) => i.id === id)
         const queued = state.queue.find((q) => q.id === id && q.action === 'share')
         if (!item && !queued) return refuse('gone', 'Stand-in: that isn’t shared.')
@@ -964,7 +987,10 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
     },
     changeCrewKey() {
       state.crewKey = `standin-key-${Number(state.crewKey.split('-').pop() ?? 0) + 1}`
-      state.items = seedItems(now(), state.withMarks).slice(0, 1)
+      // A new deployment starts with one made-up item of its own (a quiet move, setting crewKey alone, keeps the items apart).
+      state.items = seedItems(now(), state.withMarks)
+        .slice(0, 1)
+        .map((i) => ({ ...i, deployment: state.crewKey }))
       state.chains = {}
       state.stoppedChains = []
       changed()
@@ -977,6 +1003,7 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
           id,
           kind: 'track',
           by: { label, key: `standin-${label}` },
+          deployment: state.crewKey,
           sharedAt: iso(now()),
           madeAt: iso(now()),
           geojson: trackFeature(madeUpTrack(-120.6 + Math.random() * 0.03, 50.4 + Math.random() * 0.02, positions, state.items.length + 7), now() - 3600_000),
@@ -993,6 +1020,7 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
           id,
           kind: 'mark',
           by: { label, key: `standin-${label}` },
+          deployment: state.crewKey,
           sharedAt: iso(now()),
           madeAt: iso(now()),
           geojson: markFeature(-120.6 + Math.random() * 0.03, 50.4 + Math.random() * 0.02, type, now() - 60_000),
@@ -1012,6 +1040,7 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
         id: `standin-moved-${now().toString(36)}-${state.items.length}`,
         kind: 'mark',
         by: old.by,
+        deployment: state.crewKey,
         sharedAt: iso(now()),
         madeAt: old.madeAt,
         geojson: (() => {

@@ -846,8 +846,8 @@ export class CrewSession {
     this.opts.saveMarksOff?.([...off].sort())
     this.set({ marksOff: off })
     if (symbol === 'danger-tree' || symbol === 'safe-tree') {
-      // Both off: crew-mates' trees aren't asked for, so they aren't counted or listed; on again, none is drawn from
-      // memory until a run naming danger trees answers.
+      // Both off: crew-mates' trees aren't asked for, so they aren't counted or listed; on again, held back (said as asked
+      // for) until a whole run naming them answers, the first danger trees' run after it ends without one, or that ask ends.
       if (this.bothTreesOff()) this.crewTreesShown = false
       this.set({ list: this.combined() })
     }
@@ -975,6 +975,7 @@ export class CrewSession {
     this.keyGen++
     this.treeWords.clear()
     this.treesGone.clear()
+    this.replacedGone.clear()
     this.crewTreesShown = false
     // What a broken run said, the types seen and the rows kept were of the deployment before; so was any wait after failures.
     this.listFails = 0
@@ -1111,7 +1112,9 @@ export class CrewSession {
       const first = await this.oneRun(dangerAsk)
       if (this.stopped) return
       if (first.list) danger = { taken: this.takeDangerRun(first.list, first.seq), fromServer: first.list.fromServer }
-      else if (first.moved) {
+      // Ended without a list: nothing more is coming for the trees in this ask, however long the rest's run pages.
+      else this.treesAsked()
+      if (!first.list && first.moved) {
         // Pages of a deployment the crew app no longer names: the second run would be too. status() is asked again.
         return this.listNotWhole(null, null)
       }
@@ -1371,7 +1374,12 @@ export class CrewSession {
    * back. At most MAX_TREES_GONE, the oldest let go first.
    */
   private readonly treesGone = new Map<string, RunStamp>()
-  /** Crew-mates' trees are shown: a run naming danger trees answered whole since a danger-tree switch was last on. */
+  /** Earlier versions named in `replaces` that the page didn't know as trees (MAX_TREES_GONE of them, apart from treesGone). */
+  private readonly replacedGone = new Map<string, RunStamp>()
+  /**
+   * Crew-mates' trees are shown: since a danger-tree switch was last on, a whole run naming danger trees answered, the
+   * first danger trees' run ended without one, or an ask asked with a switch on ended (treesAsked()).
+   */
   private crewTreesShown = false
 
   /** Both danger-tree switches off: crew-mates' danger trees aren't asked for. */
@@ -1422,10 +1430,13 @@ export class CrewSession {
     for (const i of list.items) {
       if (!isDangerTree(i) || !carries(i)) continue
       here.add(i.id)
-      // Proved gone by a newer run than this one: not brought back.
-      const gone = this.treesGone.get(i.id)
+      // Proved gone (or replaced) by a newer run than this one: not brought back.
+      const gone = this.treesGone.get(i.id) ?? this.replacedGone.get(i.id)
       if (gone && !newerRun(list, gone)) continue
-      if (gone) this.treesGone.delete(i.id)
+      if (gone) {
+        this.treesGone.delete(i.id)
+        this.replacedGone.delete(i.id)
+      }
       const word = this.treeWords.get(i.id)
       if (!word || newerRun(list, word.run)) this.treeWords.set(i.id, { item: i, run: list })
     }
@@ -1434,7 +1445,12 @@ export class CrewSession {
       // remembered as gone: one held as a tree, or one whose new version is a tree.
       if (!i.replaces) continue
       const old = this.treeWords.get(i.replaces)
-      if (!old && !isDangerTree(i)) continue
+      // Not known as a tree (a plain mark's earlier version, or a tree retyped that the page never held): remembered apart,
+      // in a bound of its own, so an older run can't draw it as a tree again and plain marks never push trees gone out.
+      if (!old && !isDangerTree(i)) {
+        stampReplaced(this.replacedGone, i.replaces, list)
+        continue
+      }
       if (old && !newerRun(list, old.run)) continue
       this.treeWords.delete(i.replaces)
       this.treeGone(i.replaces, list)
@@ -2350,8 +2366,9 @@ export class CrewSession {
       changed: rec.fingerprint !== this.fingerprintOf(feature),
       listed,
       busy: this.snap.busy.has(rec.id),
-      // A mark's earlier versions on this deployment only: a share on another deployment is never an earlier version here.
-      older: mine.filter((r) => r.id !== rec.id && (item !== 'mark' || this.onThisDeployment(r) === this.onThisDeployment(rec))),
+      // Earlier versions on the same deployment only (tracks and marks): a share on another deployment is never an earlier
+      // version here, and stopping one here never reaches it.
+      older: mine.filter((r) => r.id !== rec.id && (!r.crewKey || !rec.crewKey || r.crewKey === rec.crewKey)),
     }
   }
 
@@ -2426,10 +2443,27 @@ export class CrewSession {
     // A Try again of a share made for another deployment than the one this confirm showed: that one may have gone there
     // (it belongs there for good, under its id); what goes now is a new share, with a new id, to the deployment shown.
     if (again?.crewKey && typeof pinned === 'string' && again.crewKey !== pinned) again = undefined
+    // A plain Share (opened where it read as shared elsewhere) of what is already shared on the deployment shown: never a
+    // second copy there, but only where that share really stands. Live there, not asked to stop, and not known missing from
+    // the crew's list: unchanged, as it stands (not confirmed: Try again under its id); changed, its new version, except a
+    // danger tree given another type here (the crew's tree stays: a new share, as on every other path). Otherwise a new share.
+    if (!again && !replaces && typeof pinned === 'string') {
+      const here = this.snap.records
+        .filter((r) => r.featureId === feature.id && !r.refused && r.crewKey === pinned && (r.state === 'sent' || r.state === 'waiting' || r.state === 'sending'))
+        .sort((a, b) => b.sharedAt - a.sharedAt)[0]
+      const stands = !!here && !here.stopAsked && this.listedNow(here.id, here.crewKey, recordIsMark(here)) !== false
+      if (here && stands) {
+        if (here.fingerprint !== this.fingerprintOf(feature)) {
+          if (!retypedStaying(here, feature)) return this.shareChanged(feature, here, pinned)
+        } else if (here.state === 'sending') again = here
+        else return { ok: true, state: here.state as 'waiting' | 'sent' }
+      }
+    }
     if (this.snap.recordsUnreadable)
       return { ok: false, message: 'The phone can’t read what you’ve shared just now, so nothing new is shared. Try again in a moment.' }
     // Only to the deployment the person's confirm showed (`pinned`, when it named one).
-    if (typeof pinned === 'string' && this.key !== pinned) return { ok: false, message: capitalFirst(ANOTHER_DEPLOYMENT) }
+    // Another deployment than the confirm showed: the same outcome as the crew app's `crew-changed` (§16.9 item 10).
+    if (typeof pinned === 'string' && this.key !== pinned) return { ok: false, message: capitalFirst(ANOTHER_DEPLOYMENT), code: 'crew-changed' }
     const mark = isMark(feature)
     if (mark && !this.takesMarks) return { ok: false, message: 'The crew app on this phone shares tracks only.', code: 'not-valid' }
     // A type the crew app doesn't take is never sent.
@@ -2470,7 +2504,7 @@ export class CrewSession {
     // Just before it goes, after its note is kept: still the deployment the confirm showed, or nothing goes and no note stays.
     if (typeof pinned === 'string' && this.key !== pinned) {
       if (!again) await this.dropRecord(id)
-      return { ok: false, message: capitalFirst(ANOTHER_DEPLOYMENT) }
+      return { ok: false, message: capitalFirst(ANOTHER_DEPLOYMENT), code: 'crew-changed' }
     }
     this.setBusy(id, true)
     this.sharing.add(id)
@@ -3297,6 +3331,8 @@ export class CrewSession {
             why ??= KEPT_MOVED
           }
           if (endedNow || !current(f) || !keptStill(f, crewKey)) {
+            // Not sent: not counted as tried either, so it goes once the page is on its deployment again.
+            this.autoTried.delete(f.id)
             recs.delete(id)
             items.splice(
               items.findIndex((i) => i.id === id),
@@ -3868,8 +3904,16 @@ function newerRun(a: RunStamp, b: RunStamp): boolean {
   return laterWins === aLater
 }
 
-/** Trees remembered as gone, at most (the oldest let go first). */
+/** Trees remembered as gone, at most (the oldest let go first); as many replaced versions not known as trees, apart. */
 const MAX_TREES_GONE = 2_000
+
+/** An earlier version named in `replaces`, remembered with the run that named it (a newer one keeps its place). */
+function stampReplaced(gone: Map<string, RunStamp>, id: string, run: CrewList): void {
+  const before = gone.get(id)
+  if (before && !newerRun(run, before)) return
+  gone.set(id, { runSeq: run.runSeq, fromServer: run.fromServer, asOf: run.asOf })
+  while (gone.size > MAX_TREES_GONE) gone.delete(gone.keys().next().value!)
+}
 
 /** Did a run that asked `held` name everything one that asked `run` named? Naming nothing is naming all. */
 function names(held: ListAsk | undefined, run: ListAsk | undefined): boolean {

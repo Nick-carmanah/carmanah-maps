@@ -1737,6 +1737,14 @@ none of them:
   and on a change (said until read), none tried again by itself; and a
   script that doesn't take the field yet, where the tap's own check keeps a
   tap after a change event from reaching the new deployment.
+- `test/crew-sharing-follow-ups.test.ts` (jsdom, §16.9 items 9 and 10): a
+  track shared on another deployment never "the earlier version" here; the
+  remembered trees drawn when the danger trees' run ends without a list; a
+  tree retyped to a plain mark, never held, not drawn again from an older
+  copy; marks whose notes were dropped by a move going once back on their
+  deployment; the page's own late check said as `crew-changed`; a plain
+  Share never doubling what is shared there; and the stand-in's items kept
+  per deployment.
 - `test/crew-writes-deployment-review.test.ts` (jsdom, §16.9 item 10): a
   share noted for the deployment its write named; a Try again and "Share
   this version" across a deployment change (through the rendered sheet);
@@ -2350,16 +2358,19 @@ page.
      shown. A tree goes when a newer run that would have carried it comes
      uncut without it, or when a newer run names it in `replaces` (from a
      cut run too); gone is a word as well, so an older run doesn't bring it
-     back (the page remembers up to 2,000 trees gone). When every run
-     comes cut, whether a tree was taken off can't be told: it stays, and
-     the page says entries couldn't be read, so something taken off may
-     still show. These words live only while the page is open: after a
+     back (the page remembers up to 2,000 trees gone, and as many earlier
+     versions it didn't know as trees, apart). When every run comes with
+     entries the page can't read, whether a tree was taken off can't be
+     told: it stays, and the page says some of the list couldn't be read, so
+     something taken off may still show (a run cut only at the page's
+     reading limit is said as that instead). These words live only while the page is open: after a
      reopen the first run given (your kept copy of before, say) is the
      first word, whatever it says. While both danger-tree switches are off,
      crew-mates' trees aren't asked for, counted or listed; switched on
      again, they are said as being asked for, and drawn by their newest word
-     once the first ask asked with a switch on ends, whatever its outcome
-     (answered, broken, cut or not had). A change of a tree is settled only when what the page then shows of it
+     once a whole run naming them answers, or else as soon as the first
+     danger trees' run asked with a switch on ends without one (with no such
+     run asked, the first such ask), however long the rest's run pages. A change of a tree is settled only when what the page then shows of it
      is that change. For one deployment (a run that names none counts as
      the same), a whole run from your server always takes the place of the
      run of its kind the page holds; one from your kept copy does too,
@@ -2460,8 +2471,21 @@ page.
    and import confirms close, saying the crew app names another deployment
    now (one outcome, the rest counted as not sent, no item said refused).
    For marks that go by themselves, and a followed edit, nothing more is
-   sent and nothing is said refused: they go once the page is on their
-   deployment again. A danger tree's change is said refused until read. A
+   sent and nothing is said refused, whether `crew-changed` or the page's
+   own check stopped them (the deployment moving while their notes were
+   kept, or after): they go the next time the page's own round runs on
+   their deployment, that is when `status()` names it after naming another,
+   a mark is added or changed, or a kind is switched on. A script that
+   answers `crew-changed` while its next `status()` still names the same
+   deployment starts no such round by itself. The page's own late check
+   (the deployment moving while one item's note is kept) has the outcome of
+   `crew-changed`. A plain Share of what is already shared on the
+   deployment shown, where that share stands (live there, not asked to
+   stop, and not known missing from the crew's list), never makes a second
+   copy there: unchanged, it stands as it is (not confirmed: Try again under
+   its id); changed, its new version goes, except for a danger tree given
+   another type here, which goes as a new share while the crew's tree
+   stays. Otherwise it goes as a new share. A danger tree's change is said refused until read. A
    share is noted for the deployment its write named, whatever the page
    knows when the answer comes. A write never goes without a `crewKey`: with none named yet, the
    page waits for `status()`, and with none then, nothing goes. The tap's own
@@ -2475,7 +2499,12 @@ The stand-in plays all of this (`dev/crew-share-standin.ts`), items 9 and 10
 too: a write naming no deployment, or a batch naming two, refused `not-valid`;
 one for another deployment `crew-changed`, whole, with a change event if none
 was fired for the move; the field taken off before anything is kept; what is
-queued goes only to the deployment it was taken for; and with
+queued goes only to the deployment it was taken for, and what it keeps is
+kept per deployment (listed, got and changed there only; `remove(id)` by id
+alone; a `replaces` naming a version on another deployment refused
+`nothing-to-replace`; and, the stand-in's own choice rather than anything
+the script promises, an id taken for one deployment refused as not valid
+for another); and with
 `ignoresCrewKey`, a script that doesn't take it yet. For item 9:
 pages of `pageSize` with `next`, the kinds and types asked for, runs in the
 order things were stored, oldest first, that hold still (one stored during a
