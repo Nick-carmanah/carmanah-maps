@@ -17,7 +17,7 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCrewStandin, STANDIN_MARK_TYPES, STANDIN_MAX_CHANGES, type StandinOptions } from '../dev/crew-share-standin'
-import { readMarkTypes, readStatus, wrapBridge } from '../src/lib/crew/bridge'
+import { readMarkTypes, readStatus, wrapBridge, forDeployment } from '../src/lib/crew/bridge'
 import { memoryKindStore } from '../src/lib/crew/kinds'
 import { buildMarkItem, MARK_TYPES } from '../src/lib/crew/mark-item'
 import { CrewSession, LIST_EVERY_MS, STATUS_EVERY_MS, type CrewSessionOptions } from '../src/lib/crew/session'
@@ -249,8 +249,8 @@ describe('the mark types a script takes bind both sides', () => {
     const share = made.raw.share as (item: unknown) => Promise<unknown>
     const built = buildMarkItem(pin('s1', 'structure'), '00000000-0000-4000-8000-0000000000aa', new Date(T0))
     if (!built.ok) throw new Error(built.message)
-    await expect(share(built.item)).rejects.toMatchObject({ code: 'not-valid' })
-    const tree = JSON.parse(JSON.stringify(built.item))
+    await expect(share(forDeployment(built.item, 'standin-key-1'))).rejects.toMatchObject({ code: 'not-valid' })
+    const tree = JSON.parse(JSON.stringify(forDeployment(built.item, 'standin-key-1')))
     tree.geojson.properties.type = 'safe-tree'
     await expect(share(tree)).rejects.toMatchObject({ code: 'not-valid', message: expect.stringContaining('not on the join’s list') })
   })
@@ -310,7 +310,7 @@ describe('a moved or retyped mark names the version it replaces', () => {
     const theirs = made.crew.state.list!.items.find((i) => i.kind === 'mark' && !i.by.me)!
     const built = buildMarkItem(pin('h2'), '00000000-0000-4000-8000-0000000000bb', new Date(T0), theirs.id)
     if (!built.ok) throw new Error(built.message)
-    await expect((made.raw.share as (i: unknown) => Promise<unknown>)(built.item)).rejects.toMatchObject({ code: 'nothing-to-replace' })
+    await expect((made.raw.share as (i: unknown) => Promise<unknown>)(forDeployment(built.item, 'standin-key-1'))).rejects.toMatchObject({ code: 'nothing-to-replace' })
   })
 })
 

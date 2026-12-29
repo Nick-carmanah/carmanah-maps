@@ -54,6 +54,7 @@ import {
   type ListAsk,
   type ShareItem,
   type WaitingList,
+  forDeployment,
 } from './bridge'
 import { buildTrackItem, trackFingerprint, trackShareProblem, type CrewTrackShape } from './item'
 import { buildMarkItem, isMark, isStayingType, MARK_TYPES, markFingerprint, markShareProblem, markSymbol, type CrewMarkShape } from './mark-item'
@@ -116,6 +117,8 @@ const lowerFirstLetter = (text: string) => text.charAt(0).toLowerCase() + text.s
 const KEPT_MOVED = 'your deployment changed, so the rest weren’t shared: a kind kept shared holds on the deployment you switched it on for.'
 /** The person's own Share stopped because the crew app names another deployment than their confirm showed. */
 export const ANOTHER_DEPLOYMENT = 'the crew app now names another deployment than the one you were shown, so nothing more was sent. Open it again to see who would get them.'
+/** No deployment named yet: a write always names one (§16.9 item 10), so nothing goes. */
+export const NO_DEPLOYMENT_YET = 'The crew app hasn’t said which deployment you’re on yet, so nothing was sent. Try again in a moment.'
 /** After a passing refusal (`unavailable`) of what goes by itself, the first wait before trying again, and the longest. */
 export const HOLD_WAIT_MIN_MS = 30_000
 export const HOLD_WAIT_MAX_MS = 15 * 60_000
@@ -872,7 +875,10 @@ export class CrewSession {
         // Asked with no change told of since: the newest there is, even when it names another deployment itself.
         const fresh = asked === this.changeSeq
         if (status.crewKey !== null) this.statusKey = status.crewKey
+        const keyBefore = this.key
         this.noteKey(status.crewKey, 'status')
+        // Another deployment named: what is kept shared there (and edits of what was shared there) go now, once.
+        if (keyBefore !== undefined && this.key !== keyBefore) this.runAuto()
         this.statusSeq = fresh ? this.changeSeq : asked
         const could = this.snap.status?.canShare === true
         const marksBefore = this.takesMarks
@@ -2120,11 +2126,15 @@ export class CrewSession {
 
   private async sendChange(note: ChangeNote): Promise<ChangeOutcome> {
     if (this.snap.changing.has(note.id)) return { ok: false, code: 'busy', message: 'A change of this tree is already on its way.' }
+    // The deployment the tree was shown on (§16.9 item 10), else the one the crew app names; a write always names one.
+    if (!note.crewKey && this.key === undefined) await this.status()
+    const writeKey = note.crewKey ?? this.key
+    if (!writeKey) return { ok: false, code: 'no-deployment', message: NO_DEPLOYMENT_YET }
     this.setChanging(note.id, true)
     this.handedSeq.set(note.id, this.waitingSeq)
     this.handedListSeq.set(note.id, this.listSeq)
     try {
-      const answer = await this.bridge.share(changeItem(note, { page: this.pageId, mono: this.mono(), clock: this.now() }))
+      const answer = await this.bridge.share(forDeployment(changeItem(note, { page: this.pageId, mono: this.mono(), clock: this.now() }), writeKey))
       if (answer.state === 'sent') {
         // Stored: kept until a list asked from now on says what the tree is now.
         await this.putChange(this.storedNote(note))
@@ -2138,6 +2148,8 @@ export class CrewSession {
     } catch (err) {
       const problem = crewProblem(err)
       const message = (err as Error).message
+      // Another deployment now (§16.9 item 10): refused like any (said until read), and told of a change.
+      if (problem === 'crew-changed') this.changeSeq++
       if (problem === 'gone') {
         // The tree is off the crew's list, or not on this deployment: nothing to change, whatever an earlier try did.
         await this.putChange(this.refusedNote(note, problem, CHANGE_GONE))
@@ -2411,6 +2423,9 @@ export class CrewSession {
    * an earlier try may have gone through.
    */
   async share(feature: UserFeature, again?: ShareRecord, replaces?: string, pinned?: string | null): Promise<ShareOutcome> {
+    // A Try again of a share made for another deployment than the one this confirm showed: that one may have gone there
+    // (it belongs there for good, under its id); what goes now is a new share, with a new id, to the deployment shown.
+    if (again?.crewKey && typeof pinned === 'string' && again.crewKey !== pinned) again = undefined
     if (this.snap.recordsUnreadable)
       return { ok: false, message: 'The phone can’t read what you’ve shared just now, so nothing new is shared. Try again in a moment.' }
     // Only to the deployment the person's confirm showed (`pinned`, when it named one).
@@ -2425,7 +2440,13 @@ export class CrewSession {
     // A mark's new version names the one it replaces, and the crew app takes that one off with it (§16.9).
     const built = mark ? buildMarkItem(feature, id, new Date(this.now()), replacing) : buildTrackItem(feature, id, new Date(this.now()))
     if (!built.ok) return { ok: false, message: built.message, code: built.problem }
-    const crewKey = again?.crewKey ?? this.key
+    // The deployment this write is meant for (§16.9 item 10): a Try again its first try's; else the one the confirm showed;
+    // else the one the crew app names (waited for, when it hasn't said yet). None: nothing goes.
+    if (!again?.crewKey && typeof pinned !== 'string' && this.key === undefined) await this.status()
+    const writeKey = again?.crewKey ?? (typeof pinned === 'string' ? pinned : this.key)
+    if (!writeKey) return { ok: false, message: NO_DEPLOYMENT_YET }
+    // Noted for the deployment it is written for, before and after the answer (one that moved meanwhile isn't it).
+    const crewKey = writeKey
     // A later share of the same thing is always later, even in the same millisecond or after the clock went back: newest is newest.
     const before = this.snap.records.filter((r) => r.featureId === feature.id).reduce((m, r) => Math.max(m, r.sharedAt), -Infinity)
     const rec: ShareRecord = {
@@ -2454,10 +2475,9 @@ export class CrewSession {
     this.setBusy(id, true)
     this.sharing.add(id)
     try {
-      const answer = await this.bridge.share(built.item)
-      // The deployment it was taken on: the one shown when the app answered.
-      const key = this.key ?? rec.crewKey
-      await this.putRecord({ ...rec, state: answer.state, ...(key ? { crewKey: key } : {}) }).catch(() => {})
+      const answer = await this.bridge.share(forDeployment(built.item, writeKey))
+      // Taken on the deployment its write named, whatever the page knows by the time the answer comes.
+      await this.putRecord({ ...rec, state: answer.state, crewKey: writeKey }).catch(() => {})
       if (answer.state === 'waiting') this.queuedBefore.add(id)
       // Taken: an earlier refusal of this one no longer stands.
       if (this.snap.autoRefused.has(feature.id) || this.refusedCode.has(feature.id)) {
@@ -2473,6 +2493,8 @@ export class CrewSession {
       const problem = crewProblem(err)
       // Not refused: it may have gone. Not confirmed, with Try again under the same id.
       if (!wasRefused(problem)) return { ok: true, state: 'sending' }
+      // Another deployment now (§16.9 item 10): told of a change, so no tap relies on a status() answer from before it.
+      if (problem === 'crew-changed') this.changeSeq++
       // Refused. A first try: nothing was shared. Said once, in the app's words; never sent again by itself.
       if (!again) await this.dropRecord(id)
       if (problem === 'nothing-to-replace') {
@@ -2498,11 +2520,16 @@ export class CrewSession {
    * then the crew keeps the old one.
    */
   async shareChanged(feature: UserFeature, old: ShareRecord, pinned?: string | null): Promise<ShareOutcome> {
-    if (!isMark(feature)) return this.share(feature, undefined, old.id, pinned)
-    // A mark names the newest version handed over, sent or not (§16.9 `replaces`).
+    // Shared on another deployment than this confirm showed: a plain share to the one shown; nothing of the other copy is
+    // named or taken off (the confirm said nothing of it).
+    const shown = typeof pinned === 'string' ? pinned : this.key
+    const elsewhere = !!old.crewKey && !!shown && old.crewKey !== shown
+    if (!isMark(feature)) return this.share(feature, undefined, elsewhere ? undefined : old.id, pinned)
+    // A mark names the newest version handed over on this deployment, sent or not (§16.9 `replaces`).
     const newest = this.snap.records
       .filter((r) => r.featureId === feature.id && recordIsMark(r) && !r.refused && this.onThisDeployment(r))
       .sort((a, b) => b.sharedAt - a.sharedAt)[0]
+    if (!newest && elsewhere) return this.share(feature, undefined, undefined, pinned)
     return this.share(feature, undefined, (newest ?? old).id, pinned)
   }
 
@@ -2966,6 +2993,11 @@ export class CrewSession {
         else out.notConfirmed++
         continue
       }
+      // Another deployment now (§16.9 item 10): this one and the rest aren't for the one shown; one outcome, not a refusal each.
+      if (one.code === 'crew-changed') {
+        stop(i, ANOTHER_DEPLOYMENT)
+        break
+      }
       out.ok = false
       out.refused.push({ featureId: f.id, message: one.message, ...(one.code ? { code: one.code } : {}) })
       out.message ??= one.message
@@ -3188,6 +3220,8 @@ export class CrewSession {
       return st && st.canShare && st.crewKey !== null && st.crewKey === this.statusKey ? st.crewKey : null
     }
     const batchSize = this.bridge.shareMany ? BATCH_MAX : 1
+    /** The crew app answered `crew-changed`: the rest isn't for the deployment shown. */
+    let movedAway = false
     let at = 0
     for (; at < features.length; at += batchSize) {
       why = ended()
@@ -3207,6 +3241,11 @@ export class CrewSession {
               ? 'the crew app can’t share right now.'
               : keptMoved)
         if (why || (run.auto && !crewKey)) break
+        // A write always names its deployment (§16.9 item 10): none named, nothing goes.
+        if (!crewKey) {
+          why = 'the crew app hasn’t said which deployment you’re on, so nothing was sent.'
+          break
+        }
         const chunk = features
           .slice(at, at + batchSize)
           .map(current)
@@ -3230,7 +3269,7 @@ export class CrewSession {
             sharedAt: this.now(),
             state: 'sending',
             fingerprint: this.fingerprintOf(f),
-            ...((crewKey ?? this.key) ? { crewKey: (crewKey ?? this.key)! } : {}),
+            crewKey,
           }
           try {
             await this.putRecord(rec)
@@ -3238,7 +3277,7 @@ export class CrewSession {
             refusedNow(f, 'The phone couldn’t keep a note of this share, so nothing was sent. It may be out of space.')
             continue
           }
-          items.push(built.item)
+          items.push(forDeployment(built.item, crewKey))
           recs.set(id, { rec, f })
         }
         // Just before it goes: anything deleted, stopped or switched off meanwhile is left out, and its note goes.
@@ -3274,7 +3313,8 @@ export class CrewSession {
         try {
           if (this.bridge.shareMany) {
             const answers = await this.bridge.shareMany(items)
-            const key = this.key
+            // Taken on the deployment the batch named, whatever the page knows by the time the answer comes.
+            const key = crewKey
             for (const answer of answers) {
               const { rec, f } = recs.get(answer.id)!
               if ('state' in answer) {
@@ -3299,14 +3339,21 @@ export class CrewSession {
               const answer = await this.bridge.share(items[0])
               if (answer.state === 'sent') this.passingTries = 0
               else this.queuedBefore.add(answer.id)
-              const key = this.key
+              const key = crewKey
               await this.putRecord({ ...rec, state: answer.state, ...(key ? { crewKey: key } : {}) }).catch(() => {})
               if (answer.state === 'sent') out.taken++
               else out.waiting++
             } catch (err) {
               const problem = crewProblem(err)
               if (!wasRefused(problem)) out.notConfirmed++
-              else {
+              else if (problem === 'crew-changed') {
+                // As for a batch (below): nothing taken, nothing more sent, nothing tried again by itself.
+                await this.dropRecord(rec.id)
+                this.autoTried.delete(f.id)
+                this.changeSeq++
+                movedAway = true
+                if (run.person || !run.auto) why ??= run.auto ? KEPT_MOVED : ANOTHER_DEPLOYMENT
+              } else {
                 await this.dropRecord(rec.id)
                 const message = (err as Error).message
                 refusedNow(f, problem === 'full' ? `${message} ${FULL_WAY_OUT_MARKS}` : message, problem)
@@ -3315,7 +3362,18 @@ export class CrewSession {
           }
         } catch (err) {
           const problem = crewProblem(err)
-          if (wasRefused(problem)) {
+          if (problem === 'crew-changed') {
+            // Another deployment now (§16.9 item 10): none of it was taken, and nothing more goes to the one shown. Not a hold:
+            // nothing is tried again by itself; a kind kept shared reads as ended for that deployment, as on any change, and
+            // these go once the page is on it again (not counted as tried).
+            for (const { rec, f } of recs.values()) {
+              await this.dropRecord(rec.id)
+              this.autoTried.delete(f.id)
+            }
+            this.changeSeq++
+            movedAway = true
+            if (run.person || !run.auto) why ??= run.auto ? KEPT_MOVED : ANOTHER_DEPLOYMENT
+          } else if (wasRefused(problem)) {
             // The whole call refused: none of it was taken.
             for (const { rec, f } of recs.values()) {
               await this.dropRecord(rec.id)
@@ -3336,6 +3394,7 @@ export class CrewSession {
         this.batchInFlight = null
         release()
       }
+      if (movedAway) break
     }
     // Ended part way: those never tried are counted and said, never dropped without a word.
     notTried += Math.max(0, features.length - at)
@@ -3729,6 +3788,11 @@ export class CrewSession {
       // No take-back: the new version names the newest one handed over, sent or not, and the crew app swaps out
       // whichever version is live as it stores it. The crew has exactly one version, never two, never none (§16.9).
       const out = await this.share(f, undefined, newest.id)
+      // Another deployment now (§16.9 item 10): not said refused; it follows once the page is on its deployment again.
+      if (!out.ok && out.code === 'crew-changed') {
+        this.autoTried.delete(f.id)
+        break
+      }
       if (!out.ok) {
         this.autoRefusedNow(f, out)
         continue

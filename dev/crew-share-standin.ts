@@ -133,12 +133,19 @@ interface Queued {
   change?: { item: string; state: 'danger' | 'safe'; waitedMs: number | null; by: Person }
   /** A mark's new version: the one it takes off as it is stored. */
   replaces?: string
+  /** The deployment it was taken for (§16.9 item 10): it goes there only, however late. */
+  crewKey?: string
 }
 
 export interface StandinState {
   mode: StandinMode
   /** A crew app whose script takes tracks only (no `kinds`): read when the bridge is made. */
   tracksOnly: boolean
+  /**
+   * A script that doesn't take `crewKey` on writes yet (§16.9 item 10): it ignores the field (taking it off) and checks
+   * nothing. Otherwise (and never with tracksOnly) every write must name the deployment it is for.
+   */
+  ignoresCrewKey: boolean
   /** Crew-mates' marks in the made-up deployment (and hostile ones in mode hostile): on the dev page, and in tests that ask. */
   withMarks: boolean
   /** People (by key) whose name is no longer available at all: their items stay, shown with `by: { left: true }`. */
@@ -285,6 +292,7 @@ function defaults(now: number, withMarks: boolean): StandinState {
   return {
     mode: 'signal',
     tracksOnly: false,
+    ignoresCrewKey: false,
     withMarks,
     nameGone: [],
     markTypes: [...STANDIN_MARK_TYPES],
@@ -614,7 +622,10 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
   const save = () => {
     if (persist) localStorage.setItem(CREW_STANDIN_KEY, JSON.stringify(state))
   }
+  /** The deployment a change event was last fired for. */
+  let toldKey = state.crewKey
   const changed = () => {
+    toldKey = state.crewKey
     save()
     try {
       target?.dispatchEvent(new Event('carmanahcrewchange'))
@@ -623,8 +634,30 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
     }
   }
   const refuse = (code: string, message: string) => Promise.reject({ code, message })
+  /**
+   * A write names the deployment it is for (§16.9 item 10): none, or not a text, refused `not-valid`; another than the
+   * one held now, `crew-changed`, nothing kept or sent, and a change event follows if none was fired for that move.
+   */
+  const deploymentRefusal = (item: unknown): Promise<never> | null => {
+    if (state.ignoresCrewKey || state.tracksOnly) return null
+    const key = (item as { crewKey?: unknown } | null)?.crewKey
+    if (typeof key !== 'string' || !key) return refuse('not-valid', 'Stand-in server: a write that doesn’t name the deployment it is for.')
+    if (key === state.crewKey) return null
+    if (toldKey !== state.crewKey) changed()
+    return refuse('crew-changed', 'You’re on another deployment in the crew app now (stand-in), so nothing was kept or sent.')
+  }
+  /** The field is taken off before anything is kept or sent as content: no list() or get() carries it. */
+  const withoutKey = (item: unknown): unknown => {
+    if (!item || typeof item !== 'object' || !('crewKey' in item)) return item
+    const { crewKey: _key, ...rest } = item as Record<string, unknown>
+    void _key
+    return rest
+  }
   const sendWaiting = () => {
+    /** Taken for another deployment than the one held now: it stays, and goes once that one is held again. */
+    const elsewhere = (q: Queued) => !!q.crewKey && q.crewKey !== state.crewKey
     for (const q of state.queue) {
+      if (elsewhere(q)) continue
       if (q.change) {
         // The time it sat in this queue is added to the page's; a clock that went back meanwhile makes it not known.
         if (!q.refused) storeChange(q.id, q.change.item, q.change.state, q.change.by, q.change.waitedMs, now() - Date.parse(q.since))
@@ -644,12 +677,13 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
       }
       if (q.action === 'remove') state.items = state.items.filter((i) => i.id !== q.id && !(state.chains[q.id] !== undefined && state.chains[i.id] === state.chains[q.id]))
     }
-    // What was refused stays until remove(id); the rest has gone.
-    state.queue = state.queue.filter((q) => q.refused)
+    // What was refused stays until remove(id), and what is for another deployment until it is held; the rest has gone.
+    state.queue = state.queue.filter((q) => q.refused || elsewhere(q))
     state.reachedAt = iso(now())
     changed()
   }
   const queue = (q: Queued) => {
+    q = { ...q, crewKey: q.crewKey ?? state.crewKey }
     state.queue = [...state.queue.filter((e) => e.id !== q.id), q]
     save()
     if (state.mode === 'waiting-then-sent' && !timer) {
@@ -686,9 +720,12 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
   }
 
   /** One item, as the crew app's server takes it: refused whole, or taken (sent with signal, else queued). */
-  const shareOne = (item: unknown): unknown => {
+  const shareOne = (named: unknown): unknown => {
     if (state.mode === 'refuse') return refuse(state.refuseCode, `Stand-in refused: ${state.refuseCode}.`)
     if (state.mode === 'not-on-a-crew') return refuse('not-on-a-crew', 'You aren’t on a deployment right now (stand-in).')
+    const elsewhere = deploymentRefusal(named)
+    if (elsewhere) return elsewhere
+    const item = withoutKey(named)
     // A script of version 1 as first agreed takes tracks only.
     if (state.tracksOnly && (item as { kind?: unknown })?.kind !== 'track') return refuse('not-valid', 'Stand-in server: not a track.')
     if ((item as { kind?: unknown })?.kind === 'change') return changeOne(item as Record<string, unknown>)
@@ -766,7 +803,8 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
         if (run && run.fromServer !== online()) return refuse('unavailable', 'Stand-in: the signal changed during this list.')
         const a = run ? { kinds: run.kinds, markTypes: run.markTypes } : asked
         const mine = state.queue
-          .filter((q) => q.action === 'share' && q.item)
+          // Only what was taken for this deployment is in its list.
+          .filter((q) => q.action === 'share' && q.item && (!q.crewKey || q.crewKey === state.crewKey))
           .map((q) => ({ ...q.item!, state: 'waiting' }))
         // A mark's entry carries its type and, whole (§16.9 item 9), its body; a script listing the old way carries no body.
         const typeOfItem = (i: ServerItem) => (i.kind === 'mark' ? { type: typeOf(i), ...(state.oldList ? {} : { geojson: i.geojson }) } : {})
@@ -894,6 +932,14 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
         if (!Array.isArray(items) || items.length > STANDIN_BATCH_MAX) return refuse('not-valid', 'Stand-in server: not a list of up to 100 items.')
         if (state.mode === 'refuse') return refuse(state.refuseCode, `Stand-in refused: ${state.refuseCode}.`)
         if (state.mode === 'not-on-a-crew') return refuse('not-on-a-crew', 'You aren’t on a deployment right now (stand-in).')
+        // One deployment a batch (§16.9 item 10): items naming different ones refused whole as not valid, before anything
+        // is compared or kept; one other than the deployment held now refused whole as crew-changed.
+        if (!state.ignoresCrewKey && items.length) {
+          if (new Set(items.map((i) => (i as { crewKey?: unknown } | null)?.crewKey)).size > 1)
+            return refuse('not-valid', 'Stand-in server: a batch whose items name different deployments.')
+          const elsewhere = deploymentRefusal(items[0])
+          if (elsewhere) return elsewhere
+        }
         return Promise.all(
           items.map((item) =>
             Promise.resolve()

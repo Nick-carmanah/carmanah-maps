@@ -157,8 +157,11 @@ describe('2. "Shared" only when confirmed', () => {
   })
 
   it('a share with no answer found in the server’s list is "Shared" only if that item says sent', async () => {
-    const { crew, standin, raw } = setup({ mode: 'never-answers' })
+    const { crew, standin, raw } = setup()
     await crew.start()
+    // The deployment named once (a write always names one, §16.9 item 10); from then on nothing answers.
+    await vi.advanceTimersByTimeAsync(1_000)
+    standin.setMode('never-answers')
     const sharing = crew.share(track())
     await vi.advanceTimersByTimeAsync(CREW_CALL_MS)
     await sharing
@@ -180,8 +183,11 @@ describe('2. "Shared" only when confirmed', () => {
 
 describe('3. a Try again that is refused keeps the note', () => {
   it('the first try may have gone: the id is kept, with Try again and Stop sharing', async () => {
-    const { crew, store, standin } = setup({ mode: 'never-answers' })
+    const { crew, store, standin } = setup()
     await crew.start()
+    // The deployment named once (a write always names one, §16.9 item 10); from then on nothing answers.
+    await vi.advanceTimersByTimeAsync(1_000)
+    standin.setMode('never-answers')
     const sharing = crew.share(track())
     await vi.advanceTimersByTimeAsync(CREW_CALL_MS)
     await sharing
