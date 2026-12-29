@@ -119,18 +119,18 @@ describe('publish to a bucket folder', () => {
     publishPack(target, packDir)
     expect(readFileSync(join(bucket, 'packs', 'c40983-20261118', 'basemap.pmtiles'), 'utf8')).toBe('x'.repeat(12))
     const catalog = target.getCatalog()
-    expect(catalog.packs).toEqual([
+    expect(catalog?.packs).toEqual([
       expect.objectContaining({ id: 'c40983-20261118', bytes: 20, url: 'packs/c40983-20261118/pack.json' }),
     ])
     // Same pack again: same sizes, skipped; still one entry.
     publishPack(target, packDir)
-    expect(target.getCatalog().packs).toHaveLength(1)
+    expect(target.getCatalog()?.packs).toHaveLength(1)
     // A changed file under the same id is refused.
     writeFileSync(join(packDir, 'basemap.pmtiles'), 'z'.repeat(13))
     writeFileSync(join(packDir, 'pack.json'), manifestJson(manifest({ files: [{ ...manifest().files[0], bytes: 13 }, manifest().files[1]] })))
     expect(() => publishPack(target, packDir)).toThrow(/immutable/)
     removePack(target, 'c40983-20261118')
-    expect(target.getCatalog().packs).toEqual([])
+    expect(target.getCatalog()?.packs).toEqual([])
   })
 
   it('publishes area archives, newest per area', () => {
@@ -147,7 +147,7 @@ describe('publish to a bucket folder', () => {
     writeFileSync(join(area, 'basemap', 'bc', 'b2.pmtiles'), 'b')
     writeFileSync(join(area, 'sources.json'), JSON.stringify({ basemap: [src('basemap/bc/b2.pmtiles')], terrain: [src('terrain/bc/v1.pmtiles')] }))
     publishArea(target, area)
-    const c = target.getCatalog()
+    const c = parseCatalog(target.getCatalog())
     expect(c.sources.basemap.map((s) => s.url)).toEqual(['basemap/bc/b2.pmtiles'])
     expect(c.sources.terrain.map((s) => s.url)).toEqual(['terrain/bc/v1.pmtiles'])
   })

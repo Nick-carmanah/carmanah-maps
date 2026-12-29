@@ -337,14 +337,16 @@ npm run packs:check -- https://pub-XXXX.r2.dev/ --key LICENSE.txt
 
 It checks, for every origin in `r2-cors.json`: the CORS preflight, a
 `Range` read answered with `206` and the exact bytes, the ETag, and the
-cache headers. Once `catalog.json` and an archive are up (§6), run it
-without `--key`: it then also reads the catalog and tests the first
-archive it lists, including that it really is a PMTiles file. Run it again
-after any change in §3.
+cache headers. There is no `catalog.json` to make by hand: the first
+publish (§6) starts it. Once that has put up an archive and the catalog,
+run the check without `--key`: it then also reads the catalog and tests the
+first archive it lists, including that it really is a PMTiles file. Run it
+again after any change in §3.
 
 `upload.ts` refuses to overwrite an immutable file (a different size under
 the same name stops it; the same size is skipped), and checks the size in
-the bucket after each upload.
+the bucket after each upload. If it can't list the folder a file goes in,
+it stops without uploading: it never takes "couldn't look" for "not there".
 
 ---
 
@@ -362,6 +364,44 @@ node scripts/packs/build-pack.ts --area bc
 ```bash
 node scripts/packs/publish.ts --area samples/packs/area-bc
 ```
+
+**The first publish** to a bucket with no `catalog.json` starts one. Every
+publish after that changes the catalog in the bucket as it is: only the
+entry it publishes, replaces or removes (and the `updated` time) changes;
+everything else in the file goes back exactly as it was, satellite imagery
+entries included. It reads the catalog before uploading anything, and again
+just before writing it, so a publish that finished meanwhile is kept.
+
+**If publish stops** because `catalog.json` is there but can't be read
+whole (empty, cut short, not a catalog, or with an entry or list the app
+couldn't read), or because rclone can't list the bucket, it says why and
+stops there: nothing more is uploaded, and `catalog.json` stays as it is.
+It never writes a catalog from one it couldn't read whole: that would drop
+what it couldn't read. If it stops after the uploads (the catalog became
+unreadable meanwhile), the files are up and `catalog.json` wasn't changed:
+publishing again skips the files and finishes. The same if `catalog.json`
+was there before the uploads and is gone after them: no new one is written
+that would list only this publish. `--remove-pack` with an id the catalog
+doesn't list says so and changes nothing.
+
+**To put it right.** If rclone couldn't reach the bucket, try again later.
+If the catalog itself is broken, look at it in the dashboard (**R2 →
+carmanah-maps → Objects → catalog.json**). While you repair it by hand, run
+no publish (and no other upload of `catalog.json`): one that finished in
+between would be lost when your copy goes up.
+
+- Publish named one entry or list: download the file, put that part right,
+  upload it with `node scripts/packs/upload.ts <file> catalog.json`, then
+  publish again.
+- It should list nothing yet: delete it and publish again.
+- It listed maps but can't be read at all: delete it, then publish the base
+  map, terrain and each pack again from the builder's output (`--area`,
+  `--pack`). Their files are already up and are skipped, and the new
+  catalog lists them. Satellite imagery (`sources.imagery`) isn't published
+  that way: add its entry back by hand, taken from `sources.imagery` in the
+  satellite build's `samples/bucket/catalog.json` (or from the broken file,
+  if that part can still be read), as
+  [scripts/imagery/README.md](../scripts/imagery/README.md) "Publish" says.
 
 Refresh rhythm: the vector archive monthly in fire season (OSM edits to
 roads and trails show up), terrain never. Keep the previous vector archive
@@ -390,8 +430,33 @@ The map page reads `catalog.json` from one base URL, set when the app is
 built: `VITE_PACKS_URL`, e.g.
 `VITE_PACKS_URL=https://pub-XXXX.r2.dev/ npm run build:embedded`. Unset,
 the app saves small areas only, straight from OpenFreeMap
-([fire-packs.md §5](fire-packs.md#5-in-the-app)). For the website build, set
-it as a repository variable in the deploy workflow once the bucket is live.
+([fire-packs.md §5](fire-packs.md#5-in-the-app)).
+
+**The test site** takes it from a repository variable of the same name,
+which the deploy workflow (`.github/workflows/deploy.yml`) passes to its
+build:
+
+1. Publish first (§6), and check the bucket from outside with
+   `npm run packs:check` without `--key` (§5). Only then set the variable:
+   set before the bucket has a catalog the app can read, the app says
+   "Hosted offline maps can’t be reached right now, so only small areas can
+   be saved", and saves small areas only.
+2. Open <https://github.com/Nick-carmanah/carmanah-maps> → **Settings** →
+   **Secrets and variables** → **Actions** → **Variables** tab.
+3. **New repository variable**: name `VITE_PACKS_URL`, value the bucket's
+   public address ending in `/`, e.g. `https://pub-XXXX.r2.dev/`.
+4. The next deploy uses it. To deploy now: **Actions → Deploy to GitHub
+   Pages → Run workflow**.
+
+Not set, or empty: the site is built exactly as before, without hosted
+maps. The variable changes where maps come from, not the daily fire data:
+while `PAGES_FEEDS` is on, the site still carries its own copy of that.
+With `PAGES_FEEDS` off, phones read the fire data from this same bucket
+(§9.4), so turn it off only once the bucket's own job is running (§9.3);
+before that, fires would come straight from BC Wildfire Service and heat
+detections would stop updating. The site's origin,
+`https://nick-carmanah.github.io`, is already in `r2-cors.json` (§3.4), so
+a bucket set up as there lets it read the files.
 
 For local testing without R2, `npm run packs:serve` serves a folder laid out
 like the bucket (default `samples/bucket/`, which git ignores) on
