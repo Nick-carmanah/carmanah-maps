@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 /**
  * PR #49's second review (2026-12-29), M1 to M5, each against the reviewed
- * head (7a22030): this file uses only what was there then, so each test
- * fails there on its own point.
+ * head (7a22030): this file uses only what was there then, and each test of
+ * M1 to M5 fails there on its own point; the last (pages of another origin
+ * or deployment) guards what that head already did.
  *
  *  - M1: an ask that ends without a whole list, for any reason, is asked
  *    again by itself, the wait growing after three in a row; danger trees

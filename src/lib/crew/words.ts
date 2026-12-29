@@ -215,10 +215,15 @@ export function listBrokenLine(s: {
   mainHeld: boolean
   dangerFresh: boolean
   dangerCopyAsOf: number | null
+  /** The time of that danger-tree run: said instead of "up to date" while the next ask is further off than the pace, or none waits. */
+  dangerAsOf?: number | null
   againInMinutes: number | null
 }): string {
+  const soon = s.againInMinutes === 0
   const danger = s.dangerFresh
-    ? 'danger trees are up to date'
+    ? soon || s.dangerAsOf == null
+      ? 'danger trees are up to date'
+      : `danger trees are as of ${shortWhen(s.dangerAsOf)}`
     : s.dangerCopyAsOf !== null
       ? `danger trees are as of ${shortWhen(s.dangerCopyAsOf)} (the crew app’s saved copy)`
       : null

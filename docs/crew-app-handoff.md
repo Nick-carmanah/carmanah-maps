@@ -1363,7 +1363,7 @@ minute.
 |---|---|---|
 | `status()` | `{ canShare, why?, audience?, crewKey, asOf, appWaiting, syncNote? }` | `audience` on the confirm sheet; `why` when `canShare` is false; `appWaiting` is the count on ‹ Home; `syncNote` beside the Crew layer's "as of"; `crewKey` compared only. |
 | `share(item)` | `{ id, state: "waiting" \| "sent" }` | Shows "Shared" or "Waiting for signal". |
-| `list()` | `{ asOf, fromServer, crewKey, items: [{ id, kind, by: { label, key, me }, sharedAt, madeAt, state }] }` (agreed in §16.9 item 9: `list({ kinds, markTypes, next })`, pages with `next`, marks whole, danger trees as a run of their own first) | The Crew layer's list. Asked once a minute at most, plus at most one sooner ask a minute (above): never more than twice in any minute, whatever asks for it (one ask is the danger trees' run and the rest's, each of pages, and counts once). |
+| `list()` | `{ asOf, fromServer, crewKey, items: [{ id, kind, by: { label, key, me }, sharedAt, madeAt, state }] }` (agreed in §16.9 item 9: `list({ kinds, markTypes })`, later pages `list({ next })`, marks whole, danger trees as a run of their own first) | The Crew layer's list. Asked once a minute at most, plus at most one sooner ask a minute (above): never more than twice in any minute, whatever asks for it (one ask is the danger trees' run and the rest's, each of pages, and counts once). |
 | `get(id)` | `{ id, kind, geojson }` | Only for crew-mates' tracks about to be drawn, one at a time. Never for a mark. |
 | `remove(id)` | `{ id, state: "waiting" \| "removed" }` | Stop sharing, own items only. |
 | `waiting()` | `[{ id, kind, action: "share" \| "remove", since, refused? }]` | Whether this person's shares and removals have gone yet, and which were refused after they were taken. |
@@ -1714,7 +1714,10 @@ none of them:
   first pages fail asked again by itself, with the wait growing after three,
   back to the pace on a change event or ↻; "up to date" only for the latest
   ask's whole danger-tree run from the server, the kept copy said with its
-  time; the person's own tree read from the newer run; nothing said of
+  time; the person's own tree read from the newer run; with both danger-tree
+  switches off, their own trees read from the rest's run; the person's ↻ in
+  the longer wait; marks drawn once a slow first `status()` says they're
+  taken; nothing said of
   tracks from the danger trees' run alone; a newer type the script names
   asked for with a switch off; the first list on opening beginning with the
   danger trees' run; another origin or another deployment between pages.
@@ -2262,7 +2265,7 @@ page.
      to show what it is.
    - **Pages**: an answer with more carries `next`, a text of at most 256
      characters of letters, digits, `-` and `_` (the page reads one of up to
-     1,024); the page asks `list({ kinds, markTypes, next })` for the
+     1,024); the page asks `list({ next })` for the
      following page, one page at a time (the page
      reads at most 1,000 entries of one page; past that the run isn't
      whole), until an answer has no `next` (or `next: null`). `next` only
@@ -2290,8 +2293,10 @@ page.
      minute's pace. On opening, the first list waits for the first
      `status()` answer, 3 s at most, so that it too begins with the danger
      trees' run; a script that hasn't answered by then gets a list naming
-     nothing, and once `status()` says it takes marks the list is asked
-     again within 5 s. Each run proves something only about what it named: the
+     nothing. When `status()` then first says it takes marks, what is
+     already held is drawn at once (danger trees first), and if the list
+     held didn't carry marks it is asked for again within a minute (the one
+     sooner ask). Each run proves something only about what it named: the
      danger-tree run settles changes of danger trees and takes off only
      danger trees; the other run, when it doesn't name danger trees, does
      neither for them. When both runs have a danger tree (with nothing
@@ -2304,11 +2309,15 @@ page.
      held: the danger trees' run says nothing of them. The first whole and the second broken:
      danger trees as the first says, the rest as before, and the page says
      so: danger trees are said up to date only when this ask's own run of
-     them came whole, uncut and from the server (from the crew app's kept
-     copy, with its time). The first broken and the second whole: the second stands for
+     them came whole, uncut and from the server, and the next ask is due
+     within the pace (once the page waits longer, with that run's time;
+     from the crew app's kept copy, with its time). The first broken and the second whole: the second stands for
      everything it named. The drawing order is the page's (danger trees not
      marked safe first). No danger-tree run when both its switches are off,
-     or when the script's `markTypes` leaves danger trees out.
+     or when the script's `markTypes` leaves danger trees out; the run of
+     them from before is then no longer read, and the person's own trees
+     are read from the newer run that carried them, whichever that is (they
+     come in every run).
    - **Limits.** The page reads at most 20,000 entries in one run, more
      than a deployment holds (your side caps a deployment's marks so a whole
      run always fits, refusing the next share as `full`, in words); past
@@ -2327,8 +2336,11 @@ page.
      be read whole, and asks again by itself, until one comes whole: at the
      pace, and after three asks in a row without a whole list, waiting
      longer each time (doubling, to 10 minutes), back to the pace on a whole
-     list, a change event, signal coming back, or the person's ↻. It says
-     "asked for again" only while an ask is waiting to go. What it said goes
+     list, a change event, signal coming back, or the person's ↻ (which
+     asks at once, at the pace, whatever wait stands); opening the panel or
+     the layer again asks too, when the list had stopped being wanted while
+     it waited. It says "asked for again" only while an ask is waiting to
+     go. What it said, and any longer wait, go
      when the deployment changes. A run is continued with `list({ next })`
      alone: what it asked for goes with its first page. Only a whole run
      from the server for the deployment can show that something is no

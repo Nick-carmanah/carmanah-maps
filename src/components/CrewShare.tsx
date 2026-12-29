@@ -631,7 +631,14 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
           </div>
           {listProblem && <div className="meta">{listProblem.message}</div>}
         </span>
-        <button onClick={() => session.refresh('layer')} aria-label="Ask the crew app again">
+        <button
+          onClick={() => {
+            // The person's own ask: the list at its pace whatever wait stands after failures, and status() too.
+            session.askList()
+            session.refresh('layer')
+          }}
+          aria-label="Ask the crew app again"
+        >
           ↻
         </button>
       </div>
@@ -706,6 +713,7 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
             mainHeld: snap.mainHeld,
             dangerFresh: snap.dangerFresh,
             dangerCopyAsOf: snap.dangerCopyAsOf,
+            dangerAsOf: snap.dangerAsOf,
             againInMinutes:
               snap.listAgainAt === null ? null : snap.listAgainAt - Date.now() > LIST_EVERY_MS + 1000 ? Math.round((snap.listAgainAt - Date.now()) / 60_000) : 0,
           })}

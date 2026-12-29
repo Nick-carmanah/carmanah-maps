@@ -194,6 +194,8 @@ export interface CrewSnapshot {
   dangerFresh: boolean
   /** With listBroken: the latest ask's danger-tree run came whole from the crew app's kept copy, as of this time. */
   dangerCopyAsOf: number | null
+  /** With listBroken: the time of the latest ask's whole danger-tree run (said "as of" once the next ask is further off than the pace). */
+  dangerAsOf: number | null
   /** When the list will be asked again by itself after an ask without a whole list; null when none is waiting. */
   listAgainAt: number | null
   /** A whole list of the other run (all but danger trees) is held for this deployment. */
@@ -646,6 +648,7 @@ export class CrewSession {
       listBroken: false,
       dangerFresh: false,
       dangerCopyAsOf: null,
+      dangerAsOf: null,
       listAgainAt: null,
       mainHeld: false,
       marksNotListed: false,
@@ -793,8 +796,9 @@ export class CrewSession {
     this.statusPacer.ask()
     // Whether this person's shares and changes have gone yet.
     if (this.snap.records.length || this.snap.changes.length) this.waitingPacer.ask()
-    // While the list waits longer after asks in a row that failed, a sheet or the page coming back doesn't ask it sooner.
-    if (this.wantsList() && this.listFails < 3) this.listPacer.ask()
+    // While the list waits longer after asks in a row that failed, a sheet or the page coming back doesn't ask it sooner;
+    // with no such wait pending (the list wasn't wanted when its time came), it is asked again.
+    if (this.wantsList() && (this.listFails < 3 || !this.listRetryTimer)) this.listPacer.ask()
     if (reason === 'online') {
       // Signal again: whatever couldn't be had may be had now.
       this.unavailable.clear()
@@ -873,7 +877,12 @@ export class CrewSession {
         if ((status.canShare && !could) || (this.takesMarks && !marksBefore)) {
           // Crew-mates' marks are wanted now: the list, if it hasn't been asked for at all yet, or soon if it was asked without marks.
           if (this.takesMarks && !marksBefore && this.snap.listAskedAt === null) this.listPacer.ask()
-          else if (this.takesMarks && !marksBefore && this.askedWithoutMarks) this.listSooner()
+          else if (this.takesMarks && !marksBefore) {
+            // What the list held is drawn at once (danger trees first); a list that didn't carry marks is asked again soon.
+            this.redraw()
+            // (A list still on its way, the first one waiting for this answer, isn't asked twice.)
+            if (this.askedWithoutMarks || (this.mainList && !askedFor(this.mainList.asked, '', true))) this.listSooner()
+          }
           this.runAuto()
         }
       },
@@ -942,7 +951,9 @@ export class CrewSession {
     }
     if (key === this.key) return
     this.key = key
-    // What a broken run said, the types seen and the rows kept were of the deployment before.
+    // What a broken run said, the types seen and the rows kept were of the deployment before; so was any wait after failures.
+    this.listFails = 0
+    this.clearListRetry()
     this.typesSeen.clear()
     this.rowTypes.clear()
     if (this.snap.listBroken || this.snap.dangerFresh) this.set({ listBroken: false, dangerFresh: false })
@@ -993,6 +1004,9 @@ export class CrewSession {
         return shown.some((k) => !off.has(k))
       })
       .sort()
+    // The plain pin's switch on, but nothing to name for it (every known type off, no newer type named): all come, and those
+    // switched off are hidden on the page, rather than none.
+    if (!markTypes.length && !off.has('')) return { kinds }
     return { kinds, markTypes }
   }
 
@@ -1052,6 +1066,8 @@ export class CrewSession {
     }
     const rest = await this.oneRun(ask)
     if (this.stopped) return
+    // An ask without a danger trees' run (both its switches off, not taken): the run of before is no longer one to read.
+    if (rest.list && !dangerAsk) this.dangerList = null
     if (rest.list) return this.takeMainRun(rest.list, rest.seq, rest.epoch)
     // Whatever kept it from coming whole (a first page not had, broken half way, another deployment): asked again by itself.
     this.listNotWhole(danger, rest.problem ?? null)
@@ -1075,6 +1091,7 @@ export class CrewSession {
       ...(problem ? { listProblem: problem } : {}),
       dangerFresh: held && danger!.fromServer,
       dangerCopyAsOf: held && !danger!.fromServer ? danger!.asOf : null,
+      dangerAsOf: held ? danger!.asOf : null,
     })
     this.scheduleListRetry(wait)
   }
@@ -1252,7 +1269,9 @@ export class CrewSession {
     const mainTrees = main.items.filter(isTree)
     const dangerTrees = danger.items.filter(isTree)
     let trees: CrewListItem[]
-    if (!askedFor(main.asked, 'danger-tree')) trees = dangerTrees
+    // The person's own come in every run: read from the newer of the two.
+    const own = (i: CrewListItem) => i.by.me
+    if (!askedFor(main.asked, 'danger-tree')) trees = [...dangerTrees.filter((i) => !own(i) || newerRun(danger, main)), ...mainTrees.filter((i) => own(i) && !newerRun(danger, main))]
     else {
       const [newer, older] = newerRun(danger, main) ? [dangerTrees, mainTrees] : [mainTrees, dangerTrees]
       const uncut = (newerRun(danger, main) ? danger : main).skipped === 0
@@ -1751,6 +1770,8 @@ export class CrewSession {
       } else if (
         list.skipped === 0 &&
         askedFor(list.asked, 'danger-tree') &&
+        // Gone only when the page then shows it gone too.
+        shownAs(n.item) === null &&
         list.crewKey !== null &&
         !!n.crewKey &&
         list.crewKey === n.crewKey &&
@@ -3581,9 +3602,9 @@ function newerRun(a: CrewList, b: CrewList): boolean {
   return (a.runSeq ?? 0) > (b.runSeq ?? 0)
 }
 
-/** Did a run that named `asked` ask for this mark type? Naming nothing is asking for all. */
-function askedFor(asked: ListAsk | undefined, type: string): boolean {
+/** Did a run that named `asked` ask for this mark type (any mark type, with `anyType`)? Naming nothing is asking for all. */
+function askedFor(asked: ListAsk | undefined, type: string, anyType = false): boolean {
   if (!asked) return true
   if (asked.kinds && !asked.kinds.includes('mark')) return false
-  return !asked.markTypes || asked.markTypes.includes(type)
+  return !asked.markTypes || (anyType ? asked.markTypes.length > 0 : asked.markTypes.includes(type))
 }
