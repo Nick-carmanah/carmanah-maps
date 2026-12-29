@@ -53,7 +53,12 @@ export const STANDIN_PAGE_HTML = `<!doctype html>
 <h2>What the crew app does</h2>
 <p><select id="mode"></select> <select id="code"></select></p>
 <p><button id="key">Change crewKey (another deployment)</button></p>
+<p><label><input type="checkbox" id="v1"> An older crew app: tracks only (no <code>kinds</code>; takes effect when the map next opens)</label></p>
 <p><button id="send">Send what is waiting now</button><button id="add">A crew-mate shares a track</button></p>
+<p><button id="addmark">A crew-mate shares a mark</button> <select id="marksym"><option value="hotspot">Hotspot</option><option value="danger-tree">Danger tree</option><option value="hazard">Hazard</option></select></p>
+<p><button id="refusewaiting">The server refuses what is waiting (full)</button></p>
+<p><button id="marksafe">A crew-mate marks your newest danger tree safe</button> <button id="leave">You leave the deployment (your items stay, with your name)</button> <button id="forget">Your name is no longer available</button></p>
+<p><label><input type="checkbox" id="fewtypes"> The crew app takes only Hotspot and Danger tree marks (<code>markTypes</code>; takes effect when the map next opens)</label></p>
 <p>Other things waiting in the crew app (the Home count): <button id="less">−</button><span id="other"></span><button id="more">+</button></p>
 <p><button id="reset">Start again</button></p>
 <p><a href="/">Open the map</a></p>
@@ -71,6 +76,7 @@ export const STANDIN_PAGE_HTML = `<!doctype html>
     const s = read()
     mode.value = s.mode || 'signal'
     code.value = s.refuseCode || 'full'
+    document.getElementById('v1').checked = !!s.tracksOnly
     document.getElementById('other').textContent = ' ' + (s.otherWaiting || 0) + ' '
     const h = JSON.parse(localStorage.getItem(HANDOFF) || 'null')
     document.getElementById('who').textContent = h ? 'Signed in as ' + h.ownerId + ', crewShare: ' + h.crewShare : 'Signed out: the map runs as guest, with no sharing.'
@@ -83,6 +89,40 @@ export const STANDIN_PAGE_HTML = `<!doctype html>
     write({ me: { label: owner === 'dev-b' ? 'Person B (stand-in)' : 'Person A (stand-in)', key: 'standin-' + (owner || 'guest') }, items: s.items })
   }
   mode.onchange = () => write({ mode: mode.value })
+  document.getElementById('v1').onchange = (e) => write({ tracksOnly: e.target.checked })
+  document.getElementById('addmark').onclick = () => {
+    const s = read(); const items = s.items || []; const n = items.length + 1
+    const symbol = document.getElementById('marksym').value
+    const now = new Date().toISOString()
+    const lon = Math.round((-120.6 + Math.random() * 0.03) * 1e5) / 1e5, lat = Math.round((50.4 + Math.random() * 0.02) * 1e5) / 1e5
+    items.push({ id: 'standin-addedmark-' + Date.now(), kind: 'mark', by: { label: 'Crew-mate ' + n + ' (stand-in)', key: 'standin-added-' + n }, sharedAt: now, madeAt: now,
+      geojson: { type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties: { kind: 'mark', type: symbol, markedAt: now, v: 1 } } })
+    write({ items })
+  }
+  document.getElementById('refusewaiting').onclick = () => {
+    const s = read()
+    write({ queue: (s.queue || []).map((q) => q.action === 'share' ? { ...q, refused: { code: 'full', message: 'The crew app has no room for more marks on this deployment (stand-in).' } } : q) })
+  }
+  document.getElementById('marksafe').onclick = () => {
+    const s = read(); const items = s.items || []
+    const mine = items.filter((i) => i.by && i.by.key === (s.me && s.me.key) && i.kind === 'mark' && i.geojson && i.geojson.properties && i.geojson.properties.type === 'danger-tree')
+    const last = mine[mine.length - 1]
+    if (!last) return
+    const now = new Date().toISOString()
+    const changes = { ...(s.changes || {}) }
+    changes[last.id] = [...(changes[last.id] || []), { id: 'standin-change-' + Date.now(), state: 'safe', by: { label: 'Crew-mate B (stand-in)', key: 'standin-person-b' }, madeAt: now, storedAt: now }]
+    write({ changes })
+  }
+  document.getElementById('leave').onclick = () => {
+    write({ crewKey: 'standin-key-left-' + Date.now() })
+  }
+  document.getElementById('forget').onclick = () => {
+    const s = read()
+    write({ nameGone: [...(s.nameGone || []), s.me && s.me.key].filter(Boolean) })
+  }
+  const few = document.getElementById('fewtypes')
+  few.checked = Array.isArray(read().markTypes) && read().markTypes.length === 2
+  few.onchange = () => write({ markTypes: few.checked ? ['hotspot', 'danger-tree'] : undefined })
   code.onchange = () => write({ refuseCode: code.value })
   document.getElementById('key').onclick = () => { const s = read(); write({ crewKey: 'standin-key-' + Date.now() }) }
   document.getElementById('send').onclick = () => {

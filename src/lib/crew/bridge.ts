@@ -19,6 +19,8 @@ import { EMBEDDED } from '../embedded'
 import { crewShareWanted } from './wanted'
 export { crewShareWanted } from './wanted'
 import { checkCrewTrack, type CrewItem, type CrewTrackShape } from './item'
+import { checkCrewMark, isMarkType, type CrewMarkItem, type CrewMarkShape } from './mark-item'
+import { CONDITIONS, hasCondition, type Condition, type CrewChangeItem } from './condition'
 import { cleanId, cleanText, count, field, isoTime, isRecord, listOf, opaqueKey } from './untrusted'
 
 /** The crew app's script, at a fixed address, never one read from data. */
@@ -34,8 +36,21 @@ export const CREW_LOAD_MS = 10_000
 /** The optional event on `window` when something changed. */
 export const CREW_CHANGE_EVENT = 'carmanahcrewchange'
 
+/**
+ * The kinds of item the join names (§16.9, a proposal). `status()` says which
+ * this script takes (`kinds`); an answer without it is from a script of
+ * version 1 as first agreed, which takes tracks only. A new kind is a new
+ * entry in the join, never free text.
+ */
+export const ITEM_KINDS = ['track', 'mark'] as const
+export type ItemKind = (typeof ITEM_KINDS)[number]
+/** What a script whose status() doesn't say takes. */
+export const V1_KINDS: ReadonlySet<ItemKind> = new Set<ItemKind>(['track'])
+/** Most items in one shareMany() (§16.9). */
+export const BATCH_MAX = 100
+
 /** Refusals the join defines; anything else the app says is `unavailable`. */
-export const REFUSAL_CODES = ['unavailable', 'not-on-a-crew', 'too-big', 'not-allowed', 'gone', 'not-valid', 'full'] as const
+export const REFUSAL_CODES = ['unavailable', 'not-on-a-crew', 'too-big', 'not-allowed', 'gone', 'not-valid', 'full', 'nothing-to-replace'] as const
 export type RefusalCode = (typeof REFUSAL_CODES)[number]
 /**
  * Why a call came to nothing: the app refused (one of the join's codes), it
@@ -62,6 +77,7 @@ const OWN_WORDS: Record<CrewProblem, string> = {
   gone: 'That isn’t there any more.',
   'not-valid': 'The crew app couldn’t take this.',
   full: 'The crew app has no room for more right now.',
+  'nothing-to-replace': 'What this replaces isn’t shared any more.',
   'no-answer': 'The crew app didn’t answer. Try again in a moment.',
   nonsense: 'The crew app’s answer couldn’t be read.',
   broken: 'The crew app’s script ran into a problem.',
@@ -101,13 +117,32 @@ export interface CrewStatus {
   appWaiting: number
   /** The app's own note on when what waits will be sent, shown beside the list's time. */
   syncNote?: string
+  /** The kinds this script takes (`kinds`), tracks only when it doesn't say. */
+  kinds: ReadonlySet<ItemKind>
+  /**
+   * The mark types this script takes (`markTypes`, keys of the join's fixed
+   * list that this page knows too). The page offers, counts and sends only
+   * these. None given: none (anything else could be refused in bulk).
+   */
+  markTypes: ReadonlySet<string>
 }
 
 export interface CrewListItem {
   id: string
-  /** 'track' today; others are kept open for later and not drawn. */
+  /** 'track' or 'mark'; others are kept open for later and not drawn. */
   kind: string
-  by: { label: string; key: string; me: boolean }
+  /** A mark's type, from its entry's `type` (one of MARK_TYPES), or '' for one this page doesn't know and for anything that isn't a mark. */
+  symbol?: string
+  /** A danger tree's condition as the crew sees it (§16.9), with the newest change's who and when; undefined for other kinds. */
+  condition?: CrewCondition
+  /** The crew app says this person may change its condition (danger ↔ safe). */
+  canChange?: boolean
+  /**
+   * `left`: no name and no key to go by: `by: { left: true }` (the name is no
+   * longer available at all), or a mark that came without a usable key. Never
+   * this person's own. `noName`: no name to show (said as "no name given").
+   */
+  by: { label: string; key: string; me: boolean; left?: boolean; noName?: boolean }
   sharedAt: number | null
   madeAt: number | null
   state: string
@@ -121,19 +156,34 @@ export interface CrewList {
   items: CrewListItem[]
   /** Headers left out: unreadable, or past LIST_MAX. */
   skipped: number
+  /** Of those, past LIST_MAX: the list was longer than the page reads (said on screen). */
+  cut: number
 }
 
-export interface CrewBody {
-  id: string
-  kind: 'track'
-  track: CrewTrackShape
+/** A tree's condition, from the list: the state the crew sees (the newest change's), and that change's who and when. */
+export interface CrewCondition {
+  state: Condition
+  /** Who made the standing change, as the app names them; undefined with no change yet or no name given. */
+  by?: string
+  /** The standing change came as `by: { left: true }`: its maker's name is no longer available. Worded as "no name given". */
+  byLeft?: boolean
+  /** When the newest change was made, and stored. */
+  madeAt: number | null
+  storedAt: number | null
 }
+
+export type CrewBody = { id: string; kind: 'track'; track: CrewTrackShape } | { id: string; kind: 'mark'; mark: CrewMarkShape }
+
+/** One `share(item)`: a track (item.ts), a mark (mark-item.ts), or a change of a tree's condition (condition.ts). */
+export type ShareItem = CrewItem | CrewMarkItem | CrewChangeItem
 
 export interface WaitingEntry {
   id: string
   kind: string
   action: 'share' | 'remove'
   since: number | null
+  /** A share the crew app refused after it took it: one of the join's codes and its words. It stays until the page calls remove(id). */
+  refused?: { code: RefusalCode; message: string }
 }
 
 /** What the app holds to send. `complete` is false when an entry couldn't be read or the list was cut off:
@@ -148,6 +198,9 @@ export interface ShareAnswer {
   state: 'waiting' | 'sent'
 }
 
+/** One item's outcome in a shareMany(): taken (as share() answers), refused with a code and words, or not answered. */
+export type BatchOutcome = ShareAnswer | { id: string; refused: CrewError } | { id: string; unknown: true }
+
 export interface RemoveAnswer {
   id: string
   state: 'waiting' | 'removed'
@@ -156,7 +209,9 @@ export interface RemoveAnswer {
 /** The bridge as this page uses it: every call limited in time and checked. */
 export interface CrewBridge {
   status(): Promise<CrewStatus>
-  share(item: CrewItem): Promise<ShareAnswer>
+  share(item: ShareItem): Promise<ShareAnswer>
+  /** Up to BATCH_MAX items in one call, each with its own outcome; only from a script that has it (§16.9). */
+  shareMany?: (items: ShareItem[]) => Promise<BatchOutcome[]>
   list(): Promise<CrewList>
   get(id: string): Promise<CrewBody>
   remove(id: string): Promise<RemoveAnswer>
@@ -166,6 +221,8 @@ export interface CrewBridge {
 }
 
 const METHODS = ['status', 'share', 'list', 'get', 'remove', 'waiting'] as const
+/** Calls a script may have besides the six (§16.9). */
+type Method = (typeof METHODS)[number] | 'shareMany'
 
 /** A refusal, read from whatever the call rejected with. */
 export function refusal(reason: unknown): CrewError {
@@ -194,7 +251,7 @@ const realTimers: Timers = {
  */
 function limited<T>(
   bridge: Record<string, unknown>,
-  method: (typeof METHODS)[number],
+  method: Method,
   args: unknown[],
   read: (answer: unknown) => T,
   limitMs: number,
@@ -255,26 +312,99 @@ export function readStatus(value: unknown, now = Date.now()): CrewStatus {
     asOf: isoTime(field(value, 'asOf'), now),
     appWaiting: count(field(value, 'appWaiting'), 999),
     syncNote: cleanText(field(value, 'syncNote'), MESSAGE_MAX),
+    kinds: readKinds(field(value, 'kinds')),
+    markTypes: readMarkTypes(field(value, 'markTypes')),
   }
 }
+
+/** The mark types a script says it takes: keys of the join's list this page knows; anything else is left out. Missing or unreadable: none. */
+export function readMarkTypes(value: unknown): ReadonlySet<string> {
+  const list = listOf(value, 500)
+  const out = new Set<string>()
+  for (const k of list?.items ?? []) if (isMarkType(k)) out.add(k)
+  return out
+}
+
+/**
+ * Who shared or changed something when no name comes with it: none given, or
+ * `by: { left: true }`, which the crew app sends when the name is no longer
+ * available at all. Never worded as "no longer on the crew": someone who has
+ * only come off the crew keeps their name.
+ */
+export const NO_NAME_LABEL = 'A crew-mate (no name given)'
+/** The look (colour) all marks with no name and no key share. */
+export const LEFT_KEY = '~left'
 
 function readListItem(value: unknown, now: number): CrewListItem | null {
   const id = cleanId(field(value, 'id'))
   const kind = cleanId(field(value, 'kind'))
   const by = field(value, 'by')
-  const key = opaqueKey(field(by, 'key'))
+  // A maker whose name is no longer available comes with no name and no key (§16.9): kept, as such.
+  const left = field(by, 'left') === true
+  const given = opaqueKey(field(by, 'key'))
+  // A mark never vanishes for a missing or unreadable `by`: shown as no name given, never as this person's own. A track as first agreed.
+  const key = given ?? (left || kind === 'mark' ? LEFT_KEY : undefined)
   if (!id || !kind || !key) return null
+  const type = field(value, 'type')
+  const symbol = kind === 'mark' && isMarkType(type) ? type : ''
   return {
     id,
     kind,
-    by: {
-      label: cleanText(field(by, 'label'), LABEL_MAX) ?? 'A crew-mate',
-      key,
-      me: field(by, 'me') === true,
-    },
+    symbol,
+    ...(hasCondition(symbol) ? { condition: readCondition(value, now), canChange: field(value, 'canChange') === true } : {}),
+    by: byOf(by, left || !given, key),
     sharedAt: isoTime(field(value, 'sharedAt'), now),
     madeAt: isoTime(field(value, 'madeAt'), now),
     state: cleanId(field(value, 'state')) ?? '',
+  }
+}
+
+/** Changes of one tree read at most; a longer list reads as danger (its last change isn't read). */
+export const CHANGES_MAX = 500
+
+/**
+ * A tree's condition from its list entry. The standing change is the last
+ * one in `changes`, in the script's order (§16.9): the page never picks one
+ * by a clock. The tree reads safe only when `condition` says "safe" and that
+ * last change says "safe" too, with who and when; anything else (no change,
+ * a last change that says danger, one that can't be read, a list of changes
+ * longer than the page reads) is danger: a tree never reads safe on a guess.
+ */
+function readCondition(value: unknown, now: number): CrewCondition {
+  const said = field(value, 'condition')
+  const changes = listOf(field(value, 'changes'), CHANGES_MAX)
+  const raw = changes && changes.more === 0 && changes.items.length ? changes.items[changes.items.length - 1] : undefined
+  const lastState = field(raw, 'state')
+  const last = (CONDITIONS as readonly unknown[]).includes(lastState) ? (lastState as Condition) : null
+  const state: Condition = said === 'safe' && last === 'safe' ? 'safe' : 'danger'
+  // Who and when only from the change that made it what it is now.
+  if (!raw || last !== state) return { state, madeAt: null, storedAt: null }
+  const by = field(raw, 'by')
+  const left = field(by, 'left') === true
+  const label = left ? undefined : cleanText(field(by, 'label'), LABEL_MAX)
+  return {
+    state,
+    ...(label ? { by: label } : {}),
+    ...(left ? { byLeft: true } : {}),
+    madeAt: isoTime(field(raw, 'madeAt'), now),
+    storedAt: isoTime(field(raw, 'storedAt'), now),
+  }
+}
+
+
+/**
+ * Who, as the list says: their name as text, or "no name given" (never
+ * empty, never guessed). `nameless`: `left: true`, or a mark with no usable
+ * key: never this person's own, and no name shown.
+ */
+function byOf(by: unknown, nameless: boolean, key: string): CrewListItem['by'] {
+  const label = nameless ? undefined : cleanText(field(by, 'label'), LABEL_MAX)
+  return {
+    label: label ?? (nameless ? NO_NAME_LABEL : 'A crew-mate'),
+    key,
+    me: !nameless && field(by, 'me') === true,
+    ...(nameless ? { left: true } : {}),
+    ...(label ? {} : { noName: true }),
   }
 }
 
@@ -300,13 +430,30 @@ export function readList(value: unknown, now = Date.now()): CrewList {
     crewKey: opaqueKey(field(value, 'crewKey')) ?? null,
     items,
     skipped,
+    cut: list.more,
   }
 }
 
 function readBody(id: string, value: unknown, now: number): CrewBody {
   if (field(value, 'id') !== id) throw new Error('get: another id')
-  if (field(value, 'kind') !== 'track') throw new Error('get: not a track')
-  return { id, kind: 'track', track: checkCrewTrack(field(value, 'geojson'), now) }
+  const kind = field(value, 'kind')
+  if (kind === 'track') return { id, kind: 'track', track: checkCrewTrack(field(value, 'geojson'), now) }
+  if (kind === 'mark') return { id, kind: 'mark', mark: checkCrewMark(field(value, 'geojson'), now) }
+  throw new Error('get: not a kind this page draws')
+}
+
+/**
+ * The kinds a script takes, from status()'s `kinds`: a list naming 'track',
+ * 'mark' or both. Without it (a script of version 1 as first agreed): tracks
+ * only. Anything unreadable there: tracks only too, never more.
+ */
+export function readKinds(value: unknown): ReadonlySet<ItemKind> {
+  if (value === undefined) return V1_KINDS
+  const list = listOf(value, 16)
+  if (!list) return V1_KINDS
+  const out = new Set<ItemKind>()
+  for (const k of list.items) if ((ITEM_KINDS as readonly unknown[]).includes(k)) out.add(k as ItemKind)
+  return out.size ? out : V1_KINDS
 }
 
 function readWaiting(value: unknown, now: number): WaitingList {
@@ -321,9 +468,36 @@ function readWaiting(value: unknown, now: number): WaitingList {
       complete = false
       continue
     }
-    entries.push({ id, kind: cleanId(field(raw, 'kind')) ?? '', action, since: isoTime(field(raw, 'since'), now) })
+    // A share refused after the app took it: the code (one of the join's) and words, kept until the page calls remove(id).
+    const outcome = field(raw, 'refused')
+    const code = field(outcome, 'code')
+    const refused =
+      action === 'share' && (REFUSAL_CODES as readonly unknown[]).includes(code)
+        ? { code: code as RefusalCode, message: cleanText(field(outcome, 'message'), MESSAGE_MAX) ?? OWN_WORDS[code as RefusalCode] }
+        : undefined
+    entries.push({ id, kind: cleanId(field(raw, 'kind')) ?? '', action, since: isoTime(field(raw, 'since'), now), ...(refused ? { refused } : {}) })
   }
   return { entries, complete }
+}
+
+/** A shareMany() answer: one outcome per item asked, in the items' order; an item the answer leaves out is not known. */
+function readBatch(items: readonly ShareItem[], value: unknown): BatchOutcome[] {
+  const list = listOf(value, BATCH_MAX * 2)
+  if (!list) throw new Error('shareMany: not a list')
+  const byId = new Map<string, unknown>()
+  for (const raw of list.items) {
+    const id = cleanId(field(raw, 'id'))
+    if (id && !byId.has(id)) byId.set(id, raw)
+  }
+  return items.map((item): BatchOutcome => {
+    const raw = byId.get(item.id)
+    if (raw === undefined) return { id: item.id, unknown: true }
+    const state = field(raw, 'state')
+    if (state === 'waiting' || state === 'sent') return { id: item.id, state }
+    const refused = field(raw, 'refused')
+    if ((REFUSAL_CODES as readonly unknown[]).includes(field(refused, 'code'))) return { id: item.id, refused: refusal(refused) }
+    return { id: item.id, unknown: true }
+  })
 }
 
 function readAnswer<S extends string>(id: string, value: unknown, states: readonly S[]): { id: string; state: S } {
@@ -347,12 +521,21 @@ export function wrapBridge(
     const bridge = raw as Record<string, unknown>
     if (field(bridge, 'version') !== CREW_VERSION) return null
     for (const m of METHODS) if (typeof field(bridge, m) !== 'function') return null
-    const call = <T>(m: (typeof METHODS)[number], args: unknown[], read: (v: unknown) => T) =>
+    const call = <T>(m: Method, args: unknown[], read: (v: unknown) => T) =>
       limited(bridge, m, args, read, limitMs, timers)
+    const many = typeof field(bridge, 'shareMany') === 'function'
     return {
       status: () => call('status', [], (v) => readStatus(v)),
       // A copy: nothing the script does to it can change ours.
       share: (item) => call('share', [JSON.parse(JSON.stringify(item))], (v) => readAnswer(item.id, v, ['waiting', 'sent'] as const)),
+      ...(many
+        ? {
+            shareMany: (items: ShareItem[]) =>
+              items.length > BATCH_MAX
+                ? Promise.reject(new CrewError('broken'))
+                : call('shareMany', [JSON.parse(JSON.stringify(items))], (v) => readBatch(items, v)),
+          }
+        : {}),
       list: () => call('list', [], (v) => readList(v)),
       get: (id) => call('get', [id], (v) => readBody(id, v, Date.now())),
       remove: (id) => call('remove', [id], (v) => readAnswer(id, v, ['waiting', 'removed'] as const)),

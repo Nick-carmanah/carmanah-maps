@@ -6,9 +6,20 @@ import { CREW_PATTERNS, type CrewStyle } from '../lib/crew/styles'
 import {
   asOfLine,
   audienceLine,
+  countOf,
+  CREW_PROMISE,
   crewTrackTitle,
   emptyListLine,
+  keptLine,
   LONG_WAITS,
+  DANGER_TREE_NOTE,
+  MARK_DELETES,
+  markEditsWords,
+  MARK_WHAT_IS_SENT,
+  MARK_WHERE,
+  staysWords,
+  conditionLine,
+  SAFE_NOT_ASSESSMENT,
   myShareWord,
   olderLine,
   SHARE_PROMISE,
@@ -17,7 +28,11 @@ import {
   shortWhen,
   WHAT_IS_SENT,
 } from '../lib/crew/words'
+import { kindLabel, kindOf, kindSymbol, kindWords, markKind } from '../lib/crew/kinds'
+import { isStayingType } from '../lib/crew/mark-item'
 import type { UserFeature } from '../lib/features'
+import SymbolIcon from './SymbolIcon'
+import { CrewKindsSheet, TreeConditionControls } from './CrewKinds'
 import { formatDistance } from '../lib/units'
 import { useBackLayer } from '../hooks/useBackLayer'
 import './crew.css'
@@ -61,40 +76,147 @@ interface Said {
 
 const aboutOf = (view: ShareView) => (view.kind === 'shared' ? `${view.record.id}:${view.state}:${view.busy}` : view.kind)
 
-/** In a saved track's sheet: Share with crew, or how its share stands, with what can be done about it. */
+/** What a confirm sheet says for one mark, before anything is sent. */
+export function markConfirmLines(type: string, many: string): string[] {
+  return [
+    MARK_WHAT_IS_SENT,
+    markEditsWords(isStayingType(type)),
+    isStayingType(type) ? staysWords(many) : MARK_DELETES,
+    ...(type === 'danger-tree' ? [DANGER_TREE_NOTE] : []),
+    MARK_WHERE,
+    LONG_WAITS,
+  ]
+}
+
+/** In a saved track's or a mark's sheet: Share with crew, or how its share stands, with what can be done about it. */
 export function CrewShareSection({ feature, view, session, status }: SectionProps) {
   const [confirm, setConfirm] = useState<null | 'new' | 'changed' | 'again'>(null)
   const [said, setSaid] = useState<Said | null>(null)
   const [armed, arm, disarm] = useArmed()
+  const [kindsOpen, setKindsOpen] = useState(false)
   // The sheet opening is one of the times to ask the crew app again.
   useEffect(() => session.refresh('sheet'), [session])
+  const isMark = view.kind !== 'unknown' && view.item === 'mark'
+  const thing = isMark ? 'mark' : 'track'
+  const kind = kindOf(feature)
+  // A shared danger tree given another type here is still the crew's danger tree: its words are a danger tree's.
+  const sharedAs = view.kind === 'shared' && view.retyped ? (view.record.symbol ?? '') : ''
+  const kindName = sharedAs ? kindWords(markKind(sharedAs)) : kind ? kindWords(kind) : 'marks'
+  const type = sharedAs || (kind ? kindSymbol(kind) : '')
+  const stays = isMark && (view.kind === 'shared' ? !!view.stays : isStayingType(type))
 
   /** Say the result against the share as it is once the call is done. */
   const say = (text: string, error: boolean) => setSaid({ text, error, about: aboutOf(session.view(feature)) })
   const stop = async (id: string) => {
     disarm()
-    const out = await session.stopSharing(id)
+    if (isMark) {
+      // Every version of this mark on this deployment (a move with no signal can leave two), and nothing of it goes again by itself.
+      const all = await session.stopMark(feature.id)
+      if (!all.ok) {
+        // The crew app's own words for a refusal of the join's (cleaned in bridge.ts), else ours.
+        const appWords = all.code === 'no-answer' ? undefined : all.message
+        say(appWords ?? 'The crew app didn’t answer, so stopping isn’t confirmed: the crew may still have it. Stop again.', true)
+      }
+      else if (all.waiting) say('Stopping: the crew app does it when it has signal.', false)
+      else say(stays ? 'Taken off for the crew. It stays on your map.' : 'Stopped sharing. The crew no longer gets this mark.', false)
+      return
+    }
+    // Tapped here: a mark whose kind is kept shared is left out of it from now on.
+    const out = await session.stopSharing(id, { byPerson: true })
     if (!out.ok) say(out.code === 'no-answer' ? 'The crew app didn’t answer, so stopping isn’t confirmed.' : out.message, true)
-    else say(out.removed ? 'Stopped sharing. The crew no longer gets this track.' : 'Stopping: the crew app does it when it has signal.', false)
+    else
+      say(
+        out.removed
+          ? stays
+            ? 'Taken off for the crew. It stays on your map.'
+            : `Stopped sharing. The crew no longer gets this ${thing}.`
+          : 'Stopping: the crew app does it when it has signal.',
+        false,
+      )
   }
+  /** Said before the first share of a mark: the crew never reads its name or notes. */
+  const textStays = isMark ? <div className="crew-note">{MARK_WHAT_IS_SENT}</div> : null
+  const assessment = isMark && type === 'danger-tree' ? <div className="crew-note">{DANGER_TREE_NOTE}</div> : null
 
   let body
   if (view.kind === 'unknown') {
     body = (
       <div className="crew-note crew-cannot">
-        The phone can’t read which of your tracks are shared just now, so nothing new is shared. Try again in a moment.
+        The phone can’t read what you’ve shared just now, so nothing new is shared. Try again in a moment.
       </div>
     )
   } else if (view.kind === 'none' && view.problem) {
     // The crew app would refuse it: say why, and offer nothing to tap.
     body = <div className="crew-note crew-cannot">{view.problem}</div>
+  } else if (view.kind === 'none' && view.kept === 'pending') {
+    // Its kind is kept shared: it goes once the person is done with it.
+    body = (
+      <>
+        <div className="crew-state" role="status">
+          <span className="crew-state-word">Shared when you close this</span>
+          <span>Your {kindName} are kept shared on this deployment, so this one goes to the crew when you close this sheet.</span>
+        </div>
+        {textStays}
+        <div className="crew-actions">
+          <button className="btn" onClick={() => void session.leaveOut(feature.id)}>
+            Don’t share this one
+          </button>
+        </div>
+        <div className="crew-note">{CREW_PROMISE}</div>
+      </>
+    )
   } else if (view.kind === 'none') {
     body = (
       <>
+        {view.kept === 'stopped' && (
+          <div className="crew-note">Not shared: you stopped sharing this one. Your other {kindName} are kept shared.</div>
+        )}
+        {view.kept === 'held' && view.held && !view.replaceGone && <div className="crew-note">Not shared by itself: {view.held}</div>}
+        {view.kept === 'held' && view.held && view.replaceGone && (
+          <div className="crew-note" role="status">
+            {view.held}
+          </div>
+        )}
+        {view.refused && !view.replaceGone && (
+          <div className="crew-note" role="status">
+            Not shared: the crew app refused it. {view.refused}
+          </div>
+        )}
+        {view.replaceGone && view.refused && (
+          <div className="crew-note" role="status">
+            {view.refused}
+          </div>
+        )}
         <button className="btn primary crew-share-btn" onClick={() => setConfirm('new')}>
-          Share with crew
+          {view.replaceGone ? 'Share it as it is now' : 'Share with crew'}
         </button>
-        <div className="crew-note">{SHARE_PROMISE}</div>
+        {textStays}
+        {assessment}
+        <div className="crew-note">{isMark ? CREW_PROMISE : SHARE_PROMISE}</div>
+      </>
+    )
+  } else if (view.elsewhere) {
+    // Shared on another deployment: nothing about it is known here, and Stop can't reach it from here.
+    const problem = session.problemOf(feature)
+    const stopping = view.state === 'removing' || view.state === 'stopping'
+    body = (
+      <>
+        <div className="crew-state" role="status">
+          <span className="crew-state-word">{stopping ? 'Being stopped on another deployment' : 'Shared on another deployment'}</span>
+          <span>
+            {stopping
+              ? `You asked to stop sharing this ${thing} on another deployment than the one the crew app shows now; whether it has gone is known only there. To stop it again, go back to that deployment.`
+              : `You shared this ${thing} on another deployment than the one the crew app shows now, so nothing about it is known here. To stop it there, go back to that deployment.`}
+          </span>
+        </div>
+        {problem ? (
+          <div className="crew-note crew-cannot">{problem}</div>
+        ) : (
+          <button className="btn primary crew-share-btn" onClick={() => setConfirm('new')}>
+            Share with this crew
+          </button>
+        )}
+        {textStays}
       </>
     )
   } else {
@@ -110,27 +232,81 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
             {sent ? `Shared ${shortWhen(record.sharedAt)}.` : `You tapped Share at ${shortWhen(record.sharedAt)}.`}
           </span>
         </div>
-        {changed && live && (
+        {isMark && view.kept && live && <div className="crew-note">Kept shared with your {kindName} on this deployment.</div>}
+        {isMark && live && <div className="crew-note">The crew gets its type, place and time; its name and notes stay on this phone.</div>}
+        {changed && live && isMark && !view.changeRefused && !view.retyped && <EditLine outcome={session.editOutcome(feature, record)} />}
+        {changed && live && isMark && view.changeRefused && (
+          <div className="crew-note">
+            Your change couldn’t be sent: {view.changeRefused} {sent ? 'The crew has it as it was.' : 'What you shared before stays as it was.'}
+          </div>
+        )}
+        {changed && live && !isMark && (
           <div className="crew-note">
             {sent ? 'Changed since you shared it: the crew has it as it was then.' : 'Changed since you tapped Share.'}
           </div>
         )}
-        {older.length > 0 && <div className="crew-note crew-older">{olderLine(view)}</div>}
-        {live && <div className="crew-note">If you delete this track, the crew keeps it until you stop sharing it.</div>}
+        {older.length > 0 && olderLine(view) && <div className="crew-note crew-older">{olderLine(view)}</div>}
+        {live && !isMark && <div className="crew-note">If you delete this track, the crew keeps it until you stop sharing it.</div>}
+        {live && isMark && !stays && <div className="crew-note">Deleting it stops sharing it with the crew too.</div>}
+        {live && stays && view.retyped && (
+          <div className="crew-note" role="status">
+            {view.condition ? (
+              <>
+                You gave this pin another type on this phone. The crew’s list still has it as{' '}
+                {view.condition.state === 'safe' ? 'a safe tree' : 'a danger tree'} where you shared it: changing its type here doesn’t change it
+                for them.{' '}
+                {view.canChange
+                  ? `For the crew, ${session.conditionShownFor(view) === 'safe' ? 'mark it a danger tree again' : 'mark it safe'} or take it off for the crew below.`
+                  : 'To take it off for the crew, use the button below.'}
+              </>
+            ) : (
+              <>
+                You gave this pin another type on this phone. What you shared was a danger tree, and changing its type here doesn’t change what goes
+                to the crew. To take it off for the crew, use the button below.
+              </>
+            )}
+          </div>
+        )}
+        {live && stays && <div className="crew-note">{staysWords(kindName)} To take this one off for everyone, use the button below.</div>}
+        {/* What the crew sees: only the crew's list says, with when it was made; nothing before the list has it. */}
+        {live && stays && view.condition && (
+          <div className="crew-state" role="status">
+            <span>
+              The crew’s list{view.conditionAsOf ? ` (as of ${shortWhen(view.conditionAsOf)})` : ''} has it as{' '}
+              {view.condition.state === 'safe' ? 'a safe tree' : 'a danger tree'}.
+              {conditionLine(view.condition) ? ` ${conditionLine(view.condition)}` : ''}
+            </span>
+            {view.condition.state === 'safe' && <span className="crew-note">{SAFE_NOT_ASSESSMENT}</span>}
+          </div>
+        )}
+        {live && stays && sent && !view.condition && (
+          <div className="crew-note">What the crew sees of it shows here once the crew’s list has it.</div>
+        )}
+        {live && stays && sent && (
+          <TreeConditionControls
+            session={session}
+            itemId={record.id}
+            shown={session.conditionShownFor(view)}
+            canChange={!!view.canChange}
+          />
+        )}
+        {live && assessment}
         <div className="crew-actions">
+          {/* Try again sends the same id, which the crew app counts as the item it may already have: never for one changed since. */}
           {state === 'sending' && !busy && !changed && (
             <button className="btn" onClick={() => setConfirm('again')}>
               Try again
             </button>
           )}
-          {changed && live && !busy && (
+          {/* A danger tree is never replaced by another type: a retyped one offers only what its words say. */}
+          {changed && live && !busy && (!isMark || (!!view.changeRefused && !view.retyped)) && (
             <button className="btn primary" onClick={() => setConfirm('changed')}>
               Share this version
             </button>
           )}
           {live && (
             <button className="btn danger" disabled={busy} onClick={() => (armed ? void stop(record.id) : arm())}>
-              {armed ? 'Tap again to stop sharing' : 'Stop sharing'}
+              {stays ? (armed ? 'Tap again: off for everyone' : 'Take it off for the crew') : armed ? 'Tap again to stop sharing' : 'Stop sharing'}
             </button>
           )}
           {(state === 'removing' || state === 'stopping') && (
@@ -138,7 +314,9 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
               Stop again
             </button>
           )}
+          {/* A mark's versions are one thing: no control for one of them (its Stop stops them all). */}
           {sent &&
+            !isMark &&
             older
               .filter((r) => r.state !== 'removing')
               .map((r) => (
@@ -160,10 +338,18 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
           {said.text}
         </div>
       )}
+      {/* All of a kind is on the one share screen, never a button per kind here. */}
+      {view.kind !== 'unknown' && (
+        <button className="btn link crew-more-link" onClick={() => setKindsOpen(true)}>
+          Share more with crew…
+        </button>
+      )}
+      {kindsOpen && <CrewKindsSheet session={session} onClose={() => setKindsOpen(false)} />}
       {confirm && (
         <CrewShareConfirm
           session={session}
-          title={confirm === 'changed' ? 'Share this version with the crew?' : 'Share this track with the crew?'}
+          title={confirm === 'changed' ? 'Share this version with the crew?' : `Share this ${thing} with the crew?`}
+          {...(isMark ? { lines: markConfirmLines(type, kindName) } : {})}
           onCancel={() => setConfirm(null)}
           onShare={async () => {
             const current = view.kind === 'shared' ? view.record : undefined
@@ -185,15 +371,36 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
   )
 }
 
+/** What closing a changed mark's sheet will do, said as it is. */
+function EditLine({ outcome }: { outcome: ReturnType<CrewSession['editOutcome']> }) {
+  if (outcome.will === 'go') return <div className="crew-note">Changed: the crew gets it as it is now when you close this sheet.</div>
+  if (outcome.will === 'wait')
+    return (
+      <div className="crew-note">
+        Changed: what you shared stays as it was for now. It goes as it is now once the crew app can share again: {outcome.why}
+      </div>
+    )
+  return (
+    <div className="crew-note">
+      Changed here, and this version won’t go to the crew: {outcome.why} What you shared stays as it was; to take it off for the crew, stop
+      sharing it.
+    </div>
+  )
+}
+
 interface ConfirmProps {
   session: CrewSession
   title: string
+  /** What is said under who will see it; a track's words when not given. */
+  lines?: readonly string[]
+  /** The button's words ("Share with crew"). */
+  action?: string
   onShare: () => Promise<void>
   onCancel: () => void
 }
 
 /** Who will see it and what is sent, before anything is. */
-export function CrewShareConfirm({ session, title, onShare, onCancel }: ConfirmProps) {
+export function CrewShareConfirm({ session, title, lines, action = 'Share with crew', onShare, onCancel }: ConfirmProps) {
   const [status, setStatus] = useState<CrewStatus | null | 'asking'>('asking')
   const [sending, setSending] = useState(false)
   const sendingRef = useRef(false)
@@ -222,9 +429,20 @@ export function CrewShareConfirm({ session, title, onShare, onCancel }: ConfirmP
         ) : (
           <>
             <p className="crew-confirm-who">{audienceLine(status)}</p>
-            <p>{WHAT_IS_SENT}</p>
-            <p>{LONG_WAITS}</p>
-            <p className="crew-note">{SHARE_PROMISE} You can stop sharing it at any time.</p>
+            {lines ? (
+              <>
+                {lines.map((line) => (
+                  <p key={line}>{line}</p>
+                ))}
+                <p className="crew-note">{CREW_PROMISE} You can stop sharing at any time.</p>
+              </>
+            ) : (
+              <>
+                <p>{WHAT_IS_SENT}</p>
+                <p>{LONG_WAITS}</p>
+                <p className="crew-note">{SHARE_PROMISE} You can stop sharing it at any time.</p>
+              </>
+            )}
           </>
         )}
         <div className="crew-actions">
@@ -237,7 +455,7 @@ export function CrewShareConfirm({ session, title, onShare, onCancel }: ConfirmP
                 await onShare()
               }}
             >
-              {sending ? 'Sharing…' : 'Share with crew'}
+              {sending ? 'Sharing…' : action}
             </button>
           ) : (
             status === null && (
@@ -289,10 +507,14 @@ interface LayerProps {
 /** A row's name inside a sentence: "your track, 14:02" (a track's own name as it is). */
 const spoken = (name: string) => name.replace(/^Your track/, 'your track')
 
-/** "Your track, 14:02" or the track's name: each row told apart, to the eye and to a screen reader. */
-function rowNames(shares: readonly { id: string; featureId: string; sharedAt: number | null }[], trackName?: (featureId: string) => string | undefined): Map<string, string> {
+/** "Your track, 14:02", "Your Hotspot, 14:02" or the thing's own name: each row told apart, to the eye and to a screen reader. */
+function rowNames(
+  shares: readonly { id: string; featureId: string; sharedAt: number | null; item?: 'track' | 'mark'; symbol?: string }[],
+  trackName?: (featureId: string) => string | undefined,
+): Map<string, string> {
   const base = shares.map((s) => {
-    const name = (s.featureId && trackName?.(s.featureId)?.trim()) || 'Your track'
+    const fallback = s.item === 'mark' ? `Your ${kindLabel(markKind(s.symbol ?? ''))}` : 'Your track'
+    const name = (s.featureId && trackName?.(s.featureId)?.trim()) || fallback
     return `${name}${s.sharedAt ? `, ${shortWhen(s.sharedAt)}` : ''}`
   })
   const seen = new Map<string, number>()
@@ -317,11 +539,14 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
       session.setPanelOpen(false)
     }
   }, [session])
-  const { list, status, drawn, notDrawn, layerOn, listProblem, stopped } = snap
+  const { list, status, drawn, notDrawn, layerOn, listProblem, stopped, drawnMarks, marksNotDrawn, marksOff } = snap
   // snap is read so this redraws with the session; mine() reads the same state.
   const mine = snap && session.mine()
+  const markTypes = snap && session.crewMarkTypes()
   const names = rowNames([...mine, ...stopped.filter((g) => !mine.some((m) => m.id === g.id))], trackName)
   const [armedId, setArmedId] = useState<string | null>(null)
+  const [kindsOpen, setKindsOpen] = useState(false)
+  const anyKept = snap && session.anyKept()
   /** What the last Stop on each row came to, said on the row until its state moves on. */
   const [stopSaid, setStopSaid] = useState<Record<string, { text: string; state: string }>>({})
   useEffect(() => {
@@ -331,7 +556,8 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
   }, [armedId])
   const stop = async (id: string) => {
     setArmedId(null)
-    const out = await session.stopSharing(id)
+    // Tapped on its row: a mark here as on its sheet (every version, never sent again by itself); left out of its kind kept shared from now on.
+    const out = await session.stopShare(id)
     const text = !out.ok
       ? out.code === 'no-answer' || out.code === 'nonsense' || out.code === 'broken'
         ? 'Stopping is not confirmed: the crew app didn’t answer.'
@@ -349,6 +575,18 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
       <div className="section-header">
         <span>Crew</span>
       </div>
+      <div className="crew-share-entry">
+        <button className="btn" onClick={() => setKindsOpen(true)}>
+          Share with crew…
+        </button>
+      </div>
+      {kindsOpen && <CrewKindsSheet session={session} onClose={() => setKindsOpen(false)} />}
+      {/* Plain while it is on: what goes to the crew by itself. */}
+      {session.keptKinds().map((k) => (
+        <div className="meta crew-more crew-kept-on" role="status" key={`kept-${k}`}>
+          {keptLine(kindWords(k), session.keptPauseFor(k))}
+        </div>
+      ))}
       <div className="layer-row">
         <input
           type="checkbox"
@@ -388,9 +626,51 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
           map shows the newest ones only.
         </div>
       )}
-      {layerOn && list && drawn.length === 0 && notDrawn.notYet === 0 && notDrawn.overLimit === 0 && (
+      {layerOn && list && drawn.length === 0 && notDrawn.notYet === 0 && notDrawn.overLimit === 0 && markTypes.size === 0 && (
         <div className="meta crew-more">{emptyListLine(list)}</div>
       )}
+      {/* A switch per kind of crew-mates' mark there is: crew danger trees without everyone's tracks. */}
+      {[...markTypes.entries()]
+        .sort((a, b) => kindLabel(markKind(a[0])).localeCompare(kindLabel(markKind(b[0]))))
+        .map(([symbol, n]) => {
+          const label = kindLabel(markKind(symbol))
+          const on = !marksOff.has(symbol)
+          return (
+            <label className="layer-row crew-kind-row" key={`kind-${symbol}`}>
+              <input
+                type="checkbox"
+                checked={on}
+                onChange={() => session.setMarksShown(symbol, !on)}
+                aria-label={`Crew-mates’ ${kindWords(markKind(symbol))} on your map`}
+              />
+              <span className="crew-kind-icon" aria-hidden="true">
+                <SymbolIcon symbol={symbol || null} />
+              </span>
+              <span className="name">
+                Crew: {label}
+                <div className="meta">
+                  {countOf(n, 'shared', 'shared')}, {on ? 'shown on your map' : 'hidden on your map only'}
+                </div>
+              </span>
+            </label>
+          )
+        })}
+      {marksNotDrawn.notYet > 0 && (
+        <div className="meta crew-more">
+          {countOf(marksNotDrawn.notYet, 'crew mark', 'crew marks')} can’t be shown right now. They’re asked for again when the crew app has them.
+        </div>
+      )}
+      {marksNotDrawn.overLimit > 0 && (
+        <div className="meta crew-more">
+          {countOf(marksNotDrawn.overLimit, 'crew mark isn’t', 'crew marks aren’t')} drawn: the map shows danger trees first, then the newest.
+        </div>
+      )}
+      {list && list.cut > 0 && (
+        <div className="meta crew-more" role="status">
+          The crew’s list is longer than this map reads at once, so some of the crew’s tracks and marks aren’t shown here.
+        </div>
+      )}
+      {drawnMarks.length > 0 && <div className="meta crew-more">Tap a crew mark on the map to read it.</div>}
       {(mine.length > 0 || stoppedHere.length > 0) && (
         <div className="crew-mine">
           <div className="meta">Shared by you:</div>
@@ -403,6 +683,7 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
             const name = names.get(share.id) ?? 'Your track'
             const result = stopSaid[share.id]
             const stopping = share.state === 'removing' || share.state === 'stopping'
+            const stays = share.item === 'mark' && isStayingType(share.symbol)
             const where = share.elsewhere
               ? 'Shared on another deployment than the one shown now.'
               : share.listed === false && (share.state === 'sent' || stopping)
@@ -412,12 +693,13 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
               <div className="layer-row" key={share.id}>
                 <span className="name">
                   {name}
-                  <div className="meta">{myShareWord(share.state, share.busy)}</div>
+                  <div className="meta">{share.refused ? `Refused by the crew app: ${share.refused}` : myShareWord(share.state, share.busy)}</div>
                   {where && <div className="meta">{where}</div>}
                   <div className="meta crew-stop-said" role="status">
                     {result && result.state === share.state ? result.text : ''}
                   </div>
                 </span>
+                {!share.refused && (
                 <button
                   className="btn small"
                   disabled={share.busy}
@@ -430,14 +712,15 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
                   }
                   onClick={() => (stopping ? void stop(share.id) : armedId === share.id ? void stop(share.id) : setArmedId(share.id))}
                 >
-                  {armedId === share.id ? 'Tap again' : stopping ? 'Stop again' : 'Stop sharing'}
+                  {armedId === share.id ? 'Tap again' : stopping ? 'Stop again' : stays ? 'Take off for crew' : 'Stop sharing'}
                 </button>
+                )}
               </div>
             )
           })}
         </div>
       )}
-      <div className="meta crew-more">{SHARE_PROMISE} Read-only here.</div>
+      <div className="meta crew-more">{anyKept ? CREW_PROMISE : SHARE_PROMISE} Read-only here.</div>
     </div>
   )
 }

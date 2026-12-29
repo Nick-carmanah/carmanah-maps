@@ -30,9 +30,32 @@
  *                      change event from inside the call and again just before
  *                      each answer: a script that would make the page spin
  * Plus `changeCrewKey()`, `otherWaiting` (things saved in the crew app, like a
- * medical report, not yet sent: the Home count), `addCrewTrack()`, and
- * `dropWaiting()` (the app lets go of what it held without sending it, as
- * when the server refuses it later).
+ * medical report, not yet sent: the Home count), `addCrewTrack()`,
+ * `addCrewMark()`, and `dropWaiting()` (the app lets go of what it held
+ * without sending it, as when the server refuses it later).
+ *
+ * Marks (§16.9, a proposal): status() says `kinds: ['track', 'mark']`,
+ * `shareMany(items)` takes up to 100 at once with an outcome each, its list
+ * gives a mark's `type`, a danger tree its `condition`, its `changes` (who,
+ * when made, when stored) and whether this person may change it
+ * (`canChange`: anyone on the crew), and a maker whose name is no longer
+ * available at all comes with `by: { left: true }` (someone who has only
+ * left the crew keeps their name). A change goes like an item, kind "change", sent once
+ * under its id; the script adds the time it sat in its own queue to the
+ * page's `waitedMs`; the later-made of two changes stands, a danger of
+ * unknown age counts as made when it arrives, and a safe of unknown age
+ * stands only when no danger change is stored for that tree. `changes` come
+ * in that order, the last one standing. Its "server" refuses a mark the way
+ * the proposal says the crew app's would (exactly kind, type, markedAt and v:
+ * nothing typed; a type from its own table, STANDIN_MARK_TYPES, listed in
+ * status() as `markTypes`), up to 2,000 marks per person; a mark naming the
+ * version it `replaces` takes that one off as it is stored.
+ * `refuseWaiting(code)` plays a share refused after it was queued;
+ * `crewMateMarks(id, state)` a crew-mate changing a tree; `leave()` this
+ * person leaving the deployment (their items stay, with their name);
+ * `forgetName()` their name no longer available at all.
+ * `tracksOnly` plays a script of version 1 as first agreed: no `kinds`, no
+ * `shareMany`, no marks in its list, and a mark refused as not valid.
  *
  * Self-contained (no imports), so the dev server can serve it as one plain
  * script.
@@ -84,16 +107,46 @@ interface ServerItem {
   geojson: unknown
 }
 
+export interface StandinChange {
+  id: string
+  state: 'danger' | 'safe'
+  /** Who made it. */
+  by: Person | null
+  /** When it was made (stored less how long it waited), or null when that can't be told. */
+  madeAt: string | null
+  storedAt: string
+}
+
 interface Queued {
   id: string
   kind: string
   action: 'share' | 'remove'
   since: string
   item?: ServerItem
+  /** Refused after it was queued: stays until remove(id). */
+  refused?: { code: string; message: string }
+  /** A change of a tree's condition, waiting to go. */
+  change?: { item: string; state: 'danger' | 'safe'; waitedMs: number | null; by: Person }
+  /** A mark's new version: the one it takes off as it is stored. */
+  replaces?: string
 }
 
 export interface StandinState {
   mode: StandinMode
+  /** A crew app whose script takes tracks only (no `kinds`): read when the bridge is made. */
+  tracksOnly: boolean
+  /** Crew-mates' marks in the made-up deployment (and hostile ones in mode hostile): on the dev page, and in tests that ask. */
+  withMarks: boolean
+  /** People (by key) whose name is no longer available at all: their items stay, shown with `by: { left: true }`. */
+  nameGone: string[]
+  /** The mark types this script takes (`markTypes` in status()): its table, or fewer to play an older script. */
+  markTypes: string[]
+  /** Each version of this person's marks on this deployment, by id: the mark it is a version of (the first version's id). */
+  chains: Record<string, string>
+  /** Marks whose every version is no longer shared (stopped, cleared): `replaces` naming one is refused `nothing-to-replace`. */
+  stoppedChains: string[]
+  /** Each danger tree's changes, by item id: only ever added to. */
+  changes: Record<string, StandinChange[]>
   refuseCode: (typeof STANDIN_REFUSALS)[number]
   crewKey: string
   /** When the "server" was last reached. */
@@ -148,13 +201,64 @@ function trackFeature(coords: number[][], startMs: number): unknown {
   }
 }
 
-/** Three made-up crew-mates near a made-up spot, one track each. */
-function seedItems(now: number): ServerItem[] {
-  const people: Person[] = [
-    { label: 'Crew-mate A (stand-in)', key: 'standin-person-a' },
-    { label: 'Crew-mate B (stand-in)', key: 'standin-person-b' },
-    { label: 'Crew-mate C (stand-in)', key: 'standin-person-c' },
-  ]
+/** A made-up mark: a point with a type and the time it was made. Nothing typed. */
+export function markFeature(lon: number, lat: number, type: string, markedMs: number): unknown {
+  return {
+    type: 'Feature',
+    geometry: { type: 'Point', coordinates: [Math.round(lon * 1e5) / 1e5, Math.round(lat * 1e5) / 1e5] },
+    properties: { kind: 'mark', type, markedAt: iso(markedMs), v: 1 },
+  }
+}
+
+/** Types whose marks stay with the crew (§16.9): anyone on the crew can mark one safe; only its maker takes one off. */
+export const STANDIN_STAYING = ['danger-tree']
+
+/**
+ * The crew app's own copy of the join's mark types (§16.9): it refuses any
+ * key not on it. Written out, not imported: the type list binds both sides,
+ * and test/crew-share-kinds-safety.test.ts holds the two copies equal.
+ */
+export const STANDIN_MARK_TYPES: readonly string[] = [
+  'hotspot', 'spot-fire', 'fire-origin', 'smoke', 'ash-pit', 'hazard', 'wasp-nest', 'danger-tree', 'power-line', 'downed-line',
+  'propane-tank', 'hazmat', 'steep-ground', 'washout', 'bear', 'aerial-hazard', 'bridge', 'culvert', 'gate', 'locked-gate',
+  'road-closed', 'checkpoint', 'turnaround', 'no-turnaround', 'parking', 'stream-crossing', 'boat-launch', 'water', 'pump',
+  'water-tank', 'hydrant', 'sprinkler', 'hose-lay', 'dip-site', 'camp', 'staging', 'drop-point', 'helispot', 'safety-zone',
+  'lookout', 'command-post', 'fuel-cache', 'equipment-cache', 'heavy-equipment', 'water-tender', 'crew', 'radio-tower',
+  'cell-signal', 'no-signal', 'weather-station', 'weather-unit', 'rain-gauge', 'medical', 'hospital', 'medevac', 'structure',
+  'cabin', 'beehive', 'livestock', 'power-site', 'cultural-site', 'log-deck', 'photo-point', 'note', 'sample-plot', 'question',
+]
+/** Changes one tree takes before `full`. */
+export const STANDIN_MAX_CHANGES = 50
+/** A waiting time past this is not known. */
+const WAITED_MAX_MS = 30 * 24 * 3600_000
+const typeOf = (i: ServerItem) => ((i.geojson as { properties?: { type?: unknown } })?.properties?.type as string) ?? ''
+
+const SEED_PEOPLE: Person[] = [
+  { label: 'Crew-mate A (stand-in)', key: 'standin-person-a' },
+  { label: 'Crew-mate B (stand-in)', key: 'standin-person-b' },
+  { label: 'Crew-mate C (stand-in)', key: 'standin-person-c' },
+]
+
+/** Three made-up crew-mates near a made-up spot, one track each, and (`withMarks`) three made-up marks. */
+function seedItems(now: number, withMarks = false): ServerItem[] {
+  if (!withMarks) return seedTracks(SEED_PEOPLE, now)
+  const people = SEED_PEOPLE
+  const marks: ServerItem[] = [
+    { by: people[0], type: 'hotspot', lon: -120.615, lat: 50.413 },
+    { by: people[0], type: 'danger-tree', lon: -120.608, lat: 50.417 },
+    { by: people[1], type: 'hotspot', lon: -120.601, lat: 50.419 },
+  ].map((m, i) => ({
+    id: `standin-mark-${i + 1}`,
+    kind: 'mark',
+    by: m.by,
+    sharedAt: iso(now - (i + 1) * 1800_000),
+    madeAt: iso(now - (i + 1) * 1800_000),
+    geojson: markFeature(m.lon, m.lat, m.type, now - (i + 1) * 1800_000 - 120_000),
+  }))
+  return [...seedTracks(people, now), ...marks]
+}
+
+function seedTracks(people: Person[], now: number): ServerItem[] {
   return people.map((by, i) => ({
     id: `standin-seed-${i + 1}`,
     kind: 'track',
@@ -165,14 +269,21 @@ function seedItems(now: number): ServerItem[] {
   }))
 }
 
-function defaults(now: number): StandinState {
+function defaults(now: number, withMarks: boolean): StandinState {
   return {
     mode: 'signal',
+    tracksOnly: false,
+    withMarks,
+    nameGone: [],
+    markTypes: [...STANDIN_MARK_TYPES],
+    chains: {},
+    stoppedChains: [],
+    changes: {},
     refuseCode: 'full',
     crewKey: 'standin-key-1',
     reachedAt: iso(now),
     me: { label: 'You (stand-in)', key: 'standin-me' },
-    items: seedItems(now),
+    items: seedItems(now, withMarks),
     queue: [],
     otherWaiting: 0,
     sendAfterMs: 20_000,
@@ -188,17 +299,53 @@ const fiveDecimals = (v: number) => Math.round(v * 1e5) / 1e5 === v
 /** Per person per deployment, as the crew app's server allows (docs/crew-app-handoff.md §16.3). */
 export const STANDIN_MAX_SHARED = 100
 export const STANDIN_MAX_TOTAL_BYTES = 20_000_000
+/** Marks per person per deployment, the crew app's working number (§16.9): counted apart from tracks. */
+export const STANDIN_MAX_MARKS = 2000
+/** Items in one shareMany(). */
+export const STANDIN_BATCH_MAX = 100
+
+const MARK_PROPS = ['kind', 'type', 'markedAt', 'v']
+const SYMBOL_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+
+/** What the proposal says the crew app's server refuses of a mark, whole (§16.9). */
+function markCheck(it: Record<string, unknown>, now: number, taken: readonly string[]): { code: string; message: string } | null {
+  const notValid = (why: string) => ({ code: 'not-valid', message: `Stand-in server: ${why}.` })
+  const gj = it.geojson as Record<string, unknown>
+  if (!keysAre(gj, ['geometry', 'properties', 'type']) || gj.type !== 'Feature') return notValid('not one Feature of type, geometry and properties')
+  const geom = gj.geometry as Record<string, unknown>
+  if (!keysAre(geom, ['coordinates', 'type']) || geom.type !== 'Point') return notValid('not a Point')
+  const p = geom.coordinates
+  if (!Array.isArray(p) || p.length !== 2 || !p.every((v) => typeof v === 'number' && Number.isFinite(v))) return notValid('a position is not [lon, lat]')
+  if (p[0] < -180 || p[0] > 180 || p[1] < -90 || p[1] > 90 || !fiveDecimals(p[0]) || !fiveDecimals(p[1]))
+    return notValid('a longitude or latitude out of range, or with more than 5 decimals')
+  const props = gj.properties as Record<string, unknown>
+  // Nothing typed: a name or a note, even an empty one, is refused whole.
+  if (!keysAre(props, MARK_PROPS)) return notValid('properties other than kind, type, markedAt and v')
+  if (props.kind !== 'mark' || props.v !== 1) return notValid('kind or v')
+  const type = props.type
+  if (typeof type !== 'string' || !SYMBOL_KEY.test(type) || type.length < 2 || type.length > 64) return notValid('a type that is not one of the join’s')
+  if (!STANDIN_MARK_TYPES.includes(type)) return notValid(`a type that is not on the join’s list (${type})`)
+  if (!taken.includes(type)) return notValid(`a type this crew app doesn’t take yet (${type})`)
+  const times = [props.markedAt, it.madeAt]
+  if (!times.every((t) => typeof t === 'string' && ISO_MS.test(t))) return notValid('a time not in ISO form with milliseconds and Z')
+  if (times.map((t) => Date.parse(t as string)).some((t) => t < Date.UTC(2020, 0, 1) || t > now + 24 * 3600_000)) return notValid('a time before 2020 or more than a day ahead')
+  return null
+}
 
 /**
  * What the crew app's server refuses, whole, with words that say what is
  * wrong (agreed with the Carmanah App master, 2026-12-27). The stand-in
  * plays it so the tests hold the page to it.
  */
-function serverCheck(item: unknown, now: number): { code: string; message: string } | null {
+function serverCheck(item: unknown, now: number, taken: readonly string[]): { code: string; message: string } | null {
   const notValid = (why: string) => ({ code: 'not-valid', message: `Stand-in server: ${why}.` })
   const it = item as Record<string, unknown>
-  if (!keysAre(it, ['geojson', 'id', 'kind', 'madeAt'])) return notValid('fields other than id, kind, madeAt, geojson')
+  // A mark may name the version it replaces (an id only); a track's item is as first agreed.
+  const replacing = it && typeof it === 'object' && it.kind === 'mark' && 'replaces' in it
+  if (!keysAre(it, ['geojson', 'id', 'kind', 'madeAt', ...(replacing ? ['replaces'] : [])])) return notValid('fields other than id, kind, madeAt, geojson (and a mark’s replaces)')
   if (typeof it.id !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(it.id)) return notValid('the id is not 8 to 64 letters, digits, dashes or underscores')
+  if (replacing && (typeof it.replaces !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(it.replaces))) return notValid('replaces is not an id')
+  if (it.kind === 'mark') return markCheck(it, now, taken)
   if (it.kind !== 'track') return notValid('not a track')
   const gj = it.geojson as Record<string, unknown>
   if (!keysAre(gj, ['geometry', 'properties', 'type']) || gj.type !== 'Feature') return notValid('not one Feature of type, geometry and properties')
@@ -234,7 +381,7 @@ function serverCheck(item: unknown, now: number): { code: string; message: strin
 }
 
 /** Labels and tracks built to hurt the page. */
-function hostileList(now: number): unknown {
+function hostileList(now: number, withMarks: boolean): unknown {
   const evil = [
     '<img src=x onerror="alert(1)">',
     '\u202eKCART\u202c reversed',
@@ -262,11 +409,56 @@ function hostileList(now: number): unknown {
     { id: 'getter', kind: 'track', get by() { throw new Error('boom') } },
     new Proxy({}, { get() { throw new Error('proxy') }, ownKeys() { throw new Error('proxy') }, getOwnPropertyDescriptor() { throw new Error('proxy') } }),
   )
+  // Marks built to hurt: a header's symbol that isn't a key, and bodies of every wrong shape (hostileMarkBody).
+  for (let i = 0; i < (withMarks ? 8 : 0); i++)
+    items.push({
+      id: `hostile-mark-${i}`,
+      kind: 'mark',
+      type: ['hotspot', '<script>', 'constructor', '__proto__', 42, 'danger-tree', '', 'x'.repeat(500)][i],
+      by: { label: evil[i % evil.length], key: `hostile-mark-key-${i}`, me: false },
+      sharedAt: iso(now - i * 60_000),
+      madeAt: iso(now),
+      state: 'sent',
+    })
   for (let i = 0; i < 1100; i++) items.push({ id: `many-${i}`, kind: 'pin', by: { label: 'Many', key: 'many' }, sharedAt: iso(now) })
   return { asOf: 'yesterday', fromServer: 'yes', crewKey: { not: 'text' }, items }
 }
 
+function hostileMarkBody(id: string): unknown {
+  const n = Number(id.split('-')[2]) || 0
+  const point = { type: 'Point', coordinates: [-120.61, 50.41] }
+  const bodies: unknown[] = [
+    // Readable, with words built to hurt: shown as text, cleaned, cut.
+    {
+      id,
+      kind: 'mark',
+      geojson: {
+        type: 'Feature',
+        geometry: point,
+        properties: {
+          kind: 'mark',
+          type: 'hotspot',
+          name: '<img src=x onerror="alert(1)"> \u202eKCART\u202c',
+          notes: `<b>bold?</b> never to be read`,
+          markedAt: 'yesterday',
+          v: 1,
+          extra: 'never read',
+        },
+      },
+    },
+    { id, kind: 'mark', geojson: { type: 'Feature', geometry: { type: 'Point', coordinates: [NaN, 1] } } },
+    { id, kind: 'mark', geojson: { type: 'Feature', geometry: { type: 'Point', coordinates: ['-120.6', '50.4'] } } },
+    { id, kind: 'mark', geojson: { type: 'Feature', geometry: { type: 'LineString', coordinates: [[-120, 50], [-120.1, 50]] } } },
+    { id, kind: 'mark', geojson: { type: 'Feature', geometry: { type: 'Point', coordinates: [-120, 200] } } },
+    { id, kind: 'mark', geojson: { type: 'Feature', get geometry() { throw new Error('getter') } } },
+    { id, kind: 'track', geojson: { type: 'Feature', geometry: point } },
+    { id, kind: 'mark', geojson: { type: 'Feature', geometry: point, properties: { type: { toString: () => 'hotspot' }, name: 42, notes: ['a'] } } },
+  ]
+  return bodies[n % bodies.length]
+}
+
 function hostileBody(id: string): unknown {
+  if (id.startsWith('hostile-mark-')) return hostileMarkBody(id)
   const n = Number(id.split('-')[1]) || 0
   const bodies: unknown[] = [
     { id, kind: 'track', geojson: { type: 'Feature', geometry: { type: 'LineString', coordinates: [[NaN, 1], [2, 3]] } } },
@@ -298,10 +490,22 @@ export interface Standin {
   changeCrewKey(): void
   /** A crew-mate shares a track. */
   addCrewTrack(label?: string, positions?: number): string
+  /** A crew-mate shares a mark. */
+  addCrewMark(label?: string, type?: string): string
+  /** What waits in the app is refused by its server: each share stays in waiting() with the refusal until remove(id). */
+  refuseWaiting(code?: string, message?: string): void
+  /** A crew-mate changes a tree's condition, stored at once. */
+  crewMateMarks(id: string, state: 'danger' | 'safe', label?: string): void
+  /** This person leaves the deployment: another crewKey for them; their items stay for the crew, with their name. */
+  leave(): void
+  /** This person's name (or `key`'s) is no longer available at all: shown as `by: { left: true }`. */
+  forgetName(key?: string): void
   /** Send what is waiting (what waiting-then-sent does after its time). */
   sendWaiting(): void
   /** Let go of what is waiting without sending it (the server refused it later, or the app was reset). */
   dropWaiting(): void
+  /** Every shared version of this person's mark (by any of its ids) is cleared on the crew's side: no longer shared. */
+  clearMark(id: string): void
 }
 
 export function createCrewStandin(options: StandinOptions = {}): Standin {
@@ -318,10 +522,72 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
       stored = {}
     }
   }
-  const state: StandinState = { ...defaults(now()), ...stored, ...given }
+  const withMarks = given.withMarks ?? stored.withMarks ?? !!persist
+  const state: StandinState = { ...defaults(now(), withMarks), ...stored, ...given }
   const calls: string[] = []
   let timer: ReturnType<typeof setTimeout> | null = null
 
+  /** Who may change a tree's condition: anyone on the crew, for as long as they may share. */
+  const canChange = (i: ServerItem) => i.kind === 'mark' && STANDIN_STAYING.includes(typeOf(i)) && state.mode !== 'not-on-a-crew' && !state.nameGone.includes(state.me.key)
+  /**
+   * A tree's changes in the script's order, the last one standing (§16.9):
+   * the later-made of two; a danger of unknown age counts as made when it
+   * arrives (it is stored with that time), so it stands; a safe of unknown
+   * age stands only when no danger change is stored for that tree, and
+   * otherwise goes just behind the last one.
+   */
+  const inOrder = (id: string): StandinChange[] => {
+    const all = state.changes[id] ?? []
+    const known = all.filter((c) => c.madeAt !== null).sort((a, b) => Date.parse(a.madeAt!) - Date.parse(b.madeAt!))
+    for (const c of all.filter((x) => x.madeAt === null)) {
+      const lastDanger = known.map((k) => k.state).lastIndexOf('danger')
+      if (lastDanger >= 0) known.splice(lastDanger, 0, c)
+      else {
+        const at = known.findIndex((k) => Date.parse(k.madeAt!) > Date.parse(c.storedAt))
+        known.splice(at < 0 ? known.length : at, 0, c)
+      }
+    }
+    return known
+  }
+  /** The state the crew sees: the last change's; danger with none. */
+  const conditionOf = (id: string): 'danger' | 'safe' => inOrder(id).slice(-1)[0]?.state ?? 'danger'
+  /**
+   * Store a change. `waitedMs` is the page's; the script adds the time the
+   * change sat in its own queue (`queuedMs`). Null from the page, a clock
+   * that went back while queued, or a total over 30 days: not known.
+   */
+  const storeChange = (changeId: string, item: string, to: 'danger' | 'safe', by: Person, waitedMs: number | null, queuedMs = 0) => {
+    const storedAt = now()
+    const total = waitedMs === null || queuedMs < 0 ? null : waitedMs + queuedMs
+    const known = total !== null && total <= WAITED_MAX_MS
+    // A danger of unknown age counts as made when it arrives.
+    const madeAt = known ? iso(storedAt - total) : to === 'danger' ? iso(storedAt) : null
+    state.changes = { ...state.changes, [item]: [...(state.changes[item] ?? []), { id: changeId, state: to, by, madeAt, storedAt: iso(storedAt) }] }
+  }
+  /** A change of a tree's condition, as the crew app's server takes it: refused whole, or stored (queued with no signal). */
+  const changeOne = (it: Record<string, unknown>): unknown => {
+    if (!keysAre(it, ['id', 'item', 'kind', 'state', 'waitedMs'])) return refuse('not-valid', 'Stand-in server: a change other than id, kind, item, state and waitedMs.')
+    if (typeof it.id !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(it.id)) return refuse('not-valid', 'Stand-in server: a change id that is not one.')
+    if (it.state !== 'danger' && it.state !== 'safe') return refuse('not-valid', 'Stand-in server: a state that is not danger or safe.')
+    const w = it.waitedMs
+    if (w !== null && !(typeof w === 'number' && Number.isFinite(w) && w >= 0)) return refuse('not-valid', 'Stand-in server: waitedMs is not a time or null.')
+    const tree = state.items.find((i) => i.id === it.item)
+    if (!tree || typeOf(tree) !== 'danger-tree') return refuse('gone', 'Stand-in: no such danger tree.')
+    if (!canChange(tree)) return refuse('not-allowed', 'Stand-in: you can’t change this tree.')
+    const isNewChange = !Object.values(state.changes).some((list) => list.some((c) => c.id === it.id))
+    if (isNewChange && (state.changes[it.item as string] ?? []).length >= STANDIN_MAX_CHANGES)
+      return refuse('full', 'This tree has had all the changes it can take on this deployment (stand-in).')
+    // Sent once: the same change id again changes nothing and answers the same.
+    if (Object.values(state.changes).some((list) => list.some((c) => c.id === it.id))) return { id: it.id, state: 'sent' }
+    if (sends()) {
+      // `sent` means stored, never "this is the tree now": the list says what stands.
+      storeChange(it.id, it.item as string, it.state, state.me, w as number | null)
+      changed()
+      return { id: it.id, state: 'sent' }
+    }
+    queue({ id: it.id, kind: 'change', action: 'share', since: iso(now()), change: { item: it.item as string, state: it.state, waitedMs: w as number | null, by: state.me } })
+    return { id: it.id, state: 'waiting' }
+  }
   const save = () => {
     if (persist) localStorage.setItem(CREW_STANDIN_KEY, JSON.stringify(state))
   }
@@ -336,10 +602,27 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
   const refuse = (code: string, message: string) => Promise.reject({ code, message })
   const sendWaiting = () => {
     for (const q of state.queue) {
-      if (q.action === 'share' && q.item) state.items = [...state.items.filter((i) => i.id !== q.id), q.item]
-      if (q.action === 'remove') state.items = state.items.filter((i) => i.id !== q.id)
+      if (q.change) {
+        // The time it sat in this queue is added to the page's; a clock that went back meanwhile makes it not known.
+        if (!q.refused) storeChange(q.id, q.change.item, q.change.state, q.change.by, q.change.waitedMs, now() - Date.parse(q.since))
+        continue
+      }
+      if (q.refused) continue
+      if (q.action === 'share' && q.item) {
+        const chain = q.item.kind === 'mark' ? state.chains[q.id] : undefined
+        // Stopped or cleared meanwhile: nothing to replace; refused, and it stays in waiting() until remove(id).
+        if (q.replaces !== undefined && chain !== undefined && state.stoppedChains.includes(chain)) {
+          q.refused = { code: 'nothing-to-replace', message: 'Stand-in: nothing of this mark is shared any more.' }
+          continue
+        }
+        // A new version and whichever version of the mark is live: stored and taken out together.
+        const live = chain === undefined ? undefined : state.items.find((i) => i.kind === 'mark' && i.id !== q.id && state.chains[i.id] === chain)
+        state.items = [...state.items.filter((i) => i.id !== q.id && i !== live), q.item]
+      }
+      if (q.action === 'remove') state.items = state.items.filter((i) => i.id !== q.id && !(state.chains[q.id] !== undefined && state.chains[i.id] === state.chains[q.id]))
     }
-    state.queue = []
+    // What was refused stays until remove(id); the rest has gone.
+    state.queue = state.queue.filter((q) => q.refused)
     state.reachedAt = iso(now())
     changed()
   }
@@ -379,6 +662,51 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
     }
   }
 
+  /** One item, as the crew app's server takes it: refused whole, or taken (sent with signal, else queued). */
+  const shareOne = (item: unknown): unknown => {
+    if (state.mode === 'refuse') return refuse(state.refuseCode, `Stand-in refused: ${state.refuseCode}.`)
+    if (state.mode === 'not-on-a-crew') return refuse('not-on-a-crew', 'You aren’t on a deployment right now (stand-in).')
+    // A script of version 1 as first agreed takes tracks only.
+    if (state.tracksOnly && (item as { kind?: unknown })?.kind !== 'track') return refuse('not-valid', 'Stand-in server: not a track.')
+    if ((item as { kind?: unknown })?.kind === 'change') return changeOne(item as Record<string, unknown>)
+    const bad = serverCheck(item, now(), state.markTypes)
+    if (bad) return refuse(bad.code, bad.message)
+    const it = item as { id: string; kind: string; madeAt: string; geojson: unknown; replaces?: string }
+    // The same id twice is one item, and answers the same (a resend with `replaces` too, its old version already gone).
+    if (state.items.some((i) => i.id === it.id)) return { id: it.id, state: 'sent' }
+    const inQueue = state.queue.find((q) => q.id === it.id && q.action === 'share')
+    if (inQueue && !inQueue.refused) return { id: it.id, state: 'waiting' }
+    // A new version may name any earlier version of the mark; when the mark is no longer shared, or never was this person's, nothing is stored.
+    const chain = it.kind === 'mark' ? (it.replaces !== undefined ? state.chains[it.replaces] : it.id) : undefined
+    if (it.replaces !== undefined && (chain === undefined || state.stoppedChains.includes(chain)))
+      return refuse('nothing-to-replace', 'Stand-in: nothing of this mark is shared any more.')
+    const liveOf = (c: string | undefined) => (c === undefined ? undefined : state.items.find((i) => i.kind === 'mark' && state.chains[i.id] === c))
+    const all = [...state.items.filter((i) => i.by.key === state.me.key), ...state.queue.filter((q) => q.action === 'share' && q.item).map((q) => q.item!)]
+    // Tracks and marks are counted apart (§16.9, proposed).
+    const mine = all.filter((i) => (i.kind === 'mark') === (it.kind === 'mark'))
+    // A swap is one in, one out: never counted against the limit.
+    const isNew = !all.some((i) => i.id === it.id) && !(it.replaces !== undefined && (liveOf(chain) || state.queue.some((q) => q.item && state.chains[q.id] === chain)))
+    if (it.kind === 'mark' && isNew && mine.length >= STANDIN_MAX_MARKS)
+      return refuse('full', `You already share ${STANDIN_MAX_MARKS} marks on this deployment (stand-in).`)
+    if (it.kind !== 'mark' && isNew && mine.length >= STANDIN_MAX_SHARED)
+      return refuse('full', `You already share ${STANDIN_MAX_SHARED} tracks on this deployment (stand-in).`)
+    if (it.kind !== 'mark' && isNew && mine.reduce((n, i) => n + JSON.stringify(i.geojson).length, 0) + JSON.stringify(it.geojson).length > STANDIN_MAX_TOTAL_BYTES)
+      return refuse('full', 'You already share 20 MB of tracks on this deployment (stand-in).')
+    const shared: ServerItem = { id: it.id, kind: it.kind, by: state.me, sharedAt: iso(now()), madeAt: it.madeAt, geojson: it.geojson }
+    if (chain !== undefined) state.chains = { ...state.chains, [it.id]: chain }
+    if (sends()) {
+      // Stored, and whichever version of the mark was live taken out, together.
+      const live = liveOf(chain)
+      state.items = [...state.items.filter((i) => i !== live), shared]
+      changed()
+      return { id: it.id, state: 'sent' }
+    }
+    // A queued version of the same mark that hasn't started going is skipped: this one takes its place.
+    if (chain !== undefined) state.queue = state.queue.filter((q) => !(q.action === 'share' && q.item && !q.refused && state.chains[q.id] === chain))
+    queue({ id: it.id, kind: it.kind, action: 'share', since: iso(now()), item: shared, ...(it.replaces ? { replaces: it.replaces } : {}) })
+    return { id: it.id, state: 'waiting' }
+  }
+
   const bridge = {
     version: 1 as const,
     status: () =>
@@ -390,51 +718,49 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
         asOf: online() ? iso(now()) : state.reachedAt,
         appWaiting: state.queue.length + state.otherWaiting,
         syncNote: online() ? undefined : 'The crew app sends these next time you open Home with signal (stand-in).',
+        // What this script takes (§16.9); a script of version 1 as first agreed says nothing.
+        ...(state.tracksOnly ? {} : { kinds: ['track', 'mark'], markTypes: state.markTypes }),
       })),
-    share: (item: unknown) =>
-      call('share', () => {
-        if (state.mode === 'refuse') return refuse(state.refuseCode, `Stand-in refused: ${state.refuseCode}.`)
-        if (state.mode === 'not-on-a-crew') return refuse('not-on-a-crew', 'You aren’t on a deployment right now (stand-in).')
-        const bad = serverCheck(item, now())
-        if (bad) return refuse(bad.code, bad.message)
-        const it = item as { id: string; kind: string; madeAt: string; geojson: unknown }
-        const mine = [...state.items.filter((i) => i.by.key === state.me.key), ...state.queue.filter((q) => q.action === 'share' && q.item).map((q) => q.item!)]
-        const isNew = !mine.some((i) => i.id === it.id)
-        if (isNew && mine.length >= STANDIN_MAX_SHARED)
-          return refuse('full', `You already share ${STANDIN_MAX_SHARED} tracks on this deployment (stand-in).`)
-        if (isNew && mine.reduce((n, i) => n + JSON.stringify(i.geojson).length, 0) + JSON.stringify(it.geojson).length > STANDIN_MAX_TOTAL_BYTES)
-          return refuse('full', 'You already share 20 MB of tracks on this deployment (stand-in).')
-        const shared: ServerItem = { id: it.id, kind: it.kind, by: state.me, sharedAt: iso(now()), madeAt: it.madeAt, geojson: it.geojson }
-        // The same id twice is one item.
-        if (state.items.some((i) => i.id === it.id)) return { id: it.id, state: 'sent' }
-        if (sends()) {
-          state.items = [...state.items, shared]
-          changed()
-          return { id: it.id, state: 'sent' }
-        }
-        queue({ id: it.id, kind: 'track', action: 'share', since: iso(now()), item: shared })
-        return { id: it.id, state: 'waiting' }
-      }),
+    share: (item: unknown) => call('share', () => shareOne(item)),
     list: () =>
       call('list', () => {
-        if (state.mode === 'hostile') return hostileList(now())
+        if (state.mode === 'hostile') return hostileList(now(), state.withMarks)
         const mine = state.queue
           .filter((q) => q.action === 'share' && q.item)
           .map((q) => ({ ...q.item!, state: 'waiting' }))
+        // A mark's entry carries its type and whether this person may take it off (§16.9); a script of version 1 lists no marks.
+        const typeOfItem = (i: ServerItem) => (i.kind === 'mark' ? { type: typeOf(i) } : {})
+        const shown = (i: ServerItem) => !state.tracksOnly || i.kind === 'track'
+        // A name no longer available at all comes as { left: true }; someone who has only come off the crew keeps theirs.
+        const by = (i: ServerItem) =>
+          state.nameGone.includes(i.by.key) ? { left: true } : { label: i.by.label, key: i.by.key, me: i.by.key === state.me.key }
         return {
           asOf: online() ? iso(now()) : state.reachedAt,
           fromServer: online(),
           crewKey: state.crewKey,
           items: [
-            ...state.items.map((i) => ({
+            ...state.items.filter(shown).map((i) => ({
               id: i.id,
               kind: i.kind,
-              by: { label: i.by.label, key: i.by.key, me: i.by.key === state.me.key },
+              ...typeOfItem(i),
+              ...(i.kind === 'mark' && STANDIN_STAYING.includes(typeOf(i))
+                ? {
+                    condition: conditionOf(i.id),
+                    canChange: canChange(i),
+                    changes: inOrder(i.id).map((c) => ({
+                      state: c.state,
+                      by: c.by && !state.nameGone.includes(c.by.key) ? { label: c.by.label } : { left: true },
+                      madeAt: c.madeAt,
+                      storedAt: c.storedAt,
+                    })),
+                  }
+                : {}),
+              by: by(i),
               sharedAt: i.sharedAt,
               madeAt: i.madeAt,
               state: 'sent',
             })),
-            ...mine.map((i) => ({ id: i.id, kind: i.kind, by: { ...i.by, me: true }, sharedAt: i.sharedAt, madeAt: i.madeAt, state: 'waiting' })),
+            ...mine.filter(shown).map((i) => ({ id: i.id, kind: i.kind, ...typeOfItem(i), by: { ...i.by, me: true }, sharedAt: i.sharedAt, madeAt: i.madeAt, state: 'waiting' })),
           ],
         }
       }),
@@ -442,7 +768,7 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
       call('get', () => {
         if (state.mode === 'hostile') return hostileBody(String(id))
         if (state.mode === 'bodies-unavailable') return refuse('gone', 'Stand-in: that track isn’t on the phone yet.')
-        const item = state.items.find((i) => i.id === id)
+        const item = state.items.find((i) => i.id === id && (!state.tracksOnly || i.kind === 'track'))
         if (!item) return refuse('gone', 'Stand-in: no such item.')
         return { id: item.id, kind: item.kind, geojson: item.geojson }
       }),
@@ -452,7 +778,24 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
         const item = state.items.find((i) => i.id === id)
         const queued = state.queue.find((q) => q.id === id && q.action === 'share')
         if (!item && !queued) return refuse('gone', 'Stand-in: that isn’t shared.')
-        if (item && item.by.key !== state.me.key) return refuse('not-allowed', 'Stand-in: only your own.')
+        // Only its maker takes an item off; a tree's condition is changed, never taken off by others.
+        if (item && item.by.key !== state.me.key) return refuse('not-allowed', 'Stand-in: only its maker can take this off.')
+        // A version of a mark: whichever version is live comes off, and every queued version is cancelled, never sent.
+        const chain = state.chains[String(id)]
+        if (chain !== undefined && !queued?.refused) {
+          const live = state.items.find((i) => i.kind === 'mark' && state.chains[i.id] === chain)
+          const hadQueued = state.queue.some((q) => q.action === 'share' && q.item && state.chains[q.id] === chain)
+          if (!live && !hadQueued) return refuse('gone', 'Stand-in: that isn’t shared.')
+          state.queue = state.queue.filter((q) => !(q.action === 'share' && q.item && state.chains[q.id] === chain))
+          state.stoppedChains = [...state.stoppedChains, chain]
+          if (!live || sends()) {
+            if (live) state.items = state.items.filter((i) => i !== live)
+            changed()
+            return { id: String(id), state: 'removed' }
+          }
+          queue({ id: live.id, kind: 'mark', action: 'remove', since: iso(now()) })
+          return { id: String(id), state: 'waiting' }
+        }
         if (queued) {
           // Never sent: taken off the queue.
           state.queue = state.queue.filter((q) => q !== queued)
@@ -464,11 +807,32 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
           changed()
           return { id: String(id), state: 'removed' }
         }
-        queue({ id: String(id), kind: 'track', action: 'remove', since: iso(now()) })
+        queue({ id: String(id), kind: item?.kind ?? 'track', action: 'remove', since: iso(now()) })
         return { id: String(id), state: 'waiting' }
       }),
-    waiting: () => call('waiting', () => state.queue.map(({ id, kind, action, since }) => ({ id, kind, action, since }))),
-  }
+    waiting: () =>
+      call('waiting', () => state.queue.map(({ id, kind, action, since, refused }) => ({ id, kind, action, since, ...(refused ? { refused } : {}) }))),
+  } as Record<string, unknown> & { version: 1 }
+  // Up to 100 items, each with its own outcome; a limit takes those that fit and refuses the rest, item by item.
+  if (!state.tracksOnly)
+    bridge.shareMany = (items: unknown) =>
+      call('shareMany', () => {
+        if (!Array.isArray(items) || items.length > STANDIN_BATCH_MAX) return refuse('not-valid', 'Stand-in server: not a list of up to 100 items.')
+        if (state.mode === 'refuse') return refuse(state.refuseCode, `Stand-in refused: ${state.refuseCode}.`)
+        if (state.mode === 'not-on-a-crew') return refuse('not-on-a-crew', 'You aren’t on a deployment right now (stand-in).')
+        return Promise.all(
+          items.map((item) =>
+            Promise.resolve()
+              .then(() => shareOne(item))
+              .then(
+                (answer) => answer,
+                (refusal: { code: string; message: string }) => ({ id: (item as { id?: unknown })?.id, refused: refusal }),
+              ),
+          ),
+        )
+      })
+  // What the script takes (§16.9): a script of version 1 as first agreed says nothing, and takes tracks.
+  if (!state.tracksOnly) bridge.kinds = ['track', 'mark']
 
   return {
     bridge,
@@ -480,7 +844,9 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
     },
     changeCrewKey() {
       state.crewKey = `standin-key-${Number(state.crewKey.split('-').pop() ?? 0) + 1}`
-      state.items = seedItems(now()).slice(0, 1)
+      state.items = seedItems(now(), state.withMarks).slice(0, 1)
+      state.chains = {}
+      state.stoppedChains = []
       changed()
     },
     addCrewTrack(label = 'Crew-mate D (stand-in)', positions = 400) {
@@ -499,9 +865,49 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
       changed()
       return id
     },
+    addCrewMark(label = 'Crew-mate D (stand-in)', type = 'hotspot') {
+      const id = `standin-mark-${now().toString(36)}-${state.items.length}`
+      state.items = [
+        ...state.items,
+        {
+          id,
+          kind: 'mark',
+          by: { label, key: `standin-${label}` },
+          sharedAt: iso(now()),
+          madeAt: iso(now()),
+          geojson: markFeature(-120.6 + Math.random() * 0.03, 50.4 + Math.random() * 0.02, type, now() - 60_000),
+        },
+      ]
+      changed()
+      return id
+    },
+    refuseWaiting(code = 'full', message = 'The crew app has no room for more marks on this deployment (stand-in).') {
+      state.queue = state.queue.map((q) => (q.action === 'share' ? { ...q, refused: { code, message } } : q))
+      changed()
+    },
+    crewMateMarks(id, to, label = 'Crew-mate B (stand-in)') {
+      storeChange(`standin-change-${now().toString(36)}-${Object.keys(state.changes).length}-${(state.changes[id] ?? []).length}`, id, to, { label, key: `standin-${label}` }, 0)
+      changed()
+    },
+    leave() {
+      // Off the crew: another deployment for them. What they shared stays, with their name.
+      state.crewKey = `standin-key-left-${now()}`
+      changed()
+    },
+    forgetName(key = state.me.key) {
+      state.nameGone = [...state.nameGone, key]
+      changed()
+    },
     sendWaiting,
     dropWaiting() {
       state.queue = []
+      changed()
+    },
+    clearMark(id) {
+      const chain = state.chains[id]
+      if (chain === undefined) return
+      state.items = state.items.filter((i) => state.chains[i.id] !== chain)
+      state.stoppedChains = [...state.stoppedChains, chain]
       changed()
     },
   }

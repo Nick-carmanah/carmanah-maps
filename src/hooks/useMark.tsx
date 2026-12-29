@@ -203,6 +203,8 @@ export function useMark(deps: MarkDeps): {
    * were where the bar is now, and a double tap's second touch lands on it.
    */
   barTapMeant: () => boolean
+  /** The pin the sheet is open on, still being made; null with no sheet. */
+  pinId: string | null
 } {
   const depsRef = useRef(deps)
   depsRef.current = deps
@@ -487,5 +489,7 @@ export function useMark(deps: MarkDeps): {
         }}
       />
     ) : null
-  return { mark, view, open: view != null, close, barTapMeant }
+  /** The pin the sheet is open on: it isn't finished yet (a kind kept shared waits for it, src/lib/crew/kinds.ts). */
+  const pinId = marking?.id ?? null
+  return { mark, view, open: view != null, close, barTapMeant, pinId }
 }

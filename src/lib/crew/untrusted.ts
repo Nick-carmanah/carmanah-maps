@@ -32,6 +32,35 @@ export function cleanText(value: unknown, max: number): string | undefined {
   return chars.length > max ? `${chars.slice(0, max - 1).join('').trimEnd()}…` : text
 }
 
+/**
+ * Text of several lines (a crew-mate's notes) to show as it is, as text: like
+ * cleanText, but each line break kept (three or more in a row as two), at
+ * most `maxLines` lines and `max` characters. Undefined for anything that
+ * isn't text or is empty once cleaned.
+ */
+export function cleanLines(value: unknown, max: number, maxLines: number): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const lines = value
+    .slice(0, max * 4 + 16)
+    .split(/\r\n?|[\n\u2028\u2029]/)
+    .map((line) => line.replace(INVISIBLE, '').replace(SPACING, ' ').trim())
+  const text = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+  if (!text) return undefined
+  let kept = text.split('\n')
+  let cut = false
+  if (kept.length > maxLines) {
+    kept = kept.slice(0, maxLines)
+    cut = true
+  }
+  let chars = Array.from(kept.join('\n'))
+  if (chars.length > max) {
+    chars = chars.slice(0, max - 1)
+    cut = true
+  }
+  const out = chars.join('').trimEnd()
+  return cut ? `${out}…` : out
+}
+
 /** An opaque value we only compare (crewKey, by.key): text, at most `max` characters, as it is. */
 export function opaqueKey(value: unknown, max = 256): string | undefined {
   return typeof value === 'string' && value.length > 0 && value.length <= max ? value : undefined
