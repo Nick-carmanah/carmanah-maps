@@ -108,6 +108,13 @@ jobs:
           # The daily fire data from this site's own feeds/ (the feeds job above).
           # Empty: phones fetch fires straight from BC Wildfire Service.
           VITE_FEEDS_URL: ${{ vars.PAGES_FEEDS != 'false' && '/carmanah-maps/' || '' }}
+          # Hosted maps for whole fires: the tile bucket's public address, from
+          # the repository variable of the same name, e.g. https://pub-XXXX.r2.dev/
+          # (docs/hosting-r2.md §8). Unset or empty: no hosted maps; small
+          # areas are saved straight from OpenFreeMap. With PAGES_FEEDS on,
+          # the fire data above still comes from this site; with it off, phones
+          # read it from this bucket instead (docs/hosting-r2.md §9.4).
+          VITE_PACKS_URL: ${{ vars.VITE_PACKS_URL }}
       # The checked feed files, into the built site. After the build, so the
       # service worker never precaches them and the app's own files are the
       # same from one hourly deploy to the next. Must arrive whole: no
