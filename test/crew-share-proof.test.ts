@@ -349,7 +349,8 @@ describe('third review: a Stop is proof only where it can be', () => {
     raw.list = () => Promise.resolve({ asOf: new Date(T0).toISOString(), fromServer: false, crewKey: stale.crewKey, items: stale.items.map((i) => ({ ...i, sharedAt: new Date(i.sharedAt ?? T0).toISOString(), madeAt: new Date(i.madeAt ?? T0).toISOString() })) })
     crew.refresh('visible')
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
-    expect(crew.state.list?.fromServer).toBe(false)
+    // That copy is older than the list held from the server: not taken (a held run is never replaced by an older one).
+    expect(crew.state.list?.fromServer).toBe(true)
     expect(crew.mine().find((m) => m.id === rec.id)).toBeUndefined()
     // The page reloads: no note of it, the same copy.
     const next = setup({ items: standin.state.items, me: standin.state.me }, [...store.records.values()])

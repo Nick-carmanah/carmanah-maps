@@ -207,6 +207,8 @@ describe('5. a crew-mate’s track that couldn’t be had is asked for again', (
     // And on the change event, for one that failed later.
     standin.addCrewTrack('Late one')
     standin.state.mode = 'bodies-unavailable'
+    // The crew app had the newer list (the stand-in's kept copy carries it), as of now; only bodies can't be had.
+    standin.state.reachedAt = new Date().toISOString()
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     crew.refresh('visible')
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)

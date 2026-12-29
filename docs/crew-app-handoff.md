@@ -1723,6 +1723,13 @@ none of them:
   tracks from the danger trees' run alone; a newer type the script names
   asked for with a switch off; the first list on opening beginning with the
   danger trees' run; another origin or another deployment between pages.
+- `test/crew-list-newer-run.test.ts` (jsdom, §16.9 item 9): a held run
+  never replaced by an older one (the danger trees' run, for the person's
+  own tree and a crew-mate's, and the rest's run); a kept copy with no time
+  never newer than a server run; the own tree's time from the run its word
+  came from; a run naming no deployment hiding nothing; "up to date" by the
+  run's age as drawn and off as a kept copy comes; own trees from a cut run;
+  a sheet or a wait ended unwanted in the longer wait.
 - `test/crew-list-fixes.test.ts` (jsdom, §16.9 item 9): a run broken by an
   empty page with `next`, a `next` handed back twice, 60 pages, three minutes,
   a `next` it can't read (and one of 1,024 characters read), and pages of a
@@ -2303,23 +2310,31 @@ page.
      danger trees; the other run, when it doesn't name danger trees, does
      neither for them. When both runs have a danger tree (with nothing
      switched off the other run names no types, so they come twice), the
-     page reads it from the newer run: the later `asOf`, or with none to
-     tell, the run asked later, whoever shared it (the person's own danger
-     trees too). A change of a tree is settled only when what the page then
-     shows of it is that change. Nothing is said of tracks or of other
+     page reads it from the newer run: the later `asOf`; with none to tell
+     them apart (or the same), your server's over your kept copy, then the
+     run asked later; whoever shared it (the person's own danger trees
+     too). A change of a tree is settled only when what the page then
+     shows of it is that change. For one deployment (a run that names none
+     counts as the same), a whole run takes the place of the run of its
+     kind the page holds only when it is newer: an older one (your kept
+     copy of before, say) changes nothing shown, removes nothing and
+     settles nothing, and the ask counts as answered. The sheet of the
+     person's own tree gives the time of the run its word came from. Nothing is said of tracks or of other
      kinds of mark (none shared, say) until a whole run that named them is
      held: the danger trees' run says nothing of them. The first whole and the second broken:
      danger trees as the first says, the rest as before, and the page says
      so: danger trees are said up to date only when this ask's own run of
-     them came whole, uncut and from the server, within the list's pace
-     (older than that, with its time, or as from before when it had none;
-     from the crew app's kept copy, with its time). The first broken and the second whole: the second stands for
-     everything it named. The drawing order is the page's (danger trees not
+     them came whole, uncut and from the server, within the list's pace,
+     judged as the line is drawn (older than that, with its time, or as
+     from before when it had none; from the crew app's kept copy, with its
+     time, said as soon as a later ask's run of them comes from it). The first broken and the second whole: the second stands for
+     everything it named (when newer than the run held). The drawing order is the page's (danger trees not
      marked safe first). No danger-tree run when both its switches are off,
      or when the script's `markTypes` leaves danger trees out; the run of
      them from before is then let go once a run of the rest newer than it
      is held, and the person's own trees are read from the newer run that
-     carried them, whichever that is (they come in every run).
+     carried them, whichever that is (they come in every run), and from the
+     older too where the newer came cut.
    - **Limits.** The page reads at most 20,000 entries in one run, more
      than a deployment holds (your side caps a deployment's marks so a whole
      run always fits, refusing the next share as `full`, in words); past

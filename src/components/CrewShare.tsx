@@ -711,7 +711,8 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
           {listBrokenLine({
             listHeld: !!snap.list,
             mainHeld: snap.mainHeld,
-            dangerFresh: snap.dangerFresh,
+            // By the run's age when drawn, not only by its timer (a phone woken from sleep).
+            dangerFresh: session.dangerUpToDate(),
             dangerCopyAsOf: snap.dangerCopyAsOf,
             dangerAsOf: snap.dangerAsOf,
             againInMinutes:
