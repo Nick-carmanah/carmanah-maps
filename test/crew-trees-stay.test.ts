@@ -9,12 +9,19 @@
  *    failing) and when the pin is deleted;
  *  - D2: a plain Share of a share queued (listed as waiting) or not
  *    confirmed (absent from a fresh list) never makes a second id: it stands,
- *    or is tried again under its id.
+ *    or is tried again under its id;
+ *  - and the review of c5ab80e (each against that head): E1, a Stop acts on
+ *    what its button showed (the tree's own button names the tree); E2, the
+ *    tree's row in "Shared by you" is the tree's own; E4, a newer share
+ *    being stopped is no "earlier version"; E5, a changed share not
+ *    confirmed goes as one new share.
  *
  * Against the stand-in (dev/crew-share-standin.ts) through the real
  * wrapper. Fake time; everything made up.
  */
 import 'fake-indexeddb/auto'
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCrewStandin, type StandinOptions } from '../dev/crew-share-standin'
 import { wrapBridge } from '../src/lib/crew/bridge'
@@ -23,6 +30,8 @@ import { memoryKindStore } from '../src/lib/crew/kinds'
 import { CrewSession, LIST_EVERY_MS, type CrewSessionOptions } from '../src/lib/crew/session'
 import { memoryShareStore } from '../src/lib/crew/shares'
 import type { UserFeature } from '../src/lib/features'
+
+;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
 const T0 = Date.parse('2026-08-02T18:00:00Z')
 const A = 'standin-key-1'
@@ -109,10 +118,33 @@ async function treeThenHotspot() {
 }
 const crewHasTree = (made: ReturnType<typeof setup>, id: string) => made.standin.state.items.some((i) => i.id === id)
 
+let root: Root
+let host: HTMLElement
+const text = () => host.textContent ?? ''
+const button = (label: string) => [...host.querySelectorAll('button')].filter((b) => b.textContent === label).at(-1)
+async function tap(label: string, wait = 12_000) {
+  const b = button(label)
+  expect(b, label).toBeTruthy()
+  await act(async () => {
+    b!.click()
+    await vi.advanceTimersByTimeAsync(wait)
+  })
+}
+async function sheet(made: ReturnType<typeof setup>, feature: UserFeature) {
+  const { CrewShareSection } = await import('../src/components/CrewShare')
+  const draw = () => root.render(createElement(CrewShareSection, { feature, view: made.crew.view(feature), session: made.crew, status: made.crew.state.status }))
+  made.crew.subscribe(() => draw())
+  await act(async () => draw())
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ now: T0 })
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host)
 })
-afterEach(() => {
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
   vi.useRealTimers()
 })
 
@@ -121,6 +153,7 @@ describe('D1: stopping or deleting the pin never takes off the crew’s tree', (
     const { made, retyped, treeRec, newer } = await treeThenHotspot()
     made.standin.state.items = made.standin.state.items.filter((i) => i.id !== newer.id)
     await made.crew.stopMark(retyped.id)
+    expect(made.removed).toEqual([newer.id])
     expect(made.removed).not.toContain(treeRec.id)
     expect(crewHasTree(made, treeRec.id)).toBe(true)
     expect(made.store.records.has(treeRec.id)).toBe(true)
@@ -131,6 +164,7 @@ describe('D1: stopping or deleting the pin never takes off the crew’s tree', (
     made.removeAs.set(newer.id, () => Promise.reject({ code: 'unavailable', message: 'Stand-in: not now.' }))
     const out = await made.crew.stopMark(retyped.id)
     expect(out.ok).toBe(false)
+    expect(made.removed).toEqual([newer.id])
     expect(made.removed).not.toContain(treeRec.id)
     expect(crewHasTree(made, treeRec.id)).toBe(true)
     expect(made.store.records.has(treeRec.id)).toBe(true)
@@ -141,6 +175,7 @@ describe('D1: stopping or deleting the pin never takes off the crew’s tree', (
     made.standin.state.items = made.standin.state.items.filter((i) => i.id !== newer.id)
     made.crew.setFeatures([], [])
     await made.crew.deleted([retyped.id])
+    expect(made.removed).toEqual([newer.id])
     expect(made.removed).not.toContain(treeRec.id)
     expect(crewHasTree(made, treeRec.id)).toBe(true)
     expect(made.store.records.has(treeRec.id)).toBe(true)
@@ -186,5 +221,69 @@ describe('D2: a plain Share of a queued or unconfirmed share never makes a secon
     expect(await made.crew.share(h1, undefined, undefined, A)).toMatchObject({ ok: true, state: 'sent' })
     expect(made.written.at(-1)!.id).toBe(rec.id)
     expect([...made.store.records.values()].filter((r) => r.featureId === h1.id)).toHaveLength(1)
+  })
+})
+
+describe('review of c5ab80e: a Stop acts on what its button showed', () => {
+  it('E1: H stopped with no signal; the sheet shows the tree: its "Take it off for the crew" names the tree, and what is said is about it', async () => {
+    const { made, retyped, treeRec, newer } = await treeThenHotspot()
+    made.standin.setMode('no-signal')
+    expect(await made.crew.stopMark(retyped.id, { byPerson: true, forId: newer.id })).toMatchObject({ ok: true, waiting: 1 })
+    expect(made.removed).toEqual([newer.id])
+    await sheet(made, retyped)
+    await tap('Take it off for the crew', 0)
+    await tap('Tap again: off for everyone')
+    expect(made.removed).toEqual([newer.id, treeRec.id])
+    expect(text()).toContain('Stopping')
+    // E4: the newer share being stopped is no "earlier version" of the tree.
+    expect(text()).not.toContain('earlier version')
+    // Signal back: the tree goes, said of it.
+    made.standin.setMode('signal')
+    made.standin.sendWaiting()
+    expect(crewHasTree(made, treeRec.id)).toBe(false)
+  })
+
+  it('E1, E4: H’s Stop failing: the sheet shows H (its own Stop, naming H again), and says nothing of the tree as an earlier version', async () => {
+    const { made, retyped, treeRec, newer } = await treeThenHotspot()
+    made.removeAs.set(newer.id, () => Promise.reject({ code: 'unavailable', message: 'Stand-in: not now.' }))
+    expect((await made.crew.stopMark(retyped.id, { byPerson: true, forId: newer.id })).ok).toBe(false)
+    await sheet(made, retyped)
+    expect(made.crew.view(retyped)).toMatchObject({ kind: 'shared', record: { id: newer.id } })
+    expect(text()).not.toContain('earlier version')
+    expect(button('Take it off for the crew')).toBeUndefined()
+    made.removeAs.delete(newer.id)
+    await tap('Stop sharing', 0)
+    await tap('Tap again to stop sharing')
+    expect(made.removed).toEqual([newer.id, newer.id])
+    expect(crewHasTree(made, treeRec.id)).toBe(true)
+  })
+
+  it('E1, E2: the tree’s row in "Shared by you" reads as the tree’s own, and its Stop names the tree; the newer share stays', async () => {
+    const { made, treeRec, newer } = await treeThenHotspot()
+    const { CrewLayerSection } = await import('../src/components/CrewShare')
+    await act(async () => root.render(createElement(CrewLayerSection, { session: made.crew, onOpenTrack: () => {} })))
+    expect(made.crew.mine().find((m) => m.id === treeRec.id)).toMatchObject({ symbol: 'danger-tree' })
+    expect(text()).toContain('Take off for crew')
+    expect(await made.crew.stopShare(treeRec.id)).toMatchObject({ ok: true })
+    expect(made.removed).toEqual([treeRec.id])
+    expect(crewHasTree(made, treeRec.id)).toBe(false)
+    expect(made.standin.state.items.some((i) => i.id === newer.id)).toBe(true)
+  })
+
+  it('E5: a changed share not confirmed: one new share, naming nothing it replaces', async () => {
+    const h1 = pin('h1')
+    const made = await started(setup(), [h1])
+    const passOn = made.raw.share
+    let silent = true
+    made.raw.share = (item: unknown) => (silent ? new Promise(() => {}) : passOn(item))
+    const first = made.crew.share(h1, undefined, undefined, A)
+    await vi.advanceTimersByTimeAsync(11_000)
+    expect(await first).toMatchObject({ ok: true, state: 'sending' })
+    silent = false
+    const [lon, lat] = h1.coordinates as [number, number]
+    const moved = { ...h1, coordinates: [lon + 0.002, lat] as [number, number] }
+    made.crew.setFeatures([moved], [])
+    expect(await made.crew.share(moved, undefined, undefined, A)).toMatchObject({ ok: true })
+    expect(made.written.at(-1)!.replaces).toBeUndefined()
   })
 })

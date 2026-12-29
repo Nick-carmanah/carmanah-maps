@@ -2368,7 +2368,15 @@ export class CrewSession {
       busy: this.snap.busy.has(rec.id),
       // Earlier versions on the same deployment only (tracks and marks): a share on another deployment is never an earlier
       // version here, and stopping one here never reaches it.
-      older: mine.filter((r) => r.id !== rec.id && (!r.crewKey || !rec.crewKey || r.crewKey === rec.crewKey)),
+      // (Only earlier ones: a newer one passed over because it is being stopped is no earlier version of this; and for a mark,
+      // only of the same staying or not: the crew's tree beside a plain share of the same pin is neither's earlier version.)
+      older: mine.filter(
+        (r) =>
+          r.id !== rec.id &&
+          r.sharedAt < rec.sharedAt &&
+          (!r.crewKey || !rec.crewKey || r.crewKey === rec.crewKey) &&
+          (item !== 'mark' || isStayingType(r.symbol) === isStayingType(rec.symbol)),
+      ),
     }
   }
 
@@ -2411,8 +2419,9 @@ export class CrewSession {
       out.set(rec.id, {
         id: rec.id,
         item: recordIsMark(rec) ? 'mark' : 'track',
-        // The mark's type as it is now while it is on the phone, else as it was shared.
-        symbol: recordIsMark(rec) ? (feature && isMark(feature) ? markSymbol(feature) : (rec.symbol ?? '')) : '',
+        // The mark's type as it is now while it is on the phone, else as it was shared; a type that stays (the crew's tree) as
+        // shared, whatever the pin is now.
+        symbol: recordIsMark(rec) ? (isStayingType(rec.symbol) ? rec.symbol! : feature && isMark(feature) ? markSymbol(feature) : (rec.symbol ?? '')) : '',
         featureId: rec.featureId,
         sharedAt: rec.sharedAt,
         state: rec.state,
@@ -2465,7 +2474,8 @@ export class CrewSession {
       const stands = !!here && !here.stopAsked && !missing
       if (here && stands) {
         if (here.fingerprint !== this.fingerprintOf(feature)) {
-          if (!retypedStaying(here, feature)) return this.shareChanged(feature, here, pinned)
+          // (Not for one not confirmed: what it would name may never have arrived. It goes as one new share, as before.)
+          if (!retypedStaying(here, feature) && here.state !== 'sending') return this.shareChanged(feature, here, pinned)
         } else if (here.state === 'sending') again = here
         else return { ok: true, state: here.state as 'waiting' | 'sent' }
       }
@@ -2656,16 +2666,28 @@ export class CrewSession {
    * the person asked to stop it, so nothing of it goes again by itself,
    * across a reopen too. Stopped only when that is confirmed.
    */
-  async stopMark(featureId: string, opts: { byPerson?: boolean } = { byPerson: true }): Promise<{ ok: boolean; removed: number; waiting: number; notConfirmed: number; message?: string; code?: string }> {
+  async stopMark(
+    featureId: string,
+    opts: { byPerson?: boolean; forId?: string } = { byPerson: true },
+  ): Promise<{ ok: boolean; removed: number; waiting: number; notConfirmed: number; message?: string; code?: string }> {
     const listed = () =>
       this.snap.records
         .filter((r) => r.featureId === featureId && recordIsMark(r) && !r.refused && this.onThisDeployment(r))
         .sort((a, b) => b.sharedAt - a.sharedAt)
-    // A danger tree given another type here and shared again: the newest isn't a type that stays, so its earlier versions
-    // that are (the crew's tree) are never taken off, asked to stop or let go by stopping or deleting the pin. Decided once.
+    // What its button showed (`forId`, the note on the sheet or the row tapped), decided once. The tree's own button (a
+    // note of a type that stays): the tree's versions, whatever the pin's other notes are and whatever state they are in.
+    // A plain share's: its versions that aren't a type that stays, so the crew's tree is never taken off with it. No button
+    // (the pin deleted): by its newest version, so a danger tree given another type here and shared again stays too.
     const first = listed()
-    const staying = new Set(first.length && !isStayingType(first[0].symbol) ? first.filter((r) => isStayingType(r.symbol)).map((r) => r.id) : [])
-    const versions = () => listed().filter((r) => !staying.has(r.id))
+    const asked = opts.forId ? first.find((r) => r.id === opts.forId) : undefined
+    const treeOwn = !!asked && isStayingType(asked.symbol)
+    const pick = asked
+      ? (r: ShareRecord) => isStayingType(r.symbol) === treeOwn
+      : first.length && !isStayingType(first[0].symbol)
+        ? (r: ShareRecord) => !isStayingType(r.symbol)
+        : () => true
+    const chosen = new Set(first.filter(pick).map((r) => r.id))
+    const versions = () => listed().filter((r) => chosen.has(r.id))
     const all = versions()
     if (!all.length) {
       // Nothing of it on the deployment shown: never "stopped".
@@ -2683,7 +2705,8 @@ export class CrewSession {
     }
     if (opts.byPerson) for (const r of all) if (!r.stopAsked) await this.putRecord({ ...r, stopAsked: true }).catch(() => {})
     const out = { ok: true, removed: 0, waiting: 0, notConfirmed: 0 } as { ok: boolean; removed: number; waiting: number; notConfirmed: number; message?: string; code?: string }
-    if (opts.byPerson && all[0]) await this.except(featureId)
+    // Left out of its kind only when what was stopped is the pin as it is now (not the crew's tree beside another share).
+    if (opts.byPerson && all[0] && (!treeOwn || isStayingType(first[0].symbol))) await this.except(featureId)
     let failed: StopOne | null = null
     for (const r of all) {
       if (this.stopped) break
@@ -2723,7 +2746,8 @@ export class CrewSession {
   async stopShare(id: string): Promise<StopOutcome> {
     const rec = this.snap.records.find((r) => r.id === id)
     if (rec && recordIsMark(rec) && rec.featureId && this.onThisDeployment(rec)) {
-      const out = await this.stopMark(rec.featureId)
+      // What its row showed: the crew's tree for a tree's note, else the pin's share (stopMark, `forId`).
+      const out = await this.stopMark(rec.featureId, { byPerson: true, forId: rec.id })
       if (!out.ok) return { ok: false, message: out.message ?? 'Stopping isn’t confirmed: the crew may still have it.', ...(out.code ? { code: out.code } : {}) }
       return { ok: true, removed: !out.waiting }
     }

@@ -1740,8 +1740,10 @@ none of them:
 - `test/crew-trees-stay.test.ts` (jsdom, §16.9 items 6 and 10): a danger
   tree given another type here and shared again stays with the crew when
   the pin's newer share is stopped (its remove answering gone, or failing)
-  and when the pin is deleted, its own Stop unchanged; and a plain Share of
-  a queued or unconfirmed share never makes a second id.
+  and when the pin is deleted, its own Stop unchanged; the tree's own button
+  (its sheet, its row) naming the tree whatever state the other share is
+  in; a plain Share of a queued or unconfirmed share never making a second
+  id, and of a changed unconfirmed one going as one new share.
 - `test/crew-sharing-follow-ups.test.ts` (jsdom, §16.9 items 9 and 10): a
   track shared on another deployment never "the earlier version" here; the
   remembered trees drawn when the danger trees' run ends without a list; a
@@ -2231,11 +2233,18 @@ page.
    **Stopping or deleting a pin never takes off a danger tree the crew has
    unless the person asked for the tree itself.** When a danger tree has
    been given another type here and then shared again (as a new share: the
-   crew's tree stays), the pin's Stop and its deletion stop only its
+   crew's tree stays), a Stop acts on what its button showed. The pin's
+   share's Stop (its sheet showing that share, or its row) stops only its
    versions that aren't a type that stays, whatever their `remove(id)`
-   answers; the crew's tree, and the page's note of it, stay. A pin that is
-   a danger tree is as before: its own "Take it off for the crew" takes the
-   tree off, and deleting it leaves the tree with the crew.
+   answers, and so does deleting the pin; the crew's tree, and the page's
+   note of it, stay. The tree's own button (the sheet showing the tree, as
+   it does while the other share is being stopped, or the tree's row in
+   "Shared by you", which reads "Take off for crew" whatever the pin's type
+   is now) takes the tree off: `remove(id)` names the tree, whatever state
+   the other share is in, and what is said is said of that call. Neither is
+   called "the earlier version" of the other. A pin that is a danger tree is
+   as before: its own "Take it off for the crew" takes the tree off, and
+   deleting it leaves the tree with the crew.
 7. **A tree's condition.** A danger tree's item never changes. Its condition
    is a list of changes that is only ever added to. Its list entry carries:
    - `condition`: `"danger"` or `"safe"` (a fixed list), the state the crew
@@ -2501,7 +2510,9 @@ page.
    copy there: unchanged, it stands as it is (not confirmed: Try again under
    its id); changed, its new version goes, except for a danger tree given
    another type here, which goes as a new share while the crew's tree
-   stays. Otherwise it goes as a new share. A danger tree's change is said refused until read. A
+   stays, and for one not confirmed, which goes as one new share (what its
+   new version would name may never have arrived). Otherwise it goes as a
+   new share. A danger tree's change is said refused until read. A
    share is noted for the deployment its write named, whatever the page
    knows when the answer comes. A write never goes without a `crewKey`: with none named yet, the
    page waits for `status()`, and with none then, nothing goes. The tap's own
