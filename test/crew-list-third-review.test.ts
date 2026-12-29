@@ -13,8 +13,8 @@
  *  - N3: a first status() slower than the first list: once it says marks
  *    are taken, what is held is drawn at once;
  *  - small: the plain pin's switch on with nothing to name for it asks for
- *    all, not none; "up to date" said only while the next ask is due
- *    within the pace.
+ *    all, not none; "up to date" not said in a longer wait (since the
+ *    fourth review, by the danger trees' run's age).
  *
  * Against the stand-in (dev/crew-share-standin.ts) through the real
  * wrapper. Fake time; everything made up.
@@ -240,7 +240,7 @@ describe('small', () => {
     expect(made.crew.state.drawnMarks).toHaveLength(0)
   })
 
-  it('danger trees whole, the rest failing three times: once the wait is longer than the pace, danger trees are said as of that run, not up to date', async () => {
+  it('danger trees whole, the rest failing three times: in the longer wait, once that run is older than the pace, danger trees are said as of that run, not up to date', async () => {
     const made = await started(setup({ withMarks: true, pageSize: 2 }))
     for (let i = 0; i < 4; i++) made.standin.addCrewMark(`Crew-mate H${i} (stand-in)`, 'hotspot')
     made.standin.state.breakAtPage = 3
@@ -249,9 +249,13 @@ describe('small', () => {
     expect(text()).toContain('danger trees are up to date')
     await failThrice(made)
     expect(made.crew.state.dangerFresh).toBe(true)
+    // (The fourth review: by the run's age, not by when the next ask is due.)
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    expect(made.crew.state.listAgainAt! - Date.now()).toBeGreaterThan(0)
+    expect(made.crew.state.dangerFresh).toBe(false)
     await layers(made)
     expect(text()).not.toContain('up to date')
     expect(text()).toContain('danger trees are as of')
-    expect(text()).toMatch(/asked for again in about \d+ minutes/)
+    expect(text()).toContain('It’s asked for again')
   })
 })

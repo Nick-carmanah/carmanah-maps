@@ -215,18 +215,17 @@ export function listBrokenLine(s: {
   mainHeld: boolean
   dangerFresh: boolean
   dangerCopyAsOf: number | null
-  /** The time of that danger-tree run: said instead of "up to date" while the next ask is further off than the pace, or none waits. */
+  /** The time of that danger-tree run: said once it is older than the list's pace (`dangerFresh` then false); none, it is from before. */
   dangerAsOf?: number | null
   againInMinutes: number | null
 }): string {
-  const soon = s.againInMinutes === 0
   const danger = s.dangerFresh
-    ? soon || s.dangerAsOf == null
-      ? 'danger trees are up to date'
-      : `danger trees are as of ${shortWhen(s.dangerAsOf)}`
+    ? 'danger trees are up to date'
     : s.dangerCopyAsOf !== null
       ? `danger trees are as of ${shortWhen(s.dangerCopyAsOf)} (the crew app’s saved copy)`
-      : null
+      : s.dangerAsOf != null
+        ? `danger trees are as of ${shortWhen(s.dangerAsOf)}`
+        : null
   const what = danger
     ? `: ${danger}, ${s.mainHeld ? 'the rest is from before' : 'the rest of the crew’s isn’t shown yet'}.`
     : s.listHeld

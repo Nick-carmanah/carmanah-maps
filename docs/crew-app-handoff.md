@@ -1710,12 +1710,14 @@ none of them:
   remove nothing; a change settled only by a whole run across pages; the
   kept copy drawing after a reopen with no signal; hostile entries; 2,000
   marks timed.
-- `test/crew-list-review.test.ts` (jsdom, §16.9 item 9): an ask whose
-  first pages fail asked again by itself, with the wait growing after three,
-  back to the pace on a change event or ↻; "up to date" only for the latest
-  ask's whole danger-tree run from the server, the kept copy said with its
-  time; the person's own tree read from the newer run; with both danger-tree
-  switches off, their own trees read from the rest's run; the person's ↻ in
+- `test/crew-list-review.test.ts`, `test/crew-list-third-review.test.ts`
+  and `test/crew-list-fourth-review.test.ts` (jsdom, §16.9 item 9): an ask
+  whose first pages fail asked again by itself, with the wait growing after
+  three, back to the pace on a change event or ↻; "up to date" only for the
+  latest ask's whole danger-tree run from the server and by that run's age,
+  the kept copy said with its time; the person's own tree read from the
+  newer run; with both danger-tree switches off, their own trees read from
+  the rest's run, or from a danger trees' run newer than it; the person's ↻ in
   the longer wait; marks drawn once a slow first `status()` says they're
   taken; nothing said of
   tracks from the danger trees' run alone; a newer type the script names
@@ -2309,15 +2311,15 @@ page.
      held: the danger trees' run says nothing of them. The first whole and the second broken:
      danger trees as the first says, the rest as before, and the page says
      so: danger trees are said up to date only when this ask's own run of
-     them came whole, uncut and from the server, and the next ask is due
-     within the pace (once the page waits longer, with that run's time;
+     them came whole, uncut and from the server, within the list's pace
+     (older than that, with its time, or as from before when it had none;
      from the crew app's kept copy, with its time). The first broken and the second whole: the second stands for
      everything it named. The drawing order is the page's (danger trees not
      marked safe first). No danger-tree run when both its switches are off,
      or when the script's `markTypes` leaves danger trees out; the run of
-     them from before is then no longer read, and the person's own trees
-     are read from the newer run that carried them, whichever that is (they
-     come in every run).
+     them from before is then let go once a run of the rest newer than it
+     is held, and the person's own trees are read from the newer run that
+     carried them, whichever that is (they come in every run).
    - **Limits.** The page reads at most 20,000 entries in one run, more
      than a deployment holds (your side caps a deployment's marks so a whole
      run always fits, refusing the next share as `full`, in words); past
