@@ -183,7 +183,8 @@ export function crewMarksGeoJSON(marks: readonly DrawnMark[]): FeatureCollection
     features: marks.map(({ item, mark, style }): Feature => ({
       type: 'Feature',
       // The name as map text from the cleaned label (bridge.ts), never markup.
-      properties: { id: `${CREW_PREFIX}${item.id}`, symbol: mark.symbol, color: style.color, label: item.by.label },
+      // A maker no longer on the crew has no name: said so, never an empty space.
+      properties: { id: `${CREW_PREFIX}${item.id}`, symbol: mark.type, color: style.color, label: item.by.left ? 'No longer on the crew' : item.by.label },
       geometry: { type: 'Point', coordinates: mark.position },
     })),
   }

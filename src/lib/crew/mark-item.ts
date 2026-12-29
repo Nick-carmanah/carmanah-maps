@@ -5,38 +5,45 @@
  * script takes it).
  *
  * The item is one GeoJSON Feature in WGS84: a Point, [lon, lat] rounded to 5
- * decimals (about a metre), and exactly six properties: `kind` ("mark"),
- * `symbol` (the mark's type: a symbol key, or "" for a plain pin), `name`,
- * `notes`, `markedAt` (when it was made) and `v`. Not its photos, its
- * attributes, its layer, its colour or a height: the person is told so.
- *
- * Name and notes are what the person typed, as plain text: no control
- * characters and none of the marks that turn text round or hide it, a name
- * on one line, notes with their line breaks. A name over NAME_MAX or notes
- * over NOTES_MAX characters isn't cut: the mark isn't shared, and its sheet
- * says why, so a crew-mate never reads half a note.
+ * decimals (about a metre), and exactly three properties besides `v`: `kind`
+ * ("mark"), `type` (one of MARK_TYPES) and `markedAt` (when it was made).
+ * Nothing anyone typed: the mark's name and notes stay on its maker's phone
+ * (decided 2026-12-29: no typed text in a first version). Not its photos,
+ * attributes, layer, colour, icon link or height either. Each item is built
+ * from these named fields alone, never passed through as a file brought it in.
  *
  * Pure: no DOM, no storage.
  */
 import type { Position } from 'geojson'
 import { sharedSymbolKey } from '../symbols'
-import { isImportedIcon, isSymbolKeyShaped } from '../symbol-set'
+import { FIELD_SYMBOLS, isImportedIcon, nwcgSymbol, symbolLabel } from '../symbol-set'
 import type { UserFeature } from '../features'
-import { cleanLines, cleanText, field, isoTime, isRecord } from './untrusted'
+import { field, isoTime, isRecord } from './untrusted'
 import { AHEAD_MS, DECIMALS, EARLIEST_TIME, ITEM_ID_RE, ITEM_VERSION } from './item'
 
-/** Longest name and notes shared, in characters (as a person counts them). */
-export const NAME_MAX = 120
-export const NOTES_MAX = 2000
-/** Most lines of notes a crew-mate's sheet shows. */
-export const NOTES_MAX_LINES = 60
+/**
+ * The mark types the join names (§16.9): the app's field symbols, by key.
+ * Keys are forever (docs/symbols.md), so this list only ever grows, and
+ * each new entry is a new entry in the join. A plain pin isn't one: with no
+ * name or notes it would tell a crew-mate nothing.
+ */
+export const MARK_TYPES: readonly string[] = FIELD_SYMBOLS.map((s) => s.key)
+const TYPE_SET: ReadonlySet<string> = new Set(MARK_TYPES)
+export const isMarkType = (key: unknown): key is string => typeof key === 'string' && TYPE_SET.has(key)
+
+/**
+ * Types whose shared marks stay with the crew until someone takes them off,
+ * after their maker has deleted them or left the crew (Nick, 2026-12-29:
+ * "danger trees stay until someone removes them"). Named in the join one by
+ * one: another type only when Nick names it.
+ */
+export const STAYING_TYPES: readonly string[] = ['danger-tree']
+export const isStayingType = (type: string | undefined | null) => !!type && STAYING_TYPES.includes(type)
 
 export interface CrewMarkProperties {
   kind: 'mark'
-  /** A symbol key (src/lib/symbol-set, or an NWCG one), or '' for a plain pin. */
-  symbol: string
-  name: string
-  notes: string
+  /** One of MARK_TYPES. */
+  type: string
   /** ISO time the mark was made on the person's phone. */
   markedAt: string
   v: typeof ITEM_VERSION
@@ -48,7 +55,7 @@ export interface CrewMarkFeature {
   properties: CrewMarkProperties
 }
 
-/** One `share(item)` of the join, for a mark. */
+/** One item of the join, for a mark. */
 export interface CrewMarkItem {
   id: string
   kind: 'mark'
@@ -57,34 +64,9 @@ export interface CrewMarkItem {
   geojson: CrewMarkFeature
 }
 
-export type MarkShareProblem = 'not-a-mark' | 'picture' | 'too-long' | 'times' | 'clock'
+export type MarkShareProblem = 'not-a-mark' | 'type' | 'picture' | 'times' | 'clock'
 
 const round = (v: number) => Math.round(v * 10 ** DECIMALS) / 10 ** DECIMALS
-
-/** Ignored when sent: controls (but a line break in notes) and the marks that turn text round or hide it. */
-const INVISIBLE = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\ufff9-\ufffb]/g
-
-/** The name as sent: one line, spaces as one. */
-export function plainName(text: string): string {
-  return String(text ?? '')
-    .replace(/\r\n?|[\n\u2028\u2029]/g, ' ')
-    .replace(INVISIBLE, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
-/** The notes as sent: their line breaks kept (three or more in a row as two), trailing spaces gone. */
-export function plainNotes(text: string): string {
-  return String(text ?? '')
-    .replace(/\r\n?|[\u2028\u2029]/g, '\n')
-    .replace(INVISIBLE, '')
-    .replace(/[^\S\n]+/g, ' ')
-    .replace(/ *\n */g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
-}
-
-const chars = (s: string) => Array.from(s).length
 
 /** A pin: one position. Lines and areas aren't marks. */
 export function isMark(f: UserFeature): boolean {
@@ -93,7 +75,7 @@ export function isMark(f: UserFeature): boolean {
   return Array.isArray(p) && typeof p[0] === 'number' && typeof p[1] === 'number'
 }
 
-/** The mark's type as it is shared and grouped: its symbol, or '' for a plain pin. */
+/** The mark's type as the person sees it: its symbol, '' for a plain pin. Shared only when it is one of MARK_TYPES. */
 export function markSymbol(f: UserFeature): string {
   return sharedSymbolKey(f)
 }
@@ -102,9 +84,9 @@ const day = (ms: number) => new Date(ms).toLocaleDateString([], { year: 'numeric
 
 /**
  * Why this pin can't be shared, in plain words, or null if it can. Asked
- * before anything is offered: a pin whose picture came in a file (it lives
- * only on this phone), a position off the Earth, a name or notes too long,
- * or a time the crew app would refuse.
+ * before anything is offered: a plain pin, a picture that came in a file,
+ * a symbol the join doesn't name (an NWCG one, one from a newer version), a
+ * position off the Earth, or a time the crew app would refuse.
  */
 export function markShareProblem(f: UserFeature, now = Date.now()): { problem: MarkShareProblem; message: string } | null {
   if (!isMark(f)) return { problem: 'not-a-mark', message: 'Only a mark (a pin) can be shared as one.' }
@@ -114,32 +96,30 @@ export function markShareProblem(f: UserFeature, now = Date.now()): { problem: M
   if (isImportedIcon(f.symbol))
     return {
       problem: 'picture',
-      message:
-        'This pin’s picture came in a file and is only on this phone, so it can’t be shared yet. Give it one of the app’s symbols to share it.',
+      message: 'This pin’s picture came in a file and is only on this phone, so it can’t be shared. Give it one of the app’s symbols to share it.',
     }
-  const symbol = markSymbol(f)
-  if (symbol && !isSymbolKeyShaped(symbol)) return { problem: 'picture', message: 'This pin’s symbol can’t be shared.' }
-  if (chars(plainName(f.name)) > NAME_MAX)
-    return { problem: 'too-long', message: `This pin’s name is longer than ${NAME_MAX} characters, more than can be shared. Shorten it to share it.` }
-  if (chars(plainNotes(f.notes)) > NOTES_MAX)
+  const type = markSymbol(f)
+  if (!type)
     return {
-      problem: 'too-long',
-      message: `This pin’s notes are longer than ${NOTES_MAX.toLocaleString('en-CA')} characters, more than can be shared. Shorten them to share it.`,
+      problem: 'type',
+      message: 'A plain pin can’t be shared: its name and notes stay on this phone, so the crew would see nothing but a dot. Give it a type to share it.',
+    }
+  if (!isMarkType(type))
+    return {
+      problem: 'type',
+      message: `This pin’s symbol (${nwcgSymbol(type) ? symbolLabel(type) : 'one this version doesn’t share'}) isn’t one the crew app takes yet. Give it one of the field symbols to share it.`,
     }
   const at = f.createdAt
   if (!(typeof at === 'number' && Number.isFinite(at) && at >= EARLIEST_TIME))
     return { problem: 'times', message: 'This pin was made before 2020 by its time, so it can’t be shared. The phone’s clock may have been wrong.' }
   if (at > now + AHEAD_MS)
-    return {
-      problem: 'times',
-      message: `This pin’s time is ${day(at)}, after today. The phone’s clock was probably wrong when it was made.`,
-    }
+    return { problem: 'times', message: `This pin’s time is ${day(at)}, after today. The phone’s clock was probably wrong when it was made.` }
   return null
 }
 
 export type MarkBuildResult = { ok: true; item: CrewMarkItem; bytes: number } | { ok: false; problem: MarkShareProblem; message: string }
 
-/** The item to send for this pin under `id` (a UUID the caller made). */
+/** The item to send for this pin under `id` (a UUID the caller made): from its named fields alone. */
 export function buildMarkItem(f: UserFeature, id: string, now: Date = new Date()): MarkBuildResult {
   if (!ITEM_ID_RE.test(id)) throw new Error('A share id is 8 to 64 letters, digits, dashes or underscores')
   if (!(now.getTime() >= EARLIEST_TIME))
@@ -158,28 +138,20 @@ export function buildMarkItem(f: UserFeature, id: string, now: Date = new Date()
     geojson: {
       type: 'Feature',
       geometry: { type: 'Point', coordinates: [round(lon), round(lat)] },
-      properties: {
-        kind: 'mark',
-        symbol: markSymbol(f),
-        name: plainName(f.name),
-        notes: plainNotes(f.notes),
-        markedAt: new Date(f.createdAt).toISOString(),
-        v: ITEM_VERSION,
-      },
+      properties: { kind: 'mark', type: markSymbol(f), markedAt: new Date(f.createdAt).toISOString(), v: ITEM_VERSION },
     },
   }
   return { ok: true, item, bytes: new TextEncoder().encode(JSON.stringify(item)).length }
 }
 
 /**
- * A short mark of the pin as the crew would see it: where it is (to the
- * metre), its type, its name and notes. When it differs from the one kept at
- * sharing, the pin has changed since, and its change is shared as a new
- * version (session.ts, followEdits).
+ * A short mark of the pin as the crew sees it: where it is (to the metre) and
+ * its type. Its name and notes aren't in it: they never go, so changing them
+ * changes nothing the crew has.
  */
 export function markFingerprint(f: UserFeature): string {
   const p = f.coordinates as Position
-  const text = [round(Number(p?.[0])), round(Number(p?.[1])), markSymbol(f), plainName(f.name), plainNotes(f.notes)].join('\u0001')
+  const text = [round(Number(p?.[0])), round(Number(p?.[1])), markSymbol(f)].join('\u0001')
   let h = 0x811c9dc5
   for (let i = 0; i < text.length; i++) {
     h ^= text.charCodeAt(i)
@@ -193,20 +165,16 @@ export function markFingerprint(f: UserFeature): string {
 /** A crew-mate's mark as we keep it to draw and show: clean copies, nothing of the original object. */
 export interface CrewMarkShape {
   position: [number, number]
-  /** A symbol key or '' (a plain pin). */
-  symbol: string
-  /** One line of plain text, or '' (shown as text, never markup). */
-  name: string
-  /** Plain text with line breaks, or ''. */
-  notes: string
+  /** One of MARK_TYPES, or '' for a type this page doesn't know (drawn as a plain dot). */
+  type: string
   markedAt: number | null
 }
 
 /**
  * Check a crew-mate's mark as strictly as a file being imported, and copy out
  * what we show. Throws with the reason when it isn't one: a Feature whose
- * geometry is a Point at a real [lon, lat]. A symbol that isn't the shape of
- * a key is a plain pin; words are cleaned and cut (untrusted.ts).
+ * geometry is a Point at a real [lon, lat] (a height is allowed, not kept).
+ * Anything else in it is never read.
  */
 export function checkCrewMark(raw: unknown, now = Date.now()): CrewMarkShape {
   try {
@@ -221,14 +189,8 @@ export function checkCrewMark(raw: unknown, now = Date.now()): CrewMarkShape {
       throw new Error('a position is not numbers')
     if (lon < -180 || lon > 180 || lat < -90 || lat > 90) throw new Error('a position off the Earth')
     const props = field(raw, 'properties')
-    const symbol = field(props, 'symbol')
-    return {
-      position: [lon, lat],
-      symbol: typeof symbol === 'string' && isSymbolKeyShaped(symbol) ? symbol : '',
-      name: cleanText(field(props, 'name'), NAME_MAX) ?? '',
-      notes: cleanLines(field(props, 'notes'), NOTES_MAX, NOTES_MAX_LINES) ?? '',
-      markedAt: isoTime(field(props, 'markedAt'), now),
-    }
+    const type = field(props, 'type')
+    return { position: [lon, lat], type: isMarkType(type) ? type : '', markedAt: isoTime(field(props, 'markedAt'), now) }
   } catch (err) {
     let why = 'unreadable'
     try {

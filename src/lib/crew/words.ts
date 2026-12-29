@@ -156,19 +156,33 @@ export const CREW_PROMISE = 'Only what you choose to share, and never where you 
 /** On the share screen: what is chosen, said for both kinds. */
 export const KINDS_PROMISE = 'Only what you choose to share. Tracks are never shared by themselves, and where you are now never is.'
 
+/** What a mark sends, said before the first share of one, on the share screen and on its sheet. */
 export const MARK_WHAT_IS_SENT =
-  'What is sent for a mark: where it is, its symbol, its name and notes, and when it was made. Not its photos.'
+  'What the crew gets of a mark: its type, where it is and when it was made. Its name and notes stay on this phone, and so do its photos.'
 
 export const TRACK_WHAT_IS_SENT = 'What is sent for a track: the line, its start and end time and its length. Not its name, notes or photos.'
 
-/** What changing and deleting a shared mark does: said wherever a mark is shared. */
-export const MARK_EDITS = 'A change you make to a shared mark goes to the crew when you close its sheet. Deleting it stops sharing it.'
+/** What changing a shared mark does. */
+export const MARK_EDITS =
+  'Move it or change its type, and the crew gets it as it is now when you close its sheet. A new name or note stays on this phone.'
+
+/** What deleting a shared mark does, for a type that doesn't stay. */
+export const MARK_DELETES = 'Deleting it here stops sharing it.'
+
+/** What happens to a shared mark of a type that stays (mark-item.ts STAYING_TYPES). */
+export function staysWords(many: string): string {
+  return `Shared ${many} stay with the crew until someone takes them off, even if you delete yours here or leave the crew.`
+}
+
+/** A danger-tree mark is a note, never an assessment: said wherever one is shared or read. */
+export const DANGER_TREE_NOTE =
+  'A danger-tree mark shows the crew where a danger tree is. It isn’t a danger tree assessment: use the crew app’s assessment form for that.'
 
 /** A mark made at the phone's position says where the person was then: said before any mark is shared. */
 export const MARK_WHERE =
   'A mark made where you stand shows the crew where you were when you made it. Nothing else of where you are is shared.'
 
-/** "1 Hotspot mark", "3 Hotspot marks", "2 plain pins", "4 tracks". */
+/** "1 Hotspot mark", "3 Hotspot marks", "4 tracks". */
 export function countOf(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
 }
@@ -176,20 +190,25 @@ export function countOf(n: number, one: string, many: string): string {
 /**
  * The plain words before a kind of mark is switched on (kept shared): every
  * time, before anything is sent. `count` is how many of the kind the person
- * has; `keepNew` whether new ones go too (kinds.ts, KEEP_SHARING_NEW_MARKS).
+ * has; `keepNew` whether new ones go too (kinds.ts, KEEP_SHARING_NEW_MARKS);
+ * `stays` a type that stays with the crew; `dangerTree` the note that it is
+ * not an assessment.
  */
-export function keepWords(input: { one: string; many: string; count: number; keepNew: boolean }): string[] {
+export function keepWords(input: { one: string; many: string; count: number; keepNew: boolean; stays?: boolean; dangerTree?: boolean }): string[] {
   const { one, many, count, keepNew } = input
   const have = count ? `the ${countOf(count, one, many)} on your map now` : `your ${many}`
-  return keepNew
-    ? [
-        `This shares ${have}, and each new ${one}, whether you make it here or bring it in from a file, until you switch this off.`,
-        MARK_WHAT_IS_SENT,
-        MARK_EDITS,
-        MARK_WHERE,
-        LONG_WAITS_MANY,
-      ]
-    : [`This shares ${have}. New ones aren’t shared by themselves.`, MARK_WHAT_IS_SENT, MARK_EDITS, MARK_WHERE, LONG_WAITS_MANY]
+  const first = keepNew
+    ? `This shares ${have}, and each new ${one} you make here or bring in from a file, on this deployment, until you switch it off. It ends by itself when your deployment changes.`
+    : `This shares ${have}. New ones aren’t shared by themselves.`
+  return [
+    first,
+    MARK_WHAT_IS_SENT,
+    MARK_EDITS,
+    input.stays ? staysWords(many) : MARK_DELETES,
+    ...(input.dangerTree ? [DANGER_TREE_NOTE] : []),
+    MARK_WHERE,
+    LONG_WAITS_MANY,
+  ]
 }
 
 /** LONG_WAITS for more than one. */
@@ -197,21 +216,29 @@ export const LONG_WAITS_MANY =
   'With no signal they wait in the crew app until they can be sent. That can be until you next open Home with signal.'
 
 /** What deleting shared marks came to, said only as far as it is known; null when none was shared. */
-export function deletedMarkWords(out: { stopped: number; waiting: number; notConfirmed: number }): string | null {
-  const all = out.stopped + out.waiting + out.notConfirmed
-  if (!all) return null
-  const it = all === 1 ? 'it' : 'them'
-  if (out.notConfirmed)
-    return `Deleted here. Stopping sharing ${it} isn’t confirmed, so the crew may still have ${it}. Stop ${it} again: Layers → Crew → Shared by you.`
-  if (out.waiting) return `Deleted. Stopping sharing ${it}: the crew app does it when it has signal.`
-  return `Deleted, and stopped sharing ${it} with the crew.`
+export function deletedMarkWords(out: { stopped: number; waiting: number; notConfirmed: number; stayed?: number }): string | null {
+  const stopping = out.stopped + out.waiting + out.notConfirmed
+  const stayed = out.stayed ?? 0
+  if (!stopping && !stayed) return null
+  const it = stopping === 1 ? 'it' : 'them'
+  let words: string
+  if (!stopping) words = 'Deleted here.'
+  else if (out.notConfirmed)
+    words = `Deleted here. Stopping sharing ${it} isn’t confirmed, so the crew may still have ${it}. Stop ${it} again: Layers → Crew → Shared by you.`
+  else if (out.waiting) words = `Deleted. Stopping sharing ${it}: the crew app does it when it has signal.`
+  else words = `Deleted, and stopped sharing ${it} with the crew.`
+  if (stayed)
+    words += ` ${stayed === 1 ? 'Its danger-tree mark stays' : `${stayed} danger-tree marks stay`} with the crew until someone takes ${stayed === 1 ? 'it' : 'them'} off: Layers → Crew → Shared by you.`
+  return words
 }
 
 /** Before a shared mark is deleted: the words beside Delete. */
 export const DELETE_STOPS_MARK = 'Deleting it stops sharing it with the crew too.'
 
 /** What stopping a kind came to. */
-export function stoppedKindWords(out: { stopped: number; waiting: number; notConfirmed: number }): string {
+export function stoppedKindWords(out: { stopped: number; waiting: number; notConfirmed: number; stayed?: number }, many = 'these'): string {
+  if (out.stayed)
+    return `New ${many} won’t be shared. The ${out.stayed} already shared stay with the crew until someone takes them off; take one off from its sheet.`
   const all = out.stopped + out.waiting + out.notConfirmed
   if (!all) return 'Stopped: none was shared.'
   if (out.notConfirmed)
@@ -220,7 +247,22 @@ export function stoppedKindWords(out: { stopped: number; waiting: number; notCon
   return 'Stopped. The crew no longer gets these.'
 }
 
-/** A crew-mate's mark: "<who>'s Hotspot", "<who>'s pin". */
-export function crewMarkTitle(by: string, label: string): string {
-  return `${by}’s ${label}`
+/** What sharing all of a kind came to, item by item: which went, and why the rest didn't, in the app's words. */
+export function kindOutcomeWords(out: { taken: number; waiting: number; notConfirmed: number; refused: { message: string }[]; pending?: number }): string {
+  const parts: string[] = []
+  if (out.taken) parts.push(`${out.taken} shared`)
+  if (out.waiting) parts.push(`${out.waiting} waiting for signal`)
+  if (out.notConfirmed) parts.push(`${out.notConfirmed} not confirmed`)
+  if (out.pending) parts.push(`${out.pending} ${out.pending === 1 ? 'goes' : 'go'} when you close ${out.pending === 1 ? 'its sheet' : 'their sheets'}`)
+  let words = parts.length ? `${parts.join(', ')}.` : ''
+  if (out.refused.length) {
+    const why = out.refused[0].message
+    words += `${words ? ' ' : ''}${out.refused.length} not shared: ${why}`
+  }
+  return words || 'Nothing new to share.'
+}
+
+/** A crew-mate's mark: "<who>'s Hotspot"; one whose maker has left: "Danger tree, shared by someone no longer on the crew". */
+export function crewMarkTitle(by: { label: string; left?: boolean }, label: string): string {
+  return by.left ? `${label}, shared by someone no longer on the crew` : `${by.label}’s ${label}`
 }

@@ -55,7 +55,9 @@ export const STANDIN_PAGE_HTML = `<!doctype html>
 <p><button id="key">Change crewKey (another deployment)</button></p>
 <p><label><input type="checkbox" id="v1"> An older crew app: tracks only (no <code>kinds</code>; takes effect when the map next opens)</label></p>
 <p><button id="send">Send what is waiting now</button><button id="add">A crew-mate shares a track</button></p>
-<p><button id="addmark">A crew-mate shares a mark</button> <select id="marksym"><option value="hotspot">Hotspot</option><option value="danger-tree">Danger tree</option><option value="hazard">Hazard</option><option value="">Plain pin</option></select></p>
+<p><button id="addmark">A crew-mate shares a mark</button> <select id="marksym"><option value="hotspot">Hotspot</option><option value="danger-tree">Danger tree</option><option value="hazard">Hazard</option></select></p>
+<p><button id="refusewaiting">The server refuses what is waiting (full)</button></p>
+<p><button id="takeoff">A crew-mate takes off your newest danger tree</button> <button id="leave">You leave the deployment (your items stay)</button></p>
 <p>Other things waiting in the crew app (the Home count): <button id="less">−</button><span id="other"></span><button id="more">+</button></p>
 <p><button id="reset">Start again</button></p>
 <p><a href="/">Open the map</a></p>
@@ -93,8 +95,23 @@ export const STANDIN_PAGE_HTML = `<!doctype html>
     const now = new Date().toISOString()
     const lon = Math.round((-120.6 + Math.random() * 0.03) * 1e5) / 1e5, lat = Math.round((50.4 + Math.random() * 0.02) * 1e5) / 1e5
     items.push({ id: 'standin-addedmark-' + Date.now(), kind: 'mark', by: { label: 'Crew-mate ' + n + ' (stand-in)', key: 'standin-added-' + n }, sharedAt: now, madeAt: now,
-      geojson: { type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties: { kind: 'mark', symbol, name: 'Stand-in mark ' + n, notes: 'Made up for the stand-in.', markedAt: now, v: 1 } } })
+      geojson: { type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties: { kind: 'mark', type: symbol, markedAt: now, v: 1 } } })
     write({ items })
+  }
+  document.getElementById('refusewaiting').onclick = () => {
+    const s = read()
+    write({ queue: (s.queue || []).map((q) => q.action === 'share' ? { ...q, refused: { code: 'full', message: 'The crew app has no room for more marks on this deployment (stand-in).' } } : q) })
+  }
+  document.getElementById('takeoff').onclick = () => {
+    const s = read(); const items = s.items || []
+    const mine = items.filter((i) => i.by && i.by.key === (s.me && s.me.key) && i.kind === 'mark' && i.geojson && i.geojson.properties && i.geojson.properties.type === 'danger-tree')
+    const last = mine[mine.length - 1]
+    if (!last) return
+    write({ items: items.filter((i) => i !== last), takenOff: [...(s.takenOff || []), { id: last.id, by: 'Crew-mate B (stand-in)', at: new Date().toISOString() }] })
+  }
+  document.getElementById('leave').onclick = () => {
+    const s = read()
+    write({ left: [...(s.left || []), s.me && s.me.key].filter(Boolean), crewKey: 'standin-key-left-' + Date.now() })
   }
   code.onchange = () => write({ refuseCode: code.value })
   document.getElementById('key').onclick = () => { const s = read(); write({ crewKey: 'standin-key-' + Date.now() }) }

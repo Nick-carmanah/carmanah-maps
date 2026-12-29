@@ -98,7 +98,7 @@ function stopDeletedMarks(crew: Crew | null, featureIds: string[], toast: (m: st
   const ui = crew?.ui
   if (!session || !ui || !session.marksSharedOf(featureIds)) return
   const lead = before ? `${before} ` : ''
-  toast(`${lead}Asking the crew app to stop sharing the deleted marks…`, false, CREW_TOAST_MS)
+  toast(`${lead}Deleted. Asking the crew app about its shared marks…`, false, CREW_TOAST_MS)
   void session.deleted(featureIds).then((out) => {
     const words = ui.deletedMarkWords(out)
     if (words) toast(`${lead}${words}`, out.notConfirmed > 0, CREW_TOAST_MS)
@@ -1704,7 +1704,14 @@ export default function App() {
             const drawn = crew.snap?.drawn.find((d) => d.item.id === id)
             if (drawn && crew.ui) return <crew.ui.CrewTrackSheet drawn={drawn} onClose={() => setEditingId(null)} />
             const mark = crew.snap?.drawnMarks.find((d) => d.item.id === id)
-            return mark && crew.ui ? <crew.ui.CrewMarkSheet drawn={mark} onClose={() => setEditingId(null)} /> : null
+            return mark && crew.ui ? (
+              <crew.ui.CrewMarkSheet
+                drawn={mark}
+                session={crew.session ?? undefined}
+                onClose={() => setEditingId(null)}
+                onSaid={(text, error) => showToastRef.current(text, error, CREW_TOAST_MS)}
+              />
+            ) : null
           }
           const builtIn = reference.feature(editingId)
           if (builtIn) {

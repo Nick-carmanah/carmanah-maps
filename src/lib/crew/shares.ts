@@ -46,6 +46,8 @@ export interface ShareRecord {
   fingerprint: string
   /** "Share this version": the share this one replaces, taken off once this one is sent. */
   replaces?: string
+  /** The crew app refused it after it took it (waiting()'s outcome): its code and words, until remove(id) has cleared it. */
+  refused?: { code: string; message: string }
   /**
    * The crew app's crewKey when it took the share: which deployment it was
    * shared on. Compared only, never read into; it goes with the person. A
@@ -72,7 +74,11 @@ export function readShareRecord(raw: unknown): ShareRecord | null {
   const kind = field(raw, 'kind')
   if (kind !== undefined && kind !== 'mark') return null
   const symbol = field(raw, 'symbol')
+  const refused = field(raw, 'refused')
+  const refusedCode = cleanId(field(refused, 'code'))
+  const refusedWords = field(refused, 'message')
   return {
+    ...(refusedCode && typeof refusedWords === 'string' ? { refused: { code: refusedCode, message: refusedWords.slice(0, 240) } } : {}),
     id,
     featureId,
     ...(kind === 'mark' ? { kind, symbol: typeof symbol === 'string' && (symbol === '' || isSymbolKeyShaped(symbol)) ? symbol : '' } : {}),

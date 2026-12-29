@@ -3,19 +3,19 @@
  * person's things is for sharing, in what order the share screen lists them,
  * and the one rule that keeps a kind of mark shared as a layer.
  *
- * The kinds: "track" (a saved, finished track), and one per mark type, by
- * its symbol ("m:hotspot", "m:danger-tree", … and "m:" for a plain pin).
- * Drawn lines and areas aren't a kind yet: they can't be shared.
+ * The kinds: "track" (a saved, finished track), and one per mark type the
+ * join names (mark-item.ts MARK_TYPES: "m:hotspot", "m:danger-tree", …).
+ * Plain pins, other symbols, drawn lines and areas aren't a kind: they can't
+ * be shared.
  *
  * Sharing one item is the building block (session.ts, share). "All of a
  * kind" is that, for each item of the kind the person has at the tap. On top
- * of it, one small rule (keptShared below): a kind of mark switched on stays
- * shared, so each new mark of that kind is shared too, until the kind is
- * switched off. Tracks never: "all tracks" is the finished tracks the person
- * has at the tap, and a track being recorded is not a saved track at all.
- *
- * KEEP_SHARING_NEW_MARKS turns that rule off in one place: then a kind
- * shares only what exists at the tap, like tracks, and nothing is kept on.
+ * of it, one rule (keptShared below): a kind of mark the person switches on
+ * stays shared on that deployment, so each new mark of that kind is shared
+ * too, until the person switches it off or their deployment changes (another
+ * crewKey). It is off to start. Tracks never: "all tracks" is the finished
+ * tracks the person has at the tap, and a track being recorded is not a
+ * saved track at all.
  *
  * Pure but for the person's own stored setting (ownerKindStore).
  */
@@ -24,14 +24,15 @@ import { symbolLabel } from '../symbol-set'
 import type { UserFeature } from '../features'
 import { getCached, setCached } from '../store'
 import { isShareableTrack } from './item'
-import { isMark, markSymbol } from './mark-item'
+import { isMark, isMarkType, markSymbol } from './mark-item'
 import type { ShareRecord } from './shares'
 import { field, isRecord, listOf } from './untrusted'
 
 /**
- * The owner's choice still to be made (2026-12-28): does switching a kind of
- * mark on keep sharing the new ones? true: yes, until it is switched off.
- * false: a kind shares what exists at the tap, and that is all.
+ * Does switching a kind of mark on keep sharing the new ones? Yes: Nick,
+ * 2026-12-29, "new hotspots go automatically", danger trees the same way.
+ * The one place this rule is turned: false would make a kind share only what
+ * exists at the tap, like tracks.
  */
 export const KEEP_SHARING_NEW_MARKS = true
 
@@ -44,10 +45,10 @@ export const isMarkKind = (kind: string) => kind.startsWith(MARK_PREFIX)
 /** The symbol of a mark kind ('' for a plain pin). */
 export const kindSymbol = (kind: string) => (isMarkKind(kind) ? kind.slice(MARK_PREFIX.length) : '')
 
-/** What kind of thing this is for sharing, or null when it can't be shared as any (a drawn line, an area). */
+/** What kind of thing this is for sharing, or null when it can't be shared as any (a drawn line, an area, a plain pin, a symbol the join doesn't name). */
 export function kindOf(f: UserFeature): string | null {
   if (isShareableTrack(f)) return TRACK_KIND
-  if (isMark(f)) return markKind(markSymbol(f))
+  if (isMark(f) && isMarkType(markSymbol(f))) return markKind(markSymbol(f))
   return null
 }
 
@@ -81,16 +82,26 @@ export function sortKinds(kinds: Iterable<string>): string[] {
 
 // ---- Kept shared: the person's choice per kind of mark ----
 
-/** A kind of mark kept shared: since when, and the marks of it the person stopped one by one since. */
+/** A kind of mark kept shared: on which deployment, since when, and the marks of it the person stopped one by one since. */
 export interface KeptKind {
+  /** The crew app's crewKey when it was switched on: it holds on that deployment only. */
+  crewKey: string
   since: number
-  /** Marks (feature ids) the person stopped sharing on their own sheet: not shared again by the rule. */
+  /** Marks (feature ids) the person stopped sharing on their own sheet, or that someone took off: not shared again by the rule. */
   except: string[]
+}
+
+/** One of the person's marks someone else took off for the crew: who (if the app said) and when. */
+export interface TakenOffNote {
+  by?: string
+  at: number | null
 }
 
 export interface KindSettings {
   /** By mark kind ("m:hotspot"). */
   kept: Record<string, KeptKind>
+  /** By feature id: the person's marks someone else took off, said on their sheet until shared again. */
+  takenOff?: Record<string, TakenOffNote>
 }
 
 export const KIND_SETTINGS_KEY = 'crew-kinds'
@@ -98,7 +109,7 @@ export const NO_KINDS: KindSettings = { kept: {} }
 
 /** A stored setting, or null if it isn't one (a damaged one is never trusted: nothing is kept shared). */
 export function readKindSettings(raw: unknown): KindSettings | null {
-  if (raw === undefined || raw === null) return { kept: {} }
+  if (raw === undefined || raw === null) return { kept: {}, takenOff: {} }
   if (!isRecord(raw) || field(raw, 'v') !== 1) return null
   const kept = field(raw, 'kept')
   if (!isRecord(kept)) return null
@@ -107,11 +118,23 @@ export function readKindSettings(raw: unknown): KindSettings | null {
     if (!isMarkKind(kind)) continue
     const entry = field(kept, kind)
     const since = field(entry, 'since')
+    const crewKey = field(entry, 'crewKey')
     const except = listOf(field(entry, 'except'), 10_000)
+    // One without its deployment (an earlier build's): not kept.
+    if (typeof crewKey !== 'string' || !crewKey) continue
     if (typeof since !== 'number' || !Number.isFinite(since) || !except) return null
-    out[kind] = { since, except: except.items.filter((id): id is string => typeof id === 'string') }
+    out[kind] = { crewKey, since, except: except.items.filter((id): id is string => typeof id === 'string') }
   }
-  return { kept: out }
+  const takenOff: Record<string, TakenOffNote> = Object.create(null) as Record<string, TakenOffNote>
+  const off = field(raw, 'takenOff')
+  if (isRecord(off))
+    for (const id of Object.keys(off)) {
+      const note = field(off, id)
+      const by = field(note, 'by')
+      const at = field(note, 'at')
+      takenOff[id] = { ...(typeof by === 'string' && by ? { by: by.slice(0, 48) } : {}), at: typeof at === 'number' && Number.isFinite(at) ? at : null }
+    }
+  return { kept: out, takenOff }
 }
 
 export interface KindStore {
@@ -126,7 +149,7 @@ export const ownerKindStore: KindStore = {
     if (!settings) throw new Error('unreadable')
     return settings
   },
-  write: (settings) => setCached(KIND_SETTINGS_KEY, { v: 1, kept: settings.kept }),
+  write: (settings) => setCached(KIND_SETTINGS_KEY, { v: 1, kept: settings.kept, takenOff: settings.takenOff ?? {} }),
 }
 
 /** For tests and for a page whose database can't be opened. */
@@ -151,6 +174,8 @@ export function memoryKindStore(initial: KindSettings = { kept: {} }): KindStore
  */
 export function keptShared(input: {
   keepSharingNew: boolean
+  /** The deployment shown now: a kind kept on another one is over. */
+  crewKey: string | undefined
   settings: KindSettings
   features: readonly UserFeature[]
   records: readonly ShareRecord[]
@@ -162,14 +187,15 @@ export function keptShared(input: {
   tried: ReadonlyMap<string, string>
   fingerprint: (f: UserFeature) => string
 }): UserFeature[] {
-  if (!input.keepSharingNew) return []
+  if (!input.keepSharingNew || !input.crewKey) return []
   const noted = new Set(input.records.map((r) => r.featureId))
   const out: UserFeature[] = []
   for (const f of input.features) {
     const kind = kindOf(f)
     if (!kind || !isMarkKind(kind)) continue
     const kept = input.settings.kept[kind]
-    if (!kept || kept.except.includes(f.id)) continue
+    // Switched on for another deployment: over. A mark made now stays on the phone, unshared.
+    if (!kept || kept.crewKey !== input.crewKey || kept.except.includes(f.id)) continue
     if (noted.has(f.id) || input.open.has(f.id)) continue
     if (input.tried.get(f.id) === input.fingerprint(f)) continue
     if (input.problem(f)) continue
