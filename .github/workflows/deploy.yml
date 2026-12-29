@@ -46,6 +46,7 @@ jobs:
     outputs:
       site: ${{ steps.feeds.outputs.site }}
       sources: ${{ steps.feeds.outputs.sources }}
+      refused: ${{ steps.feeds.outputs.refused }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -143,18 +144,23 @@ jobs:
       FEEDS_RESULT: ${{ needs.feeds.result }}
       SITE: ${{ needs.feeds.outputs.site }}
       SOURCES: ${{ needs.feeds.outputs.sources }}
+      REFUSED: ${{ needs.feeds.outputs.refused }}
       DEPLOY: ${{ needs.deploy.result }}
       AFRESH: ${{ inputs.start_fire_data_afresh == true && 'true' || 'false' }}
     steps:
       - run: |
           if [ "$FEEDS_RESULT" != success ] || [ -z "$SITE" ]; then
             msg="The fire data job didn't finish, so nothing was deployed: the site keeps its fire data, and its version of the app, until the next run."
+          elif [ "$SITE" = unreadable ] && [ "$AFRESH" = true ] && [ "$REFUSED" = yes ]; then
+            msg="Started afresh as asked, but today's fire data wasn't taken: what its publisher sent didn't look believable (BC Wildfire Service for fires, NASA FIRMS for heat detections; the feeds job's log says which source, and why). A site with no fire data at all is never published, so nothing was deployed: the site keeps its fire data and its version of the app. Running it again won't change that by itself. Check that publisher's own map; if it shows the same, accept_drop is what is needed: Run workflow with both start_fire_data_afresh and accept_drop ticked. If the log says another source couldn't be reached, wait until it answers."
           elif [ "$SITE" = unreadable ] && [ "$AFRESH" = true ]; then
             msg="Started afresh as asked, but today's fire data couldn't be fetched either: its publisher (BC Wildfire Service for fires, NASA FIRMS for heat detections) couldn't be reached, or what it sent wasn't taken (the feeds job's log says which source, and why). A site with no fire data at all is never published, so nothing was deployed: the site keeps its fire data and its version of the app. Run it again the same way (Run workflow, start_fire_data_afresh ticked) once that publisher answers."
           elif [ "$SITE" = unreadable ]; then
             msg="The site's current fire data couldn't be read (tried three times), so nothing was deployed: the site keeps it, and its version of the app, until a run that can read it. If every run stays red this way (a day file that keeps answering 404, say): look at the feeds job's log, then Actions, Deploy to GitHub Pages, Run workflow with start_fire_data_afresh ticked. That publishes without the site's earlier days (they are lost) and fetches today's new."
           elif [ "$DEPLOY" != success ]; then
             msg="The fire data was ready, but the deploy didn't finish: the site is as it was. To try again, use Run workflow (Actions, Deploy to GitHub Pages), not Re-run failed jobs, which can put older fire data back."
+          elif [ "$REFUSED" = yes ]; then
+            msg="A fire data source couldn't be updated: what its publisher sent didn't look believable (see the feeds job's log). The site was deployed with what it already had of that source (nothing, if it had none yet). If that publisher's own map shows the same, take it with Run workflow and accept_drop ticked (docs/daily-fire-data.md §3)."
           else
             msg="A fire data source couldn't be updated (see the feeds job's log): the site was deployed with what it already had of that source (nothing, if it had none yet)."
           fi

@@ -97,7 +97,8 @@ describe('what an update downloads, said before it starts', () => {
     await act(async () => void (await new Promise((ok) => setTimeout(ok, 20))))
     const state = p.fireAreaWatch.states.get(pack.id)
     if (state?.kind !== 'grown') throw new Error(`expected grown, got ${state?.kind}`)
-    const started = vi.spyOn(p.packDownloads, 'startSmall').mockResolvedValue()
+    // A stand-in download: on the list at once, nothing fetched.
+    const started = vi.spyOn(p.packDownloads, 'startSmall').mockImplementation(async (_req, _sources, registered) => registered?.())
     const el = await openSheet(p)
     const update = button(el, /^Update: see the size first$/)
     expect(update).toBeDefined()
@@ -192,7 +193,7 @@ describe('once an update is done', () => {
     await new p.PackDownloads(p.packRegistry, deps).startSmall({ id: 'k10000-20261223', name: pack.name, fireNumber: 'K10000', area: { rings: [GROWN.slice(0, -1)], bufferM: 1000 }, replaces: pack.id }, SMALL)
     const store = (await p.files.openSharedPackFiles())!
     expect(await store.list('')).toEqual(['k10000-20261223'])
-    expect(JSON.parse(await (await store.read('k10000-20261223/replaced.json'))!.text())).toEqual({ replaces: pack.id, outcome: 'removed' })
+    expect(JSON.parse(await (await store.read('k10000-20261223/replaced.json'))!.text())).toEqual({ replaces: pack.id, outcome: 'removed', beside: [] })
     // A complete map of the same fire comes back under the old name (downloaded again; a clock set back).
     for (const name of ['basemap.pmtiles', 'terrain.pmtiles']) await store.write(`${pack.id}/${name}`, [new Uint8Array(pack.files.find((f) => f.name === name)!.bytes)])
     await store.write(`${pack.id}/pack.json`, [JSON.stringify({ ...pack, created: '2020-01-01T00:00:00Z' })])
@@ -256,10 +257,11 @@ describe('an update being prepared survives the sheet closing', () => {
     p.packDownloads.setUpdatePlan(pack.id, readyPlan(pack))
     const store = (await p.files.openSharedPackFiles())!
     await store.write('k10000-20261223/job.json', ['{"id":"k10000-20261223"}'])
-    const started = vi.spyOn(p.packDownloads, 'startSmall').mockResolvedValue()
-    await p.packDownloads.startUpdate(pack.id, SMALL)
-    expect(started.mock.calls[0][0].id).not.toBe('k10000-20261223')
-    expect(started.mock.calls[0][0].replaces).toBe(pack.id)
+    net.hang = true
+    expect(await p.packDownloads.startUpdate(pack.id, SMALL)).toBe(true)
+    const [started] = [...p.packDownloads.active.values()]
+    expect(started.id).not.toBe('k10000-20261223')
+    expect(started.replaces).toBe(pack.id)
     expect(p.packDownloads.updatePlans.has(pack.id)).toBe(false)
   })
 
@@ -273,6 +275,46 @@ describe('an update being prepared survives the sheet closing', () => {
     expect(p.packDownloads.isUpdating(pack.id)).toBe(false)
     expect(p.packDownloads.updatePlan(pack.id)).toMatchObject({ state: 'failed' })
     expect(p.packDownloads.claimUpdate(pack.id)).toBe(true)
+  })
+})
+
+describe('the row of a map being updated, or downloading', () => {
+  it('an update that finds the map already being updated: the row says Updating, with no Update that can’t start', async () => {
+    const p = await page()
+    const pack = await savedMap(p)
+    p.fireAreaWatch.setFires(firesNow(GROWN))
+    await act(async () => void (await new Promise((ok) => setTimeout(ok, 20))))
+    const el = await openSheet(p)
+    await act(async () => void button(el, /^Update: see the size first$/)!.click())
+    await vi.waitFor(() => expect(button(el, /^Download$/)).toBeDefined())
+    // Meanwhile another tab starts an update of the same map: its job is on the phone, and this tab's list reads it.
+    const store = (await p.files.openSharedPackFiles())!
+    await store.write('k10000-elsewhere/job.json', [JSON.stringify({ id: 'k10000-elsewhere', name: pack.name, fireNumber: 'K10000', bytesTotal: 0, state: 'running', replaces: pack.id })])
+    await act(async () => p.packRegistry.refresh())
+    await act(async () => void button(el, /^Download$/)!.click())
+    await vi.waitFor(() => expect(p.packDownloads.updatePlan(pack.id)).toMatchObject({ state: 'failed', message: 'This map is already being updated.' }))
+    await act(async () => void (await new Promise((ok) => setTimeout(ok, 20))))
+    expect(button(el, /^Update/)).toBeUndefined()
+    expect(el.querySelector('.pack-follow')?.textContent).toBe('Updating: this map stays until the new one is complete.')
+  })
+
+  it('a small map downloading tile by tile says how many tiles, not a size it doesn’t know yet', async () => {
+    const p = await page()
+    await savedMap(p)
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => (String(input).startsWith('https://') ? network(input) : cap.fetch(input, init)))
+    net.gate = new Promise(() => {})
+    const area = { rings: [GROWN.slice(0, -1)], bufferM: 1000 }
+    void p.packDownloads.startSmall({ id: 'k10000-20261223', name: 'Madeup Ridge (K10001)', fireNumber: 'K10001', area }, SMALL)
+    await vi.waitFor(() => expect(p.packDownloads.active.has('k10000-20261223')).toBe(true))
+    await act(async () => void (await new Promise((ok) => setTimeout(ok, 20))))
+    const el = await openSheet(p)
+    const row = [...el.querySelectorAll('.pack-row')].find((r) => r.querySelector('.pack-name')?.textContent === 'Madeup Ridge (K10001)')!
+    const { planSmall } = await import('../src/lib/packs/download')
+    const tiles = planSmall(area)
+    expect(row.querySelector('.pack-meta')?.textContent).toBe(`Downloading 0% of ${(tiles.basemap.length + tiles.terrain.length).toLocaleString()} tiles`)
+    // The total saved here is the saved map's size alone: no tile count added in as bytes.
+    const { formatMB } = await import('../src/lib/packs/format')
+    expect(el.querySelector('h3 .muted')?.textContent).toBe(formatMB(p.packRegistry.packs[0].bytes))
   })
 })
 
@@ -359,8 +401,8 @@ describe('a map is called kept only when its update kept it', () => {
   const NAME = 'Madeup Creek (K10000)'
   type P = Awaited<ReturnType<typeof page>>
   /** A map of the fire, saved through downloads of its own (the edge plus `bufferM`); `replaces` makes it an update. */
-  const save = async (p: P, id: string, bufferM: number, replaces?: string, rings: LonLat[][] = [EDGE.slice(0, -1)]) => {
-    await new p.PackDownloads(p.packRegistry, deps).startSmall({ id, name: NAME, fireNumber: 'K10000', area: { rings, bufferM }, ...(replaces ? { replaces } : {}) }, SMALL)
+  const save = async (p: P, id: string, bufferM: number, replaces?: string, rings: LonLat[][] = [EDGE.slice(0, -1)], name = NAME) => {
+    await new p.PackDownloads(p.packRegistry, deps).startSmall({ id, name, fireNumber: 'K10000', area: { rings, bufferM }, ...(replaces ? { replaces } : {}) }, SMALL)
     await p.packRegistry.refresh()
   }
   const ids = (p: P) => p.packRegistry.packs.map((m) => m.id).sort()
@@ -463,21 +505,95 @@ describe('a map is called kept only when its update kept it', () => {
     await noneKept(p)
   })
 
-  it('a kept map offers Update again once its update is itself updated (and kept beside the newer one)', async () => {
+  /** An update of `of` that holds all of it (its outline and every tile it has), so `of` is removed. */
+  const saveHolding = async (p: P, id: string, of: string, name = NAME) => {
+    const { keepTilesOf } = await import('../src/lib/packs/follow')
+    const old = p.packRegistry.packs.find((m) => m.id === of)!
+    const keep = await keepTilesOf((await p.files.openSharedPackFiles())!, old)
+    const rings = old.perimeter!.coordinates.map((poly) => poly[0].slice(0, -1) as LonLat[])
+    await new p.PackDownloads(p.packRegistry, deps).startSmall({ id, name, fireNumber: 'K10000', area: { rings, bufferM: old.bufferKm * 1000 }, replaces: of, keep }, SMALL)
+    await p.packRegistry.refresh()
+  }
+  const EAST = [squareRing(-121.44, 50.5, 2).slice(0, -1)]
+  const FURTHER_EAST = [squareRing(-121.38, 50.5, 2).slice(0, -1)]
+  const updateButtons = (el: HTMLElement) => [...el.querySelectorAll('button')].filter((b) => /^Update: see the size first$/.test(b.textContent ?? ''))
+  const rowOf = (el: HTMLElement, name: string) => [...el.querySelectorAll('.pack-row')].find((r) => r.querySelector('.pack-name')?.textContent === name)!
+  /** Maps a minute apart (maps are dated to the second), so each one's date can be told. */
+  async function minutesApart(run: (next: () => void) => Promise<void>) {
+    let at = Date.now()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(at)
+      await run(() => vi.setSystemTime((at += 60_000)))
+    } finally {
+      vi.useRealTimers()
+    }
+  }
+
+  it('a kept map stays kept beside the newest map of its fire, for any number of updates that each removed the one before', async () => {
     const p = await page()
-    await save(p, 'k10000-a', 1000)
-    await save(p, 'k10000-b', 1000, 'k10000-a', [squareRing(-121.44, 50.5, 2).slice(0, -1)])
-    await act(async () => void (await new Promise((ok) => setTimeout(ok, 30))))
-    expect(p.fireAreaWatch.states.get('k10000-a')?.kind).toBe('kept')
-    await save(p, 'k10000-c', 1000, 'k10000-b', [squareRing(-121.38, 50.5, 2).slice(0, -1)])
-    expect(ids(p)).toEqual(['k10000-a', 'k10000-b', 'k10000-c'])
-    const seen = await grownPastAll(p)
-    // b now kept beside c, which follows the fire; a, kept beside b, is compared with its fire again.
-    expect(p.fireAreaWatch.states.get('k10000-b')?.kind).toBe('kept')
-    expect(p.fireAreaWatch.states.get('k10000-a')?.kind).toBe('grown')
-    expect(p.fireAreaWatch.states.get('k10000-c')?.kind).toBe('grown')
-    expect([...seen.el.querySelectorAll('button')].filter((b) => /^Update: see the size first$/.test(b.textContent ?? ''))).toHaveLength(2)
-    expect(seen.el.textContent?.match(/Kept beside its update/g)).toHaveLength(1)
+    const { whenLabel } = await import('../src/lib/feeds/age')
+    await minutesApart(async (next) => {
+      await save(p, 'k10000-a', 1000, undefined, undefined, 'A')
+      next()
+      // b can't hold all of a: kept.
+      await save(p, 'k10000-b', 1000, 'k10000-a', EAST, 'B')
+      next()
+      // c holds all of b: b removed; then d holds all of c: c removed.
+      await saveHolding(p, 'k10000-c', 'k10000-b', 'C')
+      expect(ids(p)).toEqual(['k10000-a', 'k10000-c'])
+      next()
+      await saveHolding(p, 'k10000-d', 'k10000-c', 'D')
+      expect(ids(p)).toEqual(['k10000-a', 'k10000-d'])
+      const d = p.packRegistry.packs.find((m) => m.id === 'k10000-d')!
+      const seen = await grownPastAll(p)
+      expect(p.fireAreaWatch.states.get('k10000-a')).toMatchObject({ kind: 'kept', byName: 'D', byCreated: d.created })
+      expect(p.fireAreaWatch.states.get('k10000-d')?.kind).toBe('grown')
+      // No Update and no notice for a; its row names the map beside it now, with its date.
+      expect(updateButtons(seen.el)).toHaveLength(1)
+      expect(rowOf(seen.el, 'A').textContent).toContain(`Kept beside its update (D, ${whenLabel(Date.parse(d.created))})`)
+      expect([...rowOf(seen.el, 'A').querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Show', 'Delete'])
+      expect(seen.notices).toEqual(['Fire K10000 has grown past the offline map \u201cD\u201d. Update it in Offline maps: it shows the size before anything downloads.'])
+      // Only once no map on the phone comes from the update that kept it is it compared with its fire again.
+      if (root) await act(async () => root!.unmount())
+      root = null
+      await p.packDownloads.remove('k10000-d')
+      expect(ids(p)).toEqual(['k10000-a'])
+      await noneKept(p)
+    })
+  })
+
+  it('a kept map stays kept when its update is itself kept beside a newer one, and when that update is deleted', async () => {
+    const p = await page()
+    await minutesApart(async (next) => {
+      await save(p, 'k10000-a', 1000, undefined, undefined, 'A')
+      next()
+      await save(p, 'k10000-b', 1000, 'k10000-a', EAST, 'B')
+      next()
+      // c can't hold all of b either: b kept beside c.
+      await save(p, 'k10000-c', 1000, 'k10000-b', FURTHER_EAST, 'C')
+      expect(ids(p)).toEqual(['k10000-a', 'k10000-b', 'k10000-c'])
+      const c = p.packRegistry.packs.find((m) => m.id === 'k10000-c')!
+      let seen = await grownPastAll(p)
+      expect(p.fireAreaWatch.states.get('k10000-a')).toMatchObject({ kind: 'kept', byName: 'C', byCreated: c.created })
+      expect(p.fireAreaWatch.states.get('k10000-b')).toMatchObject({ kind: 'kept', byName: 'C', byCreated: c.created })
+      expect(p.fireAreaWatch.states.get('k10000-c')?.kind).toBe('grown')
+      expect(updateButtons(seen.el)).toHaveLength(1)
+      expect(seen.el.textContent?.match(/Kept beside its update \(C, /g)).toHaveLength(2)
+      expect(seen.notices).toHaveLength(1)
+      // b deleted: c still comes from the update that kept a.
+      if (root) await act(async () => root!.unmount())
+      root = null
+      await p.packDownloads.remove('k10000-b')
+      seen = await grownPastAll(p)
+      expect(p.fireAreaWatch.states.get('k10000-a')).toMatchObject({ kind: 'kept', byName: 'C' })
+      expect(updateButtons(seen.el)).toHaveLength(1)
+      // c deleted too: nothing on the phone comes from it any more.
+      if (root) await act(async () => root!.unmount())
+      root = null
+      await p.packDownloads.remove('k10000-c')
+      await noneKept(p)
+    })
   })
 })
 
@@ -491,7 +607,7 @@ describe('an old map kept beside its update', () => {
     await p.packRegistry.refresh()
     expect(p.packRegistry.packs.map((m) => m.id).sort()).toEqual([old.id, 'k10000-20261223'])
     const store = (await p.files.openSharedPackFiles())!
-    expect(JSON.parse(await (await store.read('k10000-20261223/replaced.json'))!.text())).toEqual({ replaces: old.id, outcome: 'kept' })
+    expect(JSON.parse(await (await store.read('k10000-20261223/replaced.json'))!.text())).toEqual({ replaces: old.id, outcome: 'kept', beside: [{ id: old.id, created: old.created }] })
     // The fire grows past both.
     p.fireAreaWatch.setFires(firesNow(GROWN.map(([x, y]) => [x + 0.05, y] as LonLat)))
     await act(async () => void (await new Promise((ok) => setTimeout(ok, 30))))

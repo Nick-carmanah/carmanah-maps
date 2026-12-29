@@ -42,16 +42,19 @@ export function logSafe(text: string): string {
 }
 
 /**
- * For the workflow (deploy.yml), in two words it can act on, never fetched
+ * For the workflow (deploy.yml), in words it can act on, never fetched
  * text: `site` is `complete` when every source's site copy was read whole
  * or the site positively has none (then the run may publish), `unreadable`
  * otherwise (then it publishes nothing); `sources` is `ok` when every source
- * was updated or not due, `failed` otherwise.
+ * was updated or not due, `failed` otherwise; `refused` is `yes` when a
+ * source failed because what it sent didn't look believable (the one
+ * failure accept_drop takes), `no` otherwise.
  */
-export function runState(results: BuildResult[]): { site: 'complete' | 'unreadable'; sources: 'ok' | 'failed' } {
+export function runState(results: BuildResult[]): { site: 'complete' | 'unreadable'; sources: 'ok' | 'failed'; refused: 'yes' | 'no' } {
   return {
     site: results.some((r) => r.site === 'unreadable') ? 'unreadable' : 'complete',
     sources: results.some((r) => r.status === 'failed') ? 'failed' : 'ok',
+    refused: results.some((r) => r.status === 'failed' && r.refused) ? 'yes' : 'no',
   }
 }
 
@@ -167,8 +170,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       // What the workflow acts on: our own two words, in a file beside the feeds and in the step's outputs.
       const state = runState(results)
       writeFileSync(join(root, 'state.txt'), `${state.site}\n`)
-      if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `site=${state.site}\nsources=${state.sources}\n`)
-      console.log(`site: ${state.site}; sources: ${state.sources}`)
+      if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `site=${state.site}\nsources=${state.sources}\nrefused=${state.refused}\n`)
+      console.log(`site: ${state.site}; sources: ${state.sources}; refused: ${state.refused}`)
     }
     if (r2) {
       const { folderCap } = await import('./build.ts')

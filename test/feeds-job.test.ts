@@ -139,6 +139,8 @@ describe('fails closed: the earlier files stay, and the run says why', () => {
     const r = await run(root, gone, noon(20) + 3600_000)
     expect(r.status).toBe('failed')
     expect(r.reason).toBe('not believable, so nothing was changed: BC Wildfire Service listed no fires, where it listed 40 1 h before')
+    // The workflow is told it was refused, not unreachable: accept_drop is what takes it.
+    expect(runState([r])).toEqual({ site: 'complete', sources: 'failed', refused: 'yes' })
     expect(snapshot(root)).toEqual(before)
     // After checking BCWS's own map: the workflow's "accept_drop".
     expect((await run(root, gone, noon(20) + 2 * 3600_000, { acceptDrop: true })).status).toBe('written')
@@ -437,7 +439,7 @@ describe('copying the site’s fire data before publishing it again', () => {
     expect(await pullFeed(empty.base, source, bucket(), { ...quick, fetchImpl: empty.fetchImpl })).toEqual({ state: 'none' })
     const r = await runFeeds({ root: bucket(), sources: [source], pull: empty.base, fetchImpl: empty.fetchImpl, pullWaitMs: () => 0, get: nodeGetJson({ fetchImpl: fakeBcws(fakeFires(3)).fetch as typeof fetch }), now: noon(22), log: () => {} })
     expect(r[0]).toMatchObject({ status: 'written', site: 'none' })
-    expect(runState(r)).toEqual({ site: 'complete', sources: 'ok' })
+    expect(runState(r)).toEqual({ site: 'complete', sources: 'ok', refused: 'no' })
   })
 
   it('a passing failure (a 503, a timeout) is tried again; the copy then comes whole', async () => {
@@ -494,7 +496,7 @@ describe('copying the site’s fire data before publishing it again', () => {
     const dist = bucket()
     const r = await runFeeds({ root: dist, sources: [source], pull: s.base, startAfresh: true, fetchImpl: s.fetchImpl, pullWaitMs: () => 0, get: nodeGetJson({ fetchImpl: fakeBcws(fakeFires(3)).fetch as typeof fetch }), now: noon(22), log: () => {} })
     expect(r[0]).toMatchObject({ status: 'written', site: 'none' })
-    expect(runState(r)).toEqual({ site: 'complete', sources: 'ok' })
+    expect(runState(r)).toEqual({ site: 'complete', sources: 'ok', refused: 'no' })
     expect(readdirSync(join(dist, 'feeds/fires')).sort()).toEqual(['2026-12-22.json', 'index.json'])
   })
 
@@ -516,7 +518,7 @@ describe('copying the site’s fire data before publishing it again', () => {
     const s = siteOf(site)
     const dist = bucket()
     const r = await runFeeds({ root: dist, sources: [source], pull: s.base, fetchImpl: s.fetchImpl, pullWaitMs: () => 0, get: nodeGetJson({ fetchImpl: fakeBcws([], { trouble: 'http-500' }).fetch as typeof fetch }), now: noon(22), log: () => {} })
-    expect(runState(r)).toEqual({ site: 'complete', sources: 'failed' })
+    expect(runState(r)).toEqual({ site: 'complete', sources: 'failed', refused: 'no' })
     expect(readdirSync(join(dist, 'feeds/fires')).sort()).toEqual(['2026-12-18.json', '2026-12-19.json', '2026-12-20.json', '2026-12-21.json', 'index.json'])
   })
 })
@@ -596,6 +598,14 @@ describe('the deploy workflow', () => {
     expect(failed).toContain("AFRESH: ${{ inputs.start_fire_data_afresh == true && 'true' || 'false' }}")
     expect(said({ FEEDS_RESULT: 'success', SITE: 'complete', SOURCES: 'ok', DEPLOY: 'failure' })).toMatch(/the deploy didn't finish/)
     expect(said({ FEEDS_RESULT: 'success', SITE: 'complete', SOURCES: 'failed', DEPLOY: 'success' })).toMatch(/deployed with what it already had of that source \(nothing, if it had none yet\)/)
+    // Asked to start afresh, and what came was refused rather than unreachable: running again won't do; accept_drop may.
+    const refusedAfresh = said({ FEEDS_RESULT: 'success', SITE: 'unreadable', SOURCES: 'failed', REFUSED: 'yes', DEPLOY: 'skipped', AFRESH: 'true' })
+    expect(refusedAfresh).toMatch(/^::error title=Daily fire data::Started afresh as asked, but today's fire data wasn't taken: what its publisher sent didn't look believable/)
+    expect(refusedAfresh).toMatch(/accept_drop is what is needed: Run workflow with both start_fire_data_afresh and accept_drop ticked/)
+    expect(refusedAfresh).not.toMatch(/once that publisher answers/)
+    expect(said({ FEEDS_RESULT: 'success', SITE: 'unreadable', SOURCES: 'failed', REFUSED: 'no', DEPLOY: 'skipped', AFRESH: 'true' })).toMatch(/once that publisher answers\.$/m)
+    expect(said({ FEEDS_RESULT: 'success', SITE: 'complete', SOURCES: 'failed', REFUSED: 'yes', DEPLOY: 'success' })).toMatch(/didn't look believable.*accept_drop ticked/)
+    expect(feeds).toContain('refused: ${{ steps.feeds.outputs.refused }}')
     expect(failed).toContain("needs.feeds.outputs.sources != 'ok'")
   })
 
@@ -646,7 +656,7 @@ describe('a site that stays unreadable has a way out, by hand', () => {
     const dist = bucket()
     const r = await runFeeds({ root: dist, sources: [source], pull: s.base, fetchImpl: s.fetchImpl, pullWaitMs: () => 0, startAfresh: true, get: nodeGetJson({ fetchImpl: fakeBcws(fakeFires(3)).fetch as typeof fetch }), now: noon(22), log: () => {} })
     expect(r[0]).toMatchObject({ status: 'written', site: 'none' })
-    expect(runState(r)).toEqual({ site: 'complete', sources: 'ok' })
+    expect(runState(r)).toEqual({ site: 'complete', sources: 'ok', refused: 'no' })
     expect(readdirSync(join(dist, 'feeds/fires')).sort()).toEqual(['2026-12-22.json', 'index.json'])
     const wf = readFileSync(join(import.meta.dirname, '../.github/workflows/deploy.yml'), 'utf8')
     expect(wf).toMatch(/start_fire_data_afresh:\n {8}description: [^\n]+\n {8}type: boolean\n {8}default: false\n/)

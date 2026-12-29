@@ -11,7 +11,7 @@ import { fireAreaWatch } from '../lib/packs/fire-watch'
 import { followText, keepTilesOf, noPerimetersText, UPDATE_LABEL, updateConfirmText, updateRequest, type FireAreaState } from '../lib/packs/follow'
 import { isFresh, whenLabel } from '../lib/feeds/age'
 import type { PackManifest } from '../lib/packs/manifest'
-import { packDownloads, type SmallSources } from '../lib/packs/manager'
+import { onList, packDownloads, type SmallSources } from '../lib/packs/manager'
 import { myAreaPackRequest, uniqueName } from '../lib/packs/my-area'
 import { packRegistry } from '../lib/packs/registry'
 import { formatMB } from '../lib/packs/format'
@@ -41,6 +41,8 @@ type Check =
   | { state: 'checking' }
   | { state: 'cut'; planned: PlannedDownload; partial: boolean }
   | { state: 'small'; tiles: number; estimate: number }
+  /** Download tapped: being put on the list (a second tap starts nothing). */
+  | { state: 'starting' }
   | { state: 'error'; message: string }
 
 const BUFFERS = [0, 2, 5, 10]
@@ -214,7 +216,8 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
     try {
       const store = await packRegistry.store()
       if (!store) throw new Error('This browser can’t keep offline maps.')
-      const id = await packDownloads.freeId(state.fireNumber)
+      // Held for this update while it is planned; checked again when it starts.
+      const id = await packDownloads.pickUpdateId(pack.id, state.fireNumber)
       const req: AreaRequest = { id, ...updateRequest(pack, state), keep: await keepTilesOf(store, pack) }
       const planned = await planFor(req)
       if (planned.state === 'error') throw new Error(planned.message)
@@ -234,7 +237,8 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
   /** Update, step two: the person has seen the size. The old map stays, and works offline, until the new one is complete. */
   const startUpdate = (pack: PackManifest) => {
     void packDownloads.startUpdate(pack.id, small).then(
-      () => onNotify(`Updating ${pack.name}. The map you have stays until the new one is complete.`),
+      // Said only once its download is on the list: nothing started, nothing said.
+      (started) => started && onNotify(`Updating ${pack.name}. The map you have stays until the new one is complete.`),
       (err) => onNotify(`Couldn’t start the update: ${lowerFirst(plainError(err))}`, true),
     )
   }
@@ -249,9 +253,10 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
     const plan = packDownloads.updatePlan(packId, now)
     const said = followText(state, now, (h) => formatArea(h * 10_000), formatMB)
     // An update downloading, paused or interrupted: its job names this map (lib/packs/manager.ts).
+    // Said so even after a step of this sheet's failed ("already being updated"): never an Update that can't start.
     const job = packRegistry.jobs.find((j) => j.replaces === packId)
     const downloading = [...packDownloads.active.values()].some((a) => a.replaces === packId)
-    if (!plan && (downloading || job)) {
+    if ((!plan || plan.state === 'failed') && (downloading || job)) {
       return (
         <div className="pack-follow">
           {job?.state === 'failed' && !downloading
@@ -311,19 +316,29 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
   const fireMaps = packRegistry.packs.some((p) => !!p.fireNumber)
   const fireDataOld = fireMaps && !isFresh(fireAreaWatch.asOf, Date.now())
 
+  /**
+   * Download the area whose size is showing. Its name was picked when the
+   * size was worked out; the download checks it again as it starts (a map
+   * may have been updated, or be downloading, under it since) and takes a
+   * free one if it has been taken. "Downloading" is said once it is on the
+   * list, never before.
+   */
   const download = async () => {
     const r = request()
-    if (!r) return
+    const sized = check
+    if (!r || (sized.state !== 'cut' && sized.state !== 'small')) return
+    setCheck({ state: 'starting' })
     try {
-      if (check.state === 'cut') {
-        void packDownloads.start(check.planned)
-      } else if (check.state === 'small') {
+      if (sized.state === 'cut') {
+        await onList((registered) => packDownloads.start(sized.planned, registered))
+      } else {
         const id = await packDownloads.freeId(r.fireNumber ?? r.name)
-        void packDownloads.startSmall({ id, ...r }, small)
+        await onList((registered) => packDownloads.startSmall({ id, ...r }, small, registered))
       }
       setCheck({ state: 'idle' })
       onNotify(`Downloading ${r.name}. It carries on if you close this.`)
     } catch (err) {
+      setCheck({ state: 'error', message: `Couldn’t start the download: ${lowerFirst(plainError(err))}` })
       onNotify(plainError(err), true)
     }
   }
@@ -335,7 +350,7 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
         onNotify(`${name} is already saved`)
         return
       }
-      void packDownloads.start(planned)
+      await onList((registered) => packDownloads.start(planned, registered))
       onNotify(`Downloading ${name}`)
     } catch (err) {
       onNotify(`Couldn't start ${name}: ${lowerFirst(plainError(err))}`, true)
@@ -343,7 +358,7 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
   }
 
   const remove = async (id: string, name: string, bytes: number) => {
-    if (!window.confirm(`Delete the offline map "${name}" (${formatMB(bytes)}) from this ${native ? 'phone' : 'browser'}?`)) return
+    if (!window.confirm(`Delete the offline map "${name}"${bytes ? ` (${formatMB(bytes)})` : ''} from this ${native ? 'phone' : 'browser'}?`)) return
     await packDownloads.remove(id)
     onNotify(`Deleted ${name}`)
   }
@@ -360,12 +375,14 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
     ...packRegistry.jobs.map((j) => ({ id: j.id, name: j.name, done: false as const, bytes: j.bytesTotal, created: '', bbox: null, job: j })),
     ...[...packDownloads.active.values()]
       .filter((a) => !packRegistry.jobs.some((j) => j.id === a.id) && !packRegistry.packs.some((p) => p.id === a.id))
-      .map((a) => ({ id: a.id, name: a.name, done: false as const, bytes: a.progress.total, created: '', bbox: null, job: null })),
+      // A small area counts tiles while it downloads: no size to say yet.
+      .map((a) => ({ id: a.id, name: a.name, done: false as const, bytes: a.progress.unit === 'tiles' ? 0 : a.progress.total, created: '', bbox: null, job: null })),
   ]
-  const totalBytes = rows.reduce(
-    (s, r) => s + (r.done ? r.bytes : (packDownloads.active.get(r.id)?.progress.done ?? packRegistry.sizes.get(r.id) ?? 0)),
-    0,
-  )
+  const bytesSoFar = (id: string) => {
+    const p = packDownloads.active.get(id)?.progress
+    return p && p.unit !== 'tiles' ? p.done : (packRegistry.sizes.get(id) ?? 0)
+  }
+  const totalBytes = rows.reduce((s, r) => s + (r.done ? r.bytes : bytesSoFar(r.id)), 0)
   const fire = fires.find((f) => f.fireNumber === fireNumber)
   const readyPacks = catalog && catalog !== 'error' ? catalog.catalog.packs : []
 
@@ -413,7 +430,11 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
                       <div className="pack-name">{r.name}</div>
                       <div className="pack-meta">
                         {r.done && `${formatMB(r.bytes)} · ${formatDate(r.created)}`}
-                        {!r.done && active && (active.progress.waiting ? `Waiting for signal… ${pct}%` : `Downloading ${pct}% of ${formatMB(active.progress.total)}`)}
+                        {!r.done &&
+                          active &&
+                          (active.progress.waiting
+                            ? `Waiting for signal… ${pct}%`
+                            : `Downloading ${pct}% of ${active.progress.unit === 'tiles' ? `${active.progress.total.toLocaleString()} tiles` : formatMB(active.progress.total)}`)}
                         {!r.done && !active && r.job?.state === 'failed' && <span className="warn">Stopped: {r.job.error}</span>}
                         {!r.done && !active && r.job?.state !== 'failed' && `Paused · ${formatMB(packRegistry.sizes.get(r.id) ?? 0)} of ${formatMB(r.bytes)}`}
                         {r.done && followNote(r.id)}
@@ -517,6 +538,7 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
               </button>
             )}
             {check.state === 'checking' && <p className="offline-note">Working out the size…</p>}
+            {check.state === 'starting' && <p className="offline-note">Starting the download…</p>}
             {check.state === 'error' && <p className="offline-note warn">{check.message}</p>}
             {(check.state === 'cut' || check.state === 'small') && (
               <div className="offline-confirm">

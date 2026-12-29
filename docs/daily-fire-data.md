@@ -19,7 +19,7 @@ corner as before.
 | The phone: refresh, store | `src/lib/feeds/client.ts`, `src/lib/feeds/store.ts`, `src/hooks/useFeed.ts` |
 | The daily job | `scripts/feeds/`, `.github/workflows/daily-feeds.yml` |
 | Maps that follow their fire | `src/lib/packs/follow.ts`, `src/lib/packs/fire-watch.ts` |
-| Tests | `test/feeds-*.test.ts`, `test/packs-follow.test.ts`, `test/fire-data-keeps-person-data.test.ts` |
+| Tests | `test/feeds-*.test.ts`, `test/packs-follow.test.ts`, `test/packs-update*.test.ts`, `test/fire-data-keeps-person-data.test.ts` |
 
 ---
 
@@ -105,10 +105,16 @@ newest there is, and it is shown with its age.
 A copy on the phone is only ever replaced by one checked later. An index
 checked before the phone's own copy was (the phone fetched straight from
 BC Wildfire Service since, or the site serves an older run again, or a
-cache's edge) leaves the phone's copy as it is, on screen and in storage.
-A check time ahead of the phone's clock (stamped while the clock was fast)
-counts for nothing, so it can't hold newer copies off once the clock is
-right.
+cache's edge) leaves the phone's copy as it is, on screen and in storage,
+and its earlier days too: none are taken from it. Which is older is told
+by the job's own clock where it can be: each copy keeps the job's check
+time of the newest index the phone had read when it kept it (`indexAt`),
+and an index checked no later is older, however wrong the phone's clock
+is (one that is slow stamps the copies it fetches itself too early). An
+earlier day the phone took from the bucket is replaced only by a copy the
+job fetched later. A check time ahead of the phone's clock (stamped while
+the clock was fast) counts for nothing, so it can't hold newer copies off
+once the clock is right.
 
 ### Every fire, past 1,000
 
@@ -329,6 +335,11 @@ else. The red message says the same.
 - If BC Wildfire Service can't be read on that run either, nothing is
   deployed (a site with no fire data at all is never published), and the
   run says so: try again later.
+- If what came was refused as not believable rather than unreachable
+  (the job tells the workflow, `refused`), the red message says so:
+  running it again won't help by itself; check that publisher's own map,
+  and if it shows the same, run it again with both start_fire_data_afresh
+  and accept_drop ticked.
 - Look at the map afterwards: a fresh start has no earlier copy to check a
   mistaken "no fires" against.
 
@@ -425,10 +436,23 @@ free while both are kept, and, as the ordinary download does, when part of
 it is outside the hosted maps. **Download** starts it; **Cancel** doesn't.
 The step is kept by the download manager, not the sheet: close Offline
 maps and open it again, and it is where it was (still working out the
-size, or the size with Download and Cancel). If the name picked for the
-new map has been taken meanwhile (the same fire downloaded fresh), it
-starts under a free one; if it can't start, the map is let go and the
-reason shown.
+size, or the size with Download and Cancel). If it can't start, the map is
+let go and the reason shown.
+
+**A download takes its name when it starts.** A size worked out (Check
+size, or an update's first step) comes with a name for the new map
+(`k10000-20261228`), and the download may start much later. As it starts,
+on every path (Download an area, Update, a ready-made map), its name is
+checked again and held until it is on the list
+(`claimId` in `src/lib/packs/manager.ts`); if a map has been saved, updated
+or is downloading under it since, it starts under a free one (`-2`, `-3`…).
+A ready-made map's name is its own: if it is downloading or saved, it
+doesn't start, and says so. So a size panel left open while the same fire's
+map was updated under that name downloads beside the update, never over
+it. A name picked for an update being planned is held for it, and a name
+is never handed out while a download has it. "Downloading" and "Updating"
+are said once the download is on the list, never before: one that didn't
+start says why instead.
 
 The update covers the fire as it is now with the same buffer, everything
 the old map covered (its outline, with 500 m more margin), **and every tile
@@ -446,28 +470,65 @@ before anything downloads.
 The new map downloads beside the old one and names it in its `pack.json`
 (`replaces`). The old map keeps drawing, offline too, until the new one is
 complete and checked (every file's sha256, `pack.json` written last). Then
-the old one is removed (its `pack.json` first, so it leaves the list at
-once, then its folder), and a small file in the new map's folder
-(`replaced.json`, "removed" or "kept") marks the update done, so no later
-start can remove any map on its account. The new map's `pack.json` is never
-rewritten, so it can't drop off the list. If the app stops at any point,
-the next start finishes the job (`finishReplacements`).
+the old one's `pack.json` goes, so it leaves the list at once; a small file
+in the new map's folder (`replaced.json`, "removed" or "kept") marks the
+update done, so no later start can remove any map on its account; then
+the old map's folder goes. The new map's `pack.json` is never rewritten, so
+it can't drop off the list. If the app stops at any point, the next start
+finishes the job (`finishReplacements`): an old map that has left the list
+is removed, and a folder left behind after the update was marked done goes
+too.
+
+`replaced.json` also lists the maps **kept beside the update's line**
+(`beside`, each by id and date): the old map, if it was kept, and every map
+the old map's own record listed. So the list travels from each update to
+the next:
+
+```json
+{ "replaces": "k10000-20261226", "outcome": "removed", "beside": [{ "id": "k10000-20261220", "created": "2026-12-20T18:02:11Z" }] }
+```
+
+It is written twice: first as `replaced.json.first`, then as
+`replaced.json`, then the first copy is removed. A file being written can be
+there, empty, from the moment it is created (the website's own storage does
+that), so this way, whenever the app stops, either there is no
+`replaced.json` (the update isn't done: the next start works it out again
+and writes it) or one of the two copies is whole. One that can't be read
+(an earlier version's, cut short; damaged storage) is "not known", never
+"not kept": the next start writes it again from the first copy, or works
+it out again from the maps where that can only give the answer it had (the
+old map gone: removed; the old map there and the new one not holding all
+of it: kept), and never removes a map on its account.
 
 A map is called **kept beside its update** (no Update, no message when
 its fire grows, a row saying why both are there and what deleting it
-frees) only when an update on the phone recorded "kept" for that very map,
-the map is no newer than that update, and that update still follows the
-fire. Ids come back (a fire's maps are named by its number and the day,
-and a ready-made map always has the same name), so being named proves
-nothing; and a new map is never given a name that a map on the phone gives
-as the one it replaced. In every other case (the update removed the old
-map, or ended with neither recorded) a map is compared with its fire like
-any other. Once the update is itself updated, the map it kept is compared
-with its fire again.
+frees) only when a map on the phone lists that very map (the same id and
+date) as kept beside its line, of the same fire. Ids come back (a fire's
+maps are named by its number and the day, and a ready-made map always has
+the same name), so being named proves nothing; and a new map is never given
+a name that a map on the phone gives as the one it replaced. It stays kept
+however many times its update is updated in turn, whether each later update
+removed the map before it or kept it too, and its row names the newest map
+of the line, which follows the fire now, with its date. It is compared with
+its fire like any other again only once no map on the phone comes from the
+update that kept it (the person deleted them). In every other case (the
+update removed the old map, or ended with neither recorded) a map is
+compared with its fire like any other. (A record from before `beside`, or
+one that can't be read, counts for the map its update replaced, if no newer
+than the update.)
+
+| A kept, B removed by C, C removed by D | A kept by B, B kept by C |
+|---|---|
+| A is kept beside D. Delete D: A is compared with its fire again. | A and B are kept beside C. Delete B: A stays kept beside C. Delete C too: A is compared again. |
 
 One update of a map at a time: while one is planned, downloading, paused
 or interrupted (its job names the map, which survives a restart), Update
-isn't offered for that map and a second can't start.
+isn't offered for that map and a second can't start; the row says
+"Updating" instead, even after a step that found it already being updated.
+
+While a small map downloads tile by tile its row counts tiles ("Downloading
+10% of 520 tiles"): its size isn't known until it is written. A map cut
+from the hosted maps counts megabytes, as before.
 
 It never downloads by itself. Crews may well want "update fire maps by
 themselves on Wi-Fi", but the map page can't tell Wi-Fi from a metered
@@ -684,6 +745,14 @@ the restart exactly one whole map of it, nothing left half-done.
 to 2, or 1 in 20) are left out without a word in the job's log; one bad
 ring leaves out that fire's whole perimeter. The job should log how many it
 left out.
+
+**Also known: a slow phone clock.** A copy the phone fetched itself is
+stamped with the phone's time. An index the phone had never read, checked
+after the newest one it had read but before the phone fetched its own
+copy, still looks newer to a phone whose clock is slow, so its older copy
+is taken (and so are earlier days the phone fetched itself). Telling that
+apart needs the server's time with each answer (the bucket would have to
+expose its `Date` header to the page); not done.
 
 **For Nick:**
 

@@ -36,6 +36,12 @@ export interface StoredCopy<D = unknown> {
   from: 'bucket' | 'direct'
   /** The day file's sha256, for a copy from the bucket. */
   sha256?: string
+  /**
+   * The job's check time (its own clock) of the newest index this phone had
+   * read when it kept this copy. An index checked no later is older than
+   * this copy, however wrong the phone's own clock is.
+   */
+  indexAt?: number
   /** The credit its publisher asks for (it travels with the copy). */
   credit: string
   data: D
@@ -114,12 +120,21 @@ export async function storedDayKeys(feed: string): Promise<string[]> {
 }
 
 /** Each stored day's sha256 (undefined for a day the phone fetched itself), without loading the days. */
-export async function readDayShas(feed: string): Promise<Map<string, string | undefined>> {
+/** Each kept day's sha256 (a day taken from the bucket) and when it was fetched, by day, without loading the days. */
+export async function readDayMeta(feed: string): Promise<Map<string, { sha256?: string; fetchedAt?: number }>> {
   const db = await openFeedsDb()
   const tx = db.transaction('dayMeta')
   const keys = (await tx.store.getAllKeys(feedDays(feed))) as string[]
-  const metas = (await tx.store.getAll(feedDays(feed))) as { sha256?: unknown }[]
-  return new Map(keys.map((k, i) => [k.slice(feed.length + 1), typeof metas[i]?.sha256 === 'string' ? (metas[i].sha256 as string) : undefined]))
+  const metas = (await tx.store.getAll(feedDays(feed))) as { sha256?: unknown; fetchedAt?: unknown }[]
+  return new Map(
+    keys.map((k, i) => [
+      k.slice(feed.length + 1),
+      {
+        ...(typeof metas[i]?.sha256 === 'string' ? { sha256: metas[i].sha256 as string } : {}),
+        ...(typeof metas[i]?.fetchedAt === 'number' ? { fetchedAt: metas[i].fetchedAt as number } : {}),
+      },
+    ]),
+  )
 }
 
 export async function writeDay(entry: StoredDay): Promise<void> {
