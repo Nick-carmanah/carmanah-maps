@@ -700,10 +700,9 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
           This crew app can’t list crew-mates’ marks yet, so none is shown on your map.
         </div>
       )}
-      {list && list.skipped > 0 && list.items.length > 0 && (
-        <div className="meta crew-more">
-          {countOf(list.skipped, 'entry', 'entries')} of the crew’s list couldn’t be read, so something taken off since may still show.
-        </div>
+      {/* Entries that couldn't be read (not those past the reading limit, said below), in either run: said without a number. */}
+      {list && list.skipped - list.cut > 0 && list.items.length > 0 && (
+        <div className="meta crew-more">Some of the crew’s list couldn’t be read, so something taken off since may still show.</div>
       )}
       {marksNotDrawn.notYet > 0 && (
         <div className="meta crew-more">
