@@ -246,6 +246,10 @@ export const FIELD_SYMBOLS: readonly FieldSymbol[] = [
   sym('note', 'Note', 'other', 'info, comment, memo, text, sign'),
   sym('sample-plot', 'Sample plot', 'other', 'plot, survey, sample, monitoring, cruise'),
   sym('question', 'Question', 'other', 'unknown, check, confirm, unsure, verify, not sure'),
+  // A danger tree someone on the crew has marked safe (crew-app-handoff.md §16.9); also a pin of its own.
+  sym('safe-tree', 'Safe tree', 'other', 'safe, felled, cleared, all clear', {
+    layer: 'Safe trees',
+  }),
 ]
 
 const BY_KEY = new Map<string, FieldSymbol>(FIELD_SYMBOLS.map((s) => [s.key, s]))

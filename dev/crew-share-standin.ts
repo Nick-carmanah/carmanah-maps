@@ -36,14 +36,17 @@
  *
  * Marks (§16.9, a proposal): status() says `kinds: ['track', 'mark']`,
  * `shareMany(items)` takes up to 100 at once with an outcome each, its list
- * gives a mark's `type` and whether this person may take it off
- * (`canRemove`), a maker who left comes with `by: { left: true }`, and the
- * list carries `takenOff` for this person's items someone else took off. Its
- * "server" refuses a mark the way the proposal says the crew app's would
- * (exactly kind, type, markedAt and v: nothing typed), up to 2,000 marks per
- * person. `refuseWaiting(code)` plays a share refused after it was queued;
- * `crewMateTakesOff(id)` a crew-mate taking one of this person's danger trees
- * off; `leave()` this person leaving the deployment (their items stay).
+ * gives a mark's `type`, a danger tree its `condition`, its `changes` (who,
+ * when made, when stored) and whether this person may change it
+ * (`canChange`: anyone on the crew), and a maker who left comes with
+ * `by: { left: true }`. A change goes like an item, kind "change", sent once
+ * under its id; the later-made of two changes stands, and when that can't be
+ * told (no `waitedMs`), danger stands. Its "server" refuses a mark the way the
+ * proposal says the crew app's would (exactly kind, type, markedAt and v:
+ * nothing typed), up to 2,000 marks per person. `refuseWaiting(code)` plays
+ * a share refused after it was queued; `crewMateMarks(id, state)` a
+ * crew-mate changing a tree; `leave()` this person leaving the deployment
+ * (their items stay).
  * `tracksOnly` plays a script of version 1 as first agreed: no `kinds`, no
  * `shareMany`, no marks in its list, and a mark refused as not valid.
  *
@@ -97,6 +100,16 @@ interface ServerItem {
   geojson: unknown
 }
 
+export interface StandinChange {
+  id: string
+  state: 'danger' | 'safe'
+  /** Who made it; null: no longer on the crew. */
+  by: Person | null
+  /** When it was made (stored less how long it waited), or null when that can't be told. */
+  madeAt: string | null
+  storedAt: string
+}
+
 interface Queued {
   id: string
   kind: string
@@ -105,6 +118,8 @@ interface Queued {
   item?: ServerItem
   /** Refused after it was queued: stays until remove(id). */
   refused?: { code: string; message: string }
+  /** A change of a tree's condition, waiting to go. */
+  change?: { item: string; state: 'danger' | 'safe'; waitedMs: number | null; by: Person }
 }
 
 export interface StandinState {
@@ -115,8 +130,8 @@ export interface StandinState {
   withMarks: boolean
   /** People (by key) no longer on the crew: their items stay, shown with `by: { left: true }`. */
   left: string[]
-  /** Items of this person's someone else took off: on the record the list reads out. */
-  takenOff: { id: string; by: string; at: string }[]
+  /** Each danger tree's changes, by item id: only ever added to. */
+  changes: Record<string, StandinChange[]>
   refuseCode: (typeof STANDIN_REFUSALS)[number]
   crewKey: string
   /** When the "server" was last reached. */
@@ -226,7 +241,7 @@ function defaults(now: number, withMarks: boolean): StandinState {
     tracksOnly: false,
     withMarks,
     left: [],
-    takenOff: [],
+    changes: {},
     refuseCode: 'full',
     crewKey: 'standin-key-1',
     reachedAt: iso(now),
@@ -437,8 +452,8 @@ export interface Standin {
   addCrewMark(label?: string, type?: string): string
   /** What waits in the app is refused by its server: each share stays in waiting() with the refusal until remove(id). */
   refuseWaiting(code?: string, message?: string): void
-  /** A crew-mate takes one of this person's items off for the crew: gone from the list, on the takenOff record. */
-  crewMateTakesOff(id: string, label?: string): void
+  /** A crew-mate changes a tree's condition, stored at once. */
+  crewMateMarks(id: string, state: 'danger' | 'safe', label?: string): void
   /** This person leaves the deployment: another crewKey for them; their items stay for the crew, maker shown as left. */
   leave(): void
   /** Send what is waiting (what waiting-then-sent does after its time). */
@@ -466,8 +481,47 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
   const calls: string[] = []
   let timer: ReturnType<typeof setTimeout> | null = null
 
-  /** Who may take an item off: its maker, or anyone on the crew for a kind that stays. */
-  const canRemove = (i: ServerItem) => i.by.key === state.me.key || (i.kind === 'mark' && STANDIN_STAYING.includes(typeOf(i)) && state.mode !== 'not-on-a-crew')
+  /** Who may change a tree's condition: anyone on the crew, for as long as they may share. */
+  const canChange = (i: ServerItem) => i.kind === 'mark' && STANDIN_STAYING.includes(typeOf(i)) && state.mode !== 'not-on-a-crew' && !state.left.includes(state.me.key)
+  /** The state the crew sees: the later-made change's; danger when that can't be told. */
+  const conditionOf = (id: string): 'danger' | 'safe' => {
+    const all = state.changes[id] ?? []
+    if (!all.length) return 'danger'
+    const known = all.filter((c) => c.madeAt !== null)
+    if (known.length !== all.length) {
+      // A change whose making time isn't known, stored after the newest known one: the order can't be told.
+      const newestKnown = known.reduce((m, c) => (Date.parse(c.storedAt) > m ? Date.parse(c.storedAt) : m), -Infinity)
+      if (all.some((c) => c.madeAt === null && Date.parse(c.storedAt) >= newestKnown)) return 'danger'
+    }
+    return known.reduce((a, b) => (Date.parse(b.madeAt!) >= Date.parse(a.madeAt!) ? b : a)).state
+  }
+  const storeChange = (changeId: string, item: string, to: 'danger' | 'safe', by: Person, waitedMs: number | null, sinceMs: number) => {
+    const storedAt = now()
+    state.changes = {
+      ...state.changes,
+      [item]: [...(state.changes[item] ?? []), { id: changeId, state: to, by, madeAt: waitedMs === null ? null : iso(sinceMs - waitedMs), storedAt: iso(storedAt) }],
+    }
+  }
+  /** A change of a tree's condition, as the crew app's server takes it: refused whole, or stored (queued with no signal). */
+  const changeOne = (it: Record<string, unknown>): unknown => {
+    if (!keysAre(it, ['id', 'item', 'kind', 'state', 'waitedMs'])) return refuse('not-valid', 'Stand-in server: a change other than id, kind, item, state and waitedMs.')
+    if (typeof it.id !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(it.id)) return refuse('not-valid', 'Stand-in server: a change id that is not one.')
+    if (it.state !== 'danger' && it.state !== 'safe') return refuse('not-valid', 'Stand-in server: a state that is not danger or safe.')
+    const w = it.waitedMs
+    if (w !== null && !(typeof w === 'number' && Number.isFinite(w) && w >= 0)) return refuse('not-valid', 'Stand-in server: waitedMs is not a time or null.')
+    const tree = state.items.find((i) => i.id === it.item)
+    if (!tree || typeOf(tree) !== 'danger-tree') return refuse('gone', 'Stand-in: no such danger tree.')
+    if (!canChange(tree)) return refuse('not-allowed', 'Stand-in: you can’t change this tree.')
+    // Sent once: the same change id again changes nothing and answers the same.
+    if (Object.values(state.changes).some((list) => list.some((c) => c.id === it.id))) return { id: it.id, state: 'sent' }
+    if (sends()) {
+      storeChange(it.id, it.item as string, it.state, state.me, w as number | null, now())
+      changed()
+      return { id: it.id, state: 'sent' }
+    }
+    queue({ id: it.id, kind: 'change', action: 'share', since: iso(now()), change: { item: it.item as string, state: it.state, waitedMs: w as number | null, by: state.me } })
+    return { id: it.id, state: 'waiting' }
+  }
   const save = () => {
     if (persist) localStorage.setItem(CREW_STANDIN_KEY, JSON.stringify(state))
   }
@@ -482,6 +536,10 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
   const refuse = (code: string, message: string) => Promise.reject({ code, message })
   const sendWaiting = () => {
     for (const q of state.queue) {
+      if (q.change) {
+        if (!q.refused) storeChange(q.id, q.change.item, q.change.state, q.change.by, q.change.waitedMs, Date.parse(q.since))
+        continue
+      }
       if (q.action === 'share' && q.item) state.items = [...state.items.filter((i) => i.id !== q.id), q.item]
       if (q.action === 'remove') state.items = state.items.filter((i) => i.id !== q.id)
     }
@@ -531,6 +589,7 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
     if (state.mode === 'not-on-a-crew') return refuse('not-on-a-crew', 'You aren’t on a deployment right now (stand-in).')
     // A script of version 1 as first agreed takes tracks only.
     if (state.tracksOnly && (item as { kind?: unknown })?.kind !== 'track') return refuse('not-valid', 'Stand-in server: not a track.')
+    if ((item as { kind?: unknown })?.kind === 'change') return changeOne(item as Record<string, unknown>)
     const bad = serverCheck(item, now())
     if (bad) return refuse(bad.code, bad.message)
     const it = item as { id: string; kind: string; madeAt: string; geojson: unknown }
@@ -591,16 +650,25 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
               id: i.id,
               kind: i.kind,
               ...typeOfItem(i),
-              canRemove: canRemove(i),
+              ...(i.kind === 'mark' && STANDIN_STAYING.includes(typeOf(i))
+                ? {
+                    condition: conditionOf(i.id),
+                    canChange: canChange(i),
+                    changes: (state.changes[i.id] ?? []).map((c) => ({
+                      state: c.state,
+                      by: c.by && !state.left.includes(c.by.key) ? { label: c.by.label } : { left: true },
+                      madeAt: c.madeAt,
+                      storedAt: c.storedAt,
+                    })),
+                  }
+                : {}),
               by: by(i),
               sharedAt: i.sharedAt,
               madeAt: i.madeAt,
               state: 'sent',
             })),
-            ...mine.filter(shown).map((i) => ({ id: i.id, kind: i.kind, ...typeOfItem(i), canRemove: true, by: { ...i.by, me: true }, sharedAt: i.sharedAt, madeAt: i.madeAt, state: 'waiting' })),
+            ...mine.filter(shown).map((i) => ({ id: i.id, kind: i.kind, ...typeOfItem(i), by: { ...i.by, me: true }, sharedAt: i.sharedAt, madeAt: i.madeAt, state: 'waiting' })),
           ],
-          // This person's items someone else took off, on the record.
-          ...(state.takenOff.length ? { takenOff: state.takenOff.map((t) => ({ id: t.id, by: { label: t.by }, at: t.at })) } : {}),
         }
       }),
     get: (id: unknown) =>
@@ -617,8 +685,8 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
         const item = state.items.find((i) => i.id === id)
         const queued = state.queue.find((q) => q.id === id && q.action === 'share')
         if (!item && !queued) return refuse('gone', 'Stand-in: that isn’t shared.')
-        // Your own, or a kind that stays (anyone on the crew may take it off).
-        if (item && !canRemove(item)) return refuse('not-allowed', 'Stand-in: only its maker can take this off.')
+        // Only its maker takes an item off; a tree's condition is changed, never taken off by others.
+        if (item && item.by.key !== state.me.key) return refuse('not-allowed', 'Stand-in: only its maker can take this off.')
         if (queued) {
           // Never sent: taken off the queue.
           state.queue = state.queue.filter((q) => q !== queued)
@@ -706,9 +774,8 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
       state.queue = state.queue.map((q) => (q.action === 'share' ? { ...q, refused: { code, message } } : q))
       changed()
     },
-    crewMateTakesOff(id, label = 'Crew-mate B (stand-in)') {
-      state.items = state.items.filter((i) => i.id !== id)
-      state.takenOff = [...state.takenOff, { id, by: label, at: iso(now()) }]
+    crewMateMarks(id, to, label = 'Crew-mate B (stand-in)') {
+      storeChange(`standin-change-${now().toString(36)}-${Object.keys(state.changes).length}`, id, to, { label, key: `standin-${label}` }, 0, now())
       changed()
     },
     leave() {

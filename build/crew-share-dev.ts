@@ -57,7 +57,7 @@ export const STANDIN_PAGE_HTML = `<!doctype html>
 <p><button id="send">Send what is waiting now</button><button id="add">A crew-mate shares a track</button></p>
 <p><button id="addmark">A crew-mate shares a mark</button> <select id="marksym"><option value="hotspot">Hotspot</option><option value="danger-tree">Danger tree</option><option value="hazard">Hazard</option></select></p>
 <p><button id="refusewaiting">The server refuses what is waiting (full)</button></p>
-<p><button id="takeoff">A crew-mate takes off your newest danger tree</button> <button id="leave">You leave the deployment (your items stay)</button></p>
+<p><button id="marksafe">A crew-mate marks your newest danger tree safe</button> <button id="leave">You leave the deployment (your items stay)</button></p>
 <p>Other things waiting in the crew app (the Home count): <button id="less">−</button><span id="other"></span><button id="more">+</button></p>
 <p><button id="reset">Start again</button></p>
 <p><a href="/">Open the map</a></p>
@@ -102,12 +102,15 @@ export const STANDIN_PAGE_HTML = `<!doctype html>
     const s = read()
     write({ queue: (s.queue || []).map((q) => q.action === 'share' ? { ...q, refused: { code: 'full', message: 'The crew app has no room for more marks on this deployment (stand-in).' } } : q) })
   }
-  document.getElementById('takeoff').onclick = () => {
+  document.getElementById('marksafe').onclick = () => {
     const s = read(); const items = s.items || []
     const mine = items.filter((i) => i.by && i.by.key === (s.me && s.me.key) && i.kind === 'mark' && i.geojson && i.geojson.properties && i.geojson.properties.type === 'danger-tree')
     const last = mine[mine.length - 1]
     if (!last) return
-    write({ items: items.filter((i) => i !== last), takenOff: [...(s.takenOff || []), { id: last.id, by: 'Crew-mate B (stand-in)', at: new Date().toISOString() }] })
+    const now = new Date().toISOString()
+    const changes = { ...(s.changes || {}) }
+    changes[last.id] = [...(changes[last.id] || []), { id: 'standin-change-' + Date.now(), state: 'safe', by: { label: 'Crew-mate B (stand-in)', key: 'standin-person-b' }, madeAt: now, storedAt: now }]
+    write({ changes })
   }
   document.getElementById('leave').onclick = () => {
     const s = read()

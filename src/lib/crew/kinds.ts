@@ -87,21 +87,13 @@ export interface KeptKind {
   /** The crew app's crewKey when it was switched on: it holds on that deployment only. */
   crewKey: string
   since: number
-  /** Marks (feature ids) the person stopped sharing on their own sheet, or that someone took off: not shared again by the rule. */
+  /** Marks (feature ids) the person stopped sharing on their own sheet: not shared again by the rule. */
   except: string[]
-}
-
-/** One of the person's marks someone else took off for the crew: who (if the app said) and when. */
-export interface TakenOffNote {
-  by?: string
-  at: number | null
 }
 
 export interface KindSettings {
   /** By mark kind ("m:hotspot"). */
   kept: Record<string, KeptKind>
-  /** By feature id: the person's marks someone else took off, said on their sheet until shared again. */
-  takenOff?: Record<string, TakenOffNote>
 }
 
 export const KIND_SETTINGS_KEY = 'crew-kinds'
@@ -109,7 +101,7 @@ export const NO_KINDS: KindSettings = { kept: {} }
 
 /** A stored setting, or null if it isn't one (a damaged one is never trusted: nothing is kept shared). */
 export function readKindSettings(raw: unknown): KindSettings | null {
-  if (raw === undefined || raw === null) return { kept: {}, takenOff: {} }
+  if (raw === undefined || raw === null) return { kept: {} }
   if (!isRecord(raw) || field(raw, 'v') !== 1) return null
   const kept = field(raw, 'kept')
   if (!isRecord(kept)) return null
@@ -125,16 +117,7 @@ export function readKindSettings(raw: unknown): KindSettings | null {
     if (typeof since !== 'number' || !Number.isFinite(since) || !except) return null
     out[kind] = { crewKey, since, except: except.items.filter((id): id is string => typeof id === 'string') }
   }
-  const takenOff: Record<string, TakenOffNote> = Object.create(null) as Record<string, TakenOffNote>
-  const off = field(raw, 'takenOff')
-  if (isRecord(off))
-    for (const id of Object.keys(off)) {
-      const note = field(off, id)
-      const by = field(note, 'by')
-      const at = field(note, 'at')
-      takenOff[id] = { ...(typeof by === 'string' && by ? { by: by.slice(0, 48) } : {}), at: typeof at === 'number' && Number.isFinite(at) ? at : null }
-    }
-  return { kept: out, takenOff }
+  return { kept: out }
 }
 
 export interface KindStore {
@@ -149,7 +132,7 @@ export const ownerKindStore: KindStore = {
     if (!settings) throw new Error('unreadable')
     return settings
   },
-  write: (settings) => setCached(KIND_SETTINGS_KEY, { v: 1, kept: settings.kept, takenOff: settings.takenOff ?? {} }),
+  write: (settings) => setCached(KIND_SETTINGS_KEY, { v: 1, kept: settings.kept }),
 }
 
 /** For tests and for a page whose database can't be opened. */

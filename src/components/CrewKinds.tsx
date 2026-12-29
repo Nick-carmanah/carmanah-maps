@@ -6,8 +6,13 @@ import { isMarkKind, kindLabel, kindSymbol, kindWord, kindWords, sortKinds, TRAC
 import { isStayingType } from '../lib/crew/mark-item'
 import {
   audienceLine,
+  changeConfirmWords,
+  changeOutcomeWords,
+  conditionLine,
   countOf,
   crewMarkTitle,
+  pendingChangeWords,
+  SAFE_NOT_ASSESSMENT,
   DANGER_TREE_NOTE,
   keepWords,
   kindOutcomeWords,
@@ -42,7 +47,7 @@ import './crew.css'
  *    before anything is sent, every time: a mark's type, place and time go,
  *    its name and notes stay on the phone.
  *  - A kind that stays (danger trees): switching it off stops new ones only;
- *    those shared stay with the crew until someone takes them off.
+ *    those shared stay with the crew; anyone on it can mark one safe.
  *
  * Every share goes through the confirm sheet (who will see it, what is sent);
  * every stop takes two taps. What a row says is only what is known, item by
@@ -307,12 +312,111 @@ function KindRow({ kind, first, summary, canKeep, canShare, busy, armed, said, o
   )
 }
 
+/** A refusal's words as the crew app gave them (one of the join's, already cleaned and cut). */
+const refusedWords = (refused: { message: string }) => refused.message
+
+/**
+ * Changing a shared tree's condition for the whole crew (condition.ts): from
+ * a danger tree to a safe tree and back, offered only where the crew app's
+ * list says this person may. Asked once (it changes it for everyone), then
+ * said only as far as it is known: no phone shows it safe before the crew's
+ * list does.
+ */
+export function TreeConditionControls({
+  session,
+  itemId,
+  shown,
+  canChange,
+  onSaid,
+}: {
+  session: CrewSession
+  itemId: string
+  /** What this phone shows it as now. */
+  shown: 'danger' | 'safe'
+  canChange: boolean
+  onSaid?: (text: string, error: boolean) => void
+}) {
+  const [snap, setSnap] = useState(session.state)
+  useEffect(() => {
+    setSnap(session.state)
+    return session.subscribe(() => setSnap(session.state))
+  }, [session])
+  const [asking, setAsking] = useState(false)
+  const [said, setSaid] = useState<{ text: string; error: boolean } | null>(null)
+  const pending = snap && session.pendingChange(itemId)
+  const busy = !!pending && snap.changing.has(pending.id)
+  const to: 'danger' | 'safe' = shown === 'safe' ? 'danger' : 'safe'
+  // Stored, and the crew's list not in yet: said, and nothing more to tap until it is.
+  const awaiting = snap && session.storedAwaitingList(itemId)
+  const holding = !!awaiting && awaiting !== shown
+  // What was said was about the tree as it was: once it shows otherwise, it goes.
+  useEffect(() => setSaid(null), [shown])
+  const change = async (target: 'danger' | 'safe', again?: string) => {
+    setAsking(false)
+    const out = again ? await session.retryChange(again) : await session.changeCondition(itemId, target)
+    const words = changeOutcomeWords(target, out)
+    setSaid(words)
+    if (out.ok && out.stored) onSaid?.(words.text, false)
+  }
+  return (
+    <div className="crew-section crew-condition" data-crew-condition>
+      {pending && (
+        <div className="crew-note" role="status">
+          {pendingChangeWords(pending.to, pending.state, busy)}
+          {/* The crew app's own words for a refusal of the join's, cleaned in bridge.ts. */}
+          {pending.refused ? <span> The crew app refused it: {refusedWords(pending.refused)}</span> : null}
+        </div>
+      )}
+      {pending && pending.state === 'sending' && !busy && !pending.refused && (
+        <div className="crew-actions">
+          <button className="btn" onClick={() => void change(pending.to, pending.id)}>
+            Try again
+          </button>
+        </div>
+      )}
+      {holding && (
+        <div className="crew-note" role="status">
+          {awaiting === 'safe'
+            ? 'Marked safe for the crew. Maps show it as a safe tree once the crew’s list comes in.'
+            : 'Marked a danger tree again for the crew. Every map shows it so once the crew’s list comes in.'}
+        </div>
+      )}
+      {canChange && !busy && !holding && !(pending && pending.to === to) && (
+        <>
+          {!asking ? (
+            <div className="crew-actions">
+              <button className={to === 'safe' ? 'btn primary' : 'btn danger'} onClick={() => setAsking(true)}>
+                {to === 'safe' ? 'Mark it safe for the crew…' : 'Mark it a danger tree again…'}
+              </button>
+            </div>
+          ) : (
+            <div className="crew-confirm-inline" role="group" aria-label={to === 'safe' ? 'Mark it safe for the crew' : 'Mark it a danger tree again'}>
+              <p>{changeConfirmWords(to)}</p>
+              <div className="crew-actions">
+                <button className={to === 'safe' ? 'btn primary' : 'btn danger'} onClick={() => void change(to)}>
+                  {to === 'safe' ? 'Mark safe for everyone' : 'Danger tree again for everyone'}
+                </button>
+                <button className="btn" onClick={() => setAsking(false)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+      {said && !busy && !holding && (
+        <div className={said.error ? 'crew-message error' : 'crew-message'} role={said.error ? 'alert' : 'status'}>
+          {said.text}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /**
  * A crew-mate's mark, from a tap on the map: its type, who shared it and
- * when. Nothing anyone typed comes with it. Read-only, but for a kind that
- * stays (danger trees) the crew app may let this person take it off for the
- * whole crew: offered only when its list says so, asked once, and said only
- * as far as it is known. Taking it off is not hiding it on this phone.
+ * when. Nothing anyone typed comes with it. Read-only, but a danger tree's
+ * condition can be changed for the whole crew, where the crew app allows.
  */
 export function CrewMarkSheet({
   drawn,
@@ -323,97 +427,50 @@ export function CrewMarkSheet({
   drawn: DrawnMark
   session?: CrewSession
   onClose: () => void
-  /** What a take-off came to, said where it is still seen once the sheet has closed (the mark leaves the map). */
+  /** What a change came to, said where it is still seen once the sheet has closed. */
   onSaid?: (text: string, error: boolean) => void
 }) {
   const { item, mark, style } = drawn
+  const tree = mark.type === 'danger-tree'
+  const shown = session?.conditionShown(item) ?? (tree ? 'danger' : null)
   const label = mark.type ? symbolLabel(mark.type) : 'Mark'
-  const [snap, setSnap] = useState(session?.state)
-  useEffect(() => {
-    if (!session) return
-    setSnap(session.state)
-    return session.subscribe(() => setSnap(session.state))
-  }, [session])
-  const [asking, setAsking] = useState(false)
-  const [said, setSaid] = useState<{ text: string; error: boolean } | null>(null)
-  const removing = snap?.crewRemoving.get(item.id)
-  const queued = !!session && !!snap && session.crewRemovalWaiting(item.id)
   const when = [mark.markedAt ? `Marked ${shortWhen(mark.markedAt)}` : null, item.sharedAt ? `shared ${shortWhen(item.sharedAt)}` : null]
     .filter(Boolean)
     .join(', ')
-  const takeOff = async () => {
-    if (!session) return
-    setAsking(false)
-    const out = await session.removeForCrew(item.id)
-    if (out.ok && out.removed) {
-      setSaid({ text: 'Taken off for the crew.', error: false })
-      onSaid?.(`Taken off for the crew: ${label.toLowerCase()} from ${item.by.left ? 'someone no longer on the crew' : item.by.label}.`, false)
-    }
-    else if (out.ok) setSaid({ text: 'Taking it off for the crew: the crew app does it when it has signal. Until then the crew still has it.', error: false })
-    else
-      setSaid({
-        text:
-          out.code === 'no-answer' || out.code === 'nonsense' || out.code === 'broken'
-            ? 'Not confirmed: the crew app didn’t answer, so the crew may still have it.'
-            : out.message,
-        error: true,
-      })
-  }
+  const condition = tree ? conditionLine(item.condition) : null
   return (
     <div className="feature-sheet feature-read crew-mark-sheet">
       <div className="sheet-header">
         <span className="crew-kind-icon crew-mark-ring" style={{ borderColor: style.color }} aria-hidden="true">
-          <SymbolIcon symbol={mark.type || null} color={style.color} />
+          <SymbolIcon symbol={drawn.shownAs || null} color={style.color} />
         </span>
-        <h2 className="read-name">{crewMarkTitle(item.by, label)}</h2>
+        <h2 className="read-name">
+          {crewMarkTitle(item.by, label)}
+          {tree && shown === 'safe' ? ', marked safe' : ''}
+        </h2>
         <button className="btn" onClick={onClose}>
           Close
         </button>
       </div>
       <div className="sheet-scroll">
+        {tree && (
+          <div className="crew-state" role="status">
+            <span className="crew-state-word">{shown === 'safe' ? 'Safe tree' : 'Danger tree'}</span>
+            {condition && <span>{condition}</span>}
+            {shown === 'safe' && <span className="crew-note">{SAFE_NOT_ASSESSMENT}</span>}
+          </div>
+        )}
         <div className="sheet-stat">{formatCoord(mark.position, getUnitSettings().coords)}</div>
         {when && <div className="sheet-stat">{when.charAt(0).toUpperCase() + when.slice(1)}</div>}
         <div className="crew-note">Only its type, place and time are shared: what its maker wrote stays on their phone.</div>
-        {mark.type === 'danger-tree' && <div className="crew-note">{DANGER_TREE_NOTE}</div>}
-        {isStayingType(mark.type) && <div className="crew-note">It stays with the crew until someone takes it off.</div>}
-        {(removing === 'waiting' || queued) && (
-          <div className="crew-note" role="status">
-            Taking it off for the crew: waiting for signal. Until the crew app sends it, the crew still has it.
-          </div>
-        )}
-        {item.canRemove && session && !queued && removing !== 'waiting' && (
-          <div className="crew-section">
-            {!asking ? (
-              <button className="btn danger" disabled={removing === 'removing'} onClick={() => setAsking(true)}>
-                {removing === 'removing' ? 'Taking it off…' : 'Take it off for the whole crew…'}
-              </button>
-            ) : (
-              <div className="crew-confirm-inline" role="group" aria-label="Take it off for the whole crew">
-                <p>
-                  Take this {label.toLowerCase()} off for everyone on the crew? It goes from every crew-mate’s map, not only yours. To hide crew{' '}
-                  {label.toLowerCase()} marks on your map only, switch them off under Layers → Crew.
-                </p>
-                <div className="crew-actions">
-                  <button className="btn danger" onClick={() => void takeOff()}>
-                    Take it off for everyone
-                  </button>
-                  <button className="btn" onClick={() => setAsking(false)}>
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-        {said && (
-          <div className={said.error ? 'crew-message error' : 'crew-message'} role={said.error ? 'alert' : 'status'}>
-            {said.text}
-          </div>
+        {tree && shown === 'danger' && <div className="crew-note">{DANGER_TREE_NOTE}</div>}
+        {tree && session && shown && (
+          <TreeConditionControls session={session} itemId={item.id} shown={shown} canChange={!!item.canChange} {...(onSaid ? { onSaid } : {})} />
         )}
       </div>
       <div className="read-footer">
-        {item.canRemove
-          ? 'Shared with the crew in the crew app. It can’t be changed here, only taken off for the crew.'
+        {tree && item.canChange
+          ? 'Shared with the crew in the crew app. Only whether it is a danger tree or a safe tree can be changed here.'
           : 'Shared with the crew in the crew app. Read-only: it stays theirs.'}
       </div>
     </div>

@@ -1585,12 +1585,9 @@ none of them:
   words when one refuses, and has no number of its own on screen). Working
   numbers: about 2,000 marks per person per deployment beside the 100 tracks.
 - The shapes §16.9 proposes for what is new: `kinds` in `status()`,
-  `shareMany(items)`, a mark's `type` and `canRemove` in `list()`, a maker no
-  longer on the crew as `by: { left: true }`, and `takenOff` in `list()`.
-- A reason for taking off a mark of a kind that stays, from a short fixed
-  list (felled, no longer a hazard, marked by mistake), carried on the
-  take-off record. The page would show it beside who and when; it isn't
-  built until the join names it.
+  `shareMany(items)`, a mark's `type` in `list()`, a tree's `condition`,
+  `changes` and `canChange` in `list()`, the change item (kind `"change"`,
+  with `waitedMs`), and a maker no longer on the crew as `by: { left: true }`.
 - A mark made where the person stands, shared a moment later, tells the
   crew where they were then. Whether that changes your privacy wording or
   store answers (Nick's to declare); the page says it on screen before any
@@ -1698,15 +1695,27 @@ On sharing by kind (§16.9):
   uploaded the same way hotspots do". So a kind of mark the person switches
   on keeps sharing each new one (built: `KEEP_SHARING_NEW_MARKS = true`, one
   rule in `src/lib/crew/kinds.ts`), danger trees the same way, and a shared
-  danger tree stays with the crew until someone takes it off.
+  danger tree stays with the crew.
+- **Decided** (Nick, 2026-12-29, to the maps master): "Instead of removing
+  danger trees, anybody can change it from a danger tree to a safe tree."
+  So no crew-mate takes a danger tree off; anybody on the crew can mark it
+  safe, and it stays on the crew's map as a safe tree, with who and when.
 - **Decided** (Nick, 2026-12-29, relayed by the crew app's master): no typed
   text at first. A shared mark carries its type, place and time; its name
   and notes stay on its maker's phone.
-- **Open:** who "someone" is for a danger tree. Read by the maps master as
-  anyone on the crew; the crew app's working default is anyone on that
-  deployment's crew while their time on it is open, and the maker at any
-  time. The page asks the crew app per item (`canRemove`) and assumes
-  neither.
+- **Open, built as the first answer:** can a safe tree be changed back to a
+  danger tree by anybody? Built: yes, the same way, with who and when (a
+  wrong "safe" must be easy to put right).
+- **Open, built as the first answer:** can the maker still take their own
+  danger tree off the crew's map (marked by mistake, wrong place)? Built:
+  yes, the maker only, as for other marks; nobody else takes one off.
+- **Open, built as the first answer:** does a safe tree stay on the crew's
+  map until the deployment's shared items are cleared? Built: yes, and the
+  Crew layer has its own switch for safe trees, so a person can hide them
+  and keep danger trees showing.
+- **Open:** the words for a tree marked safe. Proposed: *Marked safe by
+  <name>, <time>* and *Marked safe on the map isn't a danger tree
+  assessment*; never "assessed".
 - **Open:** which other mark types should stay like danger trees (hazards
   that outlast a shift: `downed-line`, `power-line`, `washout`, `wasp-nest`,
   `hazmat`, `propane-tank`, `steep-ground`, `aerial-hazard`, `hazard`).
@@ -1718,7 +1727,9 @@ On sharing by kind (§16.9):
   `photo-point` (its photo stays on the phone), `sample-plot`, and the
   general `hazard`. Shared as they are today; Nick may prefer them left out.
   Plain pins are not shared at all (a dot and nothing else).
-- **Open:** who may take off a safety mark whose maker has left the crew.
+- **Open:** who may take off a safety mark whose maker has left the crew
+  (for danger trees, answered: nobody takes one off; anybody can mark it
+  safe).
 
 ### 16.9 Sharing by kind: marks as well as tracks (a proposal)
 
@@ -1783,9 +1794,9 @@ page.
   it is known (*Deleted, and stopped sharing it* only on `removed`, or
   `gone` on the deployment it was shared on). **A danger tree is the
   exception**: deleting it here, switching its kind off, or leaving the crew
-  leaves it with the crew until someone takes it off on purpose, and the
-  page says so each time. The maker can take it off from its sheet (*Take it
-  off for the crew*, two taps).
+  leaves it with the crew, and the page says so each time. The maker can
+  take it off from its sheet (*Take it off for the crew*, two taps); nobody
+  else takes one off.
 - **Receiving.** Layers → Crew has a switch per kind of crew-mates' mark
   there is (*Crew: Hotspot · 2 shared, shown on your map*), beside Crew
   tracks; switching one off hides it *on your map only*. A crew mark is the
@@ -1797,18 +1808,33 @@ page.
   it is not a danger tree assessment. Only the types switched on are
   fetched, one `get()` at a time, newest first; the newest 500 are drawn.
   Nothing of anyone else's is stored.
-- **Taking a crew-mate's danger tree off for the crew**: offered only where
-  your list says this person may (`canRemove`), asked once (*It goes from
-  every crew-mate's map, not only yours. To hide crew danger tree marks on
-  your map only, switch them off under Layers → Crew.*), then said only as
-  far as it is known: *Taken off for the crew* on `removed`; waiting for
-  signal (the crew still has it) on `waiting`; not confirmed otherwise. With
-  no signal it waits in your queue as the maker's would.
-- **The maker's side of a take-off**: when your list's `takenOff` names one
-  of the person's own shares (from the server, for its deployment), the note
-  goes, the mark stays on their map, and its Crew part says *No longer
-  shared: <who> took it off for the crew, <when>*. It isn't shared again by
-  itself; *Share it again* is there.
+- **Marking a danger tree safe** (Nick, 2026-12-29: "anybody can change it
+  from a danger tree to a safe tree"): a crew danger tree's sheet offers
+  *Mark it safe for the crew…* only where your list says this person may
+  (`canChange`), and the maker's own sheet the same. Asked once (*Every
+  crew-mate's map will show it as a safe tree, marked safe by you, with the
+  time. Marked safe on the map isn't a danger tree assessment.*), then said
+  only as far as it is known: no phone shows it safe before the crew's list
+  says so, this one neither. With no signal: *Waiting for signal. Until it
+  goes, it is a danger tree to everyone, here too.* No answer: not
+  confirmed, with Try again (the same change id). Once the list says safe,
+  it is drawn as a **safe tree** (`safe-tree`: a white circle with a
+  standing, leafy tree and a check mark, unlike the danger tree's yellow
+  diamond and bare tree, in shape, colour and picture) with *Marked safe by
+  <name>, <time>* on every phone, a name that is gone said as *someone no
+  longer on the crew*. *Mark it a danger tree again…* works the same way
+  back; that one change, not stored yet, shows as danger on this phone at
+  once (the safe way to be wrong) while its sheet says the crew may still
+  see it as safe. The Crew layer has a switch for safe trees of their own.
+  The tree's item (place, type, time made) never changes.
+- **How long a change waited** (`waitedMs`): measured on the page it was
+  made on by the page's own steady count (`performance.now()`, which no
+  clock change moves); after the app was closed and opened again, by the
+  phone's clock from the tap to now, when that clock hasn't gone back;
+  otherwise not known, sent as `null`, and then danger stands. The change
+  note (id, tree, state, the tap's clock time and steady count, the page it
+  was made on) is kept in the person's own database until the crew app has
+  stored it, refused it, or it is taken back.
 - **A maker no longer on the crew** (`by: { left: true }`): the mark is shown
   as shared by *someone no longer on the crew*, never an empty space.
 - **Proof** is §16.4's, for marks as for tracks. A list from a script that
@@ -1840,7 +1866,7 @@ page.
    | Communications and weather | `radio-tower`, `cell-signal`, `no-signal`, `weather-station`, `weather-unit`, `rain-gauge` |
    | Medical | `medical`, `hospital`, `medevac` |
    | Values at risk | `structure`, `cabin`, `beehive`, `livestock`, `power-site`, `cultural-site`, `log-deck` |
-   | Other | `photo-point`, `note`, `sample-plot`, `question` |
+   | Other | `photo-point`, `note`, `sample-plot`, `question`, `safe-tree` |
 
 3. **The item** of kind `"mark"`, through `share(item)` or `shareMany`:
 
@@ -1870,18 +1896,40 @@ page.
    what fits and refuses the rest item by item, never all or nothing. The
    page sends batches one after another, never side by side; a script
    without it gets marks one at a time through `share()`.
-5. **`list()`**: a mark's entry also carries `type` (the same value) and
-   `canRemove` (this person may take it off for the crew: their own, or one
-   of a kind that stays, as the crew app decides per item). A maker no
-   longer on the crew comes as `by: { left: true }`, with no name or key.
-   The answer may carry `takenOff: [{ id, by: { label }, at }]`, the person's
-   own items someone else took off, so their phone can say who and when.
-6. **Kinds that stay** until someone takes them off are named here one by
-   one: `danger-tree`. `remove(id)` takes one off for the whole crew when
-   its entry says `canRemove`, with the same answers and proof as any
-   `remove(id)`; with no signal it queues as the maker's would. Tracks and
-   every other type keep the maker-only rule.
-7. **Limits** are by kind, the crew app's to set (working numbers: about
+5. **`list()`**: a mark's entry also carries `type` (the same value). A
+   maker no longer on the crew comes as `by: { left: true }`, with no name
+   or key.
+6. **Types that stay** with the crew, whatever their maker does, are named
+   here one by one: `danger-tree`. Only its maker takes one off
+   (`remove(id)`, as for every item).
+7. **A tree's condition.** A danger tree's item never changes. Its condition
+   is a list of changes that is only ever added to; the state the crew sees
+   is the newest change's. Its list entry carries:
+   - `condition`: `"danger"` or `"safe"` (a fixed list), the state the crew
+     sees; an entry without it is a danger tree;
+   - `changes`: `[{ state, by: { label } | { left: true }, madeAt, storedAt }]`,
+     no typed text; a change whose maker's account is gone keeps its state
+     and times and loses its name;
+   - `canChange`: this person may change it (anyone on that deployment's crew
+     for as long as they may share, as the crew app decides per item).
+
+   A change is an item of its own kind, through `share(item)` or
+   `shareMany`, with an id the page makes once:
+
+   ```json
+   { "id": "<UUID, once>", "kind": "change", "item": "<the tree's id>", "state": "safe", "waitedMs": 1200 }
+   ```
+
+   `waitedMs` is how long it waited on the phone before going, or `null`
+   when that can't be known. The same id again changes nothing and answers
+   the same. It answers `sent` only once the server has it stored, `waiting`
+   while it is queued (shown in `waiting()` as a queued share, kind
+   `"change"`; `remove(id)` cancels one not yet sent), or a refusal (for
+   instance `not-allowed`). Of two changes made with no signal the
+   later-made stands; when that can't be told, danger stands. The script
+   reports "safe" only from the server's own answer, and the page keeps no
+   "safe" of its own: it reads what the tree is from the list.
+8. **Limits** are by kind, the crew app's to set (working numbers: about
    2,000 marks per person per deployment beside the 100 tracks); a refusal
    carries the words the page shows. `get(id)` answers `{ id, kind: "mark",
    geojson }` for a mark; the page reads only its point, type and
@@ -1889,9 +1937,10 @@ page.
 
 The stand-in plays all of this (`dev/crew-share-standin.ts`): `kinds` in
 `status()`, `shareMany`, the checks above, 2,000 marks per person, made-up
-crew-mates' marks, a share refused after it was queued, a crew-mate taking
-one of yours off, leaving the deployment, and *An older crew app: tracks
-only* on `/crew-standin.html`.
+crew-mates' marks, a share refused after it was queued, conditions and
+changes of danger trees (the later-made stands, danger when that can't be
+told), a crew-mate marking one of yours safe, leaving the deployment, and
+*An older crew app: tracks only* on `/crew-standin.html`.
 
 **Checked against the page on `main`** (answers 1, 2, 5 and 7 of 2026-12-29):
 
@@ -1907,6 +1956,6 @@ only* on `/crew-standin.html`.
   already never brings "Shared" back from a list made before a confirmed
   Stop, and shows the list's "as of" with crew-mates' items.
 
-**Not in this proposal:** photos, any typed text, drawn lines and areas,
-plain pins, pins whose picture came in a file, crew marks on printed maps or
-kept as copies (§16.8), and a take-off reason (§16.6).
+**Not in this proposal:** photos, any typed text (on a mark or a change),
+drawn lines and areas, plain pins, pins whose picture came in a file, crew
+marks on printed maps or kept as copies (§16.8).

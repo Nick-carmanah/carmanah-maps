@@ -20,6 +20,7 @@ import { crewShareWanted } from './wanted'
 export { crewShareWanted } from './wanted'
 import { checkCrewTrack, type CrewItem, type CrewTrackShape } from './item'
 import { checkCrewMark, isMarkType, type CrewMarkItem, type CrewMarkShape } from './mark-item'
+import { CONDITIONS, hasCondition, type Condition, type CrewChangeItem } from './condition'
 import { cleanId, cleanText, count, field, isoTime, isRecord, listOf, opaqueKey } from './untrusted'
 
 /** The crew app's script, at a fixed address, never one read from data. */
@@ -125,8 +126,10 @@ export interface CrewListItem {
   kind: string
   /** A mark's type, from its entry's `type` (one of MARK_TYPES), or '' for one this page doesn't know and for anything that isn't a mark. */
   symbol?: string
-  /** The crew app says this person may take it off for the crew (their own, or a kind that stays: §16.9). */
-  canRemove?: boolean
+  /** A danger tree's condition as the crew sees it (§16.9), with the newest change's who and when; undefined for other kinds. */
+  condition?: CrewCondition
+  /** The crew app says this person may change its condition (danger ↔ safe). */
+  canChange?: boolean
   /** `left`: its maker is no longer on the crew (no name, no key from the app). */
   by: { label: string; key: string; me: boolean; left?: boolean }
   sharedAt: number | null
@@ -142,21 +145,24 @@ export interface CrewList {
   items: CrewListItem[]
   /** Headers left out: unreadable, or past LIST_MAX. */
   skipped: number
-  /** This person's own items someone else took off for the crew, on the crew app's record: who (if known) and when. */
-  takenOff: TakenOff[]
 }
 
-export interface TakenOff {
-  id: string
-  /** Who took it off, as the app names them; undefined when it doesn't. */
+/** A tree's condition, from the list: the state the crew sees (the newest change's), and that change's who and when. */
+export interface CrewCondition {
+  state: Condition
+  /** Who made the newest change, as the app names them; undefined with no change yet or no name (left the crew). */
   by?: string
-  at: number | null
+  /** The newest change was made by someone no longer on the crew. */
+  byLeft?: boolean
+  /** When the newest change was made, and stored. */
+  madeAt: number | null
+  storedAt: number | null
 }
 
 export type CrewBody = { id: string; kind: 'track'; track: CrewTrackShape } | { id: string; kind: 'mark'; mark: CrewMarkShape }
 
-/** One `share(item)`: a track (item.ts) or a mark (mark-item.ts). */
-export type ShareItem = CrewItem | CrewMarkItem
+/** One `share(item)`: a track (item.ts), a mark (mark-item.ts), or a change of a tree's condition (condition.ts). */
+export type ShareItem = CrewItem | CrewMarkItem | CrewChangeItem
 
 export interface WaitingEntry {
   id: string
@@ -311,11 +317,12 @@ function readListItem(value: unknown, now: number): CrewListItem | null {
   const key = opaqueKey(field(by, 'key')) ?? (left ? LEFT_KEY : undefined)
   if (!id || !kind || !key) return null
   const type = field(value, 'type')
+  const symbol = kind === 'mark' && isMarkType(type) ? type : ''
   return {
     id,
     kind,
-    symbol: kind === 'mark' && isMarkType(type) ? type : '',
-    canRemove: field(value, 'canRemove') === true,
+    symbol,
+    ...(hasCondition(symbol) ? { condition: readCondition(value, now), canChange: field(value, 'canChange') === true } : {}),
     by: {
       label: (left ? undefined : cleanText(field(by, 'label'), LABEL_MAX)) ?? (left ? LEFT_LABEL : 'A crew-mate'),
       key,
@@ -326,6 +333,37 @@ function readListItem(value: unknown, now: number): CrewListItem | null {
     madeAt: isoTime(field(value, 'madeAt'), now),
     state: cleanId(field(value, 'state')) ?? '',
   }
+}
+
+/**
+ * A tree's condition from its list entry: `condition` ("danger" or "safe",
+ * the newest change's state, as the crew app says), and from `changes` the
+ * newest one's who and when. Anything unreadable is danger: a tree never
+ * reads safe on a guess.
+ */
+function readCondition(value: unknown, now: number): CrewCondition {
+  const said = field(value, 'condition')
+  const state: Condition = said === 'safe' ? 'safe' : 'danger'
+  const changes = listOf(field(value, 'changes'), 200)
+  let newest: CrewCondition | null = null
+  for (const raw of changes?.items ?? []) {
+    const changeState = field(raw, 'state')
+    if (!(CONDITIONS as readonly unknown[]).includes(changeState)) continue
+    const by = field(raw, 'by')
+    const left = field(by, 'left') === true
+    const label = left ? undefined : cleanText(field(by, 'label'), LABEL_MAX)
+    const storedAt = isoTime(field(raw, 'storedAt'), now)
+    const one: CrewCondition = {
+      state: changeState as Condition,
+      ...(label ? { by: label } : {}),
+      ...(left || !label ? { byLeft: true } : {}),
+      madeAt: isoTime(field(raw, 'madeAt'), now),
+      storedAt,
+    }
+    if (!newest || (storedAt ?? -Infinity) >= (newest.storedAt ?? -Infinity)) newest = one
+  }
+  // Who and when only for the change that made it what it is now.
+  return newest && newest.state === state ? { ...newest, state } : { state, madeAt: null, storedAt: null }
 }
 
 export function readList(value: unknown, now = Date.now()): CrewList {
@@ -344,21 +382,12 @@ export function readList(value: unknown, now = Date.now()): CrewList {
     seen.add(item.id)
     items.push(item)
   }
-  const takenOff: TakenOff[] = []
-  const off = listOf(field(value, 'takenOff'), LIST_MAX)
-  for (const raw of off?.items ?? []) {
-    const offId = cleanId(field(raw, 'id'))
-    if (!offId) continue
-    const who = cleanText(field(field(raw, 'by'), 'label'), LABEL_MAX)
-    takenOff.push({ id: offId, ...(who ? { by: who } : {}), at: isoTime(field(raw, 'at'), now) })
-  }
   return {
     asOf: isoTime(field(value, 'asOf'), now),
     fromServer: field(value, 'fromServer') === true,
     crewKey: opaqueKey(field(value, 'crewKey')) ?? null,
     items,
     skipped,
-    takenOff,
   }
 }
 

@@ -206,6 +206,15 @@ White on green, never a red cross on white: that emblem is protected by law.
 | `note` | Note | info, comment, memo, text, sign | own |
 | `sample-plot` | Sample plot | plot, survey, sample, monitoring, cruise | own |
 | `question` | Question | unknown, check, confirm, unsure, verify, not sure | own |
+| `safe-tree` | Safe tree | safe, felled, cleared, all clear | own |
+
+`safe-tree` (added 2026-12-29) is what a shared danger tree turns into on the
+crew's maps when someone on the crew marks it safe
+([crew-app-handoff.md §16.9](crew-app-handoff.md#169-sharing-by-kind-marks-as-well-as-tracks-a-proposal)),
+and a pin of its own like any other. It is a white circle with a standing,
+leafy tree and a check mark, so it can't be taken for a danger tree (a yellow
+diamond with a bare tree) by colour, shape or picture. New pins are filed in
+"Safe trees". It travels in every file like every other symbol, by its key.
 
 ### Other names a symbol answers to
 

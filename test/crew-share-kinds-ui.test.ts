@@ -152,7 +152,7 @@ describe('the one share screen', () => {
     await click(button('Keep Danger tree marks shared…'))
     await flush()
     const confirm = dialog()[1]
-    expect(confirm.textContent).toContain('Shared Danger tree marks stay with the crew until someone takes them off, even if you delete yours here or leave the crew.')
+    expect(confirm.textContent).toContain('Shared Danger tree marks stay with the crew, even if you delete yours here or leave the crew. Anyone on the crew can mark one safe; only its maker takes one off.')
     expect(confirm.textContent).toContain('It isn’t a danger tree assessment: use the crew app’s assessment form for that.')
     expect(confirm.textContent).not.toContain('Deleting it here stops sharing it.')
   })
@@ -161,14 +161,14 @@ describe('the one share screen', () => {
     const { crew, mine } = await kindsSheet([pin('d1', 'danger-tree')])
     await act(async () => void (await crew.shareKind('m:danger-tree')))
     await flush()
-    expect(text()).toContain('Shared Danger tree marks stay with the crew until someone takes them off')
+    expect(text()).toContain('Shared Danger tree marks stay with the crew, even if you delete yours here')
     const stop = () => host.querySelector('[aria-label="Stop sharing your Danger tree marks"], [aria-label="Tap again to stop sharing your Danger tree marks"]') as HTMLElement
     expect(stop().textContent).toBe('Stop sharing new ones')
     await click(stop())
     await click(stop())
     await flush()
     expect(mine()).toHaveLength(1)
-    expect(text()).toContain('New Danger tree marks won’t be shared. The 1 already shared stay with the crew until someone takes them off')
+    expect(text()).toContain('New Danger tree marks won’t be shared. The 1 already shared stay with the crew: anyone on it can mark one safe')
   })
 
   it('a kind kept on another deployment reads as ended', async () => {
@@ -247,11 +247,11 @@ describe('a mark’s Crew part', () => {
     expect(text()).toContain('Deleting it stops sharing it with the crew too.')
   })
 
-  it('a shared danger tree: it stays with the crew, the button takes it off for everyone, and it isn’t an assessment', async () => {
+  it('a shared danger tree: it stays with the crew, anyone can mark it safe, the maker’s button takes it off for everyone, and it isn’t an assessment', async () => {
     const { crew } = await part(pin('d1', 'danger-tree'))
     await act(async () => void (await crew.share(pin('d1', 'danger-tree'))))
     await flush()
-    expect(text()).toContain('stay with the crew until someone takes them off')
+    expect(text()).toContain('stay with the crew, even if you delete yours here or leave the crew. Anyone on the crew can mark one safe')
     expect(text()).toContain('It isn’t a danger tree assessment')
     expect(text()).not.toContain('Deleting it stops sharing it with the crew too.')
     expect(button('Take it off for the crew')).toBeTruthy()
@@ -271,17 +271,19 @@ describe('a mark’s Crew part', () => {
     expect(mine()).toHaveLength(0)
   })
 
-  it('someone else took it off: its sheet says who and when, and offers Share it again', async () => {
+  it('someone on the crew marked it safe: its Crew part says what the crew sees, by whom and when, never "assessed"', async () => {
     const f = pin('d1', 'danger-tree')
     const { crew, standin } = await part(f)
     await act(async () => void (await crew.share(f)))
     const id = standin.state.items.find((i) => i.by.key === standin.state.me.key)!.id
-    standin.crewMateTakesOff(id, 'Crew-mate B (stand-in)')
+    standin.crewMateMarks(id, 'safe', 'Crew-mate B (stand-in)')
     await act(async () => void (await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)))
     await flush()
-    expect(text()).toContain('No longer shared')
-    expect(text()).toContain('Crew-mate B (stand-in) took it off for the crew')
-    expect(button('Share it again')).toBeTruthy()
+    expect(text()).toContain('The crew sees it as a safe tree.')
+    expect(text()).toContain('Marked safe by Crew-mate B (stand-in)')
+    expect(text()).toContain('Marked safe on the map isn’t a danger tree assessment.')
+    expect(text()).not.toMatch(/assessed/i)
+    expect(button('Mark it a danger tree again…')).toBeTruthy()
   })
 
   it('opens the one share screen from here: one link, never a button per kind', async () => {
@@ -292,13 +294,25 @@ describe('a mark’s Crew part', () => {
 })
 
 describe('a crew-mate’s mark and the Crew layer', () => {
-  const drawnOf = (symbol: string, canRemove: boolean, by: DrawnMark['item']['by'] = { label: 'Crew-mate A (made up)', key: 'a', me: false }): DrawnMark => ({
-    item: { id: 'standin-mark-2', kind: 'mark', symbol, canRemove, by, sharedAt: T0 - 60_000, madeAt: T0 - 60_000, state: 'sent' },
+  const drawnOf = (symbol: string, canChange: boolean, by: DrawnMark['item']['by'] = { label: 'Crew-mate A (made up)', key: 'a', me: false }): DrawnMark => ({
+    item: {
+      id: 'standin-mark-2',
+      kind: 'mark',
+      symbol,
+      ...(symbol === 'danger-tree' ? { canChange, condition: { state: 'danger' as const, madeAt: null, storedAt: null } } : {}),
+      by,
+      sharedAt: T0 - 60_000,
+      madeAt: T0 - 60_000,
+      state: 'sent',
+    },
     mark: { position: [-120.5, 50.5], type: symbol, markedAt: T0 - 120_000 },
     style: { color: '#ffd400', pattern: 0 },
+    shownAs: symbol,
   })
 
-  it('a crew hotspot’s sheet: its type, who and when; nothing typed; no way to take it off', async () => {
+  const drawOfNoChange = () => drawnOf('danger-tree', false)
+
+  it('a crew hotspot’s sheet: its type, who and when; nothing typed; nothing to change', async () => {
     const { CrewMarkSheet } = await import('../src/components/CrewKinds')
     const { crew } = await session([], { withMarks: true })
     await act(async () => root.render(createElement(CrewMarkSheet, { drawn: drawnOf('hotspot', false), session: crew, onClose: () => {} })))
@@ -309,22 +323,57 @@ describe('a crew-mate’s mark and the Crew layer', () => {
     expect(text()).toContain('Read-only: it stays theirs.')
   })
 
-  it('a crew danger tree the crew app lets this person take off: asked once, for everyone, never confused with hiding it', async () => {
+  it('a crew danger tree: marked safe for everyone, asked once, said only as far as it is known; who and when afterwards', async () => {
+    const { CrewMarkSheet } = await import('../src/components/CrewKinds')
+    const { crew, standin } = await session([], { withMarks: true })
+    await act(async () => void (await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)))
+    const drawn = () => crew.state.drawnMarks.find((d) => d.mark.type === 'danger-tree')!
+    const draw = () => root.render(createElement(CrewMarkSheet, { drawn: drawn(), session: crew, onClose: () => {} }))
+    await act(async () => draw())
+    expect(text()).toContain('Danger tree')
+    expect(text()).toContain('It isn’t a danger tree assessment')
+    // A list was just asked for: the next one is a minute away, as on a phone.
+    crew.askList()
+    await flush()
+    await click(button('Mark it safe for the crew…'))
+    expect(text()).toContain('Mark this danger tree safe for everyone on the crew? Every crew-mate’s map will show it as a safe tree, marked safe by you, with the time.')
+    expect(standin.state.changes).toEqual({})
+    await click(button('Mark safe for everyone'))
+    await flush()
+    expect(text()).toContain('Marked safe for the crew. Maps show it as a safe tree once the crew’s list comes in.')
+    // Until the list says so: still a danger tree here, and nothing more to tap (no second change).
+    await act(async () => draw())
+    expect(button('Mark it safe for the crew…')).toBeUndefined()
+    expect(host.querySelector('h2')!.textContent).not.toContain('marked safe')
+    await act(async () => void (await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)))
+    await act(async () => draw())
+    expect(text()).not.toContain('once the crew’s list comes in')
+    expect(host.querySelector('h2')!.textContent).toBe('Crew-mate A (stand-in)’s Danger tree, marked safe')
+    expect(text()).toContain('Marked safe by You (stand-in)')
+    expect(text()).toContain('Marked safe on the map isn’t a danger tree assessment.')
+    expect(button('Mark it a danger tree again…')).toBeTruthy()
+  })
+
+  it('with no signal: the tree still reads as a danger tree, and the sheet says the change is waiting to go', async () => {
     const { CrewMarkSheet } = await import('../src/components/CrewKinds')
     const { crew, standin } = await session([], { withMarks: true })
     await act(async () => void (await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)))
     const drawn = crew.state.drawnMarks.find((d) => d.mark.type === 'danger-tree')!
+    standin.setMode('no-signal')
     await act(async () => root.render(createElement(CrewMarkSheet, { drawn, session: crew, onClose: () => {} })))
-    expect(text()).toContain('It isn’t a danger tree assessment')
-    expect(text()).toContain('It stays with the crew until someone takes it off.')
-    await click(button('Take it off for the whole crew…'))
-    expect(text()).toContain('Take this danger tree off for everyone on the crew? It goes from every crew-mate’s map, not only yours.')
-    expect(text()).toContain('To hide crew danger tree marks on your map only, switch them off under Layers → Crew.')
-    expect(standin.state.items.some((i) => i.id === drawn.item.id)).toBe(true)
-    await click(button('Take it off for everyone'))
+    await click(button('Mark it safe for the crew…'))
+    await click(button('Mark safe for everyone'))
     await flush()
-    expect(standin.state.items.some((i) => i.id === drawn.item.id)).toBe(false)
-    expect(text()).toContain('Taken off for the crew.')
+    expect(text()).toContain('Waiting for signal. Until it goes, it is a danger tree to everyone, here too.')
+    expect(host.querySelector('h2')!.textContent).not.toContain('marked safe')
+  })
+
+  it('not offered where the crew app says this person may not change it', async () => {
+    const { CrewMarkSheet } = await import('../src/components/CrewKinds')
+    const { crew } = await session([], { withMarks: true })
+    await act(async () => root.render(createElement(CrewMarkSheet, { drawn: drawOfNoChange(), session: crew, onClose: () => {} })))
+    expect(button('Mark it safe for the crew…')).toBeUndefined()
+    expect(text()).toContain('Read-only: it stays theirs.')
   })
 
   it('a mark whose maker left the crew: titled so, never empty or "undefined"', async () => {
@@ -344,6 +393,7 @@ describe('a crew-mate’s mark and the Crew layer', () => {
     await act(async () => void (await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)))
     const switches = [...host.querySelectorAll('input[type=checkbox]')].map((c) => c.getAttribute('aria-label'))
     expect(switches).toEqual(['Crew tracks on the map', 'Crew-mates’ Danger tree marks on your map', 'Crew-mates’ Hotspot marks on your map'])
+    // A safe tree gets its own switch once there is one, so safe trees can be hidden and danger trees kept.
     expect(text()).toContain('Sharing new Hotspot marks as you make them, on this deployment.')
     expect(text()).not.toContain('Crew: Pump site')
     const hotspots = host.querySelector('input[aria-label="Crew-mates’ Hotspot marks on your map"]') as HTMLInputElement

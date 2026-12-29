@@ -47,6 +47,7 @@ import {
   type CrewBridge,
   type CrewList,
   type CrewListItem,
+  type CrewCondition,
   type CrewStatus,
   type ItemKind,
   type ShareItem,
@@ -65,8 +66,8 @@ import {
   TRACK_KIND,
   type KindSettings,
   type KindStore,
-  type TakenOffNote,
 } from './kinds'
+import { changeItem, hasCondition, memoryChangeStore, type ChangeNote, type ChangeStore, type Condition } from './condition'
 import type { ShareRecord, ShareState, ShareStore } from './shares'
 import { crewStyles, type CrewStyle } from './styles'
 import { isImportedIcon } from '../symbol-set'
@@ -104,6 +105,8 @@ export interface DrawnMark {
   item: CrewListItem
   mark: CrewMarkShape
   style: CrewStyle
+  /** What it is drawn as: its type, or `safe-tree` for a danger tree the crew's list says is safe. */
+  shownAs: string
 }
 
 /** Live: the crew has it, or may, or is about to. */
@@ -159,8 +162,10 @@ export interface CrewSnapshot {
   keptHeld: string | null
   /** Shares the crew app refused (at once, in a batch, or after it took them): by feature id, its words (said on the thing's sheet). */
   autoRefused: ReadonlyMap<string, string>
-  /** Crew-mates' items this person asked to take off for the crew: by share id, how it stands. */
-  crewRemoving: ReadonlyMap<string, 'removing' | 'waiting' | 'unconfirmed'>
+  /** Changes of a tree's condition this person made that the crew app hasn't stored yet (condition.ts). */
+  changes: ChangeNote[]
+  /** Change notes with a call on their way. */
+  changing: ReadonlySet<string>
 }
 
 /** What a track's or a mark's sheet says about sharing it. */
@@ -179,8 +184,6 @@ export type ShareView =
       held?: string
       /** The crew app refused its last share (said once, never sent again by itself). */
       refused?: string
-      /** Someone else took it off for the crew: who and when, as the app said. */
-      takenOff?: TakenOffNote
     }
   /** The phone couldn't read this person's share notes: not known, and Share isn't offered. */
   | { kind: 'unknown' }
@@ -190,8 +193,12 @@ export type ShareView =
       item?: 'mark'
       /** A mark whose kind is kept shared. */
       kept?: boolean
-      /** A mark of a type that stays with the crew until someone takes it off (mark-item.ts STAYING_TYPES). */
+      /** A mark of a type that stays with the crew whatever its maker does (mark-item.ts STAYING_TYPES). */
       stays?: boolean
+      /** A tree's condition as the crew's list has it (condition.ts), whether this person may change it, and their change not stored yet. */
+      condition?: CrewCondition
+      canChange?: boolean
+      pendingChange?: ChangeNote
       /** A mark's change the crew app refused, in its words: the crew keeps the version before. */
       changeRefused?: string
       record: ShareRecord
@@ -237,9 +244,13 @@ export interface CrewSessionOptions {
   kindStore?: KindStore
   /** Does a kind of mark kept shared share new ones too (kinds.ts, KEEP_SHARING_NEW_MARKS)? */
   keepSharingNew?: boolean
+  /** The person's changes of a tree's condition not yet stored (condition.ts). In memory when not given. */
+  changeStore?: ChangeStore
   /** Make a new share id (a UUID). */
   newId: () => string
   now?: () => number
+  /** A steady count in ms that never goes back while the page is open (performance.now()). */
+  mono?: () => number
 }
 
 /** How a kind stands (kindSummary). */
@@ -262,7 +273,7 @@ export interface KindSummary {
   ended: boolean
   /** Refused by the crew app (at once, in a batch, or after it took them). */
   refused: number
-  /** A type that stays with the crew until someone takes it off. */
+  /** A type that stays with the crew whatever its maker does. */
   stays: boolean
   /** Kept shared, and open in a sheet now: they go when it closes. */
   pending: number
@@ -290,6 +301,9 @@ export interface KindOutcome {
   /** Kept shared but open in a sheet now: they go when it closes. */
   pending?: number
 }
+
+/** What a change of a tree's condition came to: stored by the crew app (the list then says it), waiting for signal, or not. */
+export type ChangeOutcome = { ok: true; stored: boolean } | { ok: false; message: string; code?: string }
 
 export type ShareOutcome = { ok: true; state: 'waiting' | 'sent' | 'sending' } | { ok: false; message: string; code?: string }
 export type StopOutcome = { ok: true; removed: boolean } | { ok: false; message: string; code?: string }
@@ -438,8 +452,13 @@ export class CrewSession {
   private autoAgain = false
   /** This person's share notes have been read on this page: before that, nothing is known to be shared, and nothing is shared by itself. */
   private recordsRead = false
-  /** Crew-mates' items this person took off for the crew, confirmed: not drawn again on this page (an id is used once). */
-  private readonly takenOffHere = new Set<string>()
+  /** Changes this person made that the crew app has stored, by tree, until a list asked after says what the tree is now. */
+  private readonly storedAwaiting = new Map<string, { to: Condition; seq: number }>()
+  /** Counts the lists asked for, so a list can be told to be from after a change was stored. */
+  private listSeq = 0
+  /** This page, among others the person opens: a change made on it is timed by the page's own steady count. */
+  private readonly pageId: string
+  private readonly changeStore: ChangeStore
   /** Refused shares whose clearing (remove) was asked on this page: asked once. */
   private readonly clearing = new Set<string>()
 
@@ -474,8 +493,11 @@ export class CrewSession {
       keptUnreadable: false,
       keptHeld: null,
       autoRefused: new Map(),
-      crewRemoving: new Map(),
+      changes: [],
+      changing: new Set(),
     }
+    this.pageId = opts.newId()
+    this.changeStore = opts.changeStore ?? memoryChangeStore()
   }
 
   /** The crew app's script takes marks: its last status() said so. */
@@ -520,9 +542,17 @@ export class CrewSession {
   /** Read this person's shares, then ask the app what it knows; listen for its change event. */
   async start(): Promise<void> {
     this.offChange ??= this.bridge.onChange(() => this.refresh('change'))
-    await Promise.all([this.readRecords(), this.readKept()])
+    await Promise.all([this.readRecords(), this.readKept(), this.readChanges()])
     this.refresh('start')
     this.runAuto()
+  }
+
+  private async readChanges(): Promise<void> {
+    try {
+      this.set({ changes: await this.changeStore.list() })
+    } catch {
+      // Not read: nothing of ours is shown ahead of the list, which is the safe side.
+    }
   }
 
   private async readKept(): Promise<void> {
@@ -567,7 +597,8 @@ export class CrewSession {
     if (this.snap.recordsUnreadable && reason !== 'start') void this.readRecords()
     if (this.snap.keptUnreadable && reason !== 'start') void this.readKept().then(() => this.runAuto())
     this.statusPacer.ask()
-    if (this.snap.records.length) this.waitingPacer.ask()
+    // Whether this person's shares and changes have gone yet.
+    if (this.snap.records.length || this.snap.changes.length) this.waitingPacer.ask()
     if (this.wantsList()) this.listPacer.ask()
     if (reason === 'online') {
       // Signal again: whatever couldn't be had may be had now.
@@ -675,9 +706,12 @@ export class CrewSession {
 
   private runList(): Promise<void> {
     const epoch = this.epoch
+    const seq = ++this.listSeq
     this.set({ listAskedAt: this.now() })
     return this.bridge.list().then(
       (list) => {
+        // A list asked after a change was stored says what the tree is now.
+        if (list.fromServer) for (const [id, w] of [...this.storedAwaiting]) if (w.seq < seq) this.storedAwaiting.delete(id)
         this.noteKey(list.crewKey, 'list')
         this.listEpoch = epoch
         this.set({ list, listProblem: null })
@@ -724,7 +758,7 @@ export class CrewSession {
     if (!this.takesMarks) return []
     const items = this.snap.list?.items ?? []
     return items
-      .filter((i) => i.kind === 'mark' && !i.by.me && !this.snap.marksOff.has(i.symbol ?? '') && !this.takenOffHere.has(i.id))
+      .filter((i) => i.kind === 'mark' && !i.by.me && !this.snap.marksOff.has(this.shownAs(i)))
       .sort((a, b) => (b.sharedAt ?? b.madeAt ?? 0) - (a.sharedAt ?? a.madeAt ?? 0))
   }
 
@@ -733,8 +767,53 @@ export class CrewSession {
     const out = new Map<string, number>()
     if (!this.takesMarks) return out
     for (const i of this.snap.list?.items ?? [])
-      if (i.kind === 'mark' && !i.by.me && !this.takenOffHere.has(i.id)) out.set(i.symbol ?? '', (out.get(i.symbol ?? '') ?? 0) + 1)
+      if (i.kind === 'mark' && !i.by.me) out.set(this.shownAs(i), (out.get(this.shownAs(i)) ?? 0) + 1)
     return out
+  }
+
+  /**
+   * A tree's condition as this phone shows it: what the crew's list says (the
+   * newest stored change), and never safe ahead of it. The one thing shown
+   * ahead of the list is this person's own change back to danger, not yet
+   * stored: on this phone only, and the safe way to be wrong.
+   */
+  conditionShown(item: CrewListItem): Condition | null {
+    if (!hasCondition(item.symbol)) return null
+    const listed = item.condition?.state ?? 'danger'
+    if (this.snap.changes.some((n) => n.item === item.id && n.to === 'danger' && !n.refused)) return 'danger'
+    return listed
+  }
+
+  /** What a crew mark is drawn as: its type, or a safe tree for a danger tree the list says is safe. */
+  shownAs(item: CrewListItem): string {
+    return item.symbol === 'danger-tree' && this.conditionShown(item) === 'safe' ? 'safe-tree' : (item.symbol ?? '')
+  }
+
+  /** For this person's own shared tree: its condition as the crew's list has it, whether they may change it, and their change on its way. */
+  private conditionOfOwn(id: string): { condition?: CrewCondition; canChange?: boolean; pendingChange?: ChangeNote } {
+    const item = this.snap.list?.items.find((i) => i.id === id)
+    const pending = this.pendingChange(id)
+    return {
+      ...(item?.condition ? { condition: item.condition } : {}),
+      ...(item?.canChange ? { canChange: true } : {}),
+      ...(pending ? { pendingChange: pending } : {}),
+    }
+  }
+
+  /** For the maker's own tree's sheet: what the crew's list says, with their own change back to danger shown ahead of it. */
+  conditionShownFor(view: Extract<ShareView, { kind: 'shared' }>): Condition {
+    if (view.pendingChange?.to === 'danger' && !view.pendingChange.refused) return 'danger'
+    return view.condition?.state ?? 'danger'
+  }
+
+  /** A change of this tree this person made that the crew app stored, while no list since says what the tree is now. */
+  storedAwaitingList(itemId: string): Condition | undefined {
+    return this.storedAwaiting.get(itemId)?.to
+  }
+
+  /** This person's change of this tree not stored yet, if any. */
+  pendingChange(itemId: string): ChangeNote | undefined {
+    return this.snap.changes.find((n) => n.item === itemId)
   }
 
   /** Something of the crew's is to be shown: their tracks, or marks of a type switched on. */
@@ -763,7 +842,7 @@ export class CrewSession {
     let marksNotYet = 0
     for (const item of marks.slice(0, MAX_DRAWN_MARKS)) {
       const mark = this.markBodies.get(item.id)
-      if (mark) drawnMarks.push({ item, mark, style: styles.get(item.by.key)! })
+      if (mark) drawnMarks.push({ item, mark, style: styles.get(item.by.key)!, shownAs: this.shownAs(item) })
       else marksNotYet++
     }
     const drawn: DrawnTrack[] = []
@@ -967,7 +1046,6 @@ export class CrewSession {
     const changed: ShareRecord[] = []
     const dropped: string[] = []
     const next: ShareRecord[] = []
-    const takenOff: Array<{ rec: ShareRecord; note: TakenOffNote }> = []
     for (const rec of this.snap.records) {
       if (this.snap.busy.has(rec.id)) {
         next.push(rec)
@@ -983,13 +1061,6 @@ export class CrewSession {
       }
       if (rec.refused) {
         next.push(rec)
-        continue
-      }
-      // Someone else took it off for the crew, on the app's record: proof it is gone, from the server, for its deployment.
-      const off = this.takenOffFor(rec)
-      if (off) {
-        takenOff.push({ rec, note: off })
-        dropped.push(rec.id)
         continue
       }
       /** The app's answer, read whole, says it doesn't hold this. */
@@ -1024,37 +1095,150 @@ export class CrewSession {
       for (const r of changed) void this.opts.store.put(r).catch(() => {})
       for (const id of dropped) void this.opts.store.drop(id).catch(() => {})
     }
-    if (takenOff.length) void this.noteTakenOff(takenOff)
+    this.reconcileChanges()
     this.clearRefused()
     this.takeOffReplaced()
   }
 
-  /** The app's record that someone else took this share off: only from a fresh, whole server list for the deployment it was shared on. */
-  private takenOffFor(rec: ShareRecord): TakenOffNote | null {
-    if (rec.state === 'removing' || rec.state === 'stopping') return null
-    const server = this.freshServerList(rec.id)
-    if (!server || !rec.crewKey || server.crewKey !== rec.crewKey) return null
-    const off = server.takenOff.find((t) => t.id === rec.id)
-    return off ? { ...(off.by ? { by: off.by } : {}), at: off.at } : null
+  /**
+   * This person's changes of a tree's condition against the app's queue: one
+   * it held and no longer holds (read whole) has gone, and is let go (the
+   * crew's list says what the tree is now); one refused after it was held is
+   * said and cleared with remove(id).
+   */
+  private reconcileChanges(): void {
+    const waiting = this.snap.waiting
+    if (!waiting) return
+    let notes = this.snap.changes
+    for (const note of this.snap.changes) {
+      if (this.snap.changing.has(note.id)) continue
+      const queued = waiting.entries.find((e) => e.id === note.id)
+      if (queued?.refused && !note.refused) {
+        const next = { ...note, refused: { code: queued.refused.code, message: queued.refused.message } }
+        notes = notes.map((n) => (n.id === note.id ? next : n))
+        void this.changeStore.put(next).catch(() => {})
+        void this.clearChange(next)
+      } else if (!queued && waiting.complete && note.state === 'waiting') {
+        notes = notes.filter((n) => n.id !== note.id)
+        void this.changeStore.drop(note.id).catch(() => {})
+      } else if (queued && note.state === 'sending') {
+        const next = { ...note, state: 'waiting' as const }
+        notes = notes.map((n) => (n.id === note.id ? next : n))
+        void this.changeStore.put(next).catch(() => {})
+      }
+    }
+    if (notes !== this.snap.changes) {
+      this.set({ changes: notes })
+      this.redraw()
+    }
   }
 
-  /** Taken off by someone else: kept on the person's own mark's sheet, and never shared again by the rule. */
-  private async noteTakenOff(list: Array<{ rec: ShareRecord; note: TakenOffNote }>): Promise<void> {
-    const kept = this.snap.kept
-    if (!kept) return
-    const takenOff = { ...(kept.takenOff ?? {}) }
-    const keptKinds = { ...kept.kept }
-    for (const { rec, note } of list) {
-      if (!rec.featureId) continue
-      // Only the newest share of a thing says how it stands.
-      if (this.snap.records.some((r) => r.featureId === rec.featureId && r.id !== rec.id && isLive(r))) continue
-      takenOff[rec.featureId] = note
-      const f = this.features.find((x) => x.id === rec.featureId)
-      const kind = (f && kindOf(f)) ?? (recordIsMark(rec) ? markKind(rec.symbol ?? '') : null)
-      if (kind && keptKinds[kind] && !keptKinds[kind].except.includes(rec.featureId))
-        keptKinds[kind] = { ...keptKinds[kind], except: [...keptKinds[kind].except, rec.featureId] }
+  /** A change refused after it was held: off the phone with remove(id), its words kept to say until then. */
+  private async clearChange(note: ChangeNote): Promise<void> {
+    if (this.clearing.has(note.id)) return
+    this.clearing.add(note.id)
+    try {
+      const answer = await this.bridge.remove(note.id)
+      if (answer.state === 'removed') await this.dropChange(note.id)
+    } catch (err) {
+      if (crewProblem(err) === 'gone') await this.dropChange(note.id)
     }
-    await this.writeKept({ kept: keptKinds, takenOff })
+  }
+
+  private async dropChange(id: string): Promise<void> {
+    this.set({ changes: this.snap.changes.filter((n) => n.id !== id) })
+    this.redraw()
+    await this.changeStore.drop(id).catch(() => {})
+  }
+
+  private setChanging(id: string, on: boolean): void {
+    const next = new Set(this.snap.changing)
+    if (on) next.add(id)
+    else next.delete(id)
+    this.set({ changing: next })
+  }
+
+  /**
+   * Change a shared tree's condition for the whole crew: only where the
+   * crew app's list says this person may (`canChange`). Sent once, under an
+   * id kept before the call; Try again sends the same id with how long it has
+   * waited. "Stored" is the app's answer that the server has it; the tree
+   * reads safe on any phone only when the crew's list says so.
+   */
+  async changeCondition(itemId: string, to: Condition): Promise<ChangeOutcome> {
+    const item = this.snap.list?.items.find((i) => i.id === itemId)
+    if (!item || !hasCondition(item.symbol) || !item.canChange)
+      return { ok: false, code: 'not-allowed', message: 'The crew app doesn’t let you change this tree for the crew.' }
+    const earlier = this.pendingChange(itemId)
+    if (earlier && this.snap.changing.has(earlier.id)) return { ok: false, code: 'busy', message: 'A change of this tree is already on its way.' }
+    if (earlier && earlier.to === to && !earlier.refused) return this.sendChange(earlier)
+    // Another way than the one waiting: the one waiting is taken back first (never sent twice, never both).
+    if (earlier) {
+      try {
+        const answer = await this.bridge.remove(earlier.id)
+        if (answer.state === 'removed') await this.dropChange(earlier.id)
+        else return { ok: false, code: 'busy', message: 'Your earlier change of this tree is still waiting to go. Try again once it has.' }
+      } catch (err) {
+        if (crewProblem(err) === 'gone') await this.dropChange(earlier.id)
+        else return { ok: false, code: crewProblem(err), message: 'Your earlier change of this tree couldn’t be taken back just now, so nothing new was sent.' }
+      }
+    }
+    const note: ChangeNote = {
+      id: this.opts.newId(),
+      item: itemId,
+      to,
+      tappedAt: this.now(),
+      mono: this.mono(),
+      page: this.pageId,
+      state: 'sending',
+    }
+    try {
+      await this.changeStore.put(note)
+    } catch {
+      return { ok: false, message: 'The phone couldn’t keep a note of this change, so nothing was sent. It may be out of space.' }
+    }
+    this.set({ changes: [...this.snap.changes, note] })
+    this.redraw()
+    return this.sendChange(note)
+  }
+
+  /** Try again: the same change, the same id, with how long it has waited. */
+  async retryChange(id: string): Promise<ChangeOutcome> {
+    const note = this.snap.changes.find((n) => n.id === id)
+    if (!note || note.refused) return { ok: false, code: 'gone', message: 'That change isn’t waiting any more.' }
+    return this.sendChange(note)
+  }
+
+  private mono(): number {
+    return this.opts.mono?.() ?? (typeof performance !== 'undefined' ? performance.now() : 0)
+  }
+
+  private async sendChange(note: ChangeNote): Promise<ChangeOutcome> {
+    if (this.snap.changing.has(note.id)) return { ok: false, code: 'busy', message: 'A change of this tree is already on its way.' }
+    this.setChanging(note.id, true)
+    try {
+      const answer = await this.bridge.share(changeItem(note, { page: this.pageId, mono: this.mono(), clock: this.now() }))
+      if (answer.state === 'sent') {
+        // Stored: the note goes, and the crew's list says what the tree is now.
+        this.storedAwaiting.set(note.item, { to: note.to, seq: this.listSeq })
+        await this.dropChange(note.id)
+        if (this.wantsList()) this.listPacer.ask()
+        return { ok: true, stored: true }
+      }
+      const held = { ...note, state: 'waiting' as const }
+      await this.changeStore.put(held).catch(() => {})
+      this.set({ changes: this.snap.changes.map((n) => (n.id === note.id ? held : n)) })
+      return { ok: true, stored: false }
+    } catch (err) {
+      const problem = crewProblem(err)
+      // Refused: nothing was changed. Silence, nonsense or a fault: not confirmed, kept for Try again.
+      if (wasRefused(problem) && note.state === 'sending') await this.dropChange(note.id)
+      return { ok: false, code: problem, message: (err as Error).message }
+    } finally {
+      this.setChanging(note.id, false)
+      this.waitingPacer.ask()
+      this.statusPacer.ask()
+    }
   }
 
   /** Shares the app refused after taking them: cleared off the phone with remove(id), once each on this page. */
@@ -1086,57 +1270,6 @@ export class CrewSession {
     } finally {
       this.setBusy(rec.id, false)
     }
-  }
-
-  /**
-   * Take a crew-mate's item off for the whole crew: only one the crew app's
-   * list says this person may (`canRemove`; a kind that stays, §16.9). The
-   * same remove(id) and the same proof: `removed` is done, `waiting` waits for
-   * signal, anything else is not confirmed.
-   */
-  async removeForCrew(id: string): Promise<StopOutcome> {
-    const item = this.snap.list?.items.find((i) => i.id === id)
-    if (!item || item.by.me || !item.canRemove)
-      return { ok: false, code: 'not-allowed', message: 'The crew app doesn’t let you take this off for the crew.' }
-    if (this.snap.crewRemoving.get(id) === 'removing') return { ok: false, code: 'busy', message: 'Taking it off is already on its way.' }
-    const setState = (state: 'removing' | 'waiting' | 'unconfirmed' | null) => {
-      const next = new Map(this.snap.crewRemoving)
-      if (state) next.set(id, state)
-      else next.delete(id)
-      this.set({ crewRemoving: next })
-    }
-    setState('removing')
-    try {
-      const answer = await this.bridge.remove(id)
-      if (answer.state === 'removed') {
-        this.takenOffHere.add(id)
-        setState(null)
-        this.redraw()
-        return { ok: true, removed: true }
-      }
-      setState('waiting')
-      return { ok: true, removed: false }
-    } catch (err) {
-      const problem = crewProblem(err)
-      // Not there on the deployment shown: nothing of it is left to take off here.
-      if (problem === 'gone' && this.snap.list?.crewKey === this.key) {
-        this.takenOffHere.add(id)
-        setState(null)
-        this.redraw()
-        return { ok: true, removed: true }
-      }
-      setState(wasRefused(problem) ? null : 'unconfirmed')
-      return { ok: false, message: (err as Error).message, code: problem }
-    } finally {
-      this.statusPacer.ask()
-      this.waitingPacer.ask()
-      if (this.wantsList()) this.listPacer.ask()
-    }
-  }
-
-  /** A crew-mate's item waiting in the app to be taken off (this person asked, with no signal). */
-  crewRemovalWaiting(id: string): boolean {
-    return this.snap.crewRemoving.get(id) === 'waiting' || !!this.snap.waiting?.entries.some((e) => e.id === id && e.action === 'remove')
   }
 
   /**
@@ -1228,8 +1361,6 @@ export class CrewSession {
       const problem = this.problemOf(feature)
       if (problem) return { kind: 'none', ...its, problem }
       const refused = this.snap.autoRefused.get(feature.id) ?? all.find((r) => r.refused)?.refused?.message
-      const takenOff = this.snap.kept?.takenOff?.[feature.id]
-      if (takenOff) return { kind: 'none', ...its, takenOff }
       if (refused && !kept) return { kind: 'none', ...its, refused }
       if (kept) {
         if (kept.except.includes(feature.id)) return { kind: 'none', ...its, kept: 'stopped' }
@@ -1250,7 +1381,7 @@ export class CrewSession {
       kind: 'shared',
       ...its,
       ...(kept ? { kept: true } : {}),
-      ...(item === 'mark' && isStayingType(kindSymbol(kind ?? '') || rec.symbol) ? { stays: true } : {}),
+      ...(item === 'mark' && isStayingType(kindSymbol(kind ?? '') || rec.symbol) ? { stays: true, ...this.conditionOfOwn(rec.id) } : {}),
       ...(refused ? { changeRefused: refused } : {}),
       record: rec,
       state: rec.state,
@@ -1771,8 +1902,8 @@ export class CrewSession {
   /**
    * Stop sharing all of a kind: switched off (none shared by itself any more),
    * and every share of it stopped. A kind that stays (danger trees) is only
-   * switched off: those already shared stay with the crew until someone
-   * takes them off on purpose (`stayed` says how many).
+   * switched off: those already shared stay with the crew, where anyone can
+   * mark one safe and the maker can take one off (`stayed` says how many).
    */
   async stopKind(kind: string): Promise<{ stopped: number; waiting: number; notConfirmed: number; stayed: number }> {
     const kept = this.snap.kept
@@ -1804,10 +1935,10 @@ export class CrewSession {
   /**
    * These marks were deleted from the person's map: their shares stop too (a
    * mark says something is there; deleted, it no longer does), but for a
-   * type that stays (danger trees), which stays with the crew until someone
-   * takes it off on purpose (`stayed`). Tracks aren't touched: the crew keeps
-   * a deleted track until it is stopped. What each came to, for the words
-   * (words.ts, deletedMarkWords).
+   * type that stays (danger trees), which stays with the crew (anyone on it
+   * can mark it safe; its maker can take it off on purpose): `stayed`.
+   * Tracks aren't touched: the crew keeps a deleted track until it is
+   * stopped. What each came to, for the words (words.ts, deletedMarkWords).
    */
   async deleted(featureIds: Iterable<string>): Promise<{ stopped: number; waiting: number; notConfirmed: number; stayed: number }> {
     const ids = new Set(featureIds)

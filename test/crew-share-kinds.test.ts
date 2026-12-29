@@ -1,8 +1,8 @@
 /**
  * Sharing by kind (docs/crew-app-handoff.md §16.9): marks as well as tracks,
  * all of a kind in batches, a kind of mark kept shared on one deployment,
- * edits and deletes of a shared mark, danger trees that stay until someone
- * takes them off, a switch per kind on the Crew layer, and a script that
+ * edits and deletes of a shared mark, danger trees that stay and that anyone
+ * on the crew can mark safe and back, a switch per kind on the Crew layer, and a script that
  * takes tracks only. Every case the screens state has a test here; what the
  * screens say is in crew-share-kinds-ui.test.ts.
  *
@@ -20,7 +20,8 @@ import { CrewSession, LIST_EVERY_MS, MAX_DRAWN_MARKS, STATUS_EVERY_MS, type Crew
 import { memoryShareStore, type ShareRecord } from '../src/lib/crew/shares'
 import { keptShared, kindOf, memoryKindStore, readKindSettings, sortKinds, TRACK_KIND } from '../src/lib/crew/kinds'
 import { buildMarkItem, checkCrewMark, MARK_TYPES, markFingerprint, STAYING_TYPES } from '../src/lib/crew/mark-item'
-import { deletedMarkWords, kindOutcomeWords, stoppedKindWords } from '../src/lib/crew/words'
+import { changeItem, memoryChangeStore, waitedFor } from '../src/lib/crew/condition'
+import { conditionLine, deletedMarkWords, kindOutcomeWords, stoppedKindWords } from '../src/lib/crew/words'
 import { FIELD_SYMBOLS } from '../src/lib/symbol-set'
 import type { UserFeature } from '../src/lib/features'
 
@@ -583,13 +584,13 @@ describe('edit and delete of a shared mark', () => {
   })
 })
 
-describe('danger trees stay until someone takes them off', () => {
+describe('danger trees stay; anyone on the crew can mark one safe, and back', () => {
   it('deleting your own shared danger tree leaves it with the crew, and says so', async () => {
     const made = await started(setup(), [pin('d1', 'danger-tree')])
     await made.crew.share(pin('d1', 'danger-tree'))
     const out = await made.crew.deleted(['d1'])
     expect(out).toEqual({ stopped: 0, waiting: 0, notConfirmed: 0, stayed: 1 })
-    expect(deletedMarkWords(out)).toMatch(/danger-tree mark stays with the crew until someone takes it off/)
+    expect(deletedMarkWords(out)).toMatch(/danger-tree mark stays with the crew\. To take it off: Layers → Crew → Shared by you\./)
     expect(made.calls('remove')).toBe(0)
     expect(made.mine()).toHaveLength(1)
   })
@@ -599,7 +600,7 @@ describe('danger trees stay until someone takes them off', () => {
     await made.crew.shareKind('m:danger-tree')
     const out = await made.crew.stopKind('m:danger-tree')
     expect(out).toEqual({ stopped: 0, waiting: 0, notConfirmed: 0, stayed: 2 })
-    expect(stoppedKindWords(out, 'Danger tree marks')).toMatch(/New Danger tree marks won’t be shared\. The 2 already shared stay with the crew/)
+    expect(stoppedKindWords(out, 'Danger tree marks')).toMatch(/New Danger tree marks won’t be shared\. The 2 already shared stay with the crew: anyone on it can mark one safe/)
     expect(made.calls('remove')).toBe(0)
     expect(made.mine()).toHaveLength(2)
     expect(made.crew.isKept('m:danger-tree')).toBe(false)
@@ -617,67 +618,217 @@ describe('danger trees stay until someone takes them off', () => {
     expect(made.mine()).toHaveLength(0)
   })
 
-  it('a crew-mate takes a danger tree off for the crew, only where the crew app says they may; a hotspot isn’t offered', async () => {
-    const made = await started(setup({ withMarks: true }))
-    const { crew, standin, calls } = made
+  it('a crew-mate marks a danger tree safe: stored, and every phone’s list then shows it safe, with who and when', async () => {
+    const made = await started(setup({ withMarks: true, me: { label: 'Crew-mate B (stand-in)', key: 'standin-person-b' } }))
+    const { crew, standin } = made
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     const tree = crew.state.list!.items.find((i) => i.symbol === 'danger-tree')!
-    const hot = crew.state.list!.items.find((i) => i.symbol === 'hotspot' && !i.by.me)!
-    expect(tree.canRemove).toBe(true)
-    expect(hot.canRemove).toBe(false)
-    expect(await crew.removeForCrew(hot.id)).toMatchObject({ ok: false, code: 'not-allowed' })
-    expect(calls('remove')).toBe(0)
-    expect(await crew.removeForCrew(tree.id)).toEqual({ ok: true, removed: true })
-    expect(standin.state.items.some((i) => i.id === tree.id)).toBe(false)
-    expect(crew.state.drawnMarks.some((d) => d.item.id === tree.id)).toBe(false)
+    expect(tree.canChange).toBe(true)
+    expect(crew.conditionShown(tree)).toBe('danger')
+    const at = Date.now()
+    expect(await crew.changeCondition(tree.id, 'safe')).toEqual({ ok: true, stored: true })
+    // Stored, but the page keeps no "safe" of its own: the list it had still says danger, and so does this phone by it.
+    expect(crew.conditionShown(tree)).toBe('danger')
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    const after = crew.state.list!.items.find((i) => i.id === tree.id)!
+    expect(after.condition).toMatchObject({ state: 'safe', by: 'Crew-mate B (stand-in)', madeAt: at })
+    expect(crew.state.drawnMarks.find((d) => d.item.id === tree.id)!.shownAs).toBe('safe-tree')
+    expect(conditionLine(after.condition, at)).toMatch(/^Marked safe by Crew-mate B \(stand-in\), /)
+    // Another phone on the same deployment (Crew-mate C) reads the same from its list.
+    const other = await started(setup({ withMarks: true, items: standin.state.items, changes: standin.state.changes, me: { label: 'Crew-mate C (stand-in)', key: 'standin-person-c' } }))
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    const seen = other.crew.state.drawnMarks.find((d) => d.item.id === tree.id)!
+    expect(seen.shownAs).toBe('safe-tree')
+    expect(seen.item.condition).toMatchObject({ state: 'safe', by: 'Crew-mate B (stand-in)' })
+    // The tree's item never changed: the same id, the same place, the same type.
+    expect(standin.state.items.find((i) => i.id === tree.id)!.geojson).toEqual(other.standin.state.items.find((i) => i.id === tree.id)!.geojson)
   })
 
-  it('a crew-mate with no signal: taking it off waits in the app, and the crew still has it until then', async () => {
+  it('with no signal the change waits, and the tree still reads as a danger tree, here and to everyone, until it has gone', async () => {
     const made = await started(setup({ withMarks: true }))
+    const { crew, standin } = made
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    const tree = crew.state.list!.items.find((i) => i.symbol === 'danger-tree')!
+    standin.setMode('no-signal')
+    expect(await crew.changeCondition(tree.id, 'safe')).toEqual({ ok: true, stored: false })
+    expect(crew.pendingChange(tree.id)).toMatchObject({ to: 'safe', state: 'waiting' })
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    expect(crew.conditionShown(crew.state.list!.items.find((i) => i.id === tree.id)!)).toBe('danger')
+    expect(standin.state.changes[tree.id] ?? []).toHaveLength(0)
+    standin.setMode('signal')
+    standin.sendWaiting()
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    expect(crew.pendingChange(tree.id)).toBeUndefined()
+    expect(crew.conditionShown(crew.state.list!.items.find((i) => i.id === tree.id)!)).toBe('safe')
+  })
+
+  it('no answer: not confirmed, kept, and Try again sends the same change id with how long it has waited', async () => {
+    const made = await started(setup({ withMarks: true }))
+    const { crew, standin } = made
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    const tree = crew.state.list!.items.find((i) => i.symbol === 'danger-tree')!
+    standin.setMode('never-answers')
+    const asking = crew.changeCondition(tree.id, 'safe')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await asking).toMatchObject({ ok: false, code: 'no-answer' })
+    const note = crew.pendingChange(tree.id)!
+    expect(note).toMatchObject({ to: 'safe', state: 'sending' })
+    standin.setMode('signal')
+    const raw = standin.bridge as Record<string, (...a: unknown[]) => unknown>
+    const real = raw.share
+    const sent: unknown[] = []
+    raw.share = (item: unknown) => (sent.push(item), real(item))
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(await crew.retryChange(note.id)).toEqual({ ok: true, stored: true })
+    expect(sent).toEqual([{ id: note.id, kind: 'change', item: tree.id, state: 'safe', waitedMs: 15_000 }])
+    // Sent once: the same id again changes nothing.
+    expect(standin.state.changes[tree.id]).toHaveLength(1)
+  })
+
+  it('the script says this person may not change it: nothing is offered and nothing is sent', async () => {
+    const made = await started(setup({ withMarks: true, left: ['standin-me'] }))
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     const tree = made.crew.state.list!.items.find((i) => i.symbol === 'danger-tree')!
-    made.standin.setMode('no-signal')
-    expect(await made.crew.removeForCrew(tree.id)).toEqual({ ok: true, removed: false })
-    expect(made.crew.crewRemovalWaiting(tree.id)).toBe(true)
-    expect(made.standin.state.items.some((i) => i.id === tree.id)).toBe(true)
+    expect(tree.canChange).toBe(false)
+    expect(await made.crew.changeCondition(tree.id, 'safe')).toMatchObject({ ok: false, code: 'not-allowed' })
+    expect(made.calls('share')).toBe(0)
+    // A hotspot has no condition at all.
+    const hot = made.crew.state.list!.items.find((i) => i.symbol === 'hotspot')!
+    expect(hot.condition).toBeUndefined()
+    expect(await made.crew.changeCondition(hot.id, 'safe')).toMatchObject({ ok: false, code: 'not-allowed' })
   })
 
-  it('the maker leaves the crew (crewKey changes): the danger tree stays on the crew’s list, shared by "someone no longer on the crew", and can still be taken off', async () => {
+  it('changed back to a danger tree: the same way, with who and when; ahead of the list it shows as danger on this phone only', async () => {
+    const made = await started(setup({ withMarks: true }))
+    const { crew, standin } = made
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    const tree = crew.state.list!.items.find((i) => i.symbol === 'danger-tree')!
+    standin.crewMateMarks(tree.id, 'safe', 'Crew-mate B (stand-in)')
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    expect(crew.conditionShown(crew.state.list!.items.find((i) => i.id === tree.id)!)).toBe('safe')
+    standin.setMode('no-signal')
+    expect(await crew.changeCondition(tree.id, 'danger')).toEqual({ ok: true, stored: false })
+    const listed = crew.state.list!.items.find((i) => i.id === tree.id)!
+    // The crew still has it as safe (the list), this phone shows it as a danger tree at once: the safe way to be wrong.
+    expect(listed.condition!.state).toBe('safe')
+    expect(crew.conditionShown(listed)).toBe('danger')
+    expect(crew.state.drawnMarks.find((d) => d.item.id === tree.id)!.shownAs).toBe('danger-tree')
+    standin.setMode('signal')
+    standin.sendWaiting()
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    const back = crew.state.list!.items.find((i) => i.id === tree.id)!
+    expect(back.condition).toMatchObject({ state: 'danger', by: 'You (stand-in)' })
+    expect(conditionLine(back.condition)).toMatch(/^Marked a danger tree again by You \(stand-in\)/)
+  })
+
+  it('the maker has left the crew: their danger tree can still be marked safe; a change whose maker has left shows without a name', async () => {
     const maker = await started(setup(), [pin('d1', 'danger-tree')])
     await maker.crew.shareKind('m:danger-tree')
     maker.standin.leave()
     maker.crew.refresh('change')
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     expect(maker.calls('remove')).toBe(0)
-    expect(maker.crew.keptEnded('m:danger-tree')).toBe(true)
-    // A crew-mate's phone on the deployment the maker left.
     const mate = await started(
       setup({ items: maker.standin.state.items, left: maker.standin.state.left, me: { label: 'Crew-mate B (stand-in)', key: 'standin-person-b' } }),
     )
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     const left = mate.crew.state.drawnMarks.find((d) => d.mark.type === 'danger-tree')!
     expect(left.item.by).toMatchObject({ label: LEFT_LABEL, left: true, me: false })
-    expect(left.item.canRemove).toBe(true)
-    expect(await mate.crew.removeForCrew(left.item.id)).toEqual({ ok: true, removed: true })
+    expect(await mate.crew.changeCondition(left.item.id, 'safe')).toEqual({ ok: true, stored: true })
+    // Crew-mate B leaves too: the change stays, its name goes.
+    const third = await started(
+      setup({ items: mate.standin.state.items, changes: mate.standin.state.changes, left: [...maker.standin.state.left, 'standin-person-b'], me: { label: 'Crew-mate C (stand-in)', key: 'standin-person-c' } }),
+    )
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    const seen = third.crew.state.list!.items.find((i) => i.id === left.item.id)!
+    expect(seen.condition).toMatchObject({ state: 'safe', byLeft: true })
+    expect(conditionLine(seen.condition)).toMatch(/^Marked safe by someone no longer on the crew/)
   })
 
-  it('the maker’s side: someone else took it off; the mark stays on their map, its sheet says who and when, and it isn’t shared again by itself', async () => {
-    const made = await started(setup(), [pin('d1', 'danger-tree')])
-    const { crew, standin, store } = made
-    await crew.shareKind('m:danger-tree')
-    const [rec] = [...store.records.values()]
-    const offAt = Date.now()
-    standin.crewMateTakesOff(rec.id, 'Crew-mate B (stand-in)')
+  it('the maker’s own sheet says what the crew sees: safe, by whom and when', async () => {
+    const d1 = pin('d1', 'danger-tree')
+    const made = await started(setup(), [d1])
+    await made.crew.share(d1)
+    const [rec] = [...made.store.records.values()]
+    made.standin.crewMateMarks(rec.id, 'safe', 'Crew-mate B (stand-in)')
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
-    await settle()
-    expect(store.records.size).toBe(0)
-    expect(crew.view(pin('d1', 'danger-tree'))).toEqual({ kind: 'none', item: 'mark', takenOff: { by: 'Crew-mate B (stand-in)', at: offAt } })
-    const before = made.calls('shareMany')
-    crew.setFeatures([pin('d1', 'danger-tree')], [])
-    await vi.advanceTimersByTimeAsync(3 * LIST_EVERY_MS)
-    expect(made.calls('shareMany')).toBe(before)
-    expect(await crew.share(pin('d1', 'danger-tree'))).toMatchObject({ ok: true })
+    const view = made.crew.view(d1)
+    expect(view).toMatchObject({ kind: 'shared', stays: true, canChange: true, condition: { state: 'safe', by: 'Crew-mate B (stand-in)' } })
+    expect(made.crew.conditionShownFor(view as Extract<typeof view, { kind: 'shared' }>)).toBe('safe')
+    // Their own mark on their own map is untouched: still the danger tree they made.
+    expect(made.mine()).toHaveLength(1)
   })
+
+  it('a change refused after it was held is said and cleared with remove(id); the tree stays a danger tree', async () => {
+    const made = await started(setup({ withMarks: true }))
+    const { crew, standin } = made
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    const tree = crew.state.list!.items.find((i) => i.symbol === 'danger-tree')!
+    standin.setMode('no-signal')
+    await crew.changeCondition(tree.id, 'safe')
+    standin.refuseWaiting('not-allowed', 'You can’t change trees on this deployment (stand-in).')
+    crew.refresh('change')
+    await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS)
+    await settle()
+    expect(standin.state.queue).toHaveLength(0)
+    expect(crew.pendingChange(tree.id)).toBeUndefined()
+    expect(crew.conditionShown(tree)).toBe('danger')
+  })
+
+  it('crew-mates can hide safe trees on their own map and keep danger trees showing', async () => {
+    const made = await started(setup({ withMarks: true }))
+    const { crew, standin } = made
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    const tree = crew.state.list!.items.find((i) => i.symbol === 'danger-tree')!
+    standin.addCrewMark('Crew-mate D (stand-in)', 'danger-tree')
+    standin.crewMateMarks(tree.id, 'safe')
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    expect(Object.fromEntries(crew.crewMarkTypes())).toMatchObject({ 'safe-tree': 1, 'danger-tree': 1 })
+    crew.setMarksShown('safe-tree', false)
+    expect(crew.state.drawnMarks.map((d) => d.shownAs).sort()).toEqual(['danger-tree', 'hotspot', 'hotspot'])
+  })
+
+  it('how long a change waited: the page’s steady count on the page it was made on; the clock after a reopen; null when the clock went back', () => {
+    const note = { id: 'c1', item: 't1', to: 'safe' as const, tappedAt: T0, mono: 1000, page: 'p1', state: 'sending' as const }
+    expect(waitedFor(note, { page: 'p1', mono: 61_000, clock: T0 - 999_999 })).toBe(60_000)
+    expect(waitedFor(note, { page: 'p2', mono: 5, clock: T0 + 3600_000 })).toBe(3600_000)
+    expect(waitedFor(note, { page: 'p2', mono: 5, clock: T0 - 1 })).toBeNull()
+    expect(changeItem(note, { page: 'p2', mono: 5, clock: T0 - 1 })).toEqual({ id: 'c1', kind: 'change', item: 't1', state: 'safe', waitedMs: null })
+  })
+
+  it('two changes made with no signal: the later-made stands; when that can’t be told, danger stands (as the stand-in plays the crew app)', async () => {
+    const made = await started(setup({ withMarks: true }))
+    const { crew, standin } = made
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    const tree = crew.state.list!.items.find((i) => i.symbol === 'danger-tree')!
+    // A safe made long ago and stored late, a danger made later and stored first: danger stands.
+    const sinceSafe = Date.now()
+    standin.state.changes = {
+      [tree.id]: [
+        { id: 'x-danger', state: 'danger', by: { label: 'C', key: 'c' }, madeAt: new Date(sinceSafe - 1000).toISOString(), storedAt: new Date(sinceSafe).toISOString() },
+        { id: 'x-safe', state: 'safe', by: { label: 'B', key: 'b' }, madeAt: new Date(sinceSafe - 5000).toISOString(), storedAt: new Date(sinceSafe + 10).toISOString() },
+      ],
+    }
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    expect(crew.state.list!.items.find((i) => i.id === tree.id)!.condition!.state).toBe('danger')
+    // A safe whose making time can't be told, stored last: danger stands.
+    standin.state.changes = {
+      [tree.id]: [{ id: 'y-safe', state: 'safe', by: { label: 'B', key: 'b' }, madeAt: null, storedAt: new Date(sinceSafe).toISOString() }],
+    }
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    expect(crew.state.list!.items.find((i) => i.id === tree.id)!.condition!.state).toBe('danger')
+  })
+
+  it('a change is kept on the phone until it is stored, refused or taken back (the person’s own database)', async () => {
+    const store = memoryChangeStore()
+    const made = await started(setup({ withMarks: true }, { changeStore: store }))
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    const tree = made.crew.state.list!.items.find((i) => i.symbol === 'danger-tree')!
+    made.standin.setMode('no-signal')
+    await made.crew.changeCondition(tree.id, 'safe')
+    expect([...store.notes.values()]).toMatchObject([{ item: tree.id, to: 'safe', state: 'waiting' }])
+  })
+
 })
 
 describe('the proof rules hold for marks as for tracks', () => {
@@ -693,16 +844,6 @@ describe('the proof rules hold for marks as for tracks', () => {
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     expect(await crew.stopSharing(r2.id)).toMatchObject({ ok: false, code: 'gone' })
     expect(store.records.get(r2.id)).toMatchObject({ state: 'sent' })
-  })
-
-  it('a take-off record on a list that isn’t from the server proves nothing', async () => {
-    const made = await started(setup(), [pin('d1', 'danger-tree')])
-    await made.crew.share(pin('d1', 'danger-tree'))
-    const [rec] = [...made.store.records.values()]
-    made.standin.setMode('no-signal')
-    made.standin.state.takenOff = [{ id: rec.id, by: 'Someone', at: new Date(T0).toISOString() }]
-    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
-    expect(made.store.records.get(rec.id)).toMatchObject({ state: 'sent' })
   })
 
   it('a changed mark whose share isn’t confirmed has no Try again (same id, old item): its change goes as a new version', async () => {
@@ -819,7 +960,7 @@ describe('a person removed from the phone takes their kinds with them', () => {
       storage.setItem('carmanah.mapsContext.v1', JSON.stringify({ ownerId, crewShare: 1 }))
       return { kinds: await import('../src/lib/crew/kinds'), prefs: await import('../src/lib/storage/prefs') }
     }
-    const kept = { kept: { 'm:hotspot': { crewKey: 'k1', since: T0, except: ['h9'] } }, takenOff: {} }
+    const kept = { kept: { 'm:hotspot': { crewKey: 'k1', since: T0, except: ['h9'] } } }
     const u12 = await pageLoad('u12')
     await u12.kinds.ownerKindStore.write(kept)
     u12.prefs.writeOwnerPref('crew-layer-marks-off', '["hotspot"]')
@@ -832,7 +973,7 @@ describe('a person removed from the phone takes their kinds with them', () => {
     await (globalThis as { carmanahMapsRemovePerson?: (id: string) => Promise<void> }).carmanahMapsRemovePerson!('u1')
     expect(storage.getItem('carmanah-maps.u1.crew-layer-marks-off')).toBeNull()
     expect(storage.getItem('carmanah-maps.u12.crew-layer-marks-off')).toBe('["hotspot"]')
-    expect(await (await pageLoad('u1')).kinds.ownerKindStore.read()).toEqual({ kept: {}, takenOff: {} })
+    expect(await (await pageLoad('u1')).kinds.ownerKindStore.read()).toEqual({ kept: {} })
     expect(await (await pageLoad('u12')).kinds.ownerKindStore.read()).toEqual(kept)
     vi.unstubAllGlobals()
   })

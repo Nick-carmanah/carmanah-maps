@@ -176,15 +176,18 @@ const MARK_SPECS: LayerSpecification[] = [
   },
 ]
 
+/** What a crew mark is drawn as: a safe tree once the crew's list says a danger tree is safe (session.ts, shownAs), else its type. */
+const drawnShownAs = (type: string, shownAs: string | undefined) => shownAs || type
+
 /** Crew-mates' marks: a point each, with its symbol, its person's colour and name. */
 export function crewMarksGeoJSON(marks: readonly DrawnMark[]): FeatureCollection {
   return {
     type: 'FeatureCollection',
-    features: marks.map(({ item, mark, style }): Feature => ({
+    features: marks.map(({ item, mark, style, shownAs }): Feature => ({
       type: 'Feature',
       // The name as map text from the cleaned label (bridge.ts), never markup.
       // A maker no longer on the crew has no name: said so, never an empty space.
-      properties: { id: `${CREW_PREFIX}${item.id}`, symbol: mark.type, color: style.color, label: item.by.left ? 'No longer on the crew' : item.by.label },
+      properties: { id: `${CREW_PREFIX}${item.id}`, symbol: drawnShownAs(mark.type, shownAs), color: style.color, label: item.by.left ? 'No longer on the crew' : item.by.label },
       geometry: { type: 'Point', coordinates: mark.position },
     })),
   }

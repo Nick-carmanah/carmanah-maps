@@ -283,6 +283,14 @@ export const GLYPHS = {
 
   // ---- Other ----
   'photo-point': from('maki:attraction', { fit: 1.02 }),
+  // A leafy tree, standing, with a check mark: unlike the danger tree's bare
+  // one, and on another badge (a circle, not the yellow diamond).
+  'safe-tree': own([
+    dot(10.5, 8.6, 6.4),
+    'M9 13.5h3v8.5H9z',
+    { d: 'M13.2 16.6l2.7 2.9 5.6-6.6', stroke: 6, cut: true },
+    { d: 'M13.2 16.6l2.7 2.9 5.6-6.6', stroke: 2.6 },
+  ]),
   note: own([
     'M5.5 2.5h9L19.5 8v13.5h-14z',
     { d: 'M14 2.5V8h5.5', stroke: 1.4, cut: true },

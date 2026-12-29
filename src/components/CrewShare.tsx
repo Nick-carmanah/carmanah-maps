@@ -17,6 +17,8 @@ import {
   MARK_WHAT_IS_SENT,
   MARK_WHERE,
   staysWords,
+  conditionLine,
+  SAFE_NOT_ASSESSMENT,
   myShareWord,
   olderLine,
   SHARE_PROMISE,
@@ -29,7 +31,7 @@ import { kindLabel, kindOf, kindSymbol, kindWords, markKind } from '../lib/crew/
 import { isStayingType } from '../lib/crew/mark-item'
 import type { UserFeature } from '../lib/features'
 import SymbolIcon from './SymbolIcon'
-import { CrewKindsSheet } from './CrewKinds'
+import { CrewKindsSheet, TreeConditionControls } from './CrewKinds'
 import { formatDistance } from '../lib/units'
 import { useBackLayer } from '../hooks/useBackLayer'
 import './crew.css'
@@ -160,17 +162,8 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
             Not shared: the crew app refused it. {view.refused}
           </div>
         )}
-        {view.takenOff && (
-          <div className="crew-state" role="status">
-            <span className="crew-state-word">No longer shared</span>
-            <span>
-              {view.takenOff.by ? `${view.takenOff.by} took it off for the crew` : 'Someone on the crew took it off'}
-              {view.takenOff.at ? `, ${shortWhen(view.takenOff.at)}` : ''}. It stays on your map, and isn’t shared again by itself.
-            </span>
-          </div>
-        )}
         <button className="btn primary crew-share-btn" onClick={() => setConfirm('new')}>
-          {view.takenOff ? 'Share it again' : 'Share with crew'}
+          Share with crew
         </button>
         {textStays}
         {assessment}
@@ -207,6 +200,23 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
         {live && !isMark && <div className="crew-note">If you delete this track, the crew keeps it until you stop sharing it.</div>}
         {live && isMark && !stays && <div className="crew-note">Deleting it stops sharing it with the crew too.</div>}
         {live && stays && <div className="crew-note">{staysWords(kindName)} To take this one off for everyone, use the button below.</div>}
+        {live && stays && (
+          <div className="crew-state" role="status">
+            <span>
+              The crew sees it as {session.conditionShownFor(view) === 'safe' ? 'a safe tree' : 'a danger tree'}.
+              {conditionLine(view.condition) ? ` ${conditionLine(view.condition)}` : ''}
+            </span>
+            {view.condition?.state === 'safe' && <span className="crew-note">{SAFE_NOT_ASSESSMENT}</span>}
+          </div>
+        )}
+        {live && stays && sent && (
+          <TreeConditionControls
+            session={session}
+            itemId={record.id}
+            shown={session.conditionShownFor(view)}
+            canChange={!!view.canChange}
+          />
+        )}
         {live && assessment}
         <div className="crew-actions">
           {/* Try again sends the same id, which the crew app counts as the item it may already have: never for one changed since. */}

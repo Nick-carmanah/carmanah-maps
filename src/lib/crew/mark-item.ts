@@ -32,10 +32,11 @@ const TYPE_SET: ReadonlySet<string> = new Set(MARK_TYPES)
 export const isMarkType = (key: unknown): key is string => typeof key === 'string' && TYPE_SET.has(key)
 
 /**
- * Types whose shared marks stay with the crew until someone takes them off,
- * after their maker has deleted them or left the crew (Nick, 2026-12-29:
- * "danger trees stay until someone removes them"). Named in the join one by
- * one: another type only when Nick names it.
+ * Types whose shared marks stay with the crew after their maker has deleted
+ * them or left the crew, and whose condition anyone on the crew can change
+ * (condition.ts; Nick, 2026-12-29: "danger trees stay", "anybody can change
+ * it from a danger tree to a safe tree"). Only the maker takes one off.
+ * Named in the join one by one: another type only when Nick names it.
  */
 export const STAYING_TYPES: readonly string[] = ['danger-tree']
 export const isStayingType = (type: string | undefined | null) => !!type && STAYING_TYPES.includes(type)
