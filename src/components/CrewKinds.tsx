@@ -317,7 +317,7 @@ function standing(s: KindSummary): string {
 function KindRow({ kind, first, heldAbove, summary, canKeep, pause, canShare, busy, armed, said, onShare, onArm, onStop }: RowProps) {
   const label = kindLabel(kind)
   const keepNew = summary.kept
-  const live = summary.sent + summary.waiting + summary.notConfirmed + summary.notHere + summary.retyped > 0
+  const live = summary.sent + summary.notListed + summary.waiting + summary.notConfirmed + summary.notHere + summary.retyped > 0
   const shareable = toShare(summary)
   const stopId = `stop:${kind}`
   const many = kindWords(kind)

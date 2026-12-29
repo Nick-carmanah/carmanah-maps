@@ -1387,7 +1387,10 @@ What the script promises the page (answered by the crew app on 2026-12-29):
   set or `crewKey` really changed; never from inside `status()` or
   `waiting()`, nor on every answer. The page asks again then, and when a
   track's sheet or the Layers panel opens, on `online`, and when the page
-  comes back into view. Nothing polls.
+  comes back into view. Nothing polls, but for one timer: after a passing
+  refusal (`unavailable`) of what goes by itself, `status()` is asked again
+  after 30 s, then 1, 2, 4 … up to 15 minutes while the hold stays (§16.9),
+  whatever it answers or fails with in between.
 - **`crewKey`** is in every `status()`: a text every time, a fixed one when
   the person is on no crew. It is an opaque label for one person on one
   deployment, the same for that pair every time. When it changes, the page

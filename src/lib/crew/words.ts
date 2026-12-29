@@ -180,7 +180,7 @@ export const MARK_DELETES = 'Deleting it here stops sharing it.'
 
 /** What happens to a shared mark of a type that stays (mark-item.ts STAYING_TYPES). */
 export function staysWords(many: string): string {
-  return `Shared ${many} stay with the crew, even if you delete yours here or leave the crew. Anyone on the crew can mark one safe; only its maker takes one off.`
+  return `Once the crew app has them, ${many} aren’t taken off when you delete yours here or leave the crew. Anyone on the crew can mark one safe; only its maker takes one off.`
 }
 
 /** A danger-tree mark is a note, never an assessment: said wherever one is shared or read. */
@@ -257,7 +257,16 @@ export function stoppedKindWords(out: { stopped: number; waiting: number; notCon
     const going = pending
       ? ` ${pending === 1 ? 'One is' : `${pending} are`} still on ${pending === 1 ? 'its' : 'their'} way to the crew app and ${pending === 1 ? 'isn’t' : 'aren’t'} taken back: once there, danger trees stay.`
       : ''
-    return `New ${many} won’t be shared.${kept}${going}`
+    // What happened to the rest (pins of this kind now whose newest version doesn't stay), said too.
+    const rest = out.stopped + out.waiting + out.notConfirmed
+    const others = !rest
+      ? ''
+      : out.notConfirmed
+        ? ` Stopping ${out.notConfirmed === rest ? (rest === 1 ? 'the other one' : `the other ${rest}`) : `${out.notConfirmed} of the other ${rest}`} isn’t confirmed: the crew may still have ${out.notConfirmed === 1 ? 'it' : 'them'}. Stop again.`
+        : out.waiting
+          ? ` Stopping the other ${rest === 1 ? 'one' : rest}: the crew app does it when it has signal.`
+          : ` The other ${rest === 1 ? 'one was' : `${rest} were`} stopped: the crew no longer gets ${rest === 1 ? 'it' : 'them'}.`
+    return `New ${many} won’t be shared.${kept}${going}${others}`
   }
   const all = out.stopped + out.waiting + out.notConfirmed
   if (!all) return 'Stopped: none was shared.'

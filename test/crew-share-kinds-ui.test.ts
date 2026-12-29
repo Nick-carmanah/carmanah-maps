@@ -154,7 +154,7 @@ describe('the one share screen', () => {
     await click(button('Keep Danger tree marks shared…'))
     await flush()
     const confirm = dialog()[1]
-    expect(confirm.textContent).toContain('Shared Danger tree marks stay with the crew, even if you delete yours here or leave the crew. Anyone on the crew can mark one safe; only its maker takes one off.')
+    expect(confirm.textContent).toContain('Once the crew app has them, Danger tree marks aren’t taken off when you delete yours here or leave the crew. Anyone on the crew can mark one safe; only its maker takes one off.')
     expect(confirm.textContent).toContain('It isn’t a danger tree assessment: use the crew app’s assessment form for that.')
     expect(confirm.textContent).not.toContain('Deleting it here stops sharing it.')
   })
@@ -163,7 +163,7 @@ describe('the one share screen', () => {
     const { crew, mine } = await kindsSheet([pin('d1', 'danger-tree')])
     await act(async () => void (await crew.shareKind('m:danger-tree')))
     await flush()
-    expect(text()).toContain('Shared Danger tree marks stay with the crew, even if you delete yours here')
+    expect(text()).toContain('Once the crew app has them, Danger tree marks aren’t taken off when you delete yours here')
     const stop = () => host.querySelector('[aria-label="Stop sharing your Danger tree marks"], [aria-label="Tap again to stop sharing your Danger tree marks"]') as HTMLElement
     expect(stop().textContent).toBe('Stop sharing new ones')
     await click(stop())
@@ -253,7 +253,7 @@ describe('a mark’s Crew part', () => {
     const { crew } = await part(pin('d1', 'danger-tree'))
     await act(async () => void (await crew.share(pin('d1', 'danger-tree'))))
     await flush()
-    expect(text()).toContain('stay with the crew, even if you delete yours here or leave the crew. Anyone on the crew can mark one safe')
+    expect(text()).toContain('aren’t taken off when you delete yours here or leave the crew. Anyone on the crew can mark one safe')
     expect(text()).toContain('It isn’t a danger tree assessment')
     expect(text()).not.toContain('Deleting it stops sharing it with the crew too.')
     expect(button('Take it off for the crew')).toBeTruthy()

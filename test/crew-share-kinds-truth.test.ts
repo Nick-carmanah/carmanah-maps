@@ -290,7 +290,7 @@ function claims(root: HTMLElement): Set<string> {
   if (/the crew has it|The crew’s list (\([^)]*\) )?(still )?has it|\bstill has\b/i.test(t)) out.add('crew has')
   if (/the crew gets it\b/i.test(t)) out.add('crew gets')
   if (/the crew keeps|\bkeeps the earlier\b/i.test(t)) out.add('crew keeps')
-  if (/\bstays with the crew\b|\balready shared\b/i.test(t)) out.add('stays')
+  if (/\bstays? with the crew\b|\balready shared\b/i.test(t)) out.add('stays')
   if (/\bStopped\b|Taken off/.test(t)) out.add('stopped')
   if (/was stored|Marked safe for the crew\.|Marked a danger tree again for the crew\./.test(t)) out.add('stored')
   if (/Safe tree|has it as a safe tree|Marked safe by/.test(t)) out.add('safe')

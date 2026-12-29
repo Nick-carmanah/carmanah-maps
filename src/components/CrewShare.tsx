@@ -298,7 +298,8 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
               Try again
             </button>
           )}
-          {changed && live && !busy && (!isMark || !!view.changeRefused) && (
+          {/* A danger tree is never replaced by another type: a retyped one offers only what its words say. */}
+          {changed && live && !busy && (!isMark || (!!view.changeRefused && !view.retyped)) && (
             <button className="btn primary" onClick={() => setConfirm('changed')}>
               Share this version
             </button>

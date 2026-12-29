@@ -420,3 +420,99 @@ describe('small', () => {
     expect(readFileSync(resolve(ROOT, 'src/lib/crew/session.ts'), 'utf8')).not.toMatch(/still on its way and not sent is taken back/)
   })
 })
+
+// ---- Fourth review ----
+
+describe('a passing hold is looked at only at the growing wait', () => {
+  it('an hour unable to share (canShare false), then an hour with status() failing: status() asked only at the wait, nothing sent', async () => {
+    const made = await started(setup(), [pin('h1'), pin('h2')])
+    made.standin.setMode('refuse')
+    made.standin.state.refuseCode = 'unavailable'
+    await made.crew.shareKind('m:hotspot')
+    expect(made.crew.state.keptHeld).toBeTruthy()
+    made.standin.setMode('not-on-a-crew')
+    await vi.advanceTimersByTimeAsync(0)
+    const s0 = made.calls('status')
+    const m0 = made.calls('shareMany')
+    await vi.advanceTimersByTimeAsync(60 * 60_000)
+    // 30 s, 1, 2, 4, 8, 15, 15, 15 min: a handful, never one every 5 s.
+    expect(made.calls('status') - s0).toBeLessThanOrEqual(10)
+    expect(made.calls('shareMany')).toBe(m0)
+    made.standin.setMode('throws')
+    await vi.advanceTimersByTimeAsync(0)
+    const s1 = made.calls('status')
+    await vi.advanceTimersByTimeAsync(60 * 60_000)
+    // At the cap: about every 15 minutes.
+    expect(made.calls('status') - s1).toBeLessThanOrEqual(6)
+    expect(made.calls('shareMany')).toBe(m0)
+    expect(made.crew.state.keptHeld).toBeTruthy()
+  })
+})
+
+describe('fourth review, small', () => {
+  it('a change sent before any waiting() saw it queued still asks the list soon, and settles', async () => {
+    const made = await started(setup({ withMarks: true }))
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    const id = made.crew.state.list!.items.find((i) => i.symbol === 'danger-tree')!.id
+    // waiting() slow: the first one asked answers only after the send.
+    const realWaiting = made.raw.waiting
+    made.raw.waiting = () => new Promise((done) => setTimeout(() => done(realWaiting()), 3000))
+    made.standin.setMode('no-signal')
+    await made.crew.changeCondition(id, 'safe')
+    await vi.advanceTimersByTimeAsync(2000)
+    made.standin.state.mode = 'signal'
+    made.standin.sendWaiting()
+    await vi.advanceTimersByTimeAsync(2 * STATUS_EVERY_MS)
+    expect(made.crew.pendingChange(id)).toBeUndefined()
+    expect(made.crew.conditionShown(made.crew.state.list!.items.find((i) => i.id === id)!)).toBe('safe')
+  })
+
+  it('"Stop all" stays when everything shared of a kind is not in the crew’s list now', async () => {
+    const { CrewKindsSheet } = await import('../src/components/CrewKinds')
+    const both = [pin('h1'), pin('h2')]
+    const made = await started(setup(), both)
+    await made.crew.share(both[0])
+    await made.crew.share(both[1])
+    made.standin.state.items = made.standin.state.items.filter((i) => i.by.key !== made.standin.state.me.key)
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    await act(async () => root.render(createElement(CrewKindsSheet, { session: made.crew, onClose: () => {} })))
+    await flush()
+    const row = host.querySelector('[data-crew-kind="m:hotspot"]')!
+    expect(row.textContent).toContain('2 shared but not in the crew’s list now')
+    expect([...row.querySelectorAll('button')].some((b) => b.textContent === 'Stop all')).toBe(true)
+  })
+
+  it('a shared danger tree, its move refused, then retyped: no "Share this version" (never replaced by another type)', async () => {
+    const d1 = pin('d1', 'danger-tree')
+    const made = await started(setup(), [d1])
+    await made.crew.share(d1)
+    made.standin.setMode('refuse')
+    made.standin.state.refuseCode = 'not-valid'
+    made.crew.setFeatures([moved(d1, 1)], [])
+    await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS)
+    made.standin.setMode('signal')
+    const retyped = { ...moved(d1, 1), symbol: 'hazard' }
+    made.crew.setFeatures([retyped], ['d1'])
+    expect(made.crew.view(retyped)).toMatchObject({ kind: 'shared', retyped: true, changeRefused: expect.any(String) })
+    await ownSheet(made, retyped)
+    expect(button('Share this version')).toBeUndefined()
+  })
+
+  it('stopping a kind where some stay says what happened to the others too', async () => {
+    const { stoppedKindWords } = await import('../src/lib/crew/words')
+    expect(stoppedKindWords({ stopped: 1, waiting: 0, notConfirmed: 0, stayed: 1 }, 'Hotspot marks')).toMatch(/The other one was stopped/)
+    expect(stoppedKindWords({ stopped: 0, waiting: 2, notConfirmed: 0, stayed: 1 }, 'Hotspot marks')).toMatch(/Stopping the other 2: the crew app does it when it has signal/)
+  })
+
+  it('the wait after passing refusals starts again from the shortest when a queued share turns sent', async () => {
+    const h1 = pin('h1')
+    const made = await started(setup({ mode: 'no-signal' }), [h1])
+    await made.crew.share(h1)
+    ;(made.crew as unknown as { passingTries: number }).passingTries = 3
+    made.standin.setMode('signal')
+    made.standin.sendWaiting()
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    expect(made.crew.view(h1)).toMatchObject({ state: 'sent' })
+    expect((made.crew as unknown as { passingTries: number }).passingTries).toBe(0)
+  })
+})

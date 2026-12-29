@@ -493,6 +493,8 @@ export class CrewSession {
   /** Not before then is a passing hold lifted by itself; a timer asks status() again then. */
   private retryAt: number | null = null
   private retryTimer: ReturnType<typeof setTimeout> | null = null
+  /** The retry timer fired and asked status(): its answer (or failure) decides whether, and when, to look again. */
+  private retryAsked = false
   private readonly statusPacer: Pacer
   private readonly waitingPacer: Pacer
   private readonly listPacer: Pacer
@@ -799,14 +801,18 @@ export class CrewSession {
     )
   }
 
-  /** Held by a passing refusal and no timer set (it fired, and the hold stayed): one is set again, so the hold is looked at again by itself. */
+  /**
+   * The timer's look at a passing hold is answered (or failed): if the hold
+   * stays, the next look waits longer, up to the cap. Only the timer's own
+   * ask sets the next timer, so no other status() answer, and no failure,
+   * shortens the wait: the crew app is never asked again and again.
+   */
   private armRetry(): void {
+    if (!this.retryAsked) return
+    this.retryAsked = false
     if (!this.snap.keptHeld || this.heldCode !== 'unavailable' || this.retryTimer || this.stopped) return
-    const wait = Math.max(STATUS_EVERY_MS, (this.retryAt ?? this.now()) - this.now())
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = null
-      this.statusPacer.ask()
-    }, wait)
+    this.passingTries++
+    this.scheduleRetry()
   }
 
   /** The app's status for the confirm sheet (it says who will see a share): a recent one, or the next one. */
@@ -1241,7 +1247,11 @@ export class CrewSession {
         if (queued.action === 'share' && (rec.state === 'sending' || rec.state === 'waiting')) next_ = { ...rec, state: 'waiting' }
         if (queued.action === 'remove' && (rec.state === 'stopping' || rec.state === 'removing')) next_ = { ...rec, state: 'removing' }
       } else if (rec.state === 'sending' || rec.state === 'waiting') {
-        if (onServer?.state === 'sent') next_ = { ...rec, state: 'sent' }
+        if (onServer?.state === 'sent') {
+          next_ = { ...rec, state: 'sent' }
+          // Stored after all: the wait after passing refusals starts again from the shortest.
+          this.passingTries = 0
+        }
         // Left the app's queue unsent: not confirmed, with Try again.
         else if (rec.state === 'waiting' && notQueued) next_ = { ...rec, state: 'sending' }
       } else if (rec.state === 'removing' || rec.state === 'stopping') {
@@ -1502,6 +1512,8 @@ export class CrewSession {
         return { ok: true, stored: true }
       }
       await this.putChange({ ...note, state: 'waiting' })
+      // Held by the app: when a waiting() answer no longer has it, the list is asked soon (even before a first waiting() poll saw it).
+      this.queuedBefore.add(note.id)
       return { ok: true, stored: false }
     } catch (err) {
       const problem = crewProblem(err)
@@ -1817,6 +1829,7 @@ export class CrewSession {
       // The deployment it was taken on: the one shown when the app answered.
       const key = this.key ?? rec.crewKey
       await this.putRecord({ ...rec, state: answer.state, ...(key ? { crewKey: key } : {}) }).catch(() => {})
+      if (answer.state === 'waiting') this.queuedBefore.add(id)
       // Taken: an earlier refusal of this one no longer stands.
       if (this.snap.autoRefused.has(feature.id) || this.refusedCode.has(feature.id)) {
         const refused = new Map(this.snap.autoRefused)
@@ -2413,6 +2426,7 @@ export class CrewSession {
               if ('state' in answer) {
                 // Stored (not only queued): the wait after passing refusals starts again from the shortest.
                 if (answer.state === 'sent') this.passingTries = 0
+                else this.queuedBefore.add(answer.id)
                 await this.putRecord({ ...rec, state: answer.state, ...(key ? { crewKey: key } : {}) }).catch(() => {})
                 if (answer.state === 'sent') out.taken++
                 else out.waiting++
@@ -2430,6 +2444,7 @@ export class CrewSession {
             try {
               const answer = await this.bridge.share(items[0])
               if (answer.state === 'sent') this.passingTries = 0
+              else this.queuedBefore.add(answer.id)
               const key = this.key
               await this.putRecord({ ...rec, state: answer.state, ...(key ? { crewKey: key } : {}) }).catch(() => {})
               if (answer.state === 'sent') out.taken++
@@ -2488,14 +2503,20 @@ export class CrewSession {
     if (code === 'unavailable' && !already) {
       // Passing: tried again by itself after a wait that grows each time in a row (30 s, 1 min, 2 min, … up to 15 min).
       this.passingTries++
-      const wait = Math.min(HOLD_WAIT_MIN_MS * 2 ** (this.passingTries - 1), HOLD_WAIT_MAX_MS)
-      this.retryAt = this.now() + wait
-      if (this.retryTimer) clearTimeout(this.retryTimer)
-      this.retryTimer = setTimeout(() => {
-        this.retryTimer = null
-        this.statusPacer.ask()
-      }, wait)
+      this.scheduleRetry()
     }
+  }
+
+  /** The next look at a passing hold, after the wait for the tries so far (up to HOLD_WAIT_MAX_MS): one timer, asking status() once. */
+  private scheduleRetry(): void {
+    const wait = Math.min(HOLD_WAIT_MIN_MS * 2 ** (Math.max(1, this.passingTries) - 1), HOLD_WAIT_MAX_MS)
+    this.retryAt = this.now() + wait
+    if (this.retryTimer) clearTimeout(this.retryTimer)
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null
+      this.retryAsked = true
+      this.statusPacer.ask()
+    }, wait)
   }
 
   /**
@@ -2526,6 +2547,9 @@ export class CrewSession {
       this.refusedCode.delete(id)
     }
     this.heldCode = null
+    this.retryAsked = false
+    if (this.retryTimer) clearTimeout(this.retryTimer)
+    this.retryTimer = null
     this.set({ keptHeld: null, autoRefused: refused })
     this.runAuto()
   }
