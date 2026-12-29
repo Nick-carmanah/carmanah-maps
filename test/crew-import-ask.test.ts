@@ -342,11 +342,14 @@ describe('more than one file: one ask for the files of one pick, asks one after 
     expect(out).toMatchObject({ ok: true, taken: 4 })
     expect(made.mine()).toHaveLength(4)
     asks.answered(first.n)
+    // The link's ask is counted again before it shows.
+    expect(asks.current()).toBeNull()
+    await vi.advanceTimersByTimeAsync(0)
     const second = asks.current()!
     expect([...second.ask.ids].sort()).toEqual(link.map((f) => f.id).sort())
     asks.answered(second.n)
     expect(asks.current()).toBeNull()
-    expect(seen).toEqual([first.n, first.n, second.n, null])
+    expect(seen).toEqual([first.n, first.n, null, second.n, null])
   })
 
   it('App: the files of one pick go through one pick; the sheet is keyed by its ask; each answer takes only its own', () => {

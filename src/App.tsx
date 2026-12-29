@@ -190,7 +190,18 @@ export default function App() {
   /** Share with crew (useCrew below), for callbacks made before it. */
   const crewRef = useRef<Crew | null>(null)
   /** The imports' asks about sharing what they brought with the crew (lib/import-asks.ts): one at a time, each shown until answered. */
-  const importAsks = useMemo(() => new ImportAsks(() => crewRef.current?.whenReady() ?? Promise.resolve(null)), [])
+  const importAsks = useMemo(
+    () =>
+      new ImportAsks(
+        () => crewRef.current?.whenReady() ?? Promise.resolve(null),
+        // Said in the sharing code's own words (there is a session, so it is here).
+        (n) => {
+          const ui = crewRef.current?.ui
+          if (ui) showToastRef.current(ui.unaskedWords(n), true, CREW_TOAST_MS)
+        },
+      ),
+    [],
+  )
   const shownAsk = useSyncExternalStore(importAsks.subscribe, importAsks.current)
   // Live BC fires: the "fires" daily feed (docs/daily-fire-data.md). It keeps
   // itself current while the layer is on, and while an offline map saved

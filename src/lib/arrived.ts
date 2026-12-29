@@ -35,8 +35,10 @@ export function markArrived(features: readonly UserFeature[], now: number): void
  * before (their layers carry no `source`), imports already moved out of
  * their layer, and pins whose file gave a time later than the import. No
  * build that shares with the crew had shipped before it, so none of those
- * could have gone by itself. After that one load it never runs again, so a
- * mark made since is never taken for one brought in.
+ * could have gone by itself. Once its write has landed it never runs again,
+ * so a mark made since is never taken for one brought in. If that write
+ * fails (a full phone), it runs again at the next load, and a mark made in
+ * between and moved into an import's layer could then be taken for one.
  */
 export function arrivedBefore(layers: readonly Layer[], features: readonly UserFeature[]): UserFeature[] {
   const sourceOf = new Map(layers.filter((l) => l.source).map((l) => [l.id, l.source!]))

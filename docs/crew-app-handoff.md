@@ -1850,16 +1850,33 @@ page.
   crew). Plotted photos and a built-in pin's copy aren't asked about
   (photos are plain pins; a copy opens in its sheet to be changed). After
   *Not now*, and for those, each can still be shared from its own sheet,
-  and the share screen counts them apart (*2 imported, not shared*) with
-  *Share the 2 brought in…*.
-  - **The person's own Share** (any confirm: a mark's, a kind's, the
-    import's ask, *Share the 2 brought in…*) goes only to the deployment the
-    confirm showed: asked again at the tap, and if your script names another
-    or can't share, nothing is sent and the confirm shows it as it is now;
-    before each later batch the page asks `status()` again, and stops if it
-    names another. A hold on what goes by itself (above) doesn't stop it; a
-    refusal for the rest in its own run does. Whatever stops a run part way,
-    the page says how many weren't tried and why.
+  and the share screen counts them apart (*2 imported, not shared*: shared
+  nowhere) with *Share the 2 brought in…*, which also takes those still
+  shared on another deployment and says so. An ask that waited its turn is
+  counted again when it comes to the front (marks shared or deleted
+  meanwhile go; with none left it isn't shown). When the crew app doesn't
+  answer as an import finishes, the page says the marks weren't asked about
+  and how to share them.
+  - **The person's own Share** (any confirm: a mark's, a kind's, a
+    track's, the import's ask, *Share the 2 brought in…*) goes only to the
+    deployment the confirm showed, and a confirm whose `status()` names no
+    deployment offers no Share. At the tap the page takes a `status()`
+    answer: one from the last 5 s, unless the page has been told of a change
+    since it was asked (your change event, or an answer naming another
+    deployment), and then the next one asked after it, at the pace. If it
+    names another deployment or can't share, nothing is sent and the confirm
+    shows it as it is now. Just before each batch (or each one item) goes,
+    after its notes are kept, the deployment the page knows is compared with
+    the one shown: a mismatch sends nothing and keeps no note. Before each
+    later batch of marks the page asks `status()` again and stops, saying
+    why, if it names another deployment, can't share or doesn't answer;
+    tracks, which go one at a time, are each compared that way just before
+    they go, with no `status()` of their own. A hold on what goes by itself (above) doesn't
+    stop it; a refusal for the rest in its own run does. Whatever stops a
+    run part way, the page says how many weren't tried and why; when nothing
+    is sent for a reason, it says the reason. A move the page hasn't been
+    told of yet can't be seen from the page (§16.6, whether an item could
+    name its deployment).
   - **Things imported before this was built** get the mark once, on the
     first load of the build that has it, and keep it: a mark still in a
     layer an import made (a file or link of KML, KMZ, GPX, GeoJSON, CSV or a

@@ -356,14 +356,15 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
           title={confirm === 'changed' ? 'Share this version with the crew?' : `Share this ${thing} with the crew?`}
           {...(isMark ? { lines: markConfirmLines(type, kindName, feature.importedAt !== undefined) } : {})}
           onCancel={() => setConfirm(null)}
-          onShare={async () => {
+          onShare={async (crewKey) => {
             const current = view.kind === 'shared' ? view.record : undefined
+            // Only to the deployment the confirm showed.
             const out =
               confirm === 'changed' && current
-                ? await session.shareChanged(feature, current)
+                ? await session.shareChanged(feature, current, crewKey)
                 : confirm === 'again' && current
-                  ? await session.share(feature, current)
-                  : await session.share(feature)
+                  ? await session.share(feature, current, undefined, crewKey)
+                  : await session.share(feature, undefined, undefined, crewKey)
             setConfirm(null)
             // Said only where it adds to the state shown ("Waiting for signal" says it all).
             if (!out.ok) say(out.message, true)
@@ -424,7 +425,8 @@ export function CrewShareConfirm({ session, title, lines, action = 'Share with c
   }
   useEffect(ask, [session])
 
-  const canShare = status !== 'asking' && status !== null && status.canShare
+  // Share is offered only with a deployment named: what goes is pinned to it.
+  const canShare = status !== 'asking' && status !== null && status.canShare && status.crewKey !== null
   const sheet = (
     <div className="sheet-wrap over-sheets crew-confirm-wrap">
       <div className="sheet-backdrop" onClick={() => !sending && onCancel()} />
@@ -436,6 +438,8 @@ export function CrewShareConfirm({ session, title, lines, action = 'Share with c
           <p role="alert">The crew app isn’t answering right now. Try again in a moment.</p>
         ) : !status.canShare ? (
           <p role="alert">{status.why ?? 'The crew app can’t share right now.'}</p>
+        ) : status.crewKey === null ? (
+          <p role="alert">The crew app hasn’t said which deployment you’re on yet, so nothing is shared from here. Try again in a moment.</p>
         ) : (
           <>
             {moved && (
@@ -467,7 +471,7 @@ export function CrewShareConfirm({ session, title, lines, action = 'Share with c
                 setSending(true)
                 // What goes, goes to the deployment shown here: asked once more at the tap, and if the crew app names
                 // another (or can't share now), nothing is sent and this shows it as it is now.
-                const now = await session.status()
+                const now = await session.statusForTap()
                 if (!now || !now.canShare || now.crewKey !== status.crewKey) {
                   setStatus(now)
                   setMoved(true)
@@ -481,7 +485,7 @@ export function CrewShareConfirm({ session, title, lines, action = 'Share with c
               {sending ? 'Sharing…' : action}
             </button>
           ) : (
-            status === null && (
+            (status === null || (status !== 'asking' && status.canShare && status.crewKey === null)) && (
               <button className="btn" onClick={ask}>
                 Try again
               </button>

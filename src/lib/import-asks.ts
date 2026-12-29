@@ -17,6 +17,10 @@ import type { ImportAsk } from './crew/session'
 
 interface Asker {
   importAsk(features: readonly UserFeature[]): Promise<ImportAsk | null>
+  /** An ask that waited its turn, counted again as it comes to the front; null when nothing of it is left. */
+  importAskAgain(ask: ImportAsk): Promise<ImportAsk | null>
+  /** How many marks went unasked about because the crew app didn't answer. */
+  importAskMissed(features: readonly UserFeature[]): number
 }
 
 /** An ask waiting or shown, and its number (the sheet's key). */
@@ -27,23 +31,35 @@ export interface QueuedAsk {
 
 export class ImportAsks {
   private queue: QueuedAsk[] = []
+  /** Asks that waited their turn and haven't been counted again yet (not shown until they are). */
+  private readonly waiting = new Set<QueuedAsk>()
   private n = 0
   private readonly listeners = new Set<() => void>()
 
-  constructor(private readonly session: () => Promise<Asker | null>) {}
+  constructor(
+    private readonly session: () => Promise<Asker | null>,
+    /** Marks went unasked about because the crew app didn't answer: say so (crew/words.ts unaskedWords). */
+    private readonly onMissed: (n: number) => void = () => {},
+  ) {}
 
   /** Ask about what one import brought: once, after any ask open now; nothing when there is nothing to ask. */
   async about(features: readonly UserFeature[]): Promise<void> {
     if (!features.length) return
     let ask: ImportAsk | null = null
+    let missed = 0
     try {
       const s = await this.session()
       ask = s ? await s.importAsk(features) : null
+      if (s && !ask) missed = s.importAskMissed(features)
     } catch {
       return
     }
+    if (missed) this.onMissed(missed)
     if (!ask) return
-    this.queue = [...this.queue, { n: ++this.n, ask }]
+    const queued = { n: ++this.n, ask }
+    // One behind another waits its turn, and is counted again when it gets there.
+    if (this.queue.length) this.waiting.add(queued)
+    this.queue = [...this.queue, queued]
     this.emit()
   }
 
@@ -56,14 +72,41 @@ export class ImportAsks {
     }
   }
 
-  /** The ask shown now, or null. The same object until it is answered. */
-  readonly current = (): QueuedAsk | null => this.queue[0] ?? null
+  /** The ask shown now, or null. The same object until it is answered; one that waited shows once counted again. */
+  readonly current = (): QueuedAsk | null => {
+    const head = this.queue[0]
+    return head && !this.waiting.has(head) ? head : null
+  }
 
-  /** This ask was answered or closed: it goes, and the next one shows. */
+  /** This ask was answered or closed: it goes, and the next one is counted again, then shows (or goes, if nothing of it is left). */
   answered(n: number): void {
     const before = this.queue.length
     this.queue = this.queue.filter((q) => q.n !== n)
-    if (this.queue.length !== before) this.emit()
+    if (this.queue.length === before) return
+    this.emit()
+    void this.toFront()
+  }
+
+  /** The ask now at the front, if it waited: counted again (shared or deleted meanwhile, they go). */
+  private async toFront(): Promise<void> {
+    const head = this.queue[0]
+    if (!head || !this.waiting.has(head)) return
+    let again: ImportAsk | null = null
+    try {
+      const s = await this.session()
+      again = s ? await s.importAskAgain(head.ask) : null
+    } catch {
+      again = null
+    }
+    this.waiting.delete(head)
+    if (!this.queue.includes(head)) return
+    if (!again) {
+      this.queue = this.queue.filter((q) => q !== head)
+      this.emit()
+      return void this.toFront()
+    }
+    this.queue = this.queue.map((q) => (q === head ? { n: head.n, ask: again! } : q))
+    this.emit()
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {

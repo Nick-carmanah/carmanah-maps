@@ -166,7 +166,8 @@ describe('I2: a Share tapped on a confirm goes only to the deployment that confi
     await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS)
     const before = made.many()
     await click(button('Share 2'))
-    await flush()
+    // The tap waits for a status() answer asked after the change (at the pace).
+    await act(async () => void (await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS)))
     expect(made.many()).toBe(before)
     expect(done).not.toHaveBeenCalled()
     expect(text()).toContain('Who will see it: everyone on K00001 (stand-in).')

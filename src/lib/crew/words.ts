@@ -277,6 +277,12 @@ export function importAskLines(input: { stays: boolean; manyStaying?: string }):
   ]
 }
 
+/** Said when an import's marks went unasked about because the crew app didn't answer. */
+export function unaskedWords(n: number): string {
+  const them = n === 1 ? 'the mark you brought in' : `the ${n} marks you brought in`
+  return `The crew app didn’t answer, so you weren’t asked about sharing ${them}. ${n === 1 ? 'It isn’t' : 'None of them is'} shared; to share ${n === 1 ? 'it' : 'them'}: Layers → Crew → Share with crew.`
+}
+
 /** On a mark's sheet: brought in, so not shared by itself though its kind is kept. */
 export function importedSheetLine(many: string): string {
   return `This one came onto this phone from ${BROUGHT_IN_FROM}, so it isn’t shared by itself, though your ${many} are kept shared. Share it here if the crew should have it.`
@@ -344,6 +350,8 @@ export function stoppedKindWords(out: { stopped: number; waiting: number; notCon
 
 /** What sharing all of a kind came to, item by item: which went, and why the rest didn't, in the app's words; those never tried, and why. */
 export function kindOutcomeWords(out: {
+  /** Why nothing (more) went, when something stopped it: said when nothing else is. */
+  message?: string
   taken: number
   waiting: number
   notConfirmed: number
@@ -362,8 +370,9 @@ export function kindOutcomeWords(out: {
     const why = out.refused[0].message
     words += `${words ? ' ' : ''}${out.refused.length} not shared: ${why}`
   }
-  // Never "nothing new" while something asked about wasn't tried.
+  // Never "nothing new" while something asked about wasn't tried, or when nothing was sent for a reason: the reason.
   if (out.notTried) words += `${words ? ' ' : ''}${out.notTried} not tried: ${out.notTriedWhy ?? 'the crew app stopped taking them.'}`
+  if (!words && out.message) return out.message
   return words || 'Nothing new to share.'
 }
 
