@@ -804,8 +804,8 @@ describe('danger trees stay; anyone on the crew can mark one safe, and back', ()
 
   it('how long a change waited: a number only on the page it was made on, with the steady count and the clock agreeing; never negative, at most a week; else null', () => {
     const note = { id: 'c1', item: 't1', to: 'safe' as const, tappedAt: T0, mono: 1000, page: 'p1', state: 'sending' as const }
-    // The same page, the two agreeing: the steady count.
-    expect(waitedFor(note, { page: 'p1', mono: 61_000, clock: T0 + 60_400 })).toBe(60_000)
+    // The same page, the two agreeing: the larger of the two.
+    expect(waitedFor(note, { page: 'p1', mono: 61_000, clock: T0 + 60_400 })).toBe(60_400)
     // The steady count stopped while the phone slept (or the clock was set): the page can't stand behind a number.
     expect(waitedFor(note, { page: 'p1', mono: 61_000, clock: T0 + 3 * 3600_000 })).toBeNull()
     expect(waitedFor(note, { page: 'p1', mono: 61_000, clock: T0 - 999_999 })).toBeNull()
@@ -878,7 +878,8 @@ describe('the proof rules hold for marks as for tracks', () => {
     const { shareStateLine } = await import('../src/lib/crew/words')
     const view = made.crew.view(moved)
     expect(view).toMatchObject({ kind: 'shared', state: 'sending', changed: true })
-    expect(shareStateLine(view as Extract<typeof view, { kind: 'shared' }>, null)).toMatch(/goes again, as it is now, when you close this sheet/)
+    expect(shareStateLine(view as Extract<typeof view, { kind: 'shared' }>, null)).toBe('Not confirmed: the crew app hasn’t said it has this.')
+    expect(made.crew.editOutcome(moved, (view as Extract<typeof view, { kind: 'shared' }>).record)).toEqual({ will: 'go' })
     made.standin.setMode('signal')
     made.crew.setFeatures([moved], [])
     made.crew.refresh('online')

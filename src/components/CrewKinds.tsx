@@ -81,7 +81,8 @@ export function CrewKindsSheet({ session, onClose }: { session: CrewSession; onC
 
   // snap is read so this redraws with the session.
   const here = snap && session.kindsHere()
-  const kinds = sortKinds(here.keys())
+  // Every kind kept shared has its row and its off switch, whatever is on the map now or the crew app takes.
+  const kinds = sortKinds(new Set([...here.keys(), ...session.keptKinds()]))
   const unshareable = session.unshareable()
   const canShare = status !== 'asking' && status !== null && status.canShare
   const hasTracks = here.has(TRACK_KIND)
@@ -113,7 +114,7 @@ export function CrewKindsSheet({ session, onClose }: { session: CrewSession; onC
       .join(' ')
     setSaid((prev) => ({ ...prev, [kind]: { text: words, error: out.notConfirmed > 0 || !!out.unsaved } }))
   }
-  const pause = snap && session.keptPause()
+
 
   const sheet = (
     <div className="sheet-wrap over-sheets crew-confirm-wrap">
@@ -164,10 +165,11 @@ export function CrewKindsSheet({ session, onClose }: { session: CrewSession; onC
               <KindRow
                 key={kind}
                 kind={kind}
-                first={here.get(kind)![0]}
+                first={here.get(kind)?.[0]}
                 summary={session.kindSummary(kind)}
-                canKeep={isMarkKind(kind) && keepsNew(session)}
-                pause={pause}
+                canKeep={isMarkKind(kind) && keepsNew(session) && session.takesType(kindSymbol(kind))}
+                pause={session.keptPauseFor(kind)}
+                heldAbove={snap.keptHeld}
                 canShare={canShare && !snap.recordsUnreadable}
                 busy={busy === kind}
                 armed={armed}
@@ -273,7 +275,10 @@ function confirmAction(kind: string, session: CrewSession): string {
 
 interface RowProps {
   kind: string
-  first: Parameters<typeof FeatureIcon>[0]['feature']
+  /** One of the kind on the map, for its icon; none when none is (a kind kept shared all the same). */
+  first?: Parameters<typeof FeatureIcon>[0]['feature']
+  /** The hold already said at the top of the screen: not said again in the row. */
+  heldAbove: string | null
   summary: KindSummary
   canKeep: boolean
   /** Why nothing kept shared goes by itself now (session.keptPause()), or null. */
@@ -301,10 +306,15 @@ function standing(s: KindSummary): string {
   if (s.cant) parts.push(`${s.cant} can’t be shared`)
   if (s.notHere) parts.push(`${s.notHere} more shared that ${s.notHere === 1 ? 'isn’t' : 'aren’t'} on your map now`)
   if (s.retyped) parts.push(`${s.retyped} more shared as this type that you’ve since given another type here`)
+  if (s.retypedHere)
+    parts.push(
+      `${s.retypedHere} shared as ${s.retypedHere === 1 ? 'a danger tree before you gave it' : 'danger trees before you gave them'} this type, so the crew still has ${s.retypedHere === 1 ? 'it' : 'them'} as ${s.retypedHere === 1 ? 'a danger tree' : 'danger trees'}`,
+    )
+  if (!s.total && !parts.length) return 'None on your map now'
   return parts.join(', ') || 'None shared'
 }
 
-function KindRow({ kind, first, summary, canKeep, pause, canShare, busy, armed, said, onShare, onArm, onStop }: RowProps) {
+function KindRow({ kind, first, heldAbove, summary, canKeep, pause, canShare, busy, armed, said, onShare, onArm, onStop }: RowProps) {
   const label = kindLabel(kind)
   const keepNew = summary.kept
   const live = summary.sent + summary.waiting + summary.notConfirmed + summary.notHere + summary.retyped > 0
@@ -316,7 +326,7 @@ function KindRow({ kind, first, summary, canKeep, pause, canShare, busy, armed, 
     <li className="crew-kind" data-crew-kind={kind}>
       <div className="crew-kind-top">
         <span className="crew-kind-icon" aria-hidden="true">
-          <FeatureIcon feature={first} />
+          {first ? <FeatureIcon feature={first} /> : <SymbolIcon symbol={kind === TRACK_KIND ? null : kindSymbol(kind)} />}
         </span>
         <span className="crew-kind-name">
           {label} · {summary.total}
@@ -324,7 +334,11 @@ function KindRow({ kind, first, summary, canKeep, pause, canShare, busy, armed, 
       </div>
       <div className="crew-note" role="status">
         {standing(summary)}.
-        {keepNew ? ` ${keptLine(many, pause)}` : ''}
+        {keepNew
+          ? pause && pause === heldAbove
+            ? ` Your ${many} are kept shared on this deployment, but none goes now (see above).`
+            : ` ${keptLine(many, pause)}`
+          : ''}
         {summary.ended ? ' Kept shared on another deployment, so that ended: new ones aren’t shared now.' : ''}
       </div>
       {summary.stays && live && <div className="crew-note">{staysWords(many)}</div>}
@@ -400,8 +414,9 @@ export function TreeConditionControls({
     setAsking(false)
     const out = again ? await session.retryChange(again) : await session.changeCondition(itemId, target)
     const words = changeOutcomeWords(target, out)
-    // A note says it from now on; only what no note says is said here.
-    setSaid(session.pendingChange(itemId) ? null : words)
+    // A note says it from now on; only what no note says is said here, and a refusal (of a Try again too) always.
+    const refusal = !out.ok && !!out.code && !['no-answer', 'nonsense', 'broken'].includes(out.code)
+    setSaid(session.pendingChange(itemId) && !refusal ? null : words)
   }
   const takeBack = async (id: string) => {
     const out = await session.cancelChange(id)
@@ -411,21 +426,23 @@ export function TreeConditionControls({
     <div className="crew-section crew-condition" data-crew-condition>
       {note && (
         <div className="crew-note" role="status">
-          {pendingChangeWords(note.to, note.state, busy)}
+          {pendingChangeWords(note.to, note.state, busy, !!note.unconfirmed)}
           {/* The crew app's own words for a refusal of the join's, cleaned in bridge.ts. */}
           {note.refused ? <span> {refusedWords(note.refused)}</span> : null}
         </div>
       )}
-      {note && !busy && (note.state === 'sending' || note.state === 'waiting') && (
+      {note && !busy && (note.state === 'sending' || note.state === 'waiting' || note.state === 'unsure') && (
         <div className="crew-actions">
-          {note.state === 'sending' && (
+          {(note.state === 'sending' || note.state === 'unsure') && (
             <button className="btn" onClick={() => void change(note.to, note.id)}>
               Try again
             </button>
           )}
-          <button className="btn" onClick={() => void takeBack(note.id)}>
-            Don’t send this change
-          </button>
+          {note.state !== 'unsure' && (
+            <button className="btn" onClick={() => void takeBack(note.id)}>
+              Don’t send this change
+            </button>
+          )}
         </div>
       )}
       {note && (note.state === 'refused' || note.state === 'overruled') && (

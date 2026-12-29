@@ -14,7 +14,7 @@ import {
   LONG_WAITS,
   DANGER_TREE_NOTE,
   MARK_DELETES,
-  MARK_EDITS,
+  markEditsWords,
   MARK_WHAT_IS_SENT,
   MARK_WHERE,
   staysWords,
@@ -80,7 +80,7 @@ const aboutOf = (view: ShareView) => (view.kind === 'shared' ? `${view.record.id
 export function markConfirmLines(type: string, many: string): string[] {
   return [
     MARK_WHAT_IS_SENT,
-    MARK_EDITS,
+    markEditsWords(isStayingType(type)),
     isStayingType(type) ? staysWords(many) : MARK_DELETES,
     ...(type === 'danger-tree' ? [DANGER_TREE_NOTE] : []),
     MARK_WHERE,
@@ -109,6 +109,18 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
   const say = (text: string, error: boolean) => setSaid({ text, error, about: aboutOf(session.view(feature)) })
   const stop = async (id: string) => {
     disarm()
+    if (isMark) {
+      // Every version of this mark on this deployment (a move with no signal can leave two), and nothing of it goes again by itself.
+      const all = await session.stopMark(feature.id)
+      if (!all.ok) {
+        // The crew app's own words for a refusal of the join's (cleaned in bridge.ts), else ours.
+        const appWords = all.code === 'no-answer' ? undefined : all.message
+        say(appWords ?? 'The crew app didn’t answer, so stopping isn’t confirmed: the crew may still have it. Stop again.', true)
+      }
+      else if (all.waiting) say('Stopping: the crew app does it when it has signal.', false)
+      else say(stays ? 'Taken off for the crew. It stays on your map.' : 'Stopped sharing. The crew no longer gets this mark.', false)
+      return
+    }
     // Tapped here: a mark whose kind is kept shared is left out of it from now on.
     const out = await session.stopSharing(id, { byPerson: true })
     if (!out.ok) say(out.code === 'no-answer' ? 'The crew app didn’t answer, so stopping isn’t confirmed.' : out.message, true)
@@ -210,11 +222,11 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
         </div>
         {isMark && view.kept && live && <div className="crew-note">Kept shared with your {kindName} on this deployment.</div>}
         {isMark && live && <div className="crew-note">The crew gets its type, place and time; its name and notes stay on this phone.</div>}
-        {changed && live && isMark && !view.changeRefused && !view.retyped && (
-          <div className="crew-note">Changed: the crew gets it as it is now when you close this sheet.</div>
-        )}
+        {changed && live && isMark && !view.changeRefused && !view.retyped && <EditLine outcome={session.editOutcome(feature, record)} />}
         {changed && live && isMark && view.changeRefused && (
-          <div className="crew-note">Your change couldn’t be sent: {view.changeRefused} The crew has it as it was.</div>
+          <div className="crew-note">
+            Your change couldn’t be sent: {view.changeRefused} {sent ? 'The crew has it as it was.' : 'What you shared before stays as it was.'}
+          </div>
         )}
         {changed && live && !isMark && (
           <div className="crew-note">
@@ -226,8 +238,21 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
         {live && isMark && !stays && <div className="crew-note">Deleting it stops sharing it with the crew too.</div>}
         {live && stays && view.retyped && (
           <div className="crew-note" role="status">
-            You gave this pin another type on this phone. The crew still has it as a danger tree where you shared it: changing its type here
-            doesn’t change it for them. For the crew, mark it safe or take it off for the crew below.
+            {view.condition ? (
+              <>
+                You gave this pin another type on this phone. The crew’s list still has it as{' '}
+                {view.condition.state === 'safe' ? 'a safe tree' : 'a danger tree'} where you shared it: changing its type here doesn’t change it
+                for them.{' '}
+                {view.canChange
+                  ? `For the crew, ${session.conditionShownFor(view) === 'safe' ? 'mark it a danger tree again' : 'mark it safe'} or take it off for the crew below.`
+                  : 'To take it off for the crew, use the button below.'}
+              </>
+            ) : (
+              <>
+                You gave this pin another type on this phone. What you shared was a danger tree, and changing its type here doesn’t change what goes
+                to the crew. To take it off for the crew, use the button below.
+              </>
+            )}
           </div>
         )}
         {live && stays && <div className="crew-note">{staysWords(kindName)} To take this one off for everyone, use the button below.</div>}
@@ -327,6 +352,23 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
           }}
         />
       )}
+    </div>
+  )
+}
+
+/** What closing a changed mark's sheet will do, said as it is. */
+function EditLine({ outcome }: { outcome: ReturnType<CrewSession['editOutcome']> }) {
+  if (outcome.will === 'go') return <div className="crew-note">Changed: the crew gets it as it is now when you close this sheet.</div>
+  if (outcome.will === 'wait')
+    return (
+      <div className="crew-note">
+        Changed: what you shared stays as it was for now. It goes as it is now once the crew app can share again: {outcome.why}
+      </div>
+    )
+  return (
+    <div className="crew-note">
+      Changed here, and this version won’t go to the crew: {outcome.why} What you shared stays as it was; to take it off for the crew, stop
+      sharing it.
     </div>
   )
 }
@@ -527,7 +569,7 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
       {/* Plain while it is on: what goes to the crew by itself. */}
       {session.keptKinds().map((k) => (
         <div className="meta crew-more crew-kept-on" role="status" key={`kept-${k}`}>
-          {keptLine(kindWords(k), session.keptPause())}
+          {keptLine(kindWords(k), session.keptPauseFor(k))}
         </div>
       ))}
       <div className="layer-row">

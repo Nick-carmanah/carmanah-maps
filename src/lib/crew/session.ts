@@ -93,6 +93,9 @@ export const MAX_DRAWN_MARKS = 500
 export const FULL_WAY_OUT = 'To make room, stop sharing one of your tracks: Layers → Crew tracks → Shared by you.'
 /** The same for marks: no number of ours, only the app's words before it. */
 export const FULL_WAY_OUT_MARKS = 'To make room, stop sharing some of your marks: Layers → Crew → Share with crew.'
+/** After a passing refusal (`unavailable`) of what goes by itself, the first wait before trying again, and the longest. */
+export const HOLD_WAIT_MIN_MS = 30_000
+export const HOLD_WAIT_MAX_MS = 15 * 60_000
 /** Refusals that hold for every item, not only the one refused: nothing more is sent by itself after one. */
 const FOR_ALL = ['full', 'not-on-a-crew', 'not-allowed', 'unavailable']
 
@@ -115,7 +118,7 @@ export interface DrawnMark {
 const LIVE: readonly ShareState[] = ['sending', 'waiting', 'sent']
 const isLive = (r: ShareRecord) => LIVE.includes(r.state) && !r.refused
 /** A change on its way or stored and not yet in a list: this phone shows a change to danger ahead of the list. */
-const isOpen = (n: ChangeNote) => n.state === 'sending' || n.state === 'waiting' || n.state === 'stored'
+const isOpen = (n: ChangeNote) => n.state === 'sending' || n.state === 'waiting' || n.state === 'stored' || n.state === 'unsure'
 /** A change said until the person dismisses it: refused, or stored and overruled by the list. */
 const isSaid = (n: ChangeNote) => n.state === 'refused' || n.state === 'overruled'
 
@@ -304,6 +307,8 @@ export interface KindSummary {
   elsewhere: number
   /** Shared as this type (a danger tree) and since given another type on this phone: the crew's stays as it was. */
   retyped: number
+  /** Of this type here, shared as a danger tree before they were given this type: the crew still has them as danger trees. */
+  retypedHere: number
 }
 
 /** One item an "all of a kind" didn't share: which, and the crew app's words (or ours). */
@@ -446,6 +451,11 @@ export class CrewSession {
   private heldCode: string | null = null
   /** What goes by itself was held back for want of a status() answer: it runs again when one comes. */
   private autoNeedsStatus = false
+  /** Passing refusals (`unavailable`) in a row of what goes by itself: each waits longer before the next try, up to HOLD_WAIT_MAX_MS. */
+  private passingTries = 0
+  /** Not before then is a passing hold lifted by itself; a timer asks status() again then. */
+  private retryAt: number | null = null
+  private retryTimer: ReturnType<typeof setTimeout> | null = null
   private readonly statusPacer: Pacer
   private readonly waitingPacer: Pacer
   private readonly listPacer: Pacer
@@ -496,9 +506,10 @@ export class CrewSession {
   private waitingSeq = 0
   /** The waiting() count of the answer in hand. */
   private waitingAnswerSeq = 0
-  /** On this page: the list count when each change was stored, and the waiting() count when each was handed over. */
+  /** On this page: the list count when each change was stored (or became unsure), the waiting() count and list count when each was handed over. */
   private readonly storedSeq = new Map<string, number>()
   private readonly handedSeq = new Map<string, number>()
+  private readonly handedListSeq = new Map<string, number>()
   /** This page, among others the person opens: a change made on it is timed by the page's own steady count. */
   private readonly pageId: string
   private readonly changeStore: ChangeStore
@@ -644,6 +655,7 @@ export class CrewSession {
     this.waitingPacer.stop()
     this.listPacer.stop()
     if (this.bodiesTimer) clearTimeout(this.bodiesTimer)
+    if (this.retryTimer) clearTimeout(this.retryTimer)
     this.listeners.clear()
   }
 
@@ -727,7 +739,9 @@ export class CrewSession {
         const marksBefore = this.takesMarks
         this.set({ status, statusProblem: null, kinds: status.kinds })
         // Held by something passing (no signal to the server, not able to share for a while): lifted once the crew app says it can share.
-        if (this.snap.keptHeld && status.canShare && (this.heldCode === 'unavailable' || !could)) this.liftHold()
+        // A passing one only once its wait is up (a timer asks again then), so a refusing server isn't asked again and again.
+        const waitedOut = this.retryAt === null || this.now() >= this.retryAt
+        if (this.snap.keptHeld && status.canShare && ((this.heldCode === 'unavailable' && waitedOut) || (this.heldCode !== 'unavailable' && !could))) this.liftHold()
         else if (this.autoNeedsStatus && status.canShare) {
           this.autoNeedsStatus = false
           this.runAuto()
@@ -1213,7 +1227,7 @@ export class CrewSession {
       void this.changeStore.put(next).catch(() => {})
     }
     for (const note of this.snap.changes) {
-      if (this.snap.changing.has(note.id) || note.state === 'stored' || note.state === 'overruled') continue
+      if (this.snap.changing.has(note.id) || note.state === 'stored' || note.state === 'overruled' || note.state === 'unsure') continue
       const handed = this.handedSeq.get(note.id)
       const after = handed === undefined ? note.page !== this.pageId : this.waitingAnswerSeq > handed
       if (!after) continue
@@ -1227,7 +1241,8 @@ export class CrewSession {
       } else if (queued && note.state === 'sending') {
         put({ ...note, state: 'waiting' })
       } else if (!queued && waiting.complete && note.state === 'waiting') {
-        put(this.storedNote(note))
+        // Held, and held no more: it may have gone, or not. Never "stored" without the app's `sent`; the list will say.
+        put(this.unsureNote(note))
         if (this.wantsList()) this.listPacer.ask()
       }
     }
@@ -1248,15 +1263,19 @@ export class CrewSession {
     const done = new Set<string>()
     const overruled: ChangeNote[] = []
     for (const n of this.snap.changes) {
-      if (n.state !== 'stored') continue
-      const at = this.storedSeq.get(n.id)
-      const after = at === undefined ? n.storedPage !== this.pageId : seq > at
+      if (n.state !== 'stored' && n.state !== 'unsure' && n.state !== 'sending') continue
+      if (this.snap.changing.has(n.id)) continue
+      // Asked after it was stored (or became unsure), or after it was handed over; on a later page, any list.
+      const at = n.state === 'sending' ? this.handedListSeq.get(n.id) : this.storedSeq.get(n.id)
+      const after = at === undefined ? (n.state === 'sending' ? n.page !== this.pageId : n.storedPage !== this.pageId) : seq > at
       if (!after) continue
       const there = list.items.find((i) => i.id === n.item)
       if (there) {
         // `sent` means stored, never "this is the tree now": what the list says is what stands.
         if ((there.condition?.state ?? 'danger') === n.to) done.add(n.id)
-        else overruled.push({ ...n, state: 'overruled' })
+        else if (n.state === 'stored') overruled.push({ ...n, state: 'overruled' })
+        // Not known to have gone, and the list doesn't have it: said as such (one still on its way stays, with Try again).
+        else if (n.state === 'unsure') overruled.push({ ...n, state: 'overruled', unconfirmed: true })
       } else if (list.skipped === 0 && list.crewKey !== null && !!n.crewKey && list.crewKey === n.crewKey) done.add(n.id)
     }
     if (!done.size && !overruled.length) return
@@ -1273,6 +1292,12 @@ export class CrewSession {
     void _u
     this.storedSeq.set(note.id, this.listSeq)
     return { ...rest, state: 'stored', storedAt: this.now(), storedPage: this.pageId }
+  }
+
+  /** The crew app no longer holds it, and never said `sent`: it may have gone, or not. The list says; a change to danger shows as danger meanwhile. */
+  private unsureNote(note: ChangeNote): ChangeNote {
+    this.storedSeq.set(note.id, this.listSeq)
+    return { ...note, state: 'unsure', storedPage: this.pageId }
   }
 
   private refusedNote(note: ChangeNote, code: string, message: string): ChangeNote {
@@ -1356,7 +1381,9 @@ export class CrewSession {
   /** Try again: the same change, the same id, with how long it has waited. */
   async retryChange(id: string): Promise<ChangeOutcome> {
     const note = this.snap.changes.find((n) => n.id === id)
-    if (!note || !(note.state === 'sending' || note.state === 'waiting')) return { ok: false, code: 'gone', message: 'That change isn’t waiting any more.' }
+    // Unsure too: the same id again is one change, and the app's answer then says whether it was stored.
+    if (!note || !(note.state === 'sending' || note.state === 'waiting' || note.state === 'unsure'))
+      return { ok: false, code: 'gone', message: 'That change isn’t waiting any more.' }
     return this.sendChange(note)
   }
 
@@ -1379,10 +1406,10 @@ export class CrewSession {
       return { ok: false, message: 'The crew app hasn’t taken it back yet, so it may still go.' }
     } catch (err) {
       if (crewProblem(err) === 'gone') {
-        // Not held any more: it may have gone. Until a list asked from now on says what the tree is, it is what it was (and danger, if that was the change).
-        await this.putChange(this.storedNote(note))
+        // Not held any more: it may have gone, or not. Never "stored": the list asked from now on says (danger shown meanwhile, if that was the change).
+        await this.putChange(this.unsureNote(note))
         if (this.wantsList()) this.listPacer.ask()
-        return { ok: false, message: 'The crew app no longer holds it, so it may have gone already. The crew’s list will say what the tree is now.' }
+        return { ok: false, message: 'The crew app no longer holds it, so it may have gone already, or not. The crew’s list will say what the tree is now.' }
       }
       return { ok: false, message: 'The crew app didn’t answer, so it may still go. Try again in a moment.' }
     } finally {
@@ -1405,6 +1432,7 @@ export class CrewSession {
     if (this.snap.changing.has(note.id)) return { ok: false, code: 'busy', message: 'A change of this tree is already on its way.' }
     this.setChanging(note.id, true)
     this.handedSeq.set(note.id, this.waitingSeq)
+    this.handedListSeq.set(note.id, this.listSeq)
     try {
       const answer = await this.bridge.share(changeItem(note, { page: this.pageId, mono: this.mono(), clock: this.now() }))
       if (answer.state === 'sent') {
@@ -1425,8 +1453,9 @@ export class CrewSession {
         // Refused (a tree that has taken all the changes it can, `full`, in the app's words): nothing was changed. Kept until read.
         await this.putChange(this.refusedNote(note, problem, message))
       } else if (!wasRefused(problem)) {
-        // Silence, nonsense or a fault: it may have gone. Not confirmed, kept for Try again under the same id.
-        await this.putChange({ ...note, unanswered: true })
+        // Silence, nonsense or a fault: it may have gone. Not confirmed, kept for Try again under the same id; the next list will say.
+        await this.putChange({ ...note, state: note.state === 'unsure' ? 'unsure' : note.state, unanswered: true })
+        if (this.wantsList()) this.listPacer.ask()
       }
       // Refused on a Try again after no answer: the first try may have gone, so it stays not confirmed.
       return { ok: false, code: problem, message }
@@ -1569,7 +1598,12 @@ export class CrewSession {
     const all = this.snap.records.filter((r) => r.featureId === feature.id).sort((a, b) => b.sharedAt - a.sharedAt)
     // A share the app refused is said as such, not as shared.
     const mine = all.filter((r) => !r.refused)
-    const rec = mine.find((r) => r.state !== 'removing' && r.state !== 'stopping') ?? mine[0]
+    // The deployment shown first: a note for another one only when there is none for this one.
+    const rec =
+      mine.find((r) => r.state !== 'removing' && r.state !== 'stopping' && this.onThisDeployment(r)) ??
+      mine.find((r) => this.onThisDeployment(r)) ??
+      mine.find((r) => r.state !== 'removing' && r.state !== 'stopping') ??
+      mine[0]
     const kind = kindOf(feature)
     const kept = item === 'mark' && kind && this.isKept(kind) ? this.snap.kept?.kept[kind] : undefined
     if (!rec) {
@@ -1807,6 +1841,38 @@ export class CrewSession {
     }
   }
 
+  /**
+   * Stop on a mark's sheet: every version of it this person shared on the
+   * deployment shown (one moved with no signal can have two: the one sent
+   * and the one waiting), each through remove(id). Each note keeps that the
+   * person asked to stop it, so nothing of it goes again by itself, across a
+   * reopen too. Stopped only when every one is confirmed.
+   */
+  async stopMark(featureId: string): Promise<{ ok: boolean; removed: number; waiting: number; notConfirmed: number; message?: string; code?: string }> {
+    const versions = this.snap.records
+      .filter((r) => r.featureId === featureId && recordIsMark(r) && !r.refused && this.onThisDeployment(r))
+      .sort((a, b) => b.sharedAt - a.sharedAt)
+    for (const r of versions) if (!r.stopAsked) await this.putRecord({ ...r, stopAsked: true }).catch(() => {})
+    const out = { ok: true, removed: 0, waiting: 0, notConfirmed: 0 } as { ok: boolean; removed: number; waiting: number; notConfirmed: number; message?: string; code?: string }
+    for (const r of versions) {
+      if (this.stopped) break
+      if (r.state === 'removing') {
+        out.waiting++
+        continue
+      }
+      const one = await this.stopSharing(r.id, { byPerson: true })
+      if (one.ok && one.removed) out.removed++
+      else if (one.ok) out.waiting++
+      else {
+        out.ok = false
+        out.notConfirmed++
+        out.message ??= one.message
+        if (one.code) out.code ??= one.code
+      }
+    }
+    return out
+  }
+
   // ---- by kind (kinds.ts) ----
 
   /** The person's own things, and which are open in a sheet (the Mark sheet, a pin's sheet): App tells, on every change. */
@@ -1832,6 +1898,9 @@ export class CrewSession {
         const item = list.items.find((i) => i.id === rec.id && i.by.me && i.state === 'sent')
         if (!item || this.conditionShown(item) !== 'safe') continue
         const f = this.features.find((x) => x.id === rec.featureId)
+        // Only while the pin is still the version shared (same place and type) and that is its newest note: a moved or retyped pin is another thing.
+        if (!f || rec.fingerprint !== this.fingerprintOf(f)) continue
+        if (this.snap.records.some((r) => r.featureId === rec.featureId && r.id !== rec.id && r.sharedAt > rec.sharedAt && !r.refused)) continue
         const p = f && isMark(f) ? (f.coordinates as number[]) : null
         if (p && Number.isFinite(p[0]) && Number.isFinite(p[1])) out.push({ id: rec.id, position: [p[0], p[1]] })
       }
@@ -1925,13 +1994,14 @@ export class CrewSession {
       pending: this.pendingOf(kind),
       elsewhere: 0,
       retyped: 0,
+      retypedHere: 0,
     }
     const records = this.recordsOfKind(kind)
     const ours = records.filter((r) => this.onThisDeployment(r))
     for (const f of things) {
-      // A danger tree given this type here is still the crew's danger tree: not shareable as this type.
+      // A danger tree given this type here is still the crew's danger tree: not shareable as this type, and said as such.
       if (this.snap.records.some((r) => r.featureId === f.id && isLive(r) && retypedStaying(r, f))) {
-        out.cant++
+        out.retypedHere++
         continue
       }
       const mine = ours.filter((r) => r.featureId === f.id).sort((a, b) => b.sharedAt - a.sharedAt)
@@ -2196,6 +2266,8 @@ export class CrewSession {
             for (const answer of answers) {
               const { rec, f } = recs.get(answer.id)!
               if ('state' in answer) {
+                // Taken: the wait after passing refusals starts again from the shortest.
+                this.passingTries = 0
                 await this.putRecord({ ...rec, state: answer.state, ...(key ? { crewKey: key } : {}) }).catch(() => {})
                 if (answer.state === 'sent') out.taken++
                 else out.waiting++
@@ -2212,6 +2284,7 @@ export class CrewSession {
             const [{ rec, f }] = [...recs.values()]
             try {
               const answer = await this.bridge.share(items[0])
+              this.passingTries = 0
               const key = this.key
               await this.putRecord({ ...rec, state: answer.state, ...(key ? { crewKey: key } : {}) }).catch(() => {})
               if (answer.state === 'sent') out.taken++
@@ -2263,8 +2336,39 @@ export class CrewSession {
 
   /** Nothing more goes by itself until this is lifted: the crew app's words, and its code (a passing one lifts by itself). */
   private hold(message: string, code: string): void {
+    // One try is one hold, however many items of it were refused.
+    const already = !!this.snap.keptHeld && this.heldCode === code
     this.heldCode = code
     this.set({ keptHeld: message })
+    if (code === 'unavailable' && !already) {
+      // Passing: tried again by itself after a wait that grows each time in a row (30 s, 1 min, 2 min, … up to 15 min).
+      this.passingTries++
+      const wait = Math.min(HOLD_WAIT_MIN_MS * 2 ** (this.passingTries - 1), HOLD_WAIT_MAX_MS)
+      this.retryAt = this.now() + wait
+      if (this.retryTimer) clearTimeout(this.retryTimer)
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null
+        this.statusPacer.ask()
+      }, wait)
+    }
+  }
+
+  /**
+   * What closing a changed mark's sheet will do with its new version: go
+   * (`go`), wait until the crew app can share (`wait`, with why), or never go
+   * by itself (`never`, with why: a type that can't be shared, a stop the
+   * person asked for, another deployment). A retyped danger tree is `never`
+   * with no words: its sheet says that itself.
+   */
+  editOutcome(feature: UserFeature, rec: ShareRecord): { will: 'go' } | { will: 'wait' | 'never'; why: string } {
+    if (retypedStaying(rec, feature)) return { will: 'never', why: '' }
+    if (rec.stopAsked) return { will: 'never', why: 'You asked to stop sharing it.' }
+    if (!this.onThisDeployment(rec)) return { will: 'never', why: 'It was shared on another deployment.' }
+    const problem = this.problemOf(feature)
+    if (problem) return { will: 'never', why: problem }
+    const pause = this.autoPause()
+    if (pause) return { will: 'wait', why: pause }
+    return { will: 'go' }
   }
 
   /** Lift a hold: shares refused for it are tried again; the rest stay said. */
@@ -2281,8 +2385,10 @@ export class CrewSession {
     this.runAuto()
   }
 
-  /** "Try again" after a hold (room made, signal back): what is kept shared goes on. */
+  /** "Try again" after a hold (room made, signal back): what is kept shared goes on now, and the wait starts again from the shortest. */
   resumeKept(): void {
+    this.passingTries = 0
+    this.retryAt = null
     if (this.snap.keptHeld) this.liftHold()
   }
 
@@ -2292,6 +2398,18 @@ export class CrewSession {
    */
   keptPause(): string | null {
     if (!this.anyKept()) return null
+    return this.autoPause()
+  }
+
+  /** Why nothing of this kept kind goes by itself just now (its type not taken by the crew app, or keptPause()); null while it goes. */
+  keptPauseFor(kind: string): string | null {
+    if (isMarkKind(kind) && !this.takesType(kindSymbol(kind)))
+      return this.noTypeList ? 'the crew app on this phone hasn’t said which kinds of mark it takes.' : `the crew app on this phone doesn’t take ${kindWords(kind)} now.`
+    return this.keptPause()
+  }
+
+  /** Why nothing goes by itself just now (a kind kept, a change followed), in plain words; null while it may. */
+  private autoPause(): string | null {
     if (this.snap.keptHeld) return this.snap.keptHeld
     if (this.snap.recordsUnreadable || !this.recordsRead) return 'the phone can’t read what you’ve shared just now.'
     const st = this.snap.status
@@ -2490,6 +2608,8 @@ export class CrewSession {
       if (newest.fingerprint === now || this.autoTried.get(f.id) === now || this.problemOf(f)) continue
       // A shared danger tree given another type here: the crew's tree is left as it is (marked safe or taken off for the crew, on purpose).
       if (retypedStaying(newest, f)) continue
+      // The person asked to stop it: nothing of it goes again by itself.
+      if (newest.stopAsked) continue
       // Shared on another deployment than the one shown: nothing goes by itself.
       if (!newest.crewKey || newest.crewKey !== this.statusKey) continue
       if (!this.autoAllowed()) return

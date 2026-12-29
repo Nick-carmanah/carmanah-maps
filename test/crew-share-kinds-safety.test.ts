@@ -20,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCrewStandin, type StandinOptions } from '../dev/crew-share-standin'
 import { readList, wrapBridge } from '../src/lib/crew/bridge'
 import { memoryKindStore, type KindSettings, type KindStore } from '../src/lib/crew/kinds'
-import { CrewSession, LIST_EVERY_MS, MAX_DRAWN_MARKS, STATUS_EVERY_MS, type CrewSessionOptions } from '../src/lib/crew/session'
+import { CrewSession, HOLD_WAIT_MIN_MS, LIST_EVERY_MS, MAX_DRAWN_MARKS, STATUS_EVERY_MS, type CrewSessionOptions } from '../src/lib/crew/session'
 import { memoryShareStore, type ShareRecord } from '../src/lib/crew/shares'
 import { markShareProblem, MARK_TYPES } from '../src/lib/crew/mark-item'
 import { memoryChangeStore, readChangeNote, waitedFor, type ChangeNote } from '../src/lib/crew/condition'
@@ -309,7 +309,8 @@ describe('how long a change waited: only a number the page can stand behind', ()
     const note = { id: 'c1', item: 't1', to: 'safe' as const, tappedAt: T0, mono: 0, page: 'p1', state: 'sending' as const }
     // Five minutes by the steady count, three hours by the clock: an old change claiming to be new. Not trusted.
     expect(waitedFor(note, { page: 'p1', mono: 300_000, clock: T0 + 3 * 3600_000 })).toBeNull()
-    expect(waitedFor(note, { page: 'p1', mono: 300_000, clock: T0 + 300_500 })).toBe(300_000)
+    // Agreeing: the larger of the two, so a change never claims to be newer than it is.
+    expect(waitedFor(note, { page: 'p1', mono: 300_000, clock: T0 + 300_500 })).toBe(300_500)
   })
 
   it('§16.9 says the number covers only the time before the page handed the change over; the script adds its own queue', () => {
@@ -355,8 +356,8 @@ describe('a shared danger tree given another type on the maker’s phone', () =>
       root.render(createElement(CrewShareSection, { feature: retyped, view: made.crew.view(retyped), session: made.crew, status: made.crew.state.status })),
     )
     await flush()
-    expect(text()).toContain('The crew still has it as a danger tree where you shared it')
-    expect(text()).toContain('mark it safe or take it off for the crew below')
+    expect(text()).toContain('The crew’s list still has it as a danger tree where you shared it')
+    expect(text()).toContain('For the crew, mark it safe or take it off for the crew below')
     expect(text()).not.toContain('the crew gets it as it is now when you close this sheet')
     expect(button('Mark it safe for the crew…')).toBeTruthy()
     expect(button('Take it off for the crew')).toBeTruthy()
@@ -614,7 +615,8 @@ describe('a kind kept shared is said as going only while it goes', () => {
     expect(made.crew.state.keptHeld).toBeTruthy()
     made.standin.setMode('signal')
     made.crew.refresh('online')
-    await vi.advanceTimersByTimeAsync(3 * STATUS_EVERY_MS)
+    // After a passing refusal the first automatic try waits HOLD_WAIT_MIN_MS.
+    await vi.advanceTimersByTimeAsync(HOLD_WAIT_MIN_MS + 3 * STATUS_EVERY_MS)
     expect(made.crew.state.keptHeld).toBeNull()
     expect(made.mine()).toHaveLength(2)
   })

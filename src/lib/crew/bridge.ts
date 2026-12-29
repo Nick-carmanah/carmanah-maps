@@ -136,8 +136,11 @@ export interface CrewListItem {
   condition?: CrewCondition
   /** The crew app says this person may change its condition (danger ↔ safe). */
   canChange?: boolean
-  /** `left`: its maker is no longer on the crew (no name, no key from the app). */
-  /** `noName`: no name came with it (none given, or `left`: the crew app says it is no longer available at all). */
+  /**
+   * `left`: no name and no key to go by: `by: { left: true }` (the name is no
+   * longer available at all), or a mark that came without a usable key. Never
+   * this person's own. `noName`: no name to show (said as "no name given").
+   */
   by: { label: string; key: string; me: boolean; left?: boolean; noName?: boolean }
   sharedAt: number | null
   madeAt: number | null
@@ -337,7 +340,9 @@ function readListItem(value: unknown, now: number): CrewListItem | null {
   const by = field(value, 'by')
   // A maker whose name is no longer available comes with no name and no key (§16.9): kept, as such.
   const left = field(by, 'left') === true
-  const key = opaqueKey(field(by, 'key')) ?? (left ? LEFT_KEY : undefined)
+  const given = opaqueKey(field(by, 'key'))
+  // A mark never vanishes for a missing or unreadable `by`: shown as no name given, never as this person's own. A track as first agreed.
+  const key = given ?? (left || kind === 'mark' ? LEFT_KEY : undefined)
   if (!id || !kind || !key) return null
   const type = field(value, 'type')
   const symbol = kind === 'mark' && isMarkType(type) ? type : ''
@@ -346,7 +351,7 @@ function readListItem(value: unknown, now: number): CrewListItem | null {
     kind,
     symbol,
     ...(hasCondition(symbol) ? { condition: readCondition(value, now), canChange: field(value, 'canChange') === true } : {}),
-    by: byOf(by, left, key),
+    by: byOf(by, left || !given, key),
     sharedAt: isoTime(field(value, 'sharedAt'), now),
     madeAt: isoTime(field(value, 'madeAt'), now),
     state: cleanId(field(value, 'state')) ?? '',
@@ -386,14 +391,18 @@ function readCondition(value: unknown, now: number): CrewCondition {
 }
 
 
-/** Who, as the list says: their name as text, or "no name given" (never empty, never guessed). */
-function byOf(by: unknown, left: boolean, key: string): CrewListItem['by'] {
-  const label = left ? undefined : cleanText(field(by, 'label'), LABEL_MAX)
+/**
+ * Who, as the list says: their name as text, or "no name given" (never
+ * empty, never guessed). `nameless`: `left: true`, or a mark with no usable
+ * key: never this person's own, and no name shown.
+ */
+function byOf(by: unknown, nameless: boolean, key: string): CrewListItem['by'] {
+  const label = nameless ? undefined : cleanText(field(by, 'label'), LABEL_MAX)
   return {
-    label: label ?? (left ? NO_NAME_LABEL : 'A crew-mate'),
+    label: label ?? (nameless ? NO_NAME_LABEL : 'A crew-mate'),
     key,
-    me: !left && field(by, 'me') === true,
-    ...(left ? { left: true } : {}),
+    me: !nameless && field(by, 'me') === true,
+    ...(nameless ? { left: true } : {}),
     ...(label ? {} : { noName: true }),
   }
 }

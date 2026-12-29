@@ -38,6 +38,8 @@
 /** 1 to 7 as above; null for a layer a tap doesn't open. */
 export function tapRank(layerId: string): number | null {
   if (layerId.endsWith('-label')) return null
+  // The small safe tree beside the person's own pin only says what the crew's list says: a tap opens the pin under it.
+  if (layerId === 'crew-own-safe') return null
   if (layerId === 'uf-pts' || layerId === 'uf-sym') return 1
   if (layerId.startsWith('ref-') || layerId.startsWith('crew-mark-')) return 2
   if (layerId === 'live-pts') return 3

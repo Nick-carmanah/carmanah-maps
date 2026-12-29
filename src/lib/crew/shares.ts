@@ -55,6 +55,12 @@ export interface ShareRecord {
    * list is for this key, and never when the note has none.
    */
   crewKey?: string
+  /**
+   * The person tapped Stop on this mark: nothing of it goes again by itself
+   * (a change followed, its kind kept shared), whatever the stop came to,
+   * across a reopen too.
+   */
+  stopAsked?: boolean
 }
 
 export const shareKey = (id: string) => `${SHARES_KEY}/${id}`
@@ -87,6 +93,7 @@ export function readShareRecord(raw: unknown): ShareRecord | null {
     fingerprint,
     ...(replaces ? { replaces } : {}),
     ...(crewKey ? { crewKey } : {}),
+    ...(field(raw, 'stopAsked') === true ? { stopAsked: true } : {}),
   }
 }
 

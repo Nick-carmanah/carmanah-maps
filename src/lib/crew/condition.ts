@@ -64,11 +64,16 @@ export interface ChangeNote {
    *          after that, so a change back to danger never reads safe again
    *          from an older list.
    * refused: not made; the crew app's words, kept until the person dismisses them.
-   * overruled: stored, but a list asked after says the tree is otherwise
-   *          (`sent` means stored, never "this is the tree now"): said
-   *          plainly until the person dismisses it.
+   * unsure:  the crew app held it and holds it no more, or a take-back was
+   *          answered `gone`, without ever answering `sent`: it may have
+   *          gone, or not; the list asked after says.
+   * overruled: stored (or unsure), but a list asked after says the tree is
+   *          otherwise (`sent` means stored, never "this is the tree now"):
+   *          said plainly until the person dismisses it.
    */
-  state: 'sending' | 'waiting' | 'stored' | 'refused' | 'overruled'
+  state: 'sending' | 'waiting' | 'stored' | 'refused' | 'overruled' | 'unsure'
+  /** Overruled while never confirmed stored (it was unsure): the words say it may not have reached the crew app. */
+  unconfirmed?: boolean
   /** The crew app's code and words, for a refused one. */
   refused?: { code: string; message: string }
   /** When it was stored (the phone's clock), and on which page. */
@@ -82,26 +87,28 @@ export interface ChangeNote {
 
 /** Most a change may say it waited: a week. Past that the page can't stand behind the number. */
 export const WAITED_MAX_MS = 7 * 24 * 3600_000
-/** How far the page's steady count and the phone's clock may disagree before the number isn't trusted. */
+/** How far the page's steady count and the phone's clock may disagree before the number isn't trusted: flat, whatever the time waited. */
 export const WAITED_TOLERANCE_MS = 2_000
 
 /**
  * How long this change waited on the phone before the page handed it to the
  * crew app's script, only when the page can stand behind the number: on the
  * page it was made on, with the page's own steady count and the phone's clock
- * agreeing (a steady count can stop while a phone sleeps, a clock can be set),
- * never negative, at most a week. Otherwise null, after a reopen too: not
- * known, and the crew app lets danger stand. The time it then spends in the
- * script's own queue is the script's to add.
+ * agreeing within a flat WAITED_TOLERANCE_MS (a steady count can stop while
+ * a phone sleeps, a clock can be set), never negative, at most a week; and
+ * then the larger of the two, so a change never claims to be newer than it
+ * is. Otherwise null, after a reopen too: not known. The time it then spends
+ * in the script's own queue is the script's to add.
  */
 export function waitedFor(note: Pick<ChangeNote, 'tappedAt' | 'mono' | 'page'>, now: { page: string; mono: number; clock: number }): number | null {
   if (note.page !== now.page) return null
   const bySteady = now.mono - note.mono
   const byClock = now.clock - note.tappedAt
   if (!Number.isFinite(bySteady) || !Number.isFinite(byClock) || bySteady < 0 || byClock < 0) return null
-  if (Math.abs(bySteady - byClock) > WAITED_TOLERANCE_MS + byClock * 0.01) return null
-  if (bySteady > WAITED_MAX_MS) return null
-  return Math.round(bySteady)
+  if (Math.abs(bySteady - byClock) > WAITED_TOLERANCE_MS) return null
+  const waited = Math.max(bySteady, byClock)
+  if (waited > WAITED_MAX_MS) return null
+  return Math.round(waited)
 }
 
 /** The item to send for this change, now. */
@@ -124,7 +131,7 @@ export function readChangeNote(raw: unknown): ChangeNote | null {
   const state = field(raw, 'state')
   if (!id || !item || !CONDITIONS.includes(to as Condition)) return null
   if (typeof tappedAt !== 'number' || !Number.isFinite(tappedAt) || typeof mono !== 'number' || !Number.isFinite(mono)) return null
-  if (typeof page !== 'string' || !(state === 'sending' || state === 'waiting' || state === 'stored' || state === 'refused' || state === 'overruled')) return null
+  if (typeof page !== 'string' || !(state === 'sending' || state === 'waiting' || state === 'stored' || state === 'refused' || state === 'overruled' || state === 'unsure')) return null
   const refused = field(raw, 'refused')
   const code = cleanId(field(refused, 'code'))
   const message = field(refused, 'message')
@@ -145,6 +152,7 @@ export function readChangeNote(raw: unknown): ChangeNote | null {
     ...(typeof storedPage === 'string' ? { storedPage } : {}),
     ...(typeof crewKey === 'string' && crewKey ? { crewKey: crewKey.slice(0, 200) } : {}),
     ...(field(raw, 'unanswered') === true ? { unanswered: true } : {}),
+    ...(field(raw, 'unconfirmed') === true ? { unconfirmed: true } : {}),
   }
 }
 

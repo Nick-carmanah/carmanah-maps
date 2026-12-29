@@ -1587,14 +1587,13 @@ none of them:
 - The final limits by kind, as words the page can show (it shows the app's
   words when one refuses, and has no number of its own on screen). Working
   numbers: about 2,000 marks per person per deployment beside the 100 tracks.
-- The shapes §16.9 proposes for what is new: `kinds` in `status()`,
-  `shareMany(items)`, a mark's `type` in `list()`, a tree's `condition`,
-  `changes` (the last one stands) and `canChange` in `list()`, the change
-  item (kind `"change"`, with `waitedMs`), and a maker no longer on the crew
-  as `by: { left: true }`.
-- `list()` read whole: the page reads 1,000 entries of a list and says on
-  screen when there are more. With about 2,000 marks a person, a crew's list
-  is longer: how long a list should be read, or whether `list()` should page.
+- The shapes §16.9 proposes for what is new: `kinds` and `markTypes` in
+  `status()`, `shareMany(items)`, a mark's `type` and a new version's
+  `replaces`, a mark's `type` in `list()`, a tree's `condition`, `changes`
+  (the last one stands) and `canChange` in `list()`, the change item (kind
+  `"change"`, with `waitedMs`), and a name no longer available as
+  `by: { left: true }`. Marks whole in a paged list are the agreed direction
+  (§16.9 item 9), not built on the page yet.
 - Whether an item could name the deployment it is meant for (its `crewKey`),
   so that your script refuses one for another deployment. The page asks
   `status()` just before each batch that goes by itself and sends only on
@@ -1852,7 +1851,8 @@ page.
   Its sheet: *<who>'s Hotspot*, where, when it was marked and shared, and
   that only its type, place and time are shared. A danger tree's sheet says
   it is not a danger tree assessment. Only the types switched on are
-  fetched, one `get()` at a time; 500 are drawn: danger trees not marked
+  fetched, one `get()` at a time (until item 9 below is built: marks whole in
+  the list); 500 are drawn: danger trees not marked
   safe first (never pushed out by newer marks), then the newest. Nothing of
   anyone else's is stored.
 - **Marking a danger tree safe** (Nick, 2026-12-29: "anybody can change it
@@ -1990,7 +1990,9 @@ page.
    anything else, the item is refused. So the page asks no take-off of its
    own for an old version that was sent; one never sent it takes back first
    with `remove(id)`, and only once that is confirmed does the newer one go
-   (naming the version that was sent). A shared danger tree given another
+   (naming the version that was sent). The same id sent again, `replaces`
+   and all, answers the same as the first time, even once the version it
+   names is gone. A shared danger tree given another
    type is not sent at all (the page behaviour above). Nothing carries over
    to a new place: a tree moved starts as a danger tree.
 4. **`shareMany(items)`**: up to 100 items in one call, each with its own id.
@@ -2004,7 +2006,10 @@ page.
    as `by: { left: true }`, with no name or key; someone who has only come
    off the crew keeps their name on what they shared and changed. The page
    says neither that flag nor a missing name as *no longer on the crew*:
-   only that no name is given.
+   only that no name is given. A mark entry with no usable `by` (no `by`, or
+   no `key` in it) is still shown, as *a crew-mate (no name given)*, never as
+   this person's own: a danger tree never goes missing for a name or key. A
+   track entry without a key is left out, as first agreed.
 6. **Types that stay** with the crew, whatever their maker does, are named
    here one by one: `danger-tree`. Only its maker takes one off
    (`remove(id)`, as for every item).
@@ -2021,7 +2026,9 @@ page.
      change's who and when; anything else reads as danger. Every allowed
      change is stored, one that repeats the standing state too (two people
      marking the same tree safe both show). A tree takes a bounded number of
-     changes, then answers `full`. A change with no name (`by: {}`, or
+     changes, then answers `full` (the page reads up to 500 changes of a tree;
+     a longer list reads as danger, since its last change isn't read). A
+     change with no name (`by: {}`, or
      `by: { left: true }` for a name no longer available) is said as *a
      crew-mate (no name given)*;
    - `canChange`: this person may change it (anyone on that deployment's crew
@@ -2066,9 +2073,7 @@ page.
    geojson }` for a mark; the page reads only its point, type and
    `markedAt`. (Item 9 replaces this for marks.)
 9. **Agreed direction, not built on the page yet: marks come whole in the
-   list.** Your side limits requests per connection, and a camp on one Wi-Fi
-   is one connection, so hundreds of `get()` calls from one phone could get
-   the crew refused. So a mark's list entry will carry all of it: its point,
+   list**, so the page needs few calls. A mark's list entry will carry all of it: its point,
    `type`, `markedAt`, `by`, `sharedAt`, and for a danger tree `condition`,
    `changes` and `canChange`; `get(id)` stays for tracks. The list pages:
    about 500 entries a page, `next` in the answer, handed back by the page

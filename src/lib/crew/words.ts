@@ -102,9 +102,8 @@ export function shareStateLine(view: Extract<ShareView, { kind: 'shared' }>, sta
   switch (view.state) {
     case 'sending':
       if (view.busy) return 'Sending to the crew app…'
-      // A mark's change goes by itself, as a new version, once its sheet closes.
-      if (view.changed && view.item === 'mark')
-        return 'Not confirmed: the crew app hasn’t said it has this. It goes again, as it is now, when you close this sheet.'
+      // A changed mark: what closing its sheet does is said on its own line (it may not go at all).
+      if (view.changed && view.item === 'mark') return 'Not confirmed: the crew app hasn’t said it has this.'
       return view.changed
         ? 'Not confirmed: the crew app hasn’t said it has this. Share this version, or stop sharing it.'
         : 'Not confirmed: the crew app hasn’t said it has this. Try again, or stop sharing it.'
@@ -164,7 +163,14 @@ export const TRACK_WHAT_IS_SENT = 'What is sent for a track: the line, its start
 
 /** What changing a shared mark does. */
 export const MARK_EDITS =
-  'Move it or change its type, and the crew gets it as it is now when you close its sheet. A new name or note stays on this phone.'
+  'Move it or change its type, and the crew gets it as it is now when you close its sheet (while the crew app can share and takes that type). A new name or note stays on this phone.'
+
+/** The same for a type that stays (a danger tree): a changed type is exactly what doesn't go. */
+export const MARK_EDITS_STAYING =
+  'Move it, and the crew gets it at the new place as a new danger tree when you close its sheet. Change its type here, and nothing changes for the crew: mark it safe for the crew, or take it off for the crew, instead. A new name or note stays on this phone.'
+
+/** What editing a shared mark of this type does. */
+export const markEditsWords = (staying: boolean) => (staying ? MARK_EDITS_STAYING : MARK_EDITS)
 
 /** What deleting a shared mark does, for a type that doesn't stay. */
 export const MARK_DELETES = 'Deleting it here stops sharing it.'
@@ -203,7 +209,7 @@ export function keepWords(input: { one: string; many: string; count: number; kee
   return [
     first,
     MARK_WHAT_IS_SENT,
-    MARK_EDITS,
+    markEditsWords(!!input.stays),
     input.stays ? staysWords(many) : MARK_DELETES,
     ...(input.dangerTree ? [DANGER_TREE_NOTE] : []),
     MARK_WHERE,
@@ -314,8 +320,22 @@ export function changeConfirmWords(to: 'danger' | 'safe'): string {
  * tree to everyone" only for a change known to be waiting: one with no
  * answer may have been stored.
  */
-export function pendingChangeWords(to: 'danger' | 'safe', state: 'sending' | 'waiting' | 'stored' | 'refused' | 'overruled', busy: boolean): string {
+export function pendingChangeWords(
+  to: 'danger' | 'safe',
+  state: 'sending' | 'waiting' | 'stored' | 'refused' | 'overruled' | 'unsure',
+  busy: boolean,
+  unconfirmed = false,
+): string {
   if (busy) return to === 'safe' ? 'Asking the crew app to mark it safe…' : 'Asking the crew app to mark it a danger tree again…'
+  if (state === 'unsure')
+    return to === 'safe'
+      ? 'The crew app no longer holds it and never confirmed it, so it may have gone, or not. The crew’s list will say; until it does, this phone shows a danger tree.'
+      : 'The crew app no longer holds it and never confirmed it, so it may have gone, or not. This phone shows a danger tree until the crew’s list says otherwise.'
+  // Not known to have gone, and a list asked after doesn't have it.
+  if (state === 'overruled' && unconfirmed)
+    return to === 'safe'
+      ? 'Your “safe” isn’t on the crew’s list: it may not have reached the crew app, or a change back to danger stands. The list has this tree as a danger tree.'
+      : 'Your “danger tree again” isn’t on the crew’s list: it may not have reached the crew app, or a later change stands. The list has this tree as a safe tree.'
   // Stored, but the crew's list, asked after, says otherwise: said plainly, never "waiting".
   if (state === 'overruled')
     return to === 'safe'

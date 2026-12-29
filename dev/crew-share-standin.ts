@@ -38,8 +38,9 @@
  * `shareMany(items)` takes up to 100 at once with an outcome each, its list
  * gives a mark's `type`, a danger tree its `condition`, its `changes` (who,
  * when made, when stored) and whether this person may change it
- * (`canChange`: anyone on the crew), and a maker who left comes with
- * `by: { left: true }` when their name is no longer available at all. A change goes like an item, kind "change", sent once
+ * (`canChange`: anyone on the crew), and a maker whose name is no longer
+ * available at all comes with `by: { left: true }` (someone who has only
+ * left the crew keeps their name). A change goes like an item, kind "change", sent once
  * under its id; the script adds the time it sat in its own queue to the
  * page's `waitedMs`; the later-made of two changes stands, a danger of
  * unknown age counts as made when it arrives, and a safe of unknown age
@@ -652,6 +653,10 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
     const bad = serverCheck(item, now(), state.markTypes)
     if (bad) return refuse(bad.code, bad.message)
     const it = item as { id: string; kind: string; madeAt: string; geojson: unknown; replaces?: string }
+    // The same id twice is one item, and answers the same (a resend with `replaces` too, its old version already gone).
+    if (state.items.some((i) => i.id === it.id)) return { id: it.id, state: 'sent' }
+    const inQueue = state.queue.find((q) => q.id === it.id && q.action === 'share')
+    if (inQueue && !inQueue.refused) return { id: it.id, state: 'waiting' }
     // A new version names the sharer's own item on this deployment, or it is refused.
     if (it.replaces !== undefined && !state.items.some((i) => i.id === it.replaces && i.kind === 'mark' && i.by.key === state.me.key))
       return refuse('not-valid', 'Stand-in server: replaces names nothing of yours on this deployment.')
@@ -666,8 +671,6 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
     if (it.kind !== 'mark' && isNew && mine.reduce((n, i) => n + JSON.stringify(i.geojson).length, 0) + JSON.stringify(it.geojson).length > STANDIN_MAX_TOTAL_BYTES)
       return refuse('full', 'You already share 20 MB of tracks on this deployment (stand-in).')
     const shared: ServerItem = { id: it.id, kind: it.kind, by: state.me, sharedAt: iso(now()), madeAt: it.madeAt, geojson: it.geojson }
-    // The same id twice is one item.
-    if (state.items.some((i) => i.id === it.id)) return { id: it.id, state: 'sent' }
     if (sends()) {
       // Stored, and the version it replaces taken off, together.
       state.items = [...state.items.filter((i) => i.id !== it.replaces), shared]
