@@ -1739,7 +1739,8 @@ none of them:
   tap after a change event from reaching the new deployment.
 - `test/crew-list-follow-ups.test.ts` (jsdom, §16.9 item 9): with both
   danger-tree switches off crew-mates' trees not counted or listed, and
-  none drawn from memory when switched on; a tree gone or replaced not
+  when switched on said as asked for, then drawn once the first ask ends
+  (failed too, and with a script naming no types); a tree gone or replaced not
   brought back by an older run; a run no longer asked for not counting
   against a newer one; every run cut, a tree taken off kept and said so; a
   kept copy with no time never over one with a time.
@@ -2350,8 +2351,9 @@ page.
      reopen the first run given (your kept copy of before, say) is the
      first word, whatever it says. While both danger-tree switches are off,
      crew-mates' trees aren't asked for, counted or listed; switched on
-     again, none is drawn from memory until a run naming danger trees
-     answers. A change of a tree is settled only when what the page then shows of it
+     again, they are said as being asked for, and drawn by their newest word
+     once the first ask asked with a switch on ends, whatever its outcome
+     (answered, broken, cut or not had). A change of a tree is settled only when what the page then shows of it
      is that change. For one deployment (a run that names none counts as
      the same), a whole run from your server always takes the place of the
      run of its kind the page holds; one from your kept copy does too,
