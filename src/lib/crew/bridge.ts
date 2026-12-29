@@ -156,6 +156,8 @@ export interface CrewListItem {
   bodyless?: true
   /** A mark's type as the list named it (one this page doesn't know too, drawn as a plain pin). */
   type?: string
+  /** A mark's new version: the id of the version it replaced (§16.9). In one run the newer is kept, the one it names dropped. */
+  replaces?: string
 }
 
 /** What the page asks of list() (§16.9 item 9, proposed): the kinds and mark types it wants, and the page after `next`. */
@@ -181,6 +183,8 @@ export interface CrewList {
   nextUnreadable?: true
   /** What the run that gave this list asked for (session.ts joinPages): its absence proves something only about that. */
   asked?: ListAsk
+  /** Which run gave it, in the order asked (session.ts): tells two runs apart when `asOf` can't. */
+  runSeq?: number
 }
 
 /** The longest `next` the page reads (§16.9 item 9). */
@@ -395,6 +399,7 @@ function readListItem(value: unknown, now: number): CrewListItem | null {
     kind,
     symbol,
     ...(named ? { type: named } : {}),
+    ...(kind === 'mark' && cleanId(field(value, 'replaces')) ? { replaces: cleanId(field(value, 'replaces'))! } : {}),
     ...body,
     ...(hasCondition(symbol) ? { condition: readCondition(value, now), canChange: field(value, 'canChange') === true } : {}),
     by: byOf(by, left || !given, key),

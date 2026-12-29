@@ -508,11 +508,12 @@ describe('the Crew layer', () => {
   it('never asks for the list more than once a minute, however often something asks', async () => {
     const { crew, standin } = setup()
     const asked: number[] = []
-    const raw = standin.bridge as unknown as { list: () => Promise<unknown> }
+    const raw = standin.bridge as unknown as { list: (ask?: { markTypes?: string[] }) => Promise<unknown> }
     const list = raw.list
-    raw.list = () => {
-      asked.push(Date.now())
-      return list()
+    // One ask is two runs (§16.9 item 9: danger trees first, then the rest): an ask counted once, by its second run.
+    raw.list = (ask) => {
+      if (!(ask?.markTypes?.length === 1 && ask.markTypes[0] === 'danger-tree')) asked.push(Date.now())
+      return list(ask)
     }
     await crew.start()
     // Ten minutes of the sheet and the layer opening, signal coming and going, the page coming back, and change events.

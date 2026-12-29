@@ -89,12 +89,17 @@ export const MAX_DRAWN = 100
 export const MAX_DRAWN_POSITIONS = 300_000
 /** Crew-mates' marks drawn at most, newest first. */
 export const MAX_DRAWN_MARKS = 500
-/** Entries read in one run of list() pages at most (§16.9 item 9); past it the run is cut, and the page says so. */
-export const LIST_RUN_MAX = 10_000
-/** Pages read in one run at most: 10,000 entries at about 500 a page, with room. Past it the run is broken. */
-export const LIST_PAGES_MAX = 40
+/**
+ * Entries read in one run of list() pages at most (§16.9 item 9): above what
+ * a deployment holds (the crew app caps marks at about 10,000 a deployment,
+ * plus tracks), so a whole run always fits. Past it the run is cut, and the
+ * page says the newest aren't shown (a run goes oldest first).
+ */
+export const LIST_RUN_MAX = 20_000
+/** Pages read in one run at most: 20,000 entries at about 500 a page, with room. Past it the run is broken. */
+export const LIST_PAGES_MAX = 60
 /** A run of pages takes no longer than this; past it the run is broken. */
-export const LIST_RUN_MS = 120_000
+export const LIST_RUN_MS = 180_000
 
 /** Said after the crew app's own words when it has no room for another share ("full"). */
 export const FULL_WAY_OUT = 'To make room, stop sharing one of your tracks: Layers → Crew tracks → Shared by you.'
@@ -174,6 +179,10 @@ export interface CrewSnapshot {
   marksNotDrawn: { notYet: number; overLimit: number }
   /** The last run of list() pages broke half way (a page not answered, or another deployment): it proved and removed nothing; the list before it stands. */
   listBroken: boolean
+  /** With listBroken: the danger-tree run came whole, so danger trees are up to date and only the rest is from before. */
+  dangerFresh: boolean
+  /** A whole list of the other run (all but danger trees) is held for this deployment. */
+  mainHeld: boolean
   /** The crew app's list gives crew-mates' marks without their bodies (the old way): none is drawn, and the page says so. */
   marksNotListed: boolean
   /** Crew-mates' mark types (symbols, '' a plain pin) this person switched off on their map. */
@@ -599,6 +608,8 @@ export class CrewSession {
       drawnMarks: [],
       marksNotDrawn: { notYet: 0, overLimit: 0 },
       listBroken: false,
+      dangerFresh: false,
+      mainHeld: false,
       marksNotListed: false,
       marksOff: new Set(opts.marksOff ?? []),
       kept: null,
@@ -856,14 +867,16 @@ export class CrewSession {
     // What a broken run said, the types seen and the rows kept were of the deployment before.
     this.typesSeen.clear()
     this.rowTypes.clear()
-    if (this.snap.listBroken) this.set({ listBroken: false })
+    if (this.snap.listBroken || this.snap.dangerFresh) this.set({ listBroken: false, dangerFresh: false })
     this.bodies.clear()
     this.unavailable.clear()
     this.tooBig.clear()
     const none = { drawn: [], notDrawn: { notYet: 0, overLimit: 0 }, drawnMarks: [], marksNotDrawn: { notYet: 0, overLimit: 0 } }
     if (from === 'status') {
       // The list in hand is for the old key: not shown, and asked again.
-      this.set({ list: null, ...none })
+      this.mainList = null
+      this.dangerList = null
+      this.set({ list: null, dangerFresh: false, mainHeld: false, ...none })
       if (this.wantsList()) this.listPacer.ask()
     } else {
       this.set(none)
@@ -914,20 +927,82 @@ export class CrewSession {
   }
 
   /**
-   * One run of list(): the first page, then each `next` handed back, one
-   * page at a time, until there is no `next` or LIST_RUN_MAX entries are in
-   * (then cut, and said). The run stands as one list only when every page
-   * came, in order, for one deployment and from one origin (all from the
-   * server or all the app's kept copy); a run broken half way proves
-   * nothing and removes nothing: the list before it stands.
+   * One ask of the list (§16.9 item 9): danger trees as a run of their own
+   * first (`markTypes: ["danger-tree"]`), drawn as soon as that run comes
+   * whole, then the rest. Both runs count as one ask for the pace. Each run
+   * proves something only about what it named: the danger-tree run settles
+   * danger-tree changes and takes off only danger trees; the other run, when
+   * it doesn't name danger trees, does neither for them.
+   *
+   * - First whole, second broken: danger trees as the first run says, the
+   *   rest as before, and said; the list is asked again at its pace.
+   * - First broken, second whole: the second stands for everything it named.
+   * - Both broken: what was there before stands, said; asked again.
    */
   private async runList(): Promise<void> {
+    this.set({ listAskedAt: this.now() })
+    const ask = this.listAsk()
+    this.askedWithoutMarks = !!ask.kinds && !ask.kinds.includes('mark')
+    const dangerAsk = this.dangerAsk(ask)
+    let dangerWhole = false
+    if (dangerAsk) {
+      const first = await this.oneRun(dangerAsk)
+      if (this.stopped) return
+      if (first.list) {
+        this.takeDangerRun(first.list, first.seq)
+        dangerWhole = true
+      } else if (first.moved) {
+        // Pages of a deployment the crew app no longer names: the second run would be too. status() is asked again.
+        this.set({ listBroken: true, dangerFresh: false })
+        this.listPacer.ask()
+        return
+      }
+    }
+    const rest = await this.oneRun(ask)
+    if (this.stopped) return
+    if (rest.list) return this.takeMainRun(rest.list, rest.seq, rest.epoch)
+    if (rest.problem && !dangerWhole) {
+      this.set({ listProblem: rest.problem })
+      return
+    }
+    if (rest.elsewhere) return
+    // Broken (or not had, after a whole first run): what the second would have said stands as before, and is asked again.
+    this.set({ listBroken: true, dangerFresh: dangerWhole })
+    this.listPacer.ask()
+  }
+
+  /** The danger-tree run asked before the rest, or null when it isn't (danger trees switched off, not taken, marks not taken, or not known yet). */
+  private dangerAsk(ask: ListAsk): ListAsk | null {
+    const status = this.snap.status
+    if (!status || !this.takesMarks) return null
+    if (ask.kinds && !ask.kinds.includes('mark')) return null
+    if (this.snap.marksOff.has('danger-tree') && this.snap.marksOff.has('safe-tree')) return null
+    // A script that names the types it takes and leaves danger trees out: none to ask for. One that names none may have them.
+    if (status.markTypes.size && !status.markTypes.has('danger-tree')) return null
+    return { kinds: ['mark'], markTypes: ['danger-tree'] }
+  }
+
+  /**
+   * One run of list(): the first page, then each `next` handed back, one
+   * page at a time, until there is no `next` or LIST_RUN_MAX entries are in
+   * (then cut, and said: with the oldest first, the newest are what a cut
+   * leaves out). The run stands as one list only when every page came, in
+   * order, for one deployment and from one origin (all from the server or all
+   * the app's kept copy); a run broken half way proves nothing and removes
+   * nothing.
+   */
+  private async oneRun(ask: ListAsk): Promise<{
+    list?: CrewList
+    seq: number
+    epoch: number
+    broken?: true
+    moved?: true
+    elsewhere?: true
+    problem?: CrewError
+  }> {
     const epoch = this.epoch
     const seq = ++this.listSeq
     const startedAt = this.now()
-    this.set({ listAskedAt: startedAt })
-    const ask = this.listAsk()
-    this.askedWithoutMarks = !!ask.kinds && !ask.kinds.includes('mark')
     const max = this.opts.listRunMax ?? LIST_RUN_MAX
     const pagesMax = this.opts.listPagesMax ?? LIST_PAGES_MAX
     const pages: CrewList[] = []
@@ -935,35 +1010,29 @@ export class CrewSession {
     let next: string | undefined
     let count = 0
     let cut = false
-    /** Broken: the pages that came prove nothing and remove nothing; said, and the list asked again at its pace until one comes whole. */
-    const broken = () => {
-      if (this.stopped) return
-      this.set({ listBroken: true })
-      this.listPacer.ask()
-    }
+    const broken = { seq, epoch, broken: true as const }
     try {
       do {
         if (pages.length) {
           // Between pages the page gets its turn (a script answering from memory can't hold it), and a run has an end.
           await new Promise<void>((done) => setTimeout(done, 0))
-          if (this.stopped) return
-          if (pages.length >= pagesMax || this.now() - startedAt > LIST_RUN_MS) return broken()
+          if (this.stopped) return broken
+          if (pages.length >= pagesMax || this.now() - startedAt > LIST_RUN_MS) return broken
         }
         const page = await this.bridge.list(next ? { ...ask, next } : ask)
-        if (this.stopped) return
+        if (this.stopped) return broken
         const first = pages[0]
         // Another deployment, or another origin, between pages, or pages of one the crew app no longer names: broken.
         if (
           (first && (page.crewKey !== first.crewKey || page.fromServer !== first.fromServer)) ||
           (this.statusKey !== undefined && page.crewKey !== null && page.crewKey !== this.statusKey)
         ) {
-          broken()
           this.statusPacer.ask()
-          return
+          return { ...broken, moved: true }
         }
         // A `next` the page can't read, an empty page that says there is more, or a `next` already handed back in this run: broken.
-        if (page.nextUnreadable) return broken()
-        if (page.next !== undefined && (page.items.length + page.skipped === 0 || nextSeen.has(page.next))) return broken()
+        if (page.nextUnreadable) return broken
+        if (page.next !== undefined && (page.items.length + page.skipped === 0 || nextSeen.has(page.next))) return broken
         pages.push(page)
         count += page.items.length + page.skipped
         next = page.next
@@ -974,28 +1043,81 @@ export class CrewSession {
         }
       } while (next && !this.stopped)
     } catch (err) {
-      if (!pages.length) {
-        this.set({ listProblem: err instanceof CrewError ? err : new CrewError('broken') })
-        return
-      }
+      if (!pages.length) return { seq, epoch, problem: err instanceof CrewError ? err : new CrewError('broken') }
       // Broken half way: the pages that came prove nothing and remove nothing.
-      return broken()
+      return broken
     }
-    if (this.stopped) return
-    const list = joinPages(pages, cut, ask)
+    if (this.stopped) return broken
+    const list = { ...joinPages(pages, cut, ask), runSeq: seq }
     // For another deployment than the one status() last named (a saved copy, a late answer): not shown, and status() asked again.
     if (this.statusKey !== undefined && list.crewKey !== null && list.crewKey !== this.statusKey) {
       this.statusPacer.ask()
-      return
+      return { seq, epoch, elsewhere: true }
     }
+    return { list, seq, epoch }
+  }
+
+  /** The danger-tree run came whole: it settles danger-tree changes, and its trees are drawn now, without waiting for the rest. */
+  private takeDangerRun(list: CrewList, seq: number): void {
+    this.settleStoredChanges(list, seq)
+    this.noteKey(list.crewKey, 'list')
+    this.dangerList = list
+    this.set({ list: this.combined() })
+    this.redraw()
+  }
+
+  /** The other run came whole: everything it named stands as it says (danger trees by the newer of the two runs). */
+  private takeMainRun(list: CrewList, seq: number, epoch: number): void {
     this.settleStoredChanges(list, seq)
     this.noteKey(list.crewKey, 'list')
     this.listEpoch = epoch
     for (const i of list.items) if (i.kind === 'mark' && !i.by.me && i.type && this.typesSeen.size < 500) this.typesSeen.add(i.type)
-    this.set({ list, listProblem: null, listBroken: false })
+    this.mainList = list
+    this.set({ list: this.combined(), listProblem: null, listBroken: false, dangerFresh: false, mainHeld: true })
     this.reconcile()
     this.redraw()
     void this.fetchBodies(true)
+  }
+
+  /** The other run's last whole list, and the danger-tree run's (§16.9 item 9): what is shown is the two together (combined()). */
+  private mainList: CrewList | null = null
+  private dangerList: CrewList | null = null
+
+  /**
+   * The two runs together. Everything but crew-mates' danger trees is the
+   * other run's. Danger trees: when the other run didn't name them, the
+   * danger-tree run's; when it did, the newer run's reading (the later
+   * `asOf`, or with none to tell, the run asked later), a tree missing from
+   * the newer run gone only if that run came uncut.
+   */
+  private combined(): CrewList | null {
+    const main = this.mainList
+    const danger = this.dangerList
+    if (!danger) return main
+    if (!main) return danger
+    if (main.crewKey !== danger.crewKey) return newerRun(danger, main) ? danger : main
+    const isTree = (i: CrewListItem) => i.kind === 'mark' && !i.by.me && i.symbol === 'danger-tree'
+    const mainTrees = main.items.filter(isTree)
+    const dangerTrees = danger.items.filter(isTree)
+    let trees: CrewListItem[]
+    if (!askedFor(main.asked, 'danger-tree')) trees = dangerTrees
+    else {
+      const [newer, older] = newerRun(danger, main) ? [dangerTrees, mainTrees] : [mainTrees, dangerTrees]
+      const uncut = (newerRun(danger, main) ? danger : main).skipped === 0
+      const ids = new Set(newer.map((i) => i.id))
+      trees = [...newer, ...(uncut ? [] : older.filter((i) => !ids.has(i.id)))]
+    }
+    // In the other run's order (each tree's newer reading where it was), then trees only the danger trees' run has.
+    const chosen = new Map(trees.map((t) => [t.id, t]))
+    const items: CrewListItem[] = []
+    for (const i of main.items) {
+      if (!isTree(i)) items.push(i)
+      else if (chosen.has(i.id)) {
+        items.push(chosen.get(i.id)!)
+        chosen.delete(i.id)
+      }
+    }
+    return { ...main, items: [...items, ...chosen.values()] }
   }
 
   // ---- waiting ----
@@ -3017,6 +3139,9 @@ function joinPages(pages: readonly CrewList[], cut: boolean, asked: ListAsk): Cr
       items.push(item)
     }
   }
+  // A mark moved during the run can come twice: the old version, and later its new one naming it in `replaces`. The newer is kept.
+  const replaced = new Set(items.map((i) => i.replaces).filter((r): r is string => !!r))
+  if (replaced.size) for (let i = items.length - 1; i >= 0; i--) if (replaced.has(items[i].id)) items.splice(i, 1)
   const times = pages.map((p) => p.asOf).filter((t): t is number => t !== null)
   return {
     asOf: times.length === pages.length ? Math.min(...times) : null,
@@ -3027,6 +3152,12 @@ function joinPages(pages: readonly CrewList[], cut: boolean, asked: ListAsk): Cr
     cut: cutCount,
     asked,
   }
+}
+
+/** Is run `a` newer than run `b`: the later `asOf`, or with none to tell them apart, the one asked later. */
+function newerRun(a: CrewList, b: CrewList): boolean {
+  if (a.asOf !== null && b.asOf !== null && a.asOf !== b.asOf) return a.asOf > b.asOf
+  return (a.runSeq ?? 0) > (b.runSeq ?? 0)
 }
 
 /** Did a run that named `asked` ask for this mark type? Naming nothing is asking for all. */

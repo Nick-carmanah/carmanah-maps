@@ -57,13 +57,19 @@ function setup(standin: StandinOptions = {}, opts: Partial<CrewSessionOptions> =
   /** Every list() ask, in order. */
   const asks: Record<string, unknown>[] = []
   let script: ((ask: Record<string, unknown>) => unknown) | null = null
+  let scriptDanger = false
   raw.list = (ask?: unknown) => {
     const a = (ask ?? {}) as Record<string, unknown>
     asks.push(a)
-    return script ? script(a) : realList(ask)
+    // The danger trees' own run (§16.9 item 9) goes to the stand-in unless the made-up script is meant for it too.
+    if (script && (scriptDanger || !isDangerRun(a))) return script(a)
+    return realList(ask)
   }
-  /** From now on list() answers as this made-up script does (null: the stand-in again). */
-  const listAs = (fn: ((ask: Record<string, unknown>) => unknown) | null) => void (script = fn)
+  /** From now on list() answers as this made-up script does (null: the stand-in again); the danger trees' own run too with `dangerToo`. */
+  const listAs = (fn: ((ask: Record<string, unknown>) => unknown) | null, dangerToo = false) => {
+    script = fn
+    scriptDanger = dangerToo
+  }
   return { standin: s, crew, asks, listAs, realList: (ask?: unknown) => realList(ask) }
 }
 
@@ -86,8 +92,11 @@ const mark = (id: string, type = 'hotspot', key = 'k1') => ({
   state: 'sent',
   ...(key ? {} : {}),
 })
+/** The danger trees' own run of an ask: `markTypes: ["danger-tree"]`. */
+const isDangerRun = (a: Record<string, unknown>) => Array.isArray(a.markTypes) && a.markTypes.length === 1 && a.markTypes[0] === 'danger-tree'
+
 const page = (crewKey: string, items: unknown[], next?: unknown) => ({
-  asOf: iso(T0),
+  asOf: iso(Date.now()),
   fromServer: true,
   crewKey,
   items,
@@ -109,12 +118,12 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
-/** A run asked now, at a pace that allows it, and what it asked. */
+/** An ask now, at a pace that allows it: how many list() calls its run of the rest made (the danger trees' own run not counted). */
 async function aRun(made: ReturnType<typeof setup>, ms = LIST_EVERY_MS) {
   const from = made.asks.length
   made.crew.askList()
   await vi.advanceTimersByTimeAsync(ms)
-  return made.asks.length - from
+  return made.asks.slice(from).filter((a) => !isDangerRun(a)).length
 }
 
 describe('L1: a run of pages has hard stops, and the page gives way between pages', () => {
@@ -136,15 +145,15 @@ describe('L1: a run of pages has hard stops, and the page gives way between page
     expect(made.crew.state.listBroken).toBe(true)
   })
 
-  it('one entry a page, for ever: broken after 40 pages (10,000 entries at about 500 a page, with room)', async () => {
+  it('one entry a page, for ever: broken after 60 pages (20,000 entries at about 500 a page, with room)', async () => {
     const made = await started(setup({ withMarks: true }))
     let calls = 0
     made.listAs(() => (++calls > 100 ? page('standin-key-1', [mark(`z-${calls}`)]) : page('standin-key-1', [mark(`z-${calls}`)], `p${calls}`)))
-    expect(await aRun(made)).toBe(40)
+    expect(await aRun(made)).toBe(60)
     expect(made.crew.state.listBroken).toBe(true)
   })
 
-  it('a slow script: a run longer than two minutes is broken', async () => {
+  it('a slow script: a run longer than three minutes is broken', async () => {
     const made = await started(setup({ withMarks: true }))
     let calls = 0
     made.listAs(() => {
@@ -152,14 +161,14 @@ describe('L1: a run of pages has hard stops, and the page gives way between page
       const answer = calls > 100 ? page('standin-key-1', [mark(`z-${calls}`)]) : page('standin-key-1', [mark(`z-${calls}`)], `p${calls}`)
       return new Promise((done) => setTimeout(() => done(answer), 9_000))
     })
-    // 9 s a page: past 120 s after the 14th page (then, broken, it is asked again at its pace: L5).
+    // 9 s a page: past 180 s after the 20th page (the page's turn between pages adds a little), then, broken, asked again at its pace (L5).
     let atBreak = -1
     made.crew.subscribe(() => {
       if (made.crew.state.listBroken && atBreak < 0) atBreak = calls
     })
     calls = 0
-    await aRun(made, LIST_EVERY_MS + 150_000)
-    expect(atBreak).toBe(14)
+    await aRun(made, LIST_EVERY_MS + 220_000)
+    expect(atBreak).toBe(20)
   })
 
   it('a script answering from memory: the page gets its turn between pages, not only once the run is done', async () => {
@@ -213,12 +222,16 @@ describe('L3: not in a whole list proves something only about what that run aske
     await vi.advanceTimersByTimeAsync(15_000)
     expect(made.crew.pendingChange(tree)).toBeTruthy()
     made.standin.setMode('signal')
+    const offFrom = made.asks.length
     made.crew.setMarksShown('danger-tree', false)
     made.crew.setMarksShown('safe-tree', false)
     await vi.advanceTimersByTimeAsync(3 * LIST_EVERY_MS)
     const asked = made.asks.at(-1)!
     expect(asked.markTypes).not.toContain('danger-tree')
-    expect(made.crew.state.list!.items.some((i) => i.id === tree)).toBe(false)
+    // No danger trees' run with both their switches off, and the rest's run didn't name them.
+    expect(made.asks.length).toBeGreaterThan(offFrom)
+    expect(made.asks.slice(offFrom).some(isDangerRun)).toBe(false)
+    expect(made.crew.state.drawnMarks.some((d) => d.item.id === tree)).toBe(false)
     expect(made.crew.pendingChange(tree)).toBeTruthy()
     made.crew.setMarksShown('danger-tree', true)
     made.crew.setMarksShown('safe-tree', true)
@@ -361,7 +374,8 @@ describe('the small ones', () => {
       made.crew.setMarksShown('hotspot', true)
       await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS)
     }
-    expect(made.asks.length - from).toBeLessThanOrEqual(2)
+    // Asks counted by the run of the rest (each ask also has the danger trees' own run).
+    expect(made.asks.slice(from).filter((a) => !isDangerRun(a)).length).toBeLessThanOrEqual(2)
   })
 
   it('a type switched on keeps its row while it is asked for', async () => {

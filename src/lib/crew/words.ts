@@ -191,6 +191,11 @@ export const DANGER_TREE_NOTE =
 export const MARK_WHERE =
   'A mark made where you stand shows the crew where you were when you made it. Nothing else of where you are is shared.'
 
+/** A crew-mate's mark of a type this version of the map doesn't know: drawn as a plain pin, never passed off as one. */
+export const NEWER_TYPE_LABEL = 'Newer kind of mark'
+export const NEWER_TYPE_LINE =
+  'This is a kind of mark this version of the map doesn’t know yet, so it shows as a plain pin. It may be a hazard: update the app to see what it is.'
+
 /** "1 Hotspot mark", "3 Hotspot marks", "4 tracks". */
 export function countOf(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`

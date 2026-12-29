@@ -19,6 +19,8 @@ import {
   kindOutcomeWords,
   KINDS_PROMISE,
   LONG_WAITS_MANY,
+  NEWER_TYPE_LABEL,
+  NEWER_TYPE_LINE,
   MARK_WHAT_IS_SENT,
   shortWhen,
   staysWords,
@@ -506,7 +508,9 @@ export function CrewMarkSheet({
   const { item, mark, style } = drawn
   const tree = mark.type === 'danger-tree'
   const shown = session?.conditionShown(item) ?? (tree ? 'danger' : null)
-  const label = mark.type ? symbolLabel(mark.type) : 'Mark'
+  // A type this version doesn't know (the list named one, the page has none): said as such, never as a plain pin.
+  const newer = !mark.type && !!item.type
+  const label = mark.type ? symbolLabel(mark.type) : newer ? NEWER_TYPE_LABEL.toLowerCase() : 'Mark'
   const when = [mark.markedAt ? `Marked ${shortWhen(mark.markedAt)}` : null, item.sharedAt ? `shared ${shortWhen(item.sharedAt)}` : null]
     .filter(Boolean)
     .join(', ')
@@ -532,6 +536,11 @@ export function CrewMarkSheet({
             <span className="crew-state-word">{shown === 'safe' ? 'Safe tree' : 'Danger tree'}</span>
             {condition && <span>{condition}</span>}
             {shown === 'safe' && <span className="crew-note">{SAFE_NOT_ASSESSMENT}</span>}
+          </div>
+        )}
+        {newer && (
+          <div className="crew-note" role="status">
+            {NEWER_TYPE_LINE}
           </div>
         )}
         <div className="sheet-stat">{formatCoord(mark.position, getUnitSettings().coords)}</div>

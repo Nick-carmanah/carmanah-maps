@@ -140,6 +140,18 @@ async function safeCrewTree(made: ReturnType<typeof setup>) {
   return listed
 }
 
+/**
+ * A list has just been read, so none is asked for the next minute: a change
+ * made now isn't followed by an ask already under way (an ask is two runs,
+ * danger trees first, and the second, asked after the change, would rightly
+ * settle it).
+ */
+async function listJustRead(made: ReturnType<typeof setup>) {
+  await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+  made.crew.askList()
+  await vi.advanceTimersByTimeAsync(100)
+}
+
 // ---- 1. A change is kept in the person's own database ----
 
 describe('a change of a tree is kept in the person’s own database, through a reopen', () => {
@@ -205,6 +217,7 @@ describe('the person’s own change back to danger: a danger tree on this phone 
     const made = await started(setup({ withMarks: true }))
     const listed = await safeCrewTree(made)
     const id = listed().id
+    await listJustRead(made)
     await made.crew.changeCondition(id, 'danger')
     // Pretend the crew's list still says safe (as an older copy would).
     made.standin.state.changes[id] = made.standin.state.changes[id].filter((c) => c.state === 'safe')
@@ -227,6 +240,7 @@ describe('the person’s own change back to danger: a danger tree on this phone 
     const first = await started(setup({ withMarks: true }, { changeStore: changes }))
     const listed = await safeCrewTree(first)
     const id = listed().id
+    await listJustRead(first)
     await first.crew.changeCondition(id, 'danger')
     first.crew.stop()
     first.standin.state.changes[id] = first.standin.state.changes[id].filter((c) => c.state === 'safe')

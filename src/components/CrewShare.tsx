@@ -12,6 +12,7 @@ import {
   emptyListLine,
   keptLine,
   LONG_WAITS,
+  NEWER_TYPE_LABEL,
   DANGER_TREE_NOTE,
   MARK_DELETES,
   markEditsWords,
@@ -633,7 +634,8 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
       {[...markTypes.entries()]
         .sort((a, b) => kindLabel(markKind(a[0])).localeCompare(kindLabel(markKind(b[0]))))
         .map(([symbol, n]) => {
-          const label = kindLabel(markKind(symbol))
+          // A plain pin among crew-mates' marks is a type this version doesn't know (plain pins are never shared): said so.
+          const label = symbol ? kindLabel(markKind(symbol)) : `${NEWER_TYPE_LABEL} (update the app to see what it is)`
           const on = !marksOff.has(symbol)
           return (
             <label className="layer-row crew-kind-row" key={`kind-${symbol}`}>
@@ -670,9 +672,13 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
       )}
       {snap.listBroken && (
         <div className="meta crew-more" role="status">
-          {snap.list
-            ? 'The crew’s list couldn’t be read whole just now, so what is shown is from before. It’s asked for again.'
-            : 'The crew’s list couldn’t be read whole just now, so nothing of the crew’s is shown yet. It’s asked for again.'}
+          {snap.dangerFresh
+            ? snap.mainHeld
+              ? 'The crew’s list couldn’t be read whole just now: danger trees are up to date, the rest is from before. It’s asked for again.'
+              : 'The crew’s list couldn’t be read whole just now: danger trees are shown, the rest of the crew’s isn’t yet. It’s asked for again.'
+            : snap.list
+              ? 'The crew’s list couldn’t be read whole just now, so what is shown is from before. It’s asked for again.'
+              : 'The crew’s list couldn’t be read whole just now, so nothing of the crew’s is shown yet. It’s asked for again.'}
         </div>
       )}
       {marksNotDrawn.overLimit > 0 && (
@@ -682,7 +688,7 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
       )}
       {list && list.cut > 0 && (
         <div className="meta crew-more" role="status">
-          The crew’s list is longer than this map reads at once, so some of the crew’s tracks and marks aren’t shown here.
+          The crew’s list is longer than this map reads at once, so the newest of the crew’s tracks and marks aren’t shown here.
         </div>
       )}
       {drawnMarks.length > 0 && <div className="meta crew-more">Tap a crew mark on the map to read it.</div>}

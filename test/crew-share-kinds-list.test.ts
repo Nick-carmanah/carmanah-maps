@@ -145,12 +145,14 @@ describe('the list pages, and the page names what it wants', () => {
     made.asks.length = 0
     made.crew.askList()
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    // Danger trees first, as a run of their own (one page), then the rest:
     // 3 tracks + 3 seed marks + 3 more = 9 entries, 2 a page: 5 pages.
-    expect(made.asks.length).toBe(5)
+    expect(made.asks[0]).toEqual({ kinds: ['mark'], markTypes: ['danger-tree'] })
+    const rest = made.asks.slice(1)
+    expect(rest.length).toBe(5)
     // Nothing switched off: the kinds named, no types (every type comes).
-    expect(made.asks[0]).toEqual({ kinds: ['track', 'mark'] })
-    expect((made.asks[0] as { next?: string }).next).toBeUndefined()
-    expect((made.asks[1] as { next?: string }).next).toBeTruthy()
+    expect(rest[0]).toEqual({ kinds: ['track', 'mark'] })
+    expect((rest[1] as { next?: string }).next).toBeTruthy()
     expect(made.crew.state.list!.items).toHaveLength(9)
     expect(made.crew.state.list!.skipped).toBe(0)
     expect(made.marksGot()).toEqual([])
@@ -176,22 +178,23 @@ describe('the list pages, and the page names what it wants', () => {
     const before = made.asks.length
     made.crew.setMarksShown('hotspot', true)
     await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS)
-    expect(made.asks.length).toBe(before + 1)
+    // One ask: danger trees first, then the rest.
+    expect(made.asks.length).toBe(before + 2)
     expect(made.asks.at(-1)).toEqual({ kinds: ['track', 'mark'] })
   })
 
-  it('danger trees that aren’t safe come first: a run cut short still has them drawn, and the cut is said', async () => {
+  it('danger trees as a run of their own first: a list cut short (the newest left out) still has the newest danger tree drawn, and the cut is said', async () => {
     const { CrewLayerSection } = await import('../src/components/CrewShare')
     const made = await started(setup({ pageSize: 2 }, { listRunMax: 4 }))
     for (let i = 0; i < 8; i++) made.standin.addCrewMark(`Crew-mate H${i} (stand-in)`, 'hotspot')
+    // Stored last, so a run in stored order (oldest first) cut at 4 entries leaves it out.
     const tree = made.standin.addCrewMark('Crew-mate T (stand-in)', 'danger-tree')
     made.crew.askList()
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     expect(made.crew.state.list!.cut).toBeGreaterThan(0)
-    expect(made.crew.state.list!.items[0].id).toBe(tree)
     expect(made.crew.state.drawnMarks.map((d) => d.item.id)).toContain(tree)
     await act(async () => root.render(createElement(CrewLayerSection, { session: made.crew, onOpenTrack: () => {} })))
-    expect(text()).toContain('The crew’s list is longer than this map reads at once')
+    expect(text()).toContain('The crew’s list is longer than this map reads at once, so the newest of the crew’s tracks and marks aren’t shown here.')
   })
 })
 
@@ -232,7 +235,8 @@ describe('a run broken half way proves and removes nothing', () => {
     expect(made.crew.state.list!.items.map((i) => i.id)).toEqual(before)
     expect(made.crew.view(h1)).toMatchObject({ kind: 'shared', listed: true })
     await act(async () => root.render(createElement(CrewLayerSection, { session: made.crew, onOpenTrack: () => {} })))
-    expect(text()).toContain('The crew’s list couldn’t be read whole just now, so what is shown is from before.')
+    // The danger trees' own run came whole (one page); the rest's broke at page 2.
+    expect(text()).toContain('The crew’s list couldn’t be read whole just now: danger trees are up to date, the rest is from before.')
     // Whole again: now it is shown not listed.
     made.standin.state.breakAtPage = 0
     made.crew.askList()
@@ -246,9 +250,14 @@ describe('a run broken half way proves and removes nothing', () => {
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     const before = made.crew.state.list!.items.map((i) => i.id)
     const realList = made.raw.list
-    let n = 0
+    let changed = false
     made.raw.list = (ask?: unknown) => {
-      if (++n === 2) made.standin.changeCrewKey()
+      // On the second page of the run of the rest (after the danger trees' own run).
+      const a = (ask ?? {}) as { next?: string; markTypes?: string[] }
+      if (!changed && a.next && !(a.markTypes?.length === 1 && a.markTypes[0] === 'danger-tree')) {
+        changed = true
+        made.standin.changeCrewKey()
+      }
       return realList(ask)
     }
     // What the page held at each moment: never a list joining two deployments.
@@ -278,6 +287,8 @@ describe('a run broken half way proves and removes nothing', () => {
 
   it('a change of a tree is still settled only by a whole run asked after it, across pages', async () => {
     const made = await started(setup({ withMarks: true, pageSize: 2 }))
+    // Enough danger trees that their own run is two pages too, so a page not had breaks both runs.
+    for (let i = 0; i < 3; i++) made.standin.addCrewMark(`Crew-mate D${i} (stand-in)`, 'danger-tree')
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     const tree = made.crew.state.list!.items.find((i) => i.symbol === 'danger-tree')!
     made.crew.askList()
@@ -361,14 +372,15 @@ describe('§16.9 item 9', () => {
     const item9 = doc.slice(doc.indexOf('9. **Marks come whole in the list'), doc.indexOf('The stand-in plays all of this')).replace(/\s+/g, ' ')
     expect(item9).toContain('Marks come whole in the list, so the page needs few calls.')
     expect(item9).not.toMatch(/not built on the page yet|limits requests|Wi-Fi/)
-    expect(item9).toMatch(/`geojson` \*\(proposed\)\*/)
-    expect(item9).toMatch(/`list\(\{ kinds, markTypes \}\)` \*\(proposed\)\*/)
-    expect(item9).toMatch(/`next`(\*\*)? \*\(proposed: an opaque text of up to 1,024 characters\)/)
-    expect(item9).toMatch(/`markTypes` left out\*\* \*\(proposed\)\*: every type/)
-    expect(item9).toMatch(/An empty `markTypes`\*\*: no crew-mates' marks/)
-    expect(item9).toMatch(/A run holds still\*\* \*\(proposed\)\*: every item that exists for the whole of a run appears in it/)
+    // Agreed with the crew app's side (2026-12-29): no longer marked as proposed.
+    expect(item9).toContain('as agreed with the crew app\'s side (2026-12-29)')
+    expect(item9).not.toContain('(proposed')
+    expect(item9).toContain('plus `geojson`: the mark\'s Feature exactly as it was shared')
+    expect(item9).toContain('**`markTypes` left out** means every type the server holds, also ones newer than the page')
+    expect(item9).toContain('**An empty `markTypes`** means none of crew-mates\' marks')
+    expect(item9).toContain('a text of at most 256 characters of letters, digits, `-` and `_` (the page reads one of up to 1,024)')
     expect(item9).toContain('at most 1,000 entries of one page')
-    expect(item9).toMatch(/A list given the old way\*\* \*\(proposed/)
+    expect(item9).toContain('**A list given the old way** (crew-mates\' mark entries without `geojson`)')
     expect(item9).toMatch(/never calls `get\(\)` for a mark/)
   })
 })

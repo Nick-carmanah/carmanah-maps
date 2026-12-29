@@ -290,7 +290,8 @@ describe('7. the crew app’s script can’t make the page spin', () => {
     expect(errors).toEqual([])
     expect(calls('status')).toBeLessThanOrEqual(14)
     expect(calls('waiting')).toBeLessThanOrEqual(14)
-    expect(calls('list')).toBeLessThanOrEqual(2)
+    // At most two asks, each of two runs (danger trees first, then the rest).
+    expect(calls('list')).toBeLessThanOrEqual(4)
     expect(crew.state.status?.canShare).toBe(true)
   })
 })
@@ -357,7 +358,8 @@ describe('follow-ups', () => {
     crew.refresh('visible')
     const before = s.calls.filter((c) => c === 'list').length
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS + 1000)
-    expect(s.calls.filter((c) => c === 'list').length).toBe(before + 1)
+    // One ask: two runs (danger trees first, then the rest).
+    expect(s.calls.filter((c) => c === 'list').length).toBe(before + 2)
   })
 
   it('a reason a track can’t be shared follows the clock: a clock put right makes it shareable', async () => {

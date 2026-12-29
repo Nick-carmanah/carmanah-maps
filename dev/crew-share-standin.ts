@@ -105,6 +105,10 @@ interface ServerItem {
   sharedAt: string
   madeAt: string
   geojson: unknown
+  /** A mark's new version: the id of the version it replaced (§16.9 `replaces`). */
+  replaces?: string
+  /** Where it stands in the order the "server" stored things, oldest first: given as it is first listed, never changed. */
+  seq?: number
 }
 
 export interface StandinChange {
@@ -160,6 +164,8 @@ export interface StandinState {
   sendAfterMs: number
   /** Entries in one page of list() (§16.9 item 9): about 500. */
   pageSize: number
+  /** The last place in the stored order given out (ServerItem.seq). */
+  storedSeq: number
   /** A script that lists marks the old way: their entries without bodies. */
   oldList: boolean
   /** The page of a run (1, 2, …) that fails, to play a run broken half way; 0: none. */
@@ -294,6 +300,7 @@ function defaults(now: number, withMarks: boolean): StandinState {
     otherWaiting: 0,
     sendAfterMs: 20_000,
     pageSize: 500,
+    storedSeq: 0,
     oldList: false,
     breakAtPage: 0,
   }
@@ -536,9 +543,6 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
   const withMarks = given.withMarks ?? stored.withMarks ?? !!persist
   const state: StandinState = { ...defaults(now(), withMarks), ...stored, ...given }
   const calls: string[] = []
-  /** Runs of list() pages under way: each one's order, taken at its first page. */
-  const runs = new Map<string, string[]>()
-  let runCount = 0
   let timer: ReturnType<typeof setTimeout> | null = null
 
   /** Who may change a tree's condition: anyone on the crew, for as long as they may share. */
@@ -706,7 +710,15 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
       return refuse('full', `You already share ${STANDIN_MAX_SHARED} tracks on this deployment (stand-in).`)
     if (it.kind !== 'mark' && isNew && mine.reduce((n, i) => n + JSON.stringify(i.geojson).length, 0) + JSON.stringify(it.geojson).length > STANDIN_MAX_TOTAL_BYTES)
       return refuse('full', 'You already share 20 MB of tracks on this deployment (stand-in).')
-    const shared: ServerItem = { id: it.id, kind: it.kind, by: state.me, sharedAt: iso(now()), madeAt: it.madeAt, geojson: it.geojson }
+    const shared: ServerItem = {
+      id: it.id,
+      kind: it.kind,
+      by: state.me,
+      sharedAt: iso(now()),
+      madeAt: it.madeAt,
+      geojson: it.geojson,
+      ...(it.replaces !== undefined ? { replaces: it.replaces } : {}),
+    }
     if (chain !== undefined) state.chains = { ...state.chains, [it.id]: chain }
     if (sends()) {
       // Stored, and whichever version of the mark was live taken out, together.
@@ -773,44 +785,36 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
           by: by(i),
           sharedAt: i.sharedAt,
           madeAt: i.madeAt,
+          ...(i.replaces !== undefined ? { replaces: i.replaces } : {}),
           state: 'sent',
         })
+        // A run holds still (§16.9 item 9): it goes in the order the "server" stored things, oldest first, an order that never
+        // changes (a change of condition never moves a tree). `next` says where it is in that order, so it only goes forward:
+        // everything there for the whole run comes in it once, one stored meanwhile comes at its end, one taken off meanwhile
+        // just isn't there, and a mark moved meanwhile comes again later as its new version, which carries `replaces`.
+        for (const i of state.items) if (i.seq === undefined) i.seq = ++state.storedSeq
         const stored = state.items.filter(shown).filter(wanted)
-        // Danger trees that aren't safe first, so a list cut short still shows them.
-        const dangerFirst = (i: ServerItem) => (i.kind === 'mark' && STANDIN_STAYING.includes(typeOf(i)) && conditionOf(i.id) === 'danger' ? 0 : 1)
-        const all = [
-          ...[...stored].sort((x, y) => dangerFirst(x) - dangerFirst(y)).map(entry),
-          ...mine
-            .filter(shown)
-            .map((i) => ({ id: i.id, kind: i.kind, ...typeOfItem(i), by: { ...i.by, me: true }, sharedAt: i.sharedAt, madeAt: i.madeAt, state: 'waiting' })),
-        ]
-        // Pages of about pageSize; `next` is handed back for the following one. A run holds still (§16.9 item 9, proposed):
-        // its order is taken at the first page, and every item there for the whole run comes in it, as it is when its page is read,
-        // whatever changes meanwhile (an item removed meanwhile leaves no one else out; one added comes in the next run).
-        const [runKey, runId, from] = typeof a.next === 'string' ? a.next.split(':') : []
-        const run = typeof a.next === 'string' && runKey === state.crewKey ? runs.get(runId) : undefined
-        if (typeof a.next === 'string' && !run) return refuse('not-valid', 'Stand-in: that page is from a run that is over.')
-        const order = run ?? all.map((e) => e.id)
-        const id = run ? runId : String(++runCount)
-        if (!run) {
-          runs.set(id, order)
-          // A few runs at once at most.
-          if (runs.size > 8) runs.delete(runs.keys().next().value!)
-        }
-        const at = run ? Number(from) || 0 : 0
-        const pageNo = Math.floor(at / state.pageSize) + 1
+        const [runKey, from, page] = typeof a.next === 'string' ? a.next.split(':') : []
+        if (typeof a.next === 'string' && (runKey !== state.crewKey || !Number.isFinite(Number(from))))
+          return refuse('not-valid', 'Stand-in: that page is from another deployment.')
+        const after = typeof a.next === 'string' ? Number(from) : -1
+        const pageNo = typeof a.next === 'string' ? Number(page) || 2 : 1
         if (state.breakAtPage && pageNo === state.breakAtPage) return refuse('unavailable', 'Stand-in: that page couldn’t be had.')
-        const end = at + state.pageSize
-        const now_ = new Map(all.map((e) => [e.id, e]))
+        const rest = stored.filter((i) => i.seq! > after)
+        const these = rest.slice(0, state.pageSize)
+        const more = rest.length > state.pageSize
+        // What of this person's is still in the crew app's queue (not stored yet) comes on the last page.
+        const waitingOnes = more
+          ? []
+          : mine
+              .filter(shown)
+              .map((i) => ({ id: i.id, kind: i.kind, ...typeOfItem(i), by: { ...i.by, me: true }, sharedAt: i.sharedAt, madeAt: i.madeAt, state: 'waiting' }))
         return {
           asOf: online() ? iso(now()) : state.reachedAt,
           fromServer: online(),
           crewKey: state.crewKey,
-          items: order
-            .slice(at, end)
-            .map((i) => now_.get(i))
-            .filter((e) => e !== undefined),
-          ...(end < order.length ? { next: `${state.crewKey}:${id}:${end}` } : {}),
+          items: [...these.map(entry), ...waitingOnes],
+          ...(more ? { next: `${state.crewKey}:${these[these.length - 1].seq}:${pageNo + 1}` } : {}),
         }
       }),
     get: (id: unknown) =>

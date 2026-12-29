@@ -1358,7 +1358,7 @@ minute.
 |---|---|---|
 | `status()` | `{ canShare, why?, audience?, crewKey, asOf, appWaiting, syncNote? }` | `audience` on the confirm sheet; `why` when `canShare` is false; `appWaiting` is the count on ‹ Home; `syncNote` beside the Crew layer's "as of"; `crewKey` compared only. |
 | `share(item)` | `{ id, state: "waiting" \| "sent" }` | Shows "Shared" or "Waiting for signal". |
-| `list()` | `{ asOf, fromServer, crewKey, items: [{ id, kind, by: { label, key, me }, sharedAt, madeAt, state }] }` (proposed in §16.9 item 9: `list({ kinds, markTypes, next })`, pages with `next`, marks whole) | The Crew layer's list. Asked once a minute at most, plus at most one sooner ask a minute (above): never more than twice in any minute, whatever asks for it (one run of pages counts as one ask). |
+| `list()` | `{ asOf, fromServer, crewKey, items: [{ id, kind, by: { label, key, me }, sharedAt, madeAt, state }] }` (agreed in §16.9 item 9: `list({ kinds, markTypes, next })`, pages with `next`, marks whole, danger trees as a run of their own first) | The Crew layer's list. Asked once a minute at most, plus at most one sooner ask a minute (above): never more than twice in any minute, whatever asks for it (one ask is the danger trees' run and the rest's, each of pages, and counts once). |
 | `get(id)` | `{ id, kind, geojson }` | Only for crew-mates' tracks about to be drawn, one at a time. Never for a mark. |
 | `remove(id)` | `{ id, state: "waiting" \| "removed" }` | Stop sharing, own items only. |
 | `waiting()` | `[{ id, kind, action: "share" \| "remove", since, refused? }]` | Whether this person's shares and removals have gone yet, and which were refused after they were taken. |
@@ -1601,10 +1601,9 @@ none of them:
   `replaces`, a mark's `type` in `list()`, a tree's `condition`, `changes`
   (the last one stands) and `canChange` in `list()`, the change item (kind
   `"change"`, with `waitedMs`), and a name no longer available as
-  `by: { left: true }`; marks whole in a paged list, with the kinds and
-  types the page wants named (§16.9 item 9: the names `kinds`, `markTypes`
-  and `next`, and what counts as a list given the old way, are the page's
-  proposal).
+  `by: { left: true }`. Marks whole in a paged list, with the kinds and
+  types the page wants named, are agreed (§16.9 item 9, 2026-12-29): to be
+  built on your side.
 - Whether an item could name the deployment it is meant for (its `crewKey`),
   so that your script refuses one for another deployment. The page asks
   `status()` just before each batch that goes by itself and sends only on
@@ -1700,7 +1699,8 @@ none of them:
 - `test/crew-share-kinds-list.test.ts` (jsdom, §16.9 item 9): a mark whole in
   its entry, never a `get()` for a mark; pages with `next` handed back; the
   kinds and types named, a type switched off not asked for and its switch
-  kept; danger trees first through a cut run; a list given the old way; a
+  kept; danger trees as a run of their own first, drawn through a cut run; a
+  list given the old way; a
   run broken half way or a deployment changed between pages, which prove and
   remove nothing; a change settled only by a whole run across pages; the
   kept copy drawing after a reopen with no signal; hostile entries; 2,000
@@ -2151,53 +2151,78 @@ page.
    carries the words the page shows. The page never asks `get(id)` for a
    mark: a mark comes whole in the list (item 9).
 9. **Marks come whole in the list, so the page needs few calls.** What the
-   script promises the page, as agreed with the crew app's side; the names
-   marked *(proposed)* are the page's choice, for the crew app's side to
-   confirm:
+   script promises the page, as agreed with the crew app's side
+   (2026-12-29):
    - **A mark's entry carries all of it**: `type`, `by`, `sharedAt`, and for
      a danger tree `condition`, `changes` and `canChange`, as above, plus
-     `geojson` *(proposed)*: the mark's Feature exactly as it was shared
-     (its Point, and `kind`, `type`, `markedAt`, `v`), the same as `get(id)`
-     would have answered. The page reads it with the same checks and draws
-     it; it never calls `get()` for a mark. `get(id)` stays for tracks.
-   - **The list pages.** The page asks `list({ kinds, markTypes })`
-     *(proposed)*: `kinds` the kinds it wants (those `status()` says the
-     script takes), `markTypes` the mark types it wants. The person's own
-     items come whatever is named.
-     - **`markTypes` left out** *(proposed)*: every type, one the page
-       doesn't know too. The page leaves it out while none of its Crew
-       layer's type switches is off, so a script that lists no types in
-       `status()` still gets crew-mates' marks, and a type the page doesn't
-       know is drawn as a plain pin.
-     - **`markTypes` named** *(proposed)*: those types only. The page names
-       them once some switch is off: the types it knows (the script's
-       `markTypes`, its own table, and any type it has seen in the list on
-       this deployment) less those switched off; a danger tree for either
-       its danger or its safe switch. **An empty `markTypes`**: no
-       crew-mates' marks (the person's own still come); the page sends it
-       only when every type is switched off.
-     - **`next`** *(proposed: an opaque text of up to 1,024 characters)*:
-       an answer that has more carries it; the page asks
-       `list({ kinds, markTypes, next })` for the following page, one page
-       at a time, about 500 entries a page (the page reads at most 1,000
-       entries of one page; past that the run isn't whole), until an answer
-       has no `next` (or `next: null`). Every page of one run carries the
-       same `crewKey` and the same `fromServer`.
-     - **A run holds still** *(proposed)*: every item that exists for the
-       whole of a run appears in it, as it is when its page is read,
-       whatever changes meanwhile; one added during the run may come in the
-       next run. If the same id comes twice in one run (it changed between
-       pages), the page reads danger over safe.
-     - **Limits.** The whole run counts as one ask for the minute's pace.
-       The page reads at most 10,000 entries in one run; past that it stops,
-       draws what it has and says the list was longer than it reads. A run
-       is broken (below) by a `next` the page can't read (not a text, empty,
-       or over 1,024 characters), an empty page that carries `next`, a `next`
-       already handed back in that run, more than 40 pages, more than two
-       minutes, or pages of a deployment other than the one `status()` names
-       now. Between pages the page gives the phone its turn.
-   - **Danger trees that aren't safe come first**, so a list cut short for
-     any reason still has them; the page draws them first too.
+     `geojson`: the mark's Feature exactly as it was shared (its Point, and
+     `kind`, `type`, `markedAt`, `v`), the same as `get(id)` would have
+     answered. The page reads it with the same checks and draws it; it never
+     calls `get()` for a mark. `get(id)` stays for tracks. A list whose
+     crew-mates' mark entries carry no `geojson` is one given the old way
+     (below).
+   - **What is asked**: `list({ kinds, markTypes })`, `kinds` the kinds the
+     page wants (those `status()` says the script takes), `markTypes` the
+     mark types it wants. The person's own items come whatever is named.
+     **`markTypes` left out** means every type the server holds, also ones
+     newer than the page; the page leaves it out while none of its Crew
+     layer's type switches is off. **Named**, those types only: once some
+     switch is off, the page names the types it knows (the script's
+     `markTypes`, its own table, and any type it has seen in the list on
+     this deployment) less those switched off; a danger tree for either its
+     danger or its safe switch. **An empty `markTypes`** means none of
+     crew-mates' marks (the person's own still come); the page sends it only
+     when every type is switched off. A crew-mate's mark of a type the page
+     doesn't know is drawn as a plain pin that says the app needs updating
+     to show what it is.
+   - **Pages**: an answer with more carries `next`, a text of at most 256
+     characters of letters, digits, `-` and `_` (the page reads one of up to
+     1,024); the page asks `list({ kinds, markTypes, next })` for the
+     following page, one page at a time, about 500 entries a page (the page
+     reads at most 1,000 entries of one page; past that the run isn't
+     whole), until an answer has no `next` (or `next: null`). `next` only
+     goes forward: never the same `next` twice in a run, and never an empty
+     page that carries `next`.
+   - **One run, one origin**: every page of a run carries the same
+     `crewKey` and the same `fromServer`, all from the server or all from
+     the phone's kept copy, never mixed. If signal drops during a run, the
+     script fails that call with `unavailable`; a new run may then come whole
+     from the kept copy, with its older `asOf`.
+   - **A run holds still**: it goes in the order things were stored, oldest
+     first, and that order never changes (a change of condition never moves
+     a tree). Every item that exists for the whole of a run appears in it
+     exactly once; one stored while the run is going appears in it too, at
+     the end; one taken off while it is going may or may not appear. A mark
+     moved during a run can appear twice: the old version and, later in the
+     same run, the new one, which carries `replaces` (the id it replaced);
+     the page keeps the newer and drops the one it names, so a moved mark is
+     never missing from a whole run. An id that comes twice in one run with
+     different bodies (which the script doesn't do) reads danger over safe.
+   - **Danger trees as a run of their own, first.** For one ask the page
+     asks `list({ kinds: ["mark"], markTypes: ["danger-tree"] })` first, and
+     draws its danger trees as soon as that run comes whole, then asks for
+     the rest as above. The two runs count together as one ask for the
+     minute's pace. Each run proves something only about what it named: the
+     danger-tree run settles changes of danger trees and takes off only
+     danger trees; the other run, when it doesn't name danger trees, does
+     neither for them. When both runs have a danger tree (with nothing
+     switched off the other run names no types, so they come twice), the
+     page reads it from the newer run: the later `asOf`, or with none to
+     tell, the run asked later. The first whole and the second broken:
+     danger trees as the first says, the rest as before, and the page says
+     so. The first broken and the second whole: the second stands for
+     everything it named. The drawing order is the page's (danger trees not
+     marked safe first). No danger-tree run when both its switches are off,
+     or when the script's `markTypes` leaves danger trees out.
+   - **Limits.** The page reads at most 20,000 entries in one run, more
+     than a deployment holds (your side caps a deployment's marks so a whole
+     run always fits, refusing the next share as `full`, in words); past
+     that it stops, draws what it has and says the newest aren't shown. A
+     run is broken (below) by a `next` the page can't read (not a text,
+     empty, or over 1,024 characters), an empty page that carries `next`, a
+     `next` already handed back in that run, more than 60 pages, more than
+     three minutes, or pages of a deployment other than the one `status()`
+     names now. Between pages the page gives the phone its turn.
    - **What the page relies on, with pages.** A run stands as one list only
      when every page came, in order, for one deployment and one origin. A
      run broken half way (a page refused or not answered, or another
@@ -2209,20 +2234,21 @@ page.
      from the server for the deployment can show that something is no
      longer shared, and only of what that run asked for: a type not named
      proves nothing by its absence. A change of a tree is settled only by a
-     run asked after it that asked for danger trees. With no signal the script answers its kept copy the
-     same way, pages and all (`fromServer: false`), so the crew's marks still
-     draw after a reopen.
-   - **A list given the old way** *(proposed: crew-mates' mark entries
-     without `geojson`)*: tracks as before; for marks the page says plainly
-     that this crew app can't list crew-mates' marks yet and draws none of
-     them, with no `get()` in their place. A script of version 1 (no `kinds`)
-     answers tracks as first agreed and ignores what is named.
+     run asked after it that asked for danger trees. With no signal the
+     script answers its kept copy the same way, pages and all
+     (`fromServer: false`), so the crew's marks still draw after a reopen.
+   - **A list given the old way** (crew-mates' mark entries without
+     `geojson`): tracks as before; for marks the page says plainly that this
+     crew app can't list crew-mates' marks yet and draws none of them, with
+     no `get()` in their place. A script of version 1 (no `kinds`) answers
+     tracks as first agreed and ignores what is named.
 
 The stand-in plays all of this (`dev/crew-share-standin.ts`), item 9 too:
-pages of `pageSize` with `next`, the kinds and types asked for, danger trees
-first, marks whole (or, with `oldList`, the old way), a run broken at a page
-(`breakAtPage`), a run that holds still (its order taken at the first
-page), and a deployment changed between pages;
+pages of `pageSize` with `next`, the kinds and types asked for, runs in the
+order things were stored, oldest first, that hold still (one stored during a
+run at its end, a moved mark's new version with `replaces`), marks whole (or,
+with `oldList`, the old way), a run broken at a page (`breakAtPage`), and a
+deployment changed between pages;
 `kinds` and `markTypes` in `status()` (its own copy of the type table,
 refusing any key not on it; *The crew app takes only Hotspot and Danger tree
 marks* on `/crew-standin.html`), `shareMany`, `replaces`, the checks above,
