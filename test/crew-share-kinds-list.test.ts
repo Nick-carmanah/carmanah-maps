@@ -327,6 +327,7 @@ describe('outside text stays text', () => {
     await vi.advanceTimersByTimeAsync(2 * LIST_EVERY_MS)
     expect(made.marksGot()).toEqual([])
     // Their words are text: cleaned of control and direction characters, cut, and shown as text (React escapes them).
+    expect(made.crew.state.drawnMarks.length).toBeGreaterThan(0)
     for (const d of made.crew.state.drawnMarks) expect(d.item.by.label).not.toMatch(/[\u202e\u0000\u0007]/)
     expect(made.crew.state.marksNotDrawn.notYet).toBeGreaterThan(0)
   })
@@ -341,7 +342,7 @@ describe('2,000 marks stay quick', () => {
     expect(made.crew.state.list!.items.filter((i) => i.kind === 'mark')).toHaveLength(2000)
     expect(made.crew.state.drawnMarks).toHaveLength(500)
     expect(made.marksGot()).toEqual([])
-    // Timed with real clocks: reading the four pages, the redraw, and the map's GeoJSON.
+    // Timed with the real clock (performance.now() isn't faked here): reading the pages, the redraw, and the map's GeoJSON.
     const pages: unknown[] = []
     let next: string | undefined
     do {
@@ -349,7 +350,7 @@ describe('2,000 marks stay quick', () => {
       pages.push(page)
       next = page.next
     } while (next)
-    vi.useRealTimers()
+    expect(pages.length).toBeGreaterThan(1)
     const t0 = performance.now()
     for (const page of pages) readList(page)
     const parse = performance.now() - t0
@@ -367,11 +368,11 @@ describe('2,000 marks stay quick', () => {
 })
 
 describe('§16.9 item 9', () => {
-  it('says what the page does, as the script’s promise, with the page’s choices marked as proposed', () => {
+  it('says what the page does, as the script’s promise, as agreed with the crew app’s side', () => {
     const doc = readFileSync(resolve(ROOT, 'docs/crew-app-handoff.md'), 'utf8')
     const item9 = doc.slice(doc.indexOf('9. **Marks come whole in the list'), doc.indexOf('The stand-in plays all of this')).replace(/\s+/g, ' ')
     expect(item9).toContain('Marks come whole in the list, so the page needs few calls.')
-    expect(item9).not.toMatch(/not built on the page yet|limits requests|Wi-Fi/)
+    expect(item9).toContain('What the script promises the page')
     // Agreed with the crew app's side (2026-12-29): no longer marked as proposed.
     expect(item9).toContain('as agreed with the crew app\'s side (2026-12-29)')
     expect(item9).not.toContain('(proposed')

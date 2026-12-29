@@ -162,7 +162,7 @@ export interface StandinState {
   /** Things saved in the crew app, of other kinds, not sent yet. */
   otherWaiting: number
   sendAfterMs: number
-  /** Entries in one page of list() (§16.9 item 9): about 500. */
+  /** Entries in one page of list() (§16.9 item 9): 500 here, the stand-in's own choice (the page reads up to 1,000). */
   pageSize: number
   /** The last place in the stored order given out (ServerItem.seq). */
   storedSeq: number
@@ -514,6 +514,8 @@ export interface Standin {
   refuseWaiting(code?: string, message?: string): void
   /** A crew-mate changes a tree's condition, stored at once. */
   crewMateMarks(id: string, state: 'danger' | 'safe', label?: string): void
+  /** A crew-mate moves one of their marks: a new version (a new id, stored now, naming the old in `replaces`) takes the old one's place. */
+  crewMateMoves(id: string): string
   /** This person leaves the deployment: another crewKey for them; their items stay for the crew, with their name. */
   leave(): void
   /** This person's name (or `key`'s) is no longer available at all: shown as `by: { left: true }`. */
@@ -543,6 +545,9 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
   const withMarks = given.withMarks ?? stored.withMarks ?? !!persist
   const state: StandinState = { ...defaults(now(), withMarks), ...stored, ...given }
   const calls: string[] = []
+  /** Runs of list() under way, by the `next` handed out: what each asked for, its deployment and origin, and where it is. */
+  const runs = new Map<string, { crewKey: string; fromServer: boolean; kinds: unknown; markTypes: unknown; after: number; page: number }>()
+  let runCount = 0
   let timer: ReturnType<typeof setTimeout> | null = null
 
   /** Who may change a tree's condition: anyone on the crew, for as long as they may share. */
@@ -752,7 +757,14 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
     list: (ask?: unknown) =>
       call('list', () => {
         if (state.mode === 'hostile') return hostileList(now(), state.withMarks)
-        const a = (typeof ask === 'object' && ask !== null ? ask : {}) as { next?: unknown; kinds?: unknown; markTypes?: unknown }
+        const asked = (typeof ask === 'object' && ask !== null ? ask : {}) as { next?: unknown; kinds?: unknown; markTypes?: unknown }
+        // A run is continued with `list({ next })` alone: what it asked for is kept behind its `next` (§16.9 item 9).
+        const run = typeof asked.next === 'string' ? runs.get(asked.next) : undefined
+        if (typeof asked.next === 'string' && (!run || run.crewKey !== state.crewKey))
+          return refuse('not-valid', 'Stand-in: that page is from a run that is over, or from another deployment.')
+        // Signal dropped (or came back) during a run: that call fails as unavailable, never a page of another origin.
+        if (run && run.fromServer !== online()) return refuse('unavailable', 'Stand-in: the signal changed during this list.')
+        const a = run ? { kinds: run.kinds, markTypes: run.markTypes } : asked
         const mine = state.queue
           .filter((q) => q.action === 'share' && q.item)
           .map((q) => ({ ...q.item!, state: 'waiting' }))
@@ -795,11 +807,8 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
         // just isn't there, and a mark moved meanwhile comes again later as its new version, which carries `replaces`.
         for (const i of state.items) if (i.seq === undefined) i.seq = ++state.storedSeq
         const stored = state.items.filter(shown).filter(wanted)
-        const [runKey, from, page] = typeof a.next === 'string' ? a.next.split(':') : []
-        if (typeof a.next === 'string' && (runKey !== state.crewKey || !Number.isFinite(Number(from))))
-          return refuse('not-valid', 'Stand-in: that page is from another deployment.')
-        const after = typeof a.next === 'string' ? Number(from) : -1
-        const pageNo = typeof a.next === 'string' ? Number(page) || 2 : 1
+        const after = run ? run.after : -1
+        const pageNo = run ? run.page : 1
         if (state.breakAtPage && pageNo === state.breakAtPage) return refuse('unavailable', 'Stand-in: that page couldn’t be had.')
         const rest = stored.filter((i) => i.seq! > after)
         const these = rest.slice(0, state.pageSize)
@@ -815,7 +824,18 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
           fromServer: online(),
           crewKey: state.crewKey,
           items: [...these.map(entry), ...waitingOnes],
-          ...(more ? { next: `${state.crewKey}:${these[these.length - 1].seq}:${pageNo + 1}` } : {}),
+          // `next`: letters, digits, `-` and `_` only, and only forward.
+          ...(more
+            ? {
+                next: (() => {
+                  const next = `run-${++runCount}-${these[these.length - 1].seq}`
+                  runs.set(next, { crewKey: state.crewKey, fromServer: online(), kinds: a.kinds, markTypes: a.markTypes, after: these[these.length - 1].seq!, page: pageNo + 1 })
+                  // A few runs' places at most.
+                  if (runs.size > 64) runs.delete(runs.keys().next().value!)
+                  return next
+                })(),
+              }
+            : {}),
         }
       }),
     get: (id: unknown) =>
@@ -938,6 +958,26 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
     refuseWaiting(code = 'full', message = 'The crew app has no room for more marks on this deployment (stand-in).') {
       state.queue = state.queue.map((q) => (q.action === 'share' ? { ...q, refused: { code, message } } : q))
       changed()
+    },
+    crewMateMoves(id) {
+      const old = state.items.find((i) => i.id === id && i.kind === 'mark')
+      if (!old) return ''
+      const moved: ServerItem = {
+        id: `standin-moved-${now().toString(36)}-${state.items.length}`,
+        kind: 'mark',
+        by: old.by,
+        sharedAt: iso(now()),
+        madeAt: old.madeAt,
+        geojson: (() => {
+          const g = JSON.parse(JSON.stringify(old.geojson)) as { geometry: { coordinates: number[] } }
+          g.geometry.coordinates = [g.geometry.coordinates[0] + 0.0005, g.geometry.coordinates[1]]
+          return g
+        })(),
+        replaces: id,
+      }
+      state.items = [...state.items.filter((i) => i !== old), moved]
+      changed()
+      return moved.id
     },
     crewMateMarks(id, to, label = 'Crew-mate B (stand-in)') {
       storeChange(`standin-change-${now().toString(36)}-${Object.keys(state.changes).length}-${(state.changes[id] ?? []).length}`, id, to, { label, key: `standin-${label}` }, 0)

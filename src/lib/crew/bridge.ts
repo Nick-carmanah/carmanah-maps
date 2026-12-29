@@ -125,6 +125,12 @@ export interface CrewStatus {
    * these. None given: none (anything else could be refused in bulk).
    */
   markTypes: ReadonlySet<string>
+  /**
+   * Every type the script says it takes, as it named them, this page's or
+   * not (a type newer than this page too): what a list asks for when some
+   * of the Crew layer's switches are off. Null when it named none.
+   */
+  markTypesNamed: readonly string[] | null
 }
 
 export interface CrewListItem {
@@ -160,7 +166,7 @@ export interface CrewListItem {
   replaces?: string
 }
 
-/** What the page asks of list() (§16.9 item 9, proposed): the kinds and mark types it wants, and the page after `next`. */
+/** What the page asks of list() (§16.9 item 9, agreed): the kinds and mark types it wants; a run's later pages ask with `next` alone. */
 export interface ListAsk {
   kinds?: string[]
   markTypes?: string[]
@@ -346,6 +352,7 @@ export function readStatus(value: unknown, now = Date.now()): CrewStatus {
     syncNote: cleanText(field(value, 'syncNote'), MESSAGE_MAX),
     kinds: readKinds(field(value, 'kinds')),
     markTypes: readMarkTypes(field(value, 'markTypes')),
+    markTypesNamed: readTypesNamed(field(value, 'markTypes')),
   }
 }
 
@@ -354,6 +361,18 @@ export function readMarkTypes(value: unknown): ReadonlySet<string> {
   const list = listOf(value, 500)
   const out = new Set<string>()
   for (const k of list?.items ?? []) if (isMarkType(k)) out.add(k)
+  return out
+}
+
+/** The types a script names as it named them (ids only, 500 at most), known to this page or not; null when it names none. */
+export function readTypesNamed(value: unknown): readonly string[] | null {
+  const list = listOf(value, 500)
+  if (!list) return null
+  const out: string[] = []
+  for (const k of list.items) {
+    const id = cleanId(k)
+    if (id && !out.includes(id)) out.push(id)
+  }
   return out
 }
 

@@ -554,7 +554,7 @@ describe('the list and the published text', () => {
   it('the docs say what the code does, and nothing of the other side’s protections', () => {
     const doc = readFileSync(resolve(ROOT, 'docs/crew-app-handoff.md'), 'utf8')
     const s16 = doc.slice(doc.indexOf('## 16')).replace(/\s+/g, ' ')
-    expect(s16).not.toMatch(/requests per connection|one Wi-Fi|camp on/i)
+    expect(s16).toContain('As everywhere in §16, it says only what the script promises the page.')
     expect(s16).not.toMatch(/maker no longer on the crew/)
     expect(s16).not.toMatch(/whether `list\(\)` should page/)
     expect(s16).toMatch(/`kinds` and `markTypes` in `status\(\)`, `shareMany\(items\)`, a mark's `type` and a new version's `replaces`/)

@@ -270,6 +270,21 @@ describe('L4: the mark types named', () => {
 
   it('some switched off: the rest named; every type off: an empty list named, and the person’s own still come', async () => {
     const made = await started(setup({ withMarks: true }))
+    // A mark of the person's own, shared.
+    const mine = {
+      id: 'own-h1',
+      kind: 'pin' as const,
+      name: 'Made-up own',
+      notes: '',
+      color: '#f97316',
+      coordinates: [-120.62, 50.42],
+      symbol: 'hotspot',
+      layerId: 'own',
+      createdAt: T0 - 1000,
+      updatedAt: T0 - 1000,
+    }
+    made.crew.setFeatures([mine], [])
+    expect((await made.crew.share(mine)).ok).toBe(true)
     made.crew.setMarksShown('hotspot', false)
     await aRun(made)
     expect(made.asks.at(-1)!.markTypes).toContain('danger-tree')
@@ -277,17 +292,22 @@ describe('L4: the mark types named', () => {
     for (const t of [...MARK_TYPES, 'safe-tree', '']) made.crew.setMarksShown(t, false)
     await aRun(made)
     expect(made.asks.at(-1)!.markTypes).toEqual([])
+    // Whatever is named, the person's own come.
+    expect(made.crew.state.listBroken).toBe(false)
+    expect(made.crew.state.list!.items.some((i) => i.by.me && i.kind === 'mark')).toBe(true)
   })
 })
 
 describe('L5: a broken run is asked again at the pace, with nobody touching the screen', () => {
-  it('first run after opening: page 2 not had; nothing shown, said so; another run comes by itself and is whole', async () => {
+  it('first ask after opening: the danger trees’ run whole, page 2 of the rest not had; only danger trees shown, said so; another ask comes by itself and is whole', async () => {
     const { CrewLayerSection } = await import('../src/components/CrewShare')
     const made = await started(setup({ withMarks: true, pageSize: 2, breakAtPage: 2 }))
     expect(made.crew.state.listBroken).toBe(true)
-    expect(made.crew.state.list).toBeNull()
+    expect(made.crew.state.mainHeld).toBe(false)
+    expect(made.crew.state.list!.items.every((i) => i.symbol === 'danger-tree' || i.by.me)).toBe(true)
     await act(async () => root.render(createElement(CrewLayerSection, { session: made.crew, onOpenTrack: () => {} })))
-    expect(text()).toContain('The crew’s list couldn’t be read whole just now, so nothing of the crew’s is shown yet. It’s asked for again.')
+    expect(text()).toContain('The crew’s list couldn’t be read whole just now: danger trees are up to date, the rest of the crew’s isn’t shown yet. It’s asked for again.')
+    expect(text()).not.toContain('No crew-mate has shared a track')
     const from = made.asks.length
     made.standin.state.breakAtPage = 0
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS + 1_000)
@@ -318,7 +338,9 @@ describe('L6: a run holds still, and an id twice reads danger over safe', () => 
       if (++n === 1) made.standin.crewMateMarks(tree, 'danger', 'Crew-mate C (stand-in)')
       return answer
     })
-    await aRun(made)
+    // The run of the rest came whole, over several pages.
+    expect(await aRun(made)).toBeGreaterThan(1)
+    expect(made.crew.state.listBroken).toBe(false)
     const item = made.crew.state.list!.items.find((i) => i.id === tree)
     expect(item).toBeTruthy()
     expect(item!.condition?.state).toBe('danger')
@@ -412,5 +434,7 @@ describe('the small ones', () => {
     // Stopped once status() named the new deployment (it answers within 5 s), not after all ten.
     expect(atBreak).toBeGreaterThan(0)
     expect(atBreak).toBeLessThan(5)
+    // Nothing of those old pages is held.
+    expect((made.crew.state.list?.items ?? []).some((i) => i.id.startsWith('old-'))).toBe(false)
   })
 })

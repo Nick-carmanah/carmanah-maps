@@ -160,7 +160,22 @@ describe('one ask, two runs: danger trees first, then the rest', () => {
     made.standin.crewMateMarks(crewTree.id, 'safe')
     made.standin.state.items = made.standin.state.items.filter((i) => i.id !== hotspot.id)
     made.standin.state.breakAtPage = 2
-    await anAsk(made)
+    // The rest's run slow (2 s a page): the danger trees are drawn while it is still going.
+    const restAnswered: number[] = []
+    made.listAs((ask) => {
+      if (isDangerRun(ask)) return made.realList(ask)
+      return new Promise((done) => setTimeout(() => done(made.realList(ask)), 2_000)).finally(() => void restAnswered.push(Date.now()))
+    })
+    let drawnAt: number | null = null
+    made.crew.subscribe(() => {
+      if (drawnAt === null && made.crew.state.drawnMarks.some((d) => d.item.id === crewTree.id && d.shownAs === 'safe-tree')) drawnAt = Date.now()
+    })
+    // The next ask (the retry already due, or this one at a pace that allows it), and the screen read before its own retry is due.
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    made.crew.askList()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(drawnAt).not.toBeNull()
+    expect(restAnswered.some((t) => t > drawnAt!)).toBe(true)
     expect(made.crew.state.listBroken).toBe(true)
     expect(made.crew.state.dangerFresh).toBe(true)
     const drawn = made.crew.state.drawnMarks.find((d) => d.item.id === crewTree.id)!
@@ -240,23 +255,40 @@ describe('a run holds still, oldest first (the stand-in plays it as agreed)', ()
     expect(ids.at(-1)).toBe(added)
     expect(new Set(ids).size).toBe(ids.length)
     for (const a of rest) if (a.answer.next) expect(a.answer.items.length).toBeGreaterThan(0)
-    const places = rest.map((a) => a.answer.next).filter((x): x is string => !!x).map((x) => Number(x.split(':')[1]))
+    const nexts = rest.map((a) => a.answer.next).filter((x): x is string => !!x)
+    for (const n of nexts) expect(n).toMatch(/^[A-Za-z0-9_-]{1,256}$/)
+    // Later pages ask with `next` alone.
+    for (const a of rest.slice(1)) expect(Object.keys(a.ask)).toEqual(['next'])
+    const places = nexts.map((x) => Number(x.split('-').pop()))
     for (let i = 1; i < places.length; i++) expect(places[i]).toBeGreaterThan(places[i - 1])
   })
 
-  it('a mark moved during a run comes twice, the new version naming the old in `replaces`: the newer is kept', async () => {
-    const made = await started(setup({ withMarks: true }))
-    made.listAs((ask) =>
-      isDangerRun(ask)
-        ? page([], Date.now())
-        : ask.next
-          ? page([markEntry('version-2', 'hotspot', { replaces: 'version-1' })], Date.now())
-          : page([markEntry('version-1', 'hotspot')], Date.now(), true, 'p2'),
-    )
+  it('a mark moved during a run comes twice, the new version naming the old in `replaces`: the newer is kept (a crew-mate moving one on the stand-in)', async () => {
+    const made = await started(setup({ withMarks: true, pageSize: 2 }))
+    let moved = ''
+    let old = ''
+    made.listAs((ask) => {
+      const answer = made.realList(ask) as Promise<{ items: { id: string; kind: string }[] }>
+      // After the first page of the rest's run that has a mark: a crew-mate moves that mark.
+      if (!isDangerRun(ask) && !old)
+        void Promise.resolve(answer).then((a) => {
+          const m = a.items.find((i) => i.kind === 'mark')?.id
+          if (m && !old) {
+            old = m
+            moved = made.standin.crewMateMoves(m)
+          }
+        })
+      return answer
+    })
     await anAsk(made)
+    expect(old).not.toBe('')
+    expect(moved).not.toBe('')
+    const all = made.answers.filter((a) => !isDangerRun(a.ask)).flatMap((a) => a.answer.items.map((i) => i.id))
+    expect(all).toContain(old)
+    expect(all).toContain(moved)
     const ids = made.crew.state.list!.items.map((i) => i.id)
-    expect(ids).toContain('version-2')
-    expect(ids).not.toContain('version-1')
+    expect(ids).toContain(moved)
+    expect(ids).not.toContain(old)
   })
 })
 
@@ -280,7 +312,7 @@ describe('what is said', () => {
     expect(text()).toContain('Crew: Newer kind of mark (update the app to see what it is)')
   })
 
-  it('the page reads more than a deployment holds (about 10,000 marks, plus tracks), within its page limit', () => {
+  it('the page’s own limits: 20,000 entries a run, read within its 60 pages', () => {
     expect(LIST_RUN_MAX).toBeGreaterThanOrEqual(20_000)
     expect(LIST_PAGES_MAX * 500).toBeGreaterThan(LIST_RUN_MAX)
   })

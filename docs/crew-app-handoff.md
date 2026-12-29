@@ -1322,7 +1322,8 @@ This section is our half, built against a stand-in for your script
 (§16.6). The join below was agreed between the two masters on 2026-12-26:
 any change to it goes through both. Sharing marks as well as tracks (§16.9:
 `kinds` in `status()`, a seventh call `shareMany(items)` for batches, marks,
-and a danger tree's condition) is a proposal to add to it, not agreed yet.
+and a danger tree's condition) is a proposal to add to it, not agreed yet,
+except §16.9 item 9 (marks whole in the list), agreed on 2026-12-29.
 
 ### 16.1 The script and when it loads
 
@@ -1709,8 +1710,16 @@ none of them:
   remove nothing; a change settled only by a whole run across pages; the
   kept copy drawing after a reopen with no signal; hostile entries; 2,000
   marks timed.
+- `test/crew-list-review.test.ts` (jsdom, §16.9 item 9): an ask whose
+  first pages fail asked again by itself, with the wait growing after three,
+  back to the pace on a change event or ↻; "up to date" only for the latest
+  ask's whole danger-tree run from the server, the kept copy said with its
+  time; the person's own tree read from the newer run; nothing said of
+  tracks from the danger trees' run alone; a newer type the script names
+  asked for with a switch off; the first list on opening beginning with the
+  danger trees' run; another origin or another deployment between pages.
 - `test/crew-list-fixes.test.ts` (jsdom, §16.9 item 9): a run broken by an
-  empty page with `next`, a `next` handed back twice, 40 pages, two minutes,
+  empty page with `next`, a `next` handed back twice, 60 pages, three minutes,
   a `next` it can't read (and one of 1,024 characters read), and pages of a
   deployment `status()` no longer names, each with the number of calls; the
   page giving way between pages; a change of a tree not settled by a run that
@@ -1808,7 +1817,8 @@ Nick asked on 2026-12-28 to share "in layers": tracks (all or one),
 hotspots, danger trees and the other marks. This is the map page's half,
 built against the stand-in. The change to the join below is a proposal to
 your side, shaped by your answers of 2026-12-29: nothing of it is fixed until
-both masters agree, and a script of version 1 as first agreed keeps working
+both masters agree (item 9, marks whole in the list, is agreed), and a script
+of version 1 as first agreed keeps working
 for tracks. As everywhere in §16, it says only what the script promises the
 page.
 
@@ -2197,10 +2207,10 @@ page.
    otherwise, a reopen included. **The script adds the time the change spends
    in its own queue** and sends the total. A `null` from the page, a clock
    that went back while it was queued, or a total over 30 days all go as
-   *not known*. On the server, of two changes the later-made stands; a change
+   *not known*. In the list, of two changes the later-made stands; a change
    to danger of unknown age counts as made when it arrives, so it stands; a
    change to safe of unknown age stands only when no change back to danger
-   is stored for that tree, and otherwise is stored behind that change and
+   is among the tree's changes, and otherwise comes behind that change and
    doesn't stand.
 
    The same id again changes nothing and answers the same. It answers
@@ -2240,10 +2250,12 @@ page.
      **`markTypes` left out** means every type the server holds, also ones
      newer than the page; the page leaves it out while none of its Crew
      layer's type switches is off. **Named**, those types only: once some
-     switch is off, the page names the types it knows (the script's
-     `markTypes`, its own table, and any type it has seen in the list on
-     this deployment) less those switched off; a danger tree for either its
-     danger or its safe switch. **An empty `markTypes`** means none of
+     switch is off, the page names every type the script's `markTypes` names
+     (this page's or newer), its own table's, and any type it has seen in
+     the list on this deployment, less those switched off: a danger tree
+     for either its danger or its safe switch, a type newer than the page
+     for the plain pin's switch (with that switch on and the script naming
+     none of its types, none is named, so newer ones still come). **An empty `markTypes`** means none of
      crew-mates' marks (the person's own still come); the page sends it only
      when every type is switched off. A crew-mate's mark of a type the page
      doesn't know is drawn as a plain pin that says the app needs updating
@@ -2251,7 +2263,7 @@ page.
    - **Pages**: an answer with more carries `next`, a text of at most 256
      characters of letters, digits, `-` and `_` (the page reads one of up to
      1,024); the page asks `list({ kinds, markTypes, next })` for the
-     following page, one page at a time, about 500 entries a page (the page
+     following page, one page at a time (the page
      reads at most 1,000 entries of one page; past that the run isn't
      whole), until an answer has no `next` (or `next: null`). `next` only
      goes forward: never the same `next` twice in a run, and never an empty
@@ -2275,15 +2287,25 @@ page.
      asks `list({ kinds: ["mark"], markTypes: ["danger-tree"] })` first, and
      draws its danger trees as soon as that run comes whole, then asks for
      the rest as above. The two runs count together as one ask for the
-     minute's pace. Each run proves something only about what it named: the
+     minute's pace. On opening, the first list waits for the first
+     `status()` answer, 3 s at most, so that it too begins with the danger
+     trees' run; a script that hasn't answered by then gets a list naming
+     nothing, and once `status()` says it takes marks the list is asked
+     again within 5 s. Each run proves something only about what it named: the
      danger-tree run settles changes of danger trees and takes off only
      danger trees; the other run, when it doesn't name danger trees, does
      neither for them. When both runs have a danger tree (with nothing
      switched off the other run names no types, so they come twice), the
      page reads it from the newer run: the later `asOf`, or with none to
-     tell, the run asked later. The first whole and the second broken:
+     tell, the run asked later, whoever shared it (the person's own danger
+     trees too). A change of a tree is settled only when what the page then
+     shows of it is that change. Nothing is said of tracks or of other
+     kinds of mark (none shared, say) until a whole run that named them is
+     held: the danger trees' run says nothing of them. The first whole and the second broken:
      danger trees as the first says, the rest as before, and the page says
-     so. The first broken and the second whole: the second stands for
+     so: danger trees are said up to date only when this ask's own run of
+     them came whole, uncut and from the server (from the crew app's kept
+     copy, with its time). The first broken and the second whole: the second stands for
      everything it named. The drawing order is the page's (danger trees not
      marked safe first). No danger-tree run when both its switches are off,
      or when the script's `markTypes` leaves danger trees out.
@@ -2302,8 +2324,13 @@ page.
      `crewKey` or another `fromServer` between pages, or a limit above)
      proves nothing and removes nothing: the list before it stands (or, with
      none, nothing of the crew's is shown), the page says the list couldn't
-     be read whole, and asks again at the pace, by itself, until a run comes
-     whole; what it said goes when the deployment changes. Only a whole run
+     be read whole, and asks again by itself, until one comes whole: at the
+     pace, and after three asks in a row without a whole list, waiting
+     longer each time (doubling, to 10 minutes), back to the pace on a whole
+     list, a change event, signal coming back, or the person's ↻. It says
+     "asked for again" only while an ask is waiting to go. What it said goes
+     when the deployment changes. A run is continued with `list({ next })`
+     alone: what it asked for goes with its first page. Only a whole run
      from the server for the deployment can show that something is no
      longer shared, and only of what that run asked for: a type not named
      proves nothing by its absence. A change of a tree is settled only by a

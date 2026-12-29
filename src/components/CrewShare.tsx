@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { CrewStatus } from '../lib/crew/bridge'
-import type { CrewSession, DrawnTrack, ShareView } from '../lib/crew/session'
+import { LIST_EVERY_MS, type CrewSession, type DrawnTrack, type ShareView } from '../lib/crew/session'
 import { CREW_PATTERNS, type CrewStyle } from '../lib/crew/styles'
 import {
   asOfLine,
@@ -14,6 +14,7 @@ import {
   importedSheetLine,
   keptLine,
   LAYER_PROMISE,
+  listBrokenLine,
   LONG_WAITS,
   NEWER_TYPE_LABEL,
   DANGER_TREE_NOTE,
@@ -653,7 +654,8 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
           map shows the newest ones only.
         </div>
       )}
-      {layerOn && list && drawn.length === 0 && notDrawn.notYet === 0 && notDrawn.overLimit === 0 && markTypes.size === 0 && (
+      {/* Said only once a list of a run that named tracks is held: the danger trees' own run says nothing of tracks or other marks. */}
+      {layerOn && list && snap.mainHeld && drawn.length === 0 && notDrawn.notYet === 0 && notDrawn.overLimit === 0 && markTypes.size === 0 && (
         <div className="meta crew-more">{emptyListLine(list)}</div>
       )}
       {/* A switch per kind of crew-mates' mark there is: crew danger trees without everyone's tracks. */}
@@ -679,7 +681,8 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
                 <div className="meta">
                   {/* A type switched off isn't asked for, so how many isn't known: only that it's hidden here. */}
                   {n > 0 ? `${countOf(n, 'shared', 'shared')}, ` : ''}
-                  {on ? 'shown on your map' : 'hidden on your map only'}
+                  {/* Switched on but not yet in a list that named it: being asked for, nothing shown yet. */}
+                  {on ? (n > 0 || session.typeListed(symbol) ? 'shown on your map' : 'asking the crew app for them') : 'hidden on your map only'}
                 </div>
               </span>
             </label>
@@ -698,13 +701,14 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
       )}
       {snap.listBroken && (
         <div className="meta crew-more" role="status">
-          {snap.dangerFresh
-            ? snap.mainHeld
-              ? 'The crew’s list couldn’t be read whole just now: danger trees are up to date, the rest is from before. It’s asked for again.'
-              : 'The crew’s list couldn’t be read whole just now: danger trees are shown, the rest of the crew’s isn’t yet. It’s asked for again.'
-            : snap.list
-              ? 'The crew’s list couldn’t be read whole just now, so what is shown is from before. It’s asked for again.'
-              : 'The crew’s list couldn’t be read whole just now, so nothing of the crew’s is shown yet. It’s asked for again.'}
+          {listBrokenLine({
+            listHeld: !!snap.list,
+            mainHeld: snap.mainHeld,
+            dangerFresh: snap.dangerFresh,
+            dangerCopyAsOf: snap.dangerCopyAsOf,
+            againInMinutes:
+              snap.listAgainAt === null ? null : snap.listAgainAt - Date.now() > LIST_EVERY_MS + 1000 ? Math.round((snap.listAgainAt - Date.now()) / 60_000) : 0,
+          })}
         </div>
       )}
       {marksNotDrawn.overLimit > 0 && (

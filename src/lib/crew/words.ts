@@ -203,6 +203,35 @@ export const DANGER_TREE_NOTE =
 export const MARK_WHERE =
   'A mark made where you stand shows the crew where you were when you made it. Nothing else of where you are is shared.'
 
+/**
+ * Said over the Crew layer when the latest ask of the crew's list didn't come
+ * whole: what is shown, as it is (danger trees up to date only when that
+ * ask's own run of them came whole from the server; from the kept copy with
+ * its time), and "asked for again" only while an ask is waiting to go
+ * (`againInMinutes`: null for none, 0 for at the list's pace).
+ */
+export function listBrokenLine(s: {
+  listHeld: boolean
+  mainHeld: boolean
+  dangerFresh: boolean
+  dangerCopyAsOf: number | null
+  againInMinutes: number | null
+}): string {
+  const danger = s.dangerFresh
+    ? 'danger trees are up to date'
+    : s.dangerCopyAsOf !== null
+      ? `danger trees are as of ${shortWhen(s.dangerCopyAsOf)} (the crew app’s saved copy)`
+      : null
+  const what = danger
+    ? `: ${danger}, ${s.mainHeld ? 'the rest is from before' : 'the rest of the crew’s isn’t shown yet'}.`
+    : s.listHeld
+      ? ', so what is shown is from before.'
+      : ', so nothing of the crew’s is shown yet.'
+  const again =
+    s.againInMinutes === null ? '' : s.againInMinutes > 1 ? ` It’s asked for again in about ${s.againInMinutes} minutes.` : ' It’s asked for again.'
+  return `The crew’s list couldn’t be read whole just now${what}${again}`
+}
+
 /** A crew-mate's mark of a type this version of the map doesn't know: drawn as a plain pin, never passed off as one. */
 export const NEWER_TYPE_LABEL = 'Newer kind of mark'
 export const NEWER_TYPE_LINE =
