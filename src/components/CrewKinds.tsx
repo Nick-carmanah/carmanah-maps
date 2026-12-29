@@ -296,6 +296,7 @@ interface RowProps {
 function standing(s: KindSummary): string {
   const parts: string[] = []
   if (s.sent) parts.push(`${s.sent} shared`)
+  if (s.notListed) parts.push(`${s.notListed} shared but not in the crew’s list now`)
   if (s.waiting) parts.push(`${s.waiting} waiting for signal`)
   if (s.notConfirmed) parts.push(`${s.notConfirmed} not confirmed`)
   if (s.stopping) parts.push(`${s.stopping} stopping`)
@@ -306,10 +307,9 @@ function standing(s: KindSummary): string {
   if (s.cant) parts.push(`${s.cant} can’t be shared`)
   if (s.notHere) parts.push(`${s.notHere} more shared that ${s.notHere === 1 ? 'isn’t' : 'aren’t'} on your map now`)
   if (s.retyped) parts.push(`${s.retyped} more shared as this type that you’ve since given another type here`)
+  // What the crew has of those is on each one's sheet (from the crew's list), never claimed here.
   if (s.retypedHere)
-    parts.push(
-      `${s.retypedHere} shared as ${s.retypedHere === 1 ? 'a danger tree before you gave it' : 'danger trees before you gave them'} this type, so the crew still has ${s.retypedHere === 1 ? 'it' : 'them'} as ${s.retypedHere === 1 ? 'a danger tree' : 'danger trees'}`,
-    )
+    parts.push(`${s.retypedHere} shared as ${s.retypedHere === 1 ? 'a danger tree before you gave it' : 'danger trees before you gave them'} this type: see ${s.retypedHere === 1 ? 'its sheet' : 'their sheets'}`)
   if (!s.total && !parts.length) return 'None on your map now'
   return parts.join(', ') || 'None shared'
 }

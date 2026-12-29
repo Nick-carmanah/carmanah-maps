@@ -1347,7 +1347,10 @@ Each call is asked **at most once at a time**, and no more often than its
 pace: `list()` once a minute, `status()` and `waiting()` once every 5 s. An
 ask inside the pace is answered when it is up, so a script that sends its
 change event from inside a call, or before every answer, can't make the
-page spin.
+page spin. One exception (§16.9): once a `waiting()` answer shows something
+of this person's has left the queue, `list()` is asked no sooner than 5 s
+after the last one rather than at the minute's pace, so what went is said
+as soon as the list can say it.
 
 | Call | Answer | What the page does with it |
 |---|---|---|
@@ -1363,7 +1366,8 @@ What the script promises the page (answered by the crew app on 2026-12-29):
 - **`window.carmanahCrew`** is a plain frozen object, the six calls its own
   properties.
 - **Refusals** reject with `{ code, message }`, `code` one of `unavailable`,
-  `not-on-a-crew`, `too-big`, `not-allowed`, `gone`, `not-valid`, `full`.
+  `not-on-a-crew`, `too-big`, `not-allowed`, `gone`, `not-valid`, `full`
+  (and, proposed in §16.9 for a mark's new version, `nothing-to-replace`).
   The page shows `message` as it is, as text. Anything else thrown or
   rejected counts as `unavailable` and the page says so in its own words, so
   a script's own error text never reaches a crew member.
@@ -1602,12 +1606,6 @@ none of them:
 - What `remove(id)` answers for a change already stored (the page reads
   anything but `removed` as *may have gone*, and the list says what the tree
   is).
-- What `remove(id)` does on a version of a mark that was refused after
-  queuing (kept in `waiting()` until `remove(id)`): clear only that entry,
-  or take off the live version too, as for any version of a mark (§16.9
-  item 6). Until the join says, the page doesn't call it while another
-  version of that mark is shared on the deployment shown; it lets go of its
-  own note, and the refused entry stays in your queue.
 - Whether your own pages show crew marks; if they do, by the same type keys
   (docs/symbols.md), which never change meaning.
 
@@ -1664,8 +1662,8 @@ none of them:
   `markedAt` and `v`, plain text, photos never); a kind (tracks now and never later; a kind of mark kept shared, a
   new one only once its sheet closes, another kind's never; the rule switched
   off); a recording never; no signal then signal; stop one (stays stopped),
-  stop a kind, with no signal; edits (a new version, the old one off once
-  sent, one never sent taken back, a refused change said and not resent);
+  stop a kind, with no signal; edits (a new version naming the newest handed
+  over, never a take-back, a refused change said and not resent);
   deletes (stopped, waiting, not confirmed, a track untouched); the proof
   rules for marks; "full" holding the rule; the Crew layer's switch per kind;
   hostile marks; and `carmanahMapsRemovePerson` taking the kinds with the
@@ -1907,8 +1905,8 @@ page.
   the change to your script, and only when the page can stand behind it: on
   the page it was made on, the page's own steady count (`performance.now()`,
   which no clock change moves but which can stop while a phone sleeps),
-  sent only when the phone's clock from the tap agrees with it (within 2 s
-  and 1 %), never negative and at most a week; otherwise `null`, a reopen
+  sent only when the phone's clock from the tap agrees with it within a flat
+  2 s (the larger of the two is sent), never negative and at most a week; otherwise `null`, a reopen
   included, and then danger stands. The time in your script's own queue is
   your script's to add. The change note (id, tree, state, the tap's clock
   time and steady count, the page it was made on, the deployment) is kept in
@@ -2048,6 +2046,16 @@ page.
    live and cancels the queued ones after it; a queued newer version is
    cancelled, never sent. So Stop is one call on the newest version: on
    `removed` every version is off, on `waiting` every one is on its way off.
+   **`remove(id)` acts by what the id is at that moment**: on an entry
+   `waiting()` shows as refused it only clears that entry and answers
+   `removed`, never taking anything off the crew's map or cancelling
+   anything else (a refused version was never stored, so it is no part of
+   the mark's versions); on a version that is live, or queued and not
+   refused, it is a Stop as above. The page clears a refused version with
+   `remove(id)` only once `waiting()` has shown that id as refused, while an
+   older version stays shared. A refused entry never cleared does no harm:
+   it isn't sent again, holds nothing back and never counts in
+   `appWaiting`.
    Asked of another version of the same mark, it answers `removed` or
    `gone`, and there (a mark on the deployment shown) `gone` counts as done;
    everywhere else `gone` is proof only for the deployment shown, as in
@@ -2144,8 +2152,9 @@ available, and *An older crew app: tracks only*.
   no refusal there and keeps saying *Waiting for signal* for a share refused
   after it was queued. Fixed here: the page reads `refused`, says it on the
   item, and clears it with `remove(id)`.
-- 2 (`remove(id)` cancels a share on its way): no mismatch; the page now
-  relies on it when a mark changes with no signal.
+- 2 (`remove(id)` cancels a share on its way): no mismatch; the page relies
+  on it for Stop, never as part of an edit (a new version names what it
+  replaces).
 - 5 (the change event only on a real change): no mismatch; the page paces
   its calls either way.
 - 7 (after `removed` the kept list no longer holds it): no mismatch; the page

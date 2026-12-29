@@ -171,13 +171,18 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
         {view.kept === 'stopped' && (
           <div className="crew-note">Not shared: you stopped sharing this one. Your other {kindName} are kept shared.</div>
         )}
-        {view.kept === 'held' && view.held && <div className="crew-note">Not shared by itself: {view.held}</div>}
+        {view.kept === 'held' && view.held && !view.replaceGone && <div className="crew-note">Not shared by itself: {view.held}</div>}
+        {view.kept === 'held' && view.held && view.replaceGone && (
+          <div className="crew-note" role="status">
+            {view.held}
+          </div>
+        )}
         {view.refused && !view.replaceGone && (
           <div className="crew-note" role="status">
             Not shared: the crew app refused it. {view.refused}
           </div>
         )}
-        {view.replaceGone && (
+        {view.replaceGone && view.refused && (
           <div className="crew-note" role="status">
             {view.refused}
           </div>
@@ -190,16 +195,18 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
         <div className="crew-note">{isMark ? CREW_PROMISE : SHARE_PROMISE}</div>
       </>
     )
-  } else if (view.elsewhere && (view.state === 'sending' || view.state === 'waiting' || view.state === 'sent')) {
+  } else if (view.elsewhere) {
     // Shared on another deployment: nothing about it is known here, and Stop can't reach it from here.
     const problem = session.problemOf(feature)
+    const stopping = view.state === 'removing' || view.state === 'stopping'
     body = (
       <>
         <div className="crew-state" role="status">
-          <span className="crew-state-word">Shared on another deployment</span>
+          <span className="crew-state-word">{stopping ? 'Being stopped on another deployment' : 'Shared on another deployment'}</span>
           <span>
-            You shared this {thing} on another deployment than the one the crew app shows now, so nothing about it is known here. To stop it
-            there, go back to that deployment.
+            {stopping
+              ? `You asked to stop sharing this ${thing} on another deployment than the one the crew app shows now; whether it has gone is known only there. To stop it again, go back to that deployment.`
+              : `You shared this ${thing} on another deployment than the one the crew app shows now, so nothing about it is known here. To stop it there, go back to that deployment.`}
           </span>
         </div>
         {problem ? (
@@ -238,7 +245,7 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
             {sent ? 'Changed since you shared it: the crew has it as it was then.' : 'Changed since you tapped Share.'}
           </div>
         )}
-        {older.length > 0 && <div className="crew-note crew-older">{olderLine(view)}</div>}
+        {older.length > 0 && olderLine(view) && <div className="crew-note crew-older">{olderLine(view)}</div>}
         {live && !isMark && <div className="crew-note">If you delete this track, the crew keeps it until you stop sharing it.</div>}
         {live && isMark && !stays && <div className="crew-note">Deleting it stops sharing it with the crew too.</div>}
         {live && stays && view.retyped && (
@@ -306,7 +313,9 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
               Stop again
             </button>
           )}
+          {/* A mark's versions are one thing: no control for one of them (its Stop stops them all). */}
           {sent &&
+            !isMark &&
             older
               .filter((r) => r.state !== 'removing')
               .map((r) => (
@@ -546,8 +555,8 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
   }, [armedId])
   const stop = async (id: string) => {
     setArmedId(null)
-    // Tapped on its row: a mark whose kind is kept shared is left out of it from now on.
-    const out = await session.stopSharing(id, { byPerson: true })
+    // Tapped on its row: a mark here as on its sheet (every version, never sent again by itself); left out of its kind kept shared from now on.
+    const out = await session.stopShare(id)
     const text = !out.ok
       ? out.code === 'no-answer' || out.code === 'nonsense' || out.code === 'broken'
         ? 'Stopping is not confirmed: the crew app didn’t answer.'

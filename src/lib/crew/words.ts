@@ -123,9 +123,12 @@ export function shareStateLine(view: Extract<ShareView, { kind: 'shared' }>, sta
 }
 
 /** An earlier version of the same track, still with the crew or on its way off. */
-export function olderLine(view: Extract<ShareView, { kind: 'shared' }>): string {
+export function olderLine(view: Extract<ShareView, { kind: 'shared' }>): string | null {
+  // On its way: the crew keeps the earlier version only when one was sent; never said in a stopping state.
+  if (view.state === 'sending' || view.state === 'waiting')
+    return view.older.some((r) => r.state === 'sent') ? 'The crew keeps the earlier version until this one is sent.' : null
+  if (view.state !== 'sent') return null
   const stillShared = view.older.some((r) => r.state !== 'removing')
-  if (view.state !== 'sent') return 'The crew keeps the earlier version until this one is sent.'
   return stillShared
     ? 'The earlier version is still shared: taking it off isn’t confirmed.'
     : 'The earlier version is coming off when the crew app has signal.'
@@ -222,10 +225,11 @@ export const LONG_WAITS_MANY =
   'With no signal they wait in the crew app until they can be sent. That can be until you next open Home with signal.'
 
 /** What deleting shared marks came to, said only as far as it is known; null when none was shared. */
-export function deletedMarkWords(out: { stopped: number; waiting: number; notConfirmed: number; stayed?: number }): string | null {
+export function deletedMarkWords(out: { stopped: number; waiting: number; notConfirmed: number; stayed?: number; stayedPending?: number }): string | null {
   const stopping = out.stopped + out.waiting + out.notConfirmed
   const stayed = out.stayed ?? 0
-  if (!stopping && !stayed) return null
+  const pending = out.stayedPending ?? 0
+  if (!stopping && !stayed && !pending) return null
   const it = stopping === 1 ? 'it' : 'them'
   let words: string
   if (!stopping) words = 'Deleted here.'
@@ -235,6 +239,9 @@ export function deletedMarkWords(out: { stopped: number; waiting: number; notCon
   else words = `Deleted, and stopped sharing ${it} with the crew.`
   if (stayed)
     words += ` ${stayed === 1 ? 'Its danger-tree mark stays' : `${stayed} danger-tree marks stay`} with the crew. To take ${stayed === 1 ? 'it' : 'them'} off: Layers → Crew → Shared by you.`
+  // On its way and never confirmed stored: not taken back, and not said to be with the crew.
+  if (pending)
+    words += ` ${pending === 1 ? 'Its danger-tree mark is' : `${pending} danger-tree marks are`} still on ${pending === 1 ? 'its' : 'their'} way to the crew app and ${pending === 1 ? 'isn’t' : 'aren’t'} taken back: once there, danger trees stay. To take ${pending === 1 ? 'it' : 'them'} off: Layers → Crew → Shared by you.`
   return words
 }
 
@@ -242,9 +249,16 @@ export function deletedMarkWords(out: { stopped: number; waiting: number; notCon
 export const DELETE_STOPS_MARK = 'Deleting it stops sharing it with the crew too.'
 
 /** What stopping a kind came to. */
-export function stoppedKindWords(out: { stopped: number; waiting: number; notConfirmed: number; stayed?: number }, many = 'these'): string {
-  if (out.stayed)
-    return `New ${many} won’t be shared. The ${out.stayed} already shared stay with the crew: anyone on it can mark one safe, and you can take yours off from its sheet.`
+export function stoppedKindWords(out: { stopped: number; waiting: number; notConfirmed: number; stayed?: number; stayedPending?: number }, many = 'these'): string {
+  // "Stay with the crew" only for those the crew app said it stored; those on their way are said as that.
+  const pending = out.stayedPending ?? 0
+  if (out.stayed || pending) {
+    const kept = out.stayed ? ` The ${out.stayed} shared stay with the crew: anyone on it can mark one safe, and you can take yours off from its sheet.` : ''
+    const going = pending
+      ? ` ${pending === 1 ? 'One is' : `${pending} are`} still on ${pending === 1 ? 'its' : 'their'} way to the crew app and ${pending === 1 ? 'isn’t' : 'aren’t'} taken back: once there, danger trees stay.`
+      : ''
+    return `New ${many} won’t be shared.${kept}${going}`
+  }
   const all = out.stopped + out.waiting + out.notConfirmed
   if (!all) return 'Stopped: none was shared.'
   if (out.notConfirmed)
@@ -313,7 +327,7 @@ export const CHANGE_GONE =
 
 /** A new version of a mark refused `nothing-to-replace`: our words, and the plain share offered instead. */
 export const NOTHING_TO_REPLACE =
-  'This mark isn’t shared with the crew any more (it was stopped, cleared, or shared on another deployment), so this change wasn’t sent. Share it as it is now if the crew should have it.'
+  'The crew app has nothing of this mark to replace (it was stopped, cleared, shared on another deployment, or never reached the crew), so this change wasn’t sent. Share it as it is now if the crew should have it.'
 
 /** The question before a change, which goes to the whole crew. */
 export function changeConfirmWords(to: 'danger' | 'safe'): string {

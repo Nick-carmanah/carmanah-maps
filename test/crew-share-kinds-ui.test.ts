@@ -170,7 +170,7 @@ describe('the one share screen', () => {
     await click(stop())
     await flush()
     expect(mine()).toHaveLength(1)
-    expect(text()).toContain('New Danger tree marks won’t be shared. The 1 already shared stay with the crew: anyone on it can mark one safe')
+    expect(text()).toContain('New Danger tree marks won’t be shared. The 1 shared stay with the crew: anyone on it can mark one safe')
   })
 
   it('a kind kept on another deployment reads as ended', async () => {

@@ -287,9 +287,11 @@ function claims(root: HTMLElement): Set<string> {
   const word = [...root.querySelectorAll('.crew-state-word')].map((e) => e.textContent)
   const out = new Set<string>()
   if (word.includes('Shared') || /Shared with the crew\b/.test(t) || /Shared \d{1,2}:\d{2}/.test(t)) out.add('shared')
-  if (/the crew has it|The crew’s list (\([^)]*\) )?(still )?has it/i.test(t)) out.add('crew has')
+  if (/the crew has it|The crew’s list (\([^)]*\) )?(still )?has it|\bstill has\b/i.test(t)) out.add('crew has')
   if (/the crew gets it\b/i.test(t)) out.add('crew gets')
-  if (/Stopped sharing|Taken off for the crew\./.test(t)) out.add('stopped')
+  if (/the crew keeps|\bkeeps the earlier\b/i.test(t)) out.add('crew keeps')
+  if (/\bstays with the crew\b|\balready shared\b/i.test(t)) out.add('stays')
+  if (/\bStopped\b|Taken off/.test(t)) out.add('stopped')
   if (/was stored|Marked safe for the crew\.|Marked a danger tree again for the crew\./.test(t)) out.add('stored')
   if (/Safe tree|has it as a safe tree|Marked safe by/.test(t)) out.add('safe')
   return out
@@ -362,6 +364,51 @@ describe('every state of a sheet says only what it proves', () => {
     o.crew.refresh('change')
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     expect(none(await ownSheet(o, h1))).toEqual([])
+    // Shared on two deployments, shown on the second: only what is shared here, never the other as an earlier version.
+    await o.crew.share(h1)
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
+    expect(none(await ownSheet(o, h1), 'shared')).toEqual([])
+    // An earlier version sent, the newest on its way: the crew keeps the earlier one, said.
+    const v = await started(setup(), [h1])
+    await v.crew.share(h1)
+    v.standin.setMode('no-signal')
+    const vm = moved(h1, 1)
+    v.crew.setFeatures([vm], [])
+    await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS)
+    expect(none(await ownSheet(v, vm), 'crew keeps')).toEqual([])
+    // Being stopped, waiting for signal: nothing stopped, nothing kept, nothing shared said.
+    await v.crew.stopMark('h1')
+    expect(none(await ownSheet(v, vm))).toEqual([])
+    // No earlier version ever reached the crew: no "keeps".
+    const w = await started(setup({ mode: 'no-signal' }), [h1])
+    await w.crew.share(h1)
+    w.crew.setFeatures([vm], [])
+    await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS)
+    expect(none(await ownSheet(w, vm))).toEqual([])
+  })
+
+  it('the share screen’s rows and the delete message', async () => {
+    const { CrewKindsSheet } = await import('../src/components/CrewKinds')
+    const { deletedMarkWords } = await import('../src/lib/crew/words')
+    const rows = async (made: ReturnType<typeof setup>) => {
+      await act(async () => root.render(createElement(CrewKindsSheet, { session: made.crew, onClose: () => {} })))
+      await flush()
+      return claims(host)
+    }
+    // A danger tree on its way, retyped: the row claims nothing of the crew.
+    const d1 = pin('d1', 'danger-tree')
+    const a = await started(setup({ mode: 'no-signal' }), [d1])
+    await a.crew.share(d1)
+    a.crew.setFeatures([{ ...d1, symbol: 'hazard' }], [])
+    expect(none(await rows(a))).toEqual([])
+    // Deleted while still on its way: never "stays with the crew".
+    const out = await a.crew.deleted(['d1'])
+    const words = deletedMarkWords(out) ?? ''
+    expect(/stays with the crew|already shared/.test(words)).toBe(false)
+    // Deleted once stored: it stays, and may be said so.
+    const b = await started(setup(), [d1])
+    await b.crew.share(d1)
+    expect(deletedMarkWords(await b.crew.deleted(['d1']))).toMatch(/stays with the crew/)
   })
 
   it('a tree’s change: waiting, no answer, may have gone, stored, overruled, refused', async () => {
@@ -384,12 +431,24 @@ describe('every state of a sheet says only what it proves', () => {
     made.standin.setMode('no-signal')
     await made.crew.changeCondition(id, 'safe')
     expect(none(await sheet(made, id))).toEqual([])
-    // May have gone.
+    // May have gone (let go).
     made.standin.dropWaiting()
     made.crew.refresh('change')
     await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS)
     expect(made.crew.pendingChange(id)?.state).toBe('unsure')
     expect(none(await sheet(made, id))).toEqual([])
+    // May have gone (sent, not yet in a list): reached through the send itself.
+    ;({ made, id } = await fresh())
+    made.standin.setMode('no-signal')
+    await made.crew.changeCondition(id, 'safe')
+    made.standin.state.mode = 'signal'
+    const realList = made.raw.list as () => Promise<unknown>
+    made.raw.list = () => new Promise(() => {})
+    made.standin.sendWaiting()
+    await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS)
+    expect(made.crew.pendingChange(id)?.state).toBe('unsure')
+    expect(none(await sheet(made, id))).toEqual([])
+    made.raw.list = realList
     // No answer.
     ;({ made, id } = await fresh())
     made.standin.setMode('never-answers')
@@ -555,7 +614,8 @@ describe('small', () => {
     await act(async () => root.render(createElement(CrewKindsSheet, { session: made.crew, onClose: () => {} })))
     await flush()
     const row = host.querySelector('[data-crew-kind="m:hazard"]')!.textContent!
-    expect(row).toContain('shared as a danger tree before you gave it this type, so the crew still has it as a danger tree')
-    expect(row).not.toContain('can’t be shared')
+    // What the crew has of it is on its own sheet, from the crew's list: the row claims nothing about it.
+    expect(row).toContain('1 shared as a danger tree before you gave it this type: see its sheet')
+    expect(row).not.toMatch(/still has|can’t be shared/)
   })
 })
