@@ -1737,6 +1737,13 @@ none of them:
   and on a change (said until read), none tried again by itself; and a
   script that doesn't take the field yet, where the tap's own check keeps a
   tap after a change event from reaching the new deployment.
+- `test/crew-trees-stay.test.ts` (jsdom, §16.9 items 6 and 10): a danger
+  tree given another type here and shared again stays with the crew when
+  the pin's newer share is stopped (its remove answering gone, or failing)
+  and when the pin is deleted, its own Stop unchanged; the tree's own button
+  (its sheet, its row) naming the tree whatever state the other share is
+  in; a plain Share of a queued or unconfirmed share never making a second
+  id, and of a changed unconfirmed one going as one new share.
 - `test/crew-sharing-follow-ups.test.ts` (jsdom, §16.9 items 9 and 10): a
   track shared on another deployment never "the earlier version" here; the
   remembered trees drawn when the danger trees' run ends without a list; a
@@ -2222,6 +2229,25 @@ page.
    `gone`, and there (a mark on the deployment shown) `gone` counts as done;
    everywhere else `gone` is proof only for the deployment shown, as in
    §16.4.
+
+   **Stopping or deleting a pin never takes off a danger tree the crew has
+   unless the person asked for the tree itself.** When a danger tree has
+   been given another type here and then shared again (as a new share: the
+   crew's tree stays), the pin has two shares. Two notes of a pin are one
+   share when one replaces the other, directly or through others (a mark
+   moved, or given another type, follows as a new version naming the one
+   before); otherwise they are separate shares. A Stop acts on the share
+   its button showed (its sheet, or its row in "Shared by you"): all its
+   versions, as for any mark (coming off together, the next older asked on
+   `gone`, none of it going again by itself), never a separate share of the
+   same pin; a button whose share isn't among the pin's notes here any
+   more does nothing and says so. Deleting the pin stops each share whose
+   newest version isn't a type that stays; the crew's tree, and the page's
+   note of it, stay. A row reads as its share: the tree's reads "Take off
+   for crew" whatever the pin's type is now. "The earlier version" is said
+   only of a note in the same share. A pin that is a danger tree is
+   as before: its own "Take it off for the crew" takes the tree off, and
+   deleting it leaves the tree with the crew.
 7. **A tree's condition.** A danger tree's item never changes. Its condition
    is a list of changes that is only ever added to. Its list entry carries:
    - `condition`: `"danger"` or `"safe"` (a fixed list), the state the crew
@@ -2481,11 +2507,15 @@ page.
    (the deployment moving while one item's note is kept) has the outcome of
    `crew-changed`. A plain Share of what is already shared on the
    deployment shown, where that share stands (live there, not asked to
-   stop, and not known missing from the crew's list), never makes a second
+   stop, and, for one the crew app said it stored, not missing from a
+   fresh, whole list; a queued or unconfirmed one never counts as
+   missing), never makes a second
    copy there: unchanged, it stands as it is (not confirmed: Try again under
    its id); changed, its new version goes, except for a danger tree given
    another type here, which goes as a new share while the crew's tree
-   stays. Otherwise it goes as a new share. A danger tree's change is said refused until read. A
+   stays, and for one not confirmed, which goes as one new share (what its
+   new version would name may never have arrived). Otherwise it goes as a
+   new share. A danger tree's change is said refused until read. A
    share is noted for the deployment its write named, whatever the page
    knows when the answer comes. A write never goes without a `crewKey`: with none named yet, the
    page waits for `status()`, and with none then, nothing goes. The tap's own

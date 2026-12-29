@@ -2353,6 +2353,7 @@ export class CrewSession {
         ? server.items.some((i) => i.id === rec.id && i.state === 'sent')
         : null
     const refused = item === 'mark' ? this.snap.autoRefused.get(feature.id) : undefined
+    const sameShare = new Set((sharesOf(mine).find((g) => g.some((r) => r.id === rec.id)) ?? [rec]).map((r) => r.id))
     return {
       kind: 'shared',
       ...its,
@@ -2368,7 +2369,15 @@ export class CrewSession {
       busy: this.snap.busy.has(rec.id),
       // Earlier versions on the same deployment only (tracks and marks): a share on another deployment is never an earlier
       // version here, and stopping one here never reaches it.
-      older: mine.filter((r) => r.id !== rec.id && (!r.crewKey || !rec.crewKey || r.crewKey === rec.crewKey)),
+      // (Only earlier ones: a newer one passed over because it is being stopped is no earlier version of this; and for a mark,
+      // only of the same share, linked by `replaces`: a separate share of the same pin is no version of this one.)
+      older: mine.filter(
+        (r) =>
+          r.id !== rec.id &&
+          r.sharedAt < rec.sharedAt &&
+          (!r.crewKey || !rec.crewKey || r.crewKey === rec.crewKey) &&
+          (item !== 'mark' || sameShare.has(r.id)),
+      ),
     }
   }
 
@@ -2406,13 +2415,26 @@ export class CrewSession {
         elsewhere: false,
       })
     }
+    // Each mark note's share (sharesOf): its row reads as that share, a danger tree's as the tree whatever the pin is now.
+    const newestOfShare = new Map<string, ShareRecord>()
+    const byFeature = new Map<string, ShareRecord[]>()
+    for (const r of this.snap.records) if (recordIsMark(r) && !r.refused && r.featureId) byFeature.set(r.featureId, [...(byFeature.get(r.featureId) ?? []), r])
+    for (const notes of byFeature.values()) for (const g of sharesOf(notes)) for (const r of g) newestOfShare.set(r.id, g[0])
     for (const rec of this.snap.records) {
       const feature = rec.featureId ? this.features.find((f) => f.id === rec.featureId) : undefined
+      const shareNewest = newestOfShare.get(rec.id) ?? rec
       out.set(rec.id, {
         id: rec.id,
         item: recordIsMark(rec) ? 'mark' : 'track',
-        // The mark's type as it is now while it is on the phone, else as it was shared.
-        symbol: recordIsMark(rec) ? (feature && isMark(feature) ? markSymbol(feature) : (rec.symbol ?? '')) : '',
+        // The mark's type as it is now while it is on the phone, else as it was shared; a type that stays (the crew's tree) as
+        // shared, whatever the pin is now.
+        symbol: recordIsMark(rec)
+          ? isStayingType(shareNewest.symbol)
+            ? shareNewest.symbol!
+            : feature && isMark(feature)
+              ? markSymbol(feature)
+              : (rec.symbol ?? '')
+          : '',
         featureId: rec.featureId,
         sharedAt: rec.sharedAt,
         state: rec.state,
@@ -2451,10 +2473,22 @@ export class CrewSession {
       const here = this.snap.records
         .filter((r) => r.featureId === feature.id && !r.refused && r.crewKey === pinned && (r.state === 'sent' || r.state === 'waiting' || r.state === 'sending'))
         .sort((a, b) => b.sharedAt - a.sharedAt)[0]
-      const stands = !!here && !here.stopAsked && this.listedNow(here.id, here.crewKey, recordIsMark(here)) !== false
+      // Missing from the crew's list only for a `sent` note a fresh, whole list doesn't carry at all (a queued or unconfirmed
+      // one may not be there yet: it stands, or is tried again under its id).
+      const server = here ? this.freshServerList(here.id) : null
+      const missing =
+        !!here &&
+        here.state === 'sent' &&
+        !(recordIsMark(here) && !this.takesMarks) &&
+        !!server &&
+        server.skipped === 0 &&
+        server.crewKey === here.crewKey &&
+        !server.items.some((i) => i.id === here.id)
+      const stands = !!here && !here.stopAsked && !missing
       if (here && stands) {
         if (here.fingerprint !== this.fingerprintOf(feature)) {
-          if (!retypedStaying(here, feature)) return this.shareChanged(feature, here, pinned)
+          // (Not for one not confirmed: what it would name may never have arrived. It goes as one new share, as before.)
+          if (!retypedStaying(here, feature) && here.state !== 'sending') return this.shareChanged(feature, here, pinned)
         } else if (here.state === 'sending') again = here
         else return { ok: true, state: here.state as 'waiting' | 'sent' }
       }
@@ -2645,11 +2679,31 @@ export class CrewSession {
    * the person asked to stop it, so nothing of it goes again by itself,
    * across a reopen too. Stopped only when that is confirmed.
    */
-  async stopMark(featureId: string, opts: { byPerson?: boolean } = { byPerson: true }): Promise<{ ok: boolean; removed: number; waiting: number; notConfirmed: number; message?: string; code?: string }> {
-    const versions = () =>
+  async stopMark(
+    featureId: string,
+    opts: { byPerson?: boolean; forId?: string } = { byPerson: true },
+  ): Promise<{ ok: boolean; removed: number; waiting: number; notConfirmed: number; message?: string; code?: string }> {
+    const listed = () =>
       this.snap.records
         .filter((r) => r.featureId === featureId && recordIsMark(r) && !r.refused && this.onThisDeployment(r))
         .sort((a, b) => b.sharedAt - a.sharedAt)
+    // The share its button showed (`forId`, the note on the sheet or the row tapped), decided once: that note and every
+    // version linked to it by `replaces` (sharesOf), all of it, never a separate share of the same pin (a danger tree given
+    // another type here and shared again is two). No button (the pin deleted): each share whose newest version isn't a
+    // type that stays, so the crew's tree stays.
+    const first = listed()
+    const shares = sharesOf(first)
+    let chosen: Set<string>
+    if (opts.forId) {
+      const share = shares.find((g) => g.some((r) => r.id === opts.forId))
+      // A stale sheet or row: what it showed isn't shared here any more. Nothing else is stopped in its place.
+      if (!share) return { ok: false, removed: 0, waiting: 0, notConfirmed: 0, code: 'gone', message: 'It isn’t shared here any more.' }
+      chosen = new Set(share.map((r) => r.id))
+    } else {
+      const moving = first.length && !isStayingType(first[0].symbol) ? shares.filter((g) => !isStayingType(g[0].symbol)) : shares
+      chosen = new Set(moving.flat().map((r) => r.id))
+    }
+    const versions = () => listed().filter((r) => chosen.has(r.id))
     const all = versions()
     if (!all.length) {
       // Nothing of it on the deployment shown: never "stopped".
@@ -2667,7 +2721,8 @@ export class CrewSession {
     }
     if (opts.byPerson) for (const r of all) if (!r.stopAsked) await this.putRecord({ ...r, stopAsked: true }).catch(() => {})
     const out = { ok: true, removed: 0, waiting: 0, notConfirmed: 0 } as { ok: boolean; removed: number; waiting: number; notConfirmed: number; message?: string; code?: string }
-    if (opts.byPerson && all[0]) await this.except(featureId)
+    // Left out of its kind only when what was stopped is the pin as it is now (its newest share, not one beside it).
+    if (opts.byPerson && all[0] && chosen.has(first[0].id)) await this.except(featureId)
     let failed: StopOne | null = null
     for (const r of all) {
       if (this.stopped) break
@@ -2707,7 +2762,8 @@ export class CrewSession {
   async stopShare(id: string): Promise<StopOutcome> {
     const rec = this.snap.records.find((r) => r.id === id)
     if (rec && recordIsMark(rec) && rec.featureId && this.onThisDeployment(rec)) {
-      const out = await this.stopMark(rec.featureId)
+      // What its row showed: the crew's tree for a tree's note, else the pin's share (stopMark, `forId`).
+      const out = await this.stopMark(rec.featureId, { byPerson: true, forId: rec.id })
       if (!out.ok) return { ok: false, message: out.message ?? 'Stopping isn’t confirmed: the crew may still have it.', ...(out.code ? { code: out.code } : {}) }
       return { ok: true, removed: !out.waiting }
     }
@@ -3653,7 +3709,11 @@ export class CrewSession {
         continue
       }
       let one: StopOutcome = { ok: true, removed: true }
-      for (const r of versions) {
+      // As here (stopMark): the newest isn't a type that stays, so a share of it whose newest version is (the crew's tree)
+      // stays with the crew.
+      for (const r of sharesOf(versions)
+        .filter((g) => !isStayingType(g[0].symbol))
+        .flat()) {
         const each = await this.stopSharing(r.id)
         if (!each.ok) one = each
         else if (!each.removed && one.ok) one = each
@@ -3902,6 +3962,25 @@ function newerRun(a: RunStamp, b: RunStamp): boolean {
       : // A kept copy with no time never beats a run with one, nor one from the server.
         !earlier.fromServer && !(later.asOf === null && earlier.asOf !== null)
   return laterWins === aLater
+}
+
+/**
+ * A pin's notes as shares, each newest first: one share is a note and every version linked to it by `replaces`, directly
+ * or through others (§16.9: the crew app keeps such versions as one mark, its newest live); notes not linked are
+ * separate shares (a danger tree given another type here and shared again is two).
+ */
+function sharesOf(notes: readonly ShareRecord[]): ShareRecord[][] {
+  const held = new Set(notes.map((r) => r.id))
+  const parent = new Map(notes.map((r) => [r.id, r.id]))
+  const root = (id: string): string => {
+    let at = id
+    while (parent.get(at) !== at) at = parent.get(at)!
+    return at
+  }
+  for (const r of notes) if (r.replaces && held.has(r.replaces)) parent.set(root(r.id), root(r.replaces))
+  const groups = new Map<string, ShareRecord[]>()
+  for (const r of notes) groups.set(root(r.id), [...(groups.get(root(r.id)) ?? []), r])
+  return [...groups.values()].map((g) => g.sort((a, b) => b.sharedAt - a.sharedAt))
 }
 
 /** Trees remembered as gone, at most (the oldest let go first); as many replaced versions not known as trees, apart. */

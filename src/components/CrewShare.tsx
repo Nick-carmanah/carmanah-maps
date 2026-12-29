@@ -118,8 +118,9 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
   const stop = async (id: string) => {
     disarm()
     if (isMark) {
-      // Every version of this mark on this deployment (a move with no signal can leave two), and nothing of it goes again by itself.
-      const all = await session.stopMark(feature.id)
+      // Every version of this mark on this deployment (a move with no signal can leave two), and nothing of it goes again by
+      // itself; of what this button showed (the crew's tree for the tree's note, else the pin's share).
+      const all = await session.stopMark(feature.id, { byPerson: true, forId: id })
       if (!all.ok) {
         // The crew app's own words for a refusal of the join's (cleaned in bridge.ts), else ours.
         const appWords = all.code === 'no-answer' ? undefined : all.message
