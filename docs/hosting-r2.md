@@ -379,10 +379,15 @@ stops there: nothing more is uploaded, and `catalog.json` stays as it is.
 It never writes a catalog from one it couldn't read whole: that would drop
 what it couldn't read. If it stops after the uploads (the catalog became
 unreadable meanwhile), the files are up and `catalog.json` wasn't changed:
-publishing again skips the files and finishes. The same if `catalog.json`
-was there before the uploads and is gone after them: no new one is written
-that would list only this publish. `--remove-pack` with an id the catalog
-doesn't list says so and changes nothing.
+publishing again skips the files and finishes. `--remove-pack` with an id
+the catalog doesn't list says so and changes nothing.
+
+If `catalog.json` was there before the uploads and is **gone** after them,
+publish stops too and writes no catalog: a new one would list only this
+publish. The files are up. **Don't publish again until `catalog.json` is
+back:** a publish now would find no catalog at all, count as the first
+publish, and write one listing only itself. See "catalog.json is missing"
+below.
 
 **To put it right.** If rclone couldn't reach the bucket, try again later.
 If the catalog itself is broken, look at it in the dashboard (**R2 →
@@ -394,6 +399,15 @@ between would be lost when your copy goes up.
   upload it with `node scripts/packs/upload.ts <file> catalog.json`, then
   publish again.
 - It should list nothing yet: delete it and publish again.
+- **catalog.json is missing** (it was there, and now isn't): put the last
+  copy back if you have one (one you downloaded for a repair, say), with
+  `node scripts/packs/upload.ts <file> catalog.json`, then publish again.
+  If there is no copy, publish the base map and terrain (`--area`) and then
+  every pack (`--pack`) again from the builder's output, one after another,
+  never two at once. The first of them starts the new catalog and each one
+  after adds to it; their files are already up and are skipped. Satellite
+  imagery has to be listed again its own way
+  ([scripts/imagery/README.md](../scripts/imagery/README.md), "Publish").
 - It listed maps but can't be read at all: delete it, then publish the base
   map, terrain and each pack again from the builder's output (`--area`,
   `--pack`). Their files are already up and are skipped, and the new
