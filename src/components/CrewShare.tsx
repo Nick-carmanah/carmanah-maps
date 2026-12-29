@@ -112,7 +112,9 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
   const stays = isMark && (view.kind === 'shared' ? !!view.stays : isStayingType(type))
 
   /** Say the result against the share as it is once the call is done. */
-  const say = (text: string, error: boolean) => setSaid({ text, error, about: aboutOf(session.view(feature)) })
+  // What was said holds for the share, its state and the deployment shown when it was said (another named: it goes).
+  const aboutHere = (view: ShareView) => `${aboutOf(view)}@${session.deployment ?? ''}`
+  const say = (text: string, error: boolean) => setSaid({ text, error, about: aboutHere(session.view(feature)) })
   const stop = async (id: string) => {
     disarm()
     if (isMark) {
@@ -340,7 +342,7 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
     <div className="crew-section" data-crew-share>
       <div className="attr-title">Crew</div>
       {body}
-      {said && said.about === aboutOf(view) && (
+      {said && said.about === aboutHere(view) && (
         <div className={said.error ? 'crew-message error' : 'crew-message'} role={said.error ? 'alert' : 'status'}>
           {said.text}
         </div>

@@ -2480,9 +2480,12 @@ page.
    deployment starts no such round by itself. The page's own late check
    (the deployment moving while one item's note is kept) has the outcome of
    `crew-changed`. A plain Share of what is already shared on the
-   deployment shown never makes a second copy there: unchanged, it stands
-   as it is (not confirmed: Try again under its id); changed, its new
-   version goes. A danger tree's change is said refused until read. A
+   deployment shown, where that share stands (live there, not asked to
+   stop, and not known missing from the crew's list), never makes a second
+   copy there: unchanged, it stands as it is (not confirmed: Try again under
+   its id); changed, its new version goes, except for a danger tree given
+   another type here, which goes as a new share while the crew's tree
+   stays. Otherwise it goes as a new share. A danger tree's change is said refused until read. A
    share is noted for the deployment its write named, whatever the page
    knows when the answer comes. A write never goes without a `crewKey`: with none named yet, the
    page waits for `status()`, and with none then, nothing goes. The tap's own
@@ -2497,8 +2500,11 @@ too: a write naming no deployment, or a batch naming two, refused `not-valid`;
 one for another deployment `crew-changed`, whole, with a change event if none
 was fired for the move; the field taken off before anything is kept; what is
 queued goes only to the deployment it was taken for, and what it keeps is
-kept per deployment (listed, got, changed and removed there only; an id taken
-for one refused as not valid for another); and with
+kept per deployment (listed, got and changed there only; `remove(id)` by id
+alone; a `replaces` naming a version on another deployment refused
+`nothing-to-replace`; and, the stand-in's own choice rather than anything
+the script promises, an id taken for one deployment refused as not valid
+for another); and with
 `ignoresCrewKey`, a script that doesn't take it yet. For item 9:
 pages of `pageSize` with `next`, the kinds and types asked for, runs in the
 order things were stored, oldest first, that hold still (one stored during a

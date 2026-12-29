@@ -15,7 +15,13 @@
  *  - C6: a plain Share of what is already shared on the deployment shown
  *    never doubles it there;
  *  - C7: the stand-in keeps items per deployment, and refuses an id taken
- *    for another; and the tests that were missing.
+ *    for another; and the tests that were missing;
+ *  - and the review of 9d59609 (each against that head): R1, a plain Share
+ *    never replaces a danger tree retyped here; R2, it stands as it is only
+ *    where the share really stands; S1, C6's branches and C3's bound; S2,
+ *    the stand-in's remove(id) by id alone and `nothing-to-replace` across
+ *    deployments; S4, what the sheet said goes when the deployment shown
+ *    changes.
  *
  * Against the stand-in (dev/crew-share-standin.ts) through the real
  * wrapper. Fake time; everything made up.
@@ -378,5 +384,141 @@ describe('C7: the stand-in keeps items per deployment', () => {
     made.standin.sendWaiting()
     expect(made.standin.state.items.some((i) => i.id === rec.id)).toBe(true)
     expect(((await made.realList({})) as Page).items.some((i) => i.id === rec.id)).toBe(true)
+  })
+})
+
+describe('review of 9d59609: a plain Share of what is shared on the deployment shown', () => {
+  it('R1: a danger tree shared on A, its pin given type Hotspot; the confirm opened on B, A named again, two taps: a new share, and the crew’s tree stays', async () => {
+    const tree = pin('my-tree', 'danger-tree')
+    const made = await started(setup(), [tree])
+    expect((await made.crew.share(tree, undefined, undefined, A)).ok).toBe(true)
+    const [treeRec] = [...made.store.records.values()]
+    const retyped = { ...tree, symbol: 'hotspot' }
+    made.crew.setFeatures([retyped], [])
+    await moveTo(made, B)
+    await section(made, retyped)
+    await tap('Share with this crew', 1_000)
+    await moveTo(made, A)
+    await tap('Share with crew')
+    expect(text()).toContain('everyone on K00000')
+    await tap('Share with crew')
+    const toA = made.written.filter((i) => i.crewKey === A && i.id !== treeRec.id)
+    expect(toA).toHaveLength(1)
+    expect(toA[0].replaces).toBeUndefined()
+    expect(made.standin.state.items.some((i) => i.id === treeRec.id)).toBe(true)
+  })
+
+  it('R2 (a): the note sent on A but known missing from A’s whole list: a new share goes, not "stands"', async () => {
+    const h1 = pin('h1')
+    const made = await started(setup(), [h1])
+    expect((await made.crew.share(h1, undefined, undefined, A)).ok).toBe(true)
+    const [rec] = [...made.store.records.values()]
+    made.standin.state.items = made.standin.state.items.filter((i) => i.id !== rec.id)
+    await askNow(made)
+    const writes = made.written.length
+    expect(await made.crew.share(h1, undefined, undefined, A)).toMatchObject({ ok: true })
+    expect(made.written.length).toBe(writes + 1)
+    expect(made.written.at(-1)!.id).not.toBe(rec.id)
+  })
+
+  it('R2 (b): a Stop asked and refused (the mark left out of its kind), then a plain Share: a new share, and the mark no longer left out', async () => {
+    const h1 = pin('h1')
+    const made = await started(setup(), [h1])
+    expect((await made.crew.shareKind('m:hotspot', A)).ok).toBe(true)
+    made.standin.state.refuseCode = 'not-allowed'
+    made.standin.setMode('refuse')
+    await made.crew.stopMark(h1.id, { byPerson: true })
+    made.standin.setMode('signal')
+    await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS)
+    expect(made.crew.state.kept!.kept['m:hotspot'].except).toContain(h1.id)
+    const writes = made.written.length
+    expect(await made.crew.share(h1, undefined, undefined, A)).toMatchObject({ ok: true })
+    expect(made.written.length).toBe(writes + 1)
+    expect(made.crew.state.kept!.kept['m:hotspot'].except).not.toContain(h1.id)
+  })
+
+  it('S1: unchanged and live there: stands, nothing written; not confirmed: Try again under its id', async () => {
+    const h1 = pin('h1')
+    const made = await started(setup(), [h1])
+    expect((await made.crew.share(h1, undefined, undefined, A)).ok).toBe(true)
+    await askNow(made)
+    const writes = made.written.length
+    expect(await made.crew.share(h1, undefined, undefined, A)).toEqual({ ok: true, state: 'sent' })
+    expect(made.written.length).toBe(writes)
+    // Not confirmed: the same id again.
+    const h2 = pin('h2')
+    made.crew.setFeatures([h1, h2], [])
+    const passOn = made.raw.share
+    let silent = true
+    made.raw.share = (item: unknown) => (silent ? new Promise(() => {}) : passOn(item))
+    const first = made.crew.share(h2, undefined, undefined, A)
+    await vi.advanceTimersByTimeAsync(11_000)
+    expect(await first).toMatchObject({ ok: true, state: 'sending' })
+    const id = [...made.store.records.values()].find((r) => r.featureId === h2.id)!.id
+    silent = false
+    expect(await made.crew.share(h2, undefined, undefined, A)).toMatchObject({ ok: true, state: 'sent' })
+    expect(made.written.at(-1)!.id).toBe(id)
+  })
+
+  it('S1: a track changed since: its new version, the earlier one taken off', async () => {
+    let t = track('trk-1')
+    const made = await started(setup(), [t])
+    expect((await made.crew.share(t, undefined, undefined, A)).ok).toBe(true)
+    const [old] = [...made.store.records.values()]
+    t = { ...track('trk-1', -120.619), id: 'trk-1' }
+    made.crew.setFeatures([t], [])
+    expect((await made.crew.share(t, undefined, undefined, A)).ok).toBe(true)
+    await vi.advanceTimersByTimeAsync(5_000)
+    const recs = [...made.store.records.values()].filter((r) => r.featureId === t.id)
+    expect(recs.find((r) => r.id !== old.id)).toMatchObject({ state: 'sent', replaces: old.id })
+    expect(made.standin.state.items.some((i) => i.id === old.id)).toBe(false)
+  })
+
+  it('S1: C3’s bound of its own: 2,001 plain replaced versions keep it at 2,000, and trees gone stay apart', async () => {
+    const made = await started(setup())
+    const plain = Array.from({ length: 2_001 }, (_, i) => markEntry(`plain-new-${i}`, 'smoke', `plain-old-${i}`))
+    const page = (items: unknown[], next?: string) => ({ asOf: iso(Date.now()), fromServer: true, crewKey: A, items, ...(next ? { next } : {}) })
+    made.listAs(async (ask) => {
+      if (isDangerRun(ask)) return made.realList(ask)
+      if (ask.next === 'p2') return page(plain.slice(1_000, 2_000), 'p3')
+      if (ask.next === 'p3') return page(plain.slice(2_000))
+      return page(plain.slice(0, 1_000), 'p2')
+    })
+    await askNow(made)
+    const inside = made.crew as unknown as { replacedGone: Map<string, unknown>; treesGone: Map<string, unknown> }
+    expect(inside.replacedGone.size).toBe(2_000)
+    expect(inside.replacedGone.has('plain-old-0')).toBe(false)
+    // Trees gone apart: only the crew-mate's tree these made-up pages leave out, none of the plain versions.
+    expect([...inside.treesGone.keys()]).toEqual(['standin-mark-2'])
+  })
+})
+
+describe('review of 9d59609: the stand-in against the doc', () => {
+  it('S2: remove(id) goes by id alone: an item kept for A removed while B is held; a replaces naming A’s version, written for B: nothing-to-replace', async () => {
+    const h1 = pin('h1')
+    const made = await started(setup(), [h1])
+    expect((await made.crew.share(h1, undefined, undefined, A)).ok).toBe(true)
+    const [rec] = [...made.store.records.values()]
+    const item = made.written.at(-1)!
+    made.standin.state.crewKey = B
+    const replacing = { ...item, id: '00000000-0000-4000-8000-0000000000ee', replaces: rec.id, crewKey: B }
+    await expect((made.raw.share as (i: unknown) => Promise<unknown>)(replacing)).rejects.toMatchObject({ code: 'nothing-to-replace' })
+    expect(await (made.raw.remove as (id: unknown) => Promise<unknown>)(rec.id)).toMatchObject({ state: 'removed' })
+    expect(made.standin.state.items.some((i) => i.id === rec.id)).toBe(false)
+  })
+})
+
+describe('review of 9d59609: what the sheet said', () => {
+  it('S4: "Shared…" said on A goes once another deployment is shown', async () => {
+    const t = track('trk-1')
+    const made = await started(setup(), [t])
+    await section(made, t)
+    await tap('Share with crew', 1_000)
+    await tap('Share with crew')
+    expect(text()).toContain('Shared. Your crew gets it next time their crew app has signal.')
+    await moveTo(made, B)
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)))
+    expect(text()).toContain('Shared on another deployment')
+    expect(text()).not.toContain('Shared. Your crew gets it next time')
   })
 })

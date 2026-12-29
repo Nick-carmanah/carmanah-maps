@@ -2444,14 +2444,18 @@ export class CrewSession {
     // (it belongs there for good, under its id); what goes now is a new share, with a new id, to the deployment shown.
     if (again?.crewKey && typeof pinned === 'string' && again.crewKey !== pinned) again = undefined
     // A plain Share (opened where it read as shared elsewhere) of what is already shared on the deployment shown: never a
-    // second copy there. Unchanged: as it stands (not confirmed: Try again under its id); changed: its new version.
+    // second copy there, but only where that share really stands. Live there, not asked to stop, and not known missing from
+    // the crew's list: unchanged, as it stands (not confirmed: Try again under its id); changed, its new version, except a
+    // danger tree given another type here (the crew's tree stays: a new share, as on every other path). Otherwise a new share.
     if (!again && !replaces && typeof pinned === 'string') {
       const here = this.snap.records
         .filter((r) => r.featureId === feature.id && !r.refused && r.crewKey === pinned && (r.state === 'sent' || r.state === 'waiting' || r.state === 'sending'))
         .sort((a, b) => b.sharedAt - a.sharedAt)[0]
-      if (here) {
-        if (here.fingerprint !== this.fingerprintOf(feature)) return this.shareChanged(feature, here, pinned)
-        if (here.state === 'sending') again = here
+      const stands = !!here && !here.stopAsked && this.listedNow(here.id, here.crewKey, recordIsMark(here)) !== false
+      if (here && stands) {
+        if (here.fingerprint !== this.fingerprintOf(feature)) {
+          if (!retypedStaying(here, feature)) return this.shareChanged(feature, here, pinned)
+        } else if (here.state === 'sending') again = here
         else return { ok: true, state: here.state as 'waiting' | 'sent' }
       }
     }

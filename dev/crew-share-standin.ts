@@ -755,6 +755,12 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
     const chain = it.kind === 'mark' ? (it.replaces !== undefined ? state.chains[it.replaces] : it.id) : undefined
     if (it.replaces !== undefined && (chain === undefined || state.stoppedChains.includes(chain)))
       return refuse('nothing-to-replace', 'Stand-in: nothing of this mark is shared any more.')
+    // One whose earlier version sits on another deployment (§16.9 item 10): nothing to replace here.
+    if (it.replaces !== undefined) {
+      const earlier = [...state.items, ...state.queue].filter((i) => i.id === it.replaces || (chain !== undefined && state.chains[i.id] === chain))
+      if (earlier.length && earlier.every((i) => !here(i)))
+        return refuse('nothing-to-replace', 'Stand-in: the version this replaces sits on another deployment.')
+    }
     const liveOf = (c: string | undefined) => (c === undefined ? undefined : state.items.find((i) => i.kind === 'mark' && here(i) && state.chains[i.id] === c))
     const all = [...state.items.filter((i) => i.by.key === state.me.key && here(i)), ...state.queue.filter((q) => q.action === 'share' && q.item && here(q)).map((q) => q.item!)]
     // Tracks and marks are counted apart (§16.9, proposed).
@@ -903,8 +909,8 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
     remove: (id: unknown) =>
       call('remove', () => {
         if (state.mode === 'refuse') return refuse(state.refuseCode, `Stand-in refused: ${state.refuseCode}.`)
-        // An item kept for another deployment isn't here: gone, as anything not shared here.
-        const item = state.items.find((i) => i.id === id && here(i))
+        // By id alone (§16.9 item 10): an earlier version kept for another deployment is stopped this way too.
+        const item = state.items.find((i) => i.id === id)
         const queued = state.queue.find((q) => q.id === id && q.action === 'share')
         if (!item && !queued) return refuse('gone', 'Stand-in: that isn’t shared.')
         // Only its maker takes an item off; a tree's condition is changed, never taken off by others.
@@ -912,7 +918,7 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
         // A version of a mark: whichever version is live comes off, and every queued version is cancelled, never sent.
         const chain = state.chains[String(id)]
         if (chain !== undefined && !queued?.refused) {
-          const live = state.items.find((i) => i.kind === 'mark' && here(i) && state.chains[i.id] === chain)
+          const live = state.items.find((i) => i.kind === 'mark' && state.chains[i.id] === chain)
           const hadQueued = state.queue.some((q) => q.action === 'share' && q.item && state.chains[q.id] === chain)
           if (!live && !hadQueued) return refuse('gone', 'Stand-in: that isn’t shared.')
           state.queue = state.queue.filter((q) => !(q.action === 'share' && q.item && state.chains[q.id] === chain))
