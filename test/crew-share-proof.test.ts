@@ -345,13 +345,17 @@ describe('third review: a Stop is proof only where it can be', () => {
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     const stale = crew.state.list!
     expect(await crew.stopSharing(rec.id)).toEqual({ ok: true, removed: true })
-    // No signal now: the app's copy on the phone, from before the Stop, still holds it.
-    raw.list = () => Promise.resolve({ asOf: new Date(T0).toISOString(), fromServer: false, crewKey: stale.crewKey, items: stale.items.map((i) => ({ ...i, sharedAt: new Date(i.sharedAt ?? T0).toISOString(), madeAt: new Date(i.madeAt ?? T0).toISOString() })) })
+    // No signal now: the app's copy on the phone, from before the Stop, still holds it. Stamped after the list held (the
+    // crew app reached the server in between), so the page takes it: the Stop still stands.
+    const keptCopy = (asOf: () => number) => () =>
+      Promise.resolve({ asOf: new Date(asOf()).toISOString(), fromServer: false, crewKey: stale.crewKey, items: stale.items.map((i) => ({ ...i, sharedAt: new Date(i.sharedAt ?? T0).toISOString(), madeAt: new Date(i.madeAt ?? T0).toISOString() })) })
+    raw.list = keptCopy(() => Date.now())
     crew.refresh('visible')
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     expect(crew.state.list?.fromServer).toBe(false)
     expect(crew.mine().find((m) => m.id === rec.id)).toBeUndefined()
-    // The page reloads: no note of it, the same copy.
+    // The page reloads: no note of it, the same copy (stamped as of before; nothing held to be newer than it).
+    raw.list = keptCopy(() => T0)
     const next = setup({ items: standin.state.items, me: standin.state.me }, [...store.records.values()])
     next.raw.list = raw.list
     await next.crew.start()

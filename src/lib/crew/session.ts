@@ -510,6 +510,11 @@ class Pacer {
     this.go()
   }
 
+  /** An ask is going, or one is due (waiting for the pace, or asked again while one is going). */
+  busy(): boolean {
+    return this.running || this.timer !== null || this.again
+  }
+
   /** Resolves when the next answer (or the one on its way) is in. */
   next(): Promise<void> {
     return new Promise((done) => {
@@ -797,9 +802,9 @@ export class CrewSession {
     this.statusPacer.ask()
     // Whether this person's shares and changes have gone yet.
     if (this.snap.records.length || this.snap.changes.length) this.waitingPacer.ask()
-    // While the list waits longer after asks in a row that failed, a sheet or the page coming back doesn't ask it sooner;
-    // with no such wait pending (the list wasn't wanted when its time came), it is asked again.
-    if (this.wantsList() && (this.listFails < 3 || !this.listRetryTimer)) this.listPacer.ask()
+    // While the list waits longer after asks in a row that failed (or such an ask is going), a sheet or the page coming
+    // back doesn't ask it sooner; when its wait ended while it wasn't wanted, it is asked again.
+    if (this.wantsList() && (this.listFails < 3 || this.listRetryUnwanted)) this.listPacer.ask()
     if (reason === 'online') {
       // Signal again: whatever couldn't be had may be had now.
       this.unavailable.clear()
@@ -883,6 +888,8 @@ export class CrewSession {
             this.redraw()
             // (A list still on its way, the first one waiting for this answer, isn't asked twice.)
             if (this.askedWithoutMarks || (this.mainList && !askedFor(this.mainList.asked, '', true))) this.listSooner()
+            // Its wait ended while it wasn't wanted (nothing held, say): wanted now, it is asked.
+            else if (this.listRetryUnwanted) this.listPacer.ask()
           }
           this.runAuto()
         }
@@ -952,6 +959,9 @@ export class CrewSession {
     }
     if (key === this.key) return
     this.key = key
+    // Every run and tree word held, and any run still going, were of the deployment before.
+    this.keyGen++
+    this.treeWords.clear()
     // What a broken run said, the types seen and the rows kept were of the deployment before; so was any wait after failures.
     this.listFails = 0
     this.clearListRetry()
@@ -969,12 +979,20 @@ export class CrewSession {
       // The list in hand is for the old key: not shown, and asked again.
       this.mainList = null
       this.dangerList = null
+      this.dangerCame = null
       this.set({ list: null, dangerFresh: false, mainHeld: false, ...none })
       if (this.wantsList()) this.listPacer.ask()
     } else {
+      // A run naming the new deployment is taken by the caller; the other run held is of before.
+      this.mainList = null
+      this.dangerList = null
+      this.dangerCame = null
       this.set(none)
     }
   }
+
+  /** Deployment changes seen: a run asked before the latest is of before it. */
+  private keyGen = 0
 
   // ---- list ----
 
@@ -1042,6 +1060,7 @@ export class CrewSession {
    */
   private async runList(): Promise<void> {
     this.clearListRetry()
+    this.listRetryUnwanted = false
     // Asked now (the status() answer awaited below must not ask it again).
     this.set({ listAskedAt: this.now(), listAgainAt: null })
     // On opening, the first list waits for the first status() answer (a short while at most), so the danger trees' run comes first.
@@ -1053,29 +1072,24 @@ export class CrewSession {
     const ask = this.listAsk()
     this.askedWithoutMarks = !!ask.kinds && !ask.kinds.includes('mark')
     const dangerAsk = this.dangerAsk(ask)
-    /** This ask's danger-tree run, when it came whole, and when it came. */
-    let danger: CrewList | null = null
-    let dangerCame = 0
+    /** This ask's danger-tree run, when it came whole: taken (newer than the one held), and from where. */
+    let danger: DangerAnswer | null = null
     if (dangerAsk) {
       const first = await this.oneRun(dangerAsk)
       if (this.stopped) return
-      if (first.list) {
-        this.takeDangerRun(first.list, first.seq)
-        danger = first.list
-        dangerCame = this.now()
-      } else if (first.moved) {
+      if (first.list) danger = { taken: this.takeDangerRun(first.list, first.seq), fromServer: first.list.fromServer }
+      else if (first.moved) {
         // Pages of a deployment the crew app no longer names: the second run would be too. status() is asked again.
         return this.listNotWhole(null, null)
       }
+      // Said at once, not when the rest ends: from the crew app's kept copy, or not had, it is no longer up to date.
+      if (this.snap.listBroken) this.describeDanger(danger)
     }
     const rest = await this.oneRun(ask)
     if (this.stopped) return
-    // An ask without a danger trees' run (both its switches off, not taken): the run of before is let go once this
-    // one is newer than it; while that run is the newer, the person's own trees are read from it (combined()).
-    if (rest.list && !dangerAsk && this.dangerList && !newerRun(this.dangerList, rest.list)) this.dangerList = null
     if (rest.list) return this.takeMainRun(rest.list, rest.seq, rest.epoch)
     // Whatever kept it from coming whole (a first page not had, broken half way, another deployment): asked again by itself.
-    this.listNotWhole(danger, rest.problem ?? null, dangerCame)
+    this.listNotWhole(danger, rest.problem ?? null)
   }
 
   /**
@@ -1083,29 +1097,40 @@ export class CrewSession {
    * is said as it is, and the list is asked again by itself: at the pace,
    * then, after three asks in a row like this, waiting longer each time (to
    * LIST_RETRY_MAX_MS), until one comes whole, a change event, signal coming
-   * back, or the person's ↻. Danger trees are said up to date only when this
-   * ask's danger-tree run came whole, uncut and from the server, is still
-   * held, and came within the list's pace; older, with its time (or as from
-   * before, with none); from the crew app's kept copy, with its time.
+   * back, or the person's ↻. Of danger trees, describeDanger().
    */
-  private listNotWhole(danger: CrewList | null, problem: CrewError | null, came = 0): void {
-    const held = !!danger && this.dangerList === danger && danger.skipped === 0
+  private listNotWhole(danger: DangerAnswer | null, problem: CrewError | null): void {
     this.listFails++
     const wait = this.listFails >= 3 ? Math.min(LIST_EVERY_MS * 2 ** (this.listFails - 2), LIST_RETRY_MAX_MS) : LIST_EVERY_MS
-    const freshFor = held && danger!.fromServer ? came + LIST_EVERY_MS - this.now() : 0
-    this.clearDangerFresh()
-    this.set({
-      listBroken: true,
-      ...(problem ? { listProblem: problem } : {}),
-      dangerFresh: freshFor > 0,
-      dangerCopyAsOf: held && !danger!.fromServer ? danger!.asOf : null,
-      dangerAsOf: held ? danger!.asOf : null,
-    })
-    // Once that run is older than the pace, it is said with its time, not as up to date.
-    if (freshFor > 0) this.dangerFreshTimer = setTimeout(() => ((this.dangerFreshTimer = null), this.set({ dangerFresh: false })), freshFor)
+    this.set({ listBroken: true, ...(problem ? { listProblem: problem } : {}) })
+    this.describeDanger(danger)
     this.scheduleListRetry(wait)
   }
 
+  /**
+   * What is said of the danger trees shown while the rest isn't whole: only
+   * when this ask's danger-tree run came whole, and then of the run held (the
+   * newer one): up to date only when that run is this ask's, uncut, from the
+   * server, and came within the list's pace; older, with its time (or as
+   * from before, with none); from the crew app's kept copy, with its time.
+   */
+  private describeDanger(danger: DangerAnswer | null): void {
+    const held = danger ? this.dangerList : null
+    this.clearDangerFresh()
+    if (!held || held.skipped > 0) return void this.set({ dangerFresh: false, dangerCopyAsOf: null, dangerAsOf: null })
+    const freshFor = danger!.taken && held.fromServer && this.dangerCame !== null ? this.dangerCame + LIST_EVERY_MS - this.now() : 0
+    this.set({ dangerFresh: freshFor > 0, dangerCopyAsOf: held.fromServer ? null : held.asOf, dangerAsOf: held.asOf })
+    // Once that run is older than the pace, it is said with its time, not as up to date (and dangerUpToDate() goes by its age).
+    if (freshFor > 0) this.dangerFreshTimer = setTimeout(() => ((this.dangerFreshTimer = null), this.set({ dangerFresh: false })), freshFor)
+  }
+
+  /** Danger trees may be said up to date now: by the held run's age when this is read, not only by the timer (a phone asleep). */
+  dangerUpToDate(): boolean {
+    return this.snap.dangerFresh && this.dangerCame !== null && this.now() - this.dangerCame < LIST_EVERY_MS
+  }
+
+  /** When the danger trees' run held came (the page's clock). */
+  private dangerCame: number | null = null
   private dangerFreshTimer: ReturnType<typeof setTimeout> | null = null
   private clearDangerFresh(): void {
     if (this.dangerFreshTimer) clearTimeout(this.dangerFreshTimer)
@@ -1117,6 +1142,8 @@ export class CrewSession {
   /** The first list has waited (or needn't) for the first status() answer. */
   private firstStatusWaited = false
   private listRetryTimer: ReturnType<typeof setTimeout> | null = null
+  /** The list's retry came while it wasn't wanted (no ask since). */
+  private listRetryUnwanted = false
 
   /** The list asked again by itself after `wait` (from now), and said so. */
   private scheduleListRetry(wait: number): void {
@@ -1125,7 +1152,11 @@ export class CrewSession {
     this.set({ listAgainAt: this.now() + wait })
     this.listRetryTimer = setTimeout(() => {
       this.listRetryTimer = null
-      if (this.stopped || !this.wantsList()) return void this.set({ listAgainAt: null })
+      if (this.stopped || !this.wantsList()) {
+        // Not wanted when its time came: asked again as soon as it is wanted (the panel, the layer, marks taken).
+        this.listRetryUnwanted = true
+        return void this.set({ listAgainAt: null })
+      }
       this.listPacer.ask()
     }, wait)
   }
@@ -1177,6 +1208,7 @@ export class CrewSession {
   }> {
     const epoch = this.epoch
     const seq = ++this.listSeq
+    const keyGen = this.keyGen
     const startedAt = this.now()
     const max = this.opts.listRunMax ?? LIST_RUN_MAX
     const pagesMax = this.opts.listPagesMax ?? LIST_PAGES_MAX
@@ -1226,6 +1258,8 @@ export class CrewSession {
       return broken
     }
     if (this.stopped) return broken
+    // Asked before the deployment changed (a run naming none, say): of before the change, let go like any.
+    if (keyGen !== this.keyGen) return { seq, epoch, elsewhere: true }
     const list = { ...joinPages(pages, cut, ask), runSeq: seq }
     // For another deployment than the one status() last named (a saved copy, a late answer): not shown, and status() asked again.
     // Told of a change all the same: no tap relies on a status() answer from before it.
@@ -1237,21 +1271,44 @@ export class CrewSession {
     return { list, seq, epoch }
   }
 
-  /** The danger-tree run came whole: it settles danger-tree changes, and its trees are drawn now, without waiting for the rest. */
-  private takeDangerRun(list: CrewList, seq: number): void {
+  /**
+   * The danger-tree run came whole: when newer than the one held (for one
+   * deployment), it settles danger-tree changes and its trees are drawn now,
+   * without waiting for the rest. An older one changes nothing (false).
+   */
+  private takeDangerRun(list: CrewList, seq: number): boolean {
+    if (this.refuses(this.dangerList, list)) return false
     this.noteKey(list.crewKey, 'list')
     this.dangerList = list
+    this.dangerCame = this.now()
+    for (const i of list.items) this.runOf.set(i, list)
+    this.takeWords(list)
     const shown = this.combined()
     // A change is settled only when what is then shown is that change (the newer run's reading of each tree).
     this.settleStoredChanges(list, seq, shown)
     this.set({ list: shown })
     this.redraw()
+    return true
   }
 
-  /** The other run came whole: everything it named stands as it says (danger trees by the newer of the two runs). */
+  /**
+   * The other run came whole: when newer than the one held (for one
+   * deployment), everything it named stands as it says (danger trees by the
+   * newer of the two runs). An older one changes nothing that is shown,
+   * removes nothing and settles nothing; the ask was answered all the same.
+   */
   private takeMainRun(list: CrewList, seq: number, epoch: number): void {
+    if (this.refuses(this.mainList, list)) {
+      this.listFails = 0
+      this.clearListRetry()
+      this.clearDangerFresh()
+      this.set({ listProblem: null, listBroken: false, dangerFresh: false, dangerCopyAsOf: null, dangerAsOf: null, listAgainAt: null })
+      return
+    }
     this.noteKey(list.crewKey, 'list')
     this.listEpoch = epoch
+    for (const i of list.items) this.runOf.set(i, list)
+    this.takeWords(list)
     for (const i of list.items) if (i.kind === 'mark' && !i.by.me && i.type && this.typesSeen.size < 500) this.typesSeen.add(i.type)
     this.mainList = list
     this.settleStoredChanges(list, seq, this.combined())
@@ -1267,6 +1324,48 @@ export class CrewSession {
   /** The other run's last whole list, and the danger-tree run's (§16.9 item 9): what is shown is the two together (combined()). */
   private mainList: CrewList | null = null
   private dangerList: CrewList | null = null
+  /** The run each item shown came in (its time is that run's). */
+  private readonly runOf = new WeakMap<CrewListItem, CrewList>()
+  /**
+   * Each danger tree's newest word the page was given, and the run it came
+   * in: the person's own from any whole run (they come in every run),
+   * crew-mates' from a whole run that named danger trees. Let go only for a
+   * newer run: one that carries it (its word then), or one that came uncut
+   * without it (gone), whichever run is otherwise shown.
+   */
+  private readonly treeWords = new Map<string, { item: CrewListItem; run: CrewList }>()
+
+  /**
+   * A whole run is refused only when it is a kept copy older than the run of
+   * its kind held (for one deployment) and that run named everything it
+   * names: a type the held run didn't name (switched on with no signal) is
+   * drawn from the kept copy, though older. A run from the server, asked
+   * later, always takes the place of the one held, whatever the times say.
+   */
+  private refuses(held: CrewList | null, list: CrewList): boolean {
+    return !!held && sameDeployment(list, held) && !newerRun(list, held) && names(held.asked, list.asked)
+  }
+
+  /** A whole run's danger trees, into treeWords: each tree's word where this run is newer than the word held. */
+  private takeWords(list: CrewList): void {
+    const crewTrees = askedFor(list.asked, 'danger-tree')
+    const carries = (i: CrewListItem) => i.by.me || crewTrees
+    const here = new Set<string>()
+    for (const i of list.items) {
+      if (!isDangerTree(i) || !carries(i)) continue
+      here.add(i.id)
+      const word = this.treeWords.get(i.id)
+      if (!word || newerRun(list, word.run)) this.treeWords.set(i.id, { item: i, run: list })
+    }
+    for (const i of list.items) {
+      // A newer version (a mark moved or retyped) takes the old one's place.
+      const old = i.replaces ? this.treeWords.get(i.replaces) : undefined
+      if (old && newerRun(list, old.run)) this.treeWords.delete(i.replaces!)
+    }
+    // Gone only by a newer run that came uncut and would have carried it.
+    if (list.skipped > 0) return
+    for (const [id, word] of this.treeWords) if (!here.has(id) && carries(word.item) && newerRun(list, word.run)) this.treeWords.delete(id)
+  }
 
   /**
    * The two runs together. Everything but crew-mates' danger trees is the
@@ -1278,34 +1377,20 @@ export class CrewSession {
   private combined(): CrewList | null {
     const main = this.mainList
     const danger = this.dangerList
-    if (!danger) return main
-    if (!main) return danger
-    if (main.crewKey !== danger.crewKey) return newerRun(danger, main) ? danger : main
-    // Danger trees, whoever shared them (the person's own too): each read from the newer run that named it.
-    const isTree = (i: CrewListItem) => i.kind === 'mark' && i.symbol === 'danger-tree'
-    const mainTrees = main.items.filter(isTree)
-    const dangerTrees = danger.items.filter(isTree)
-    let trees: CrewListItem[]
-    // The person's own come in every run: read from the newer of the two.
-    const own = (i: CrewListItem) => i.by.me
-    if (!askedFor(main.asked, 'danger-tree')) trees = [...dangerTrees.filter((i) => !own(i) || newerRun(danger, main)), ...mainTrees.filter((i) => own(i) && !newerRun(danger, main))]
-    else {
-      const [newer, older] = newerRun(danger, main) ? [dangerTrees, mainTrees] : [mainTrees, dangerTrees]
-      const uncut = (newerRun(danger, main) ? danger : main).skipped === 0
-      const ids = new Set(newer.map((i) => i.id))
-      trees = [...newer, ...(uncut ? [] : older.filter((i) => !ids.has(i.id)))]
-    }
-    // In the other run's order (each tree's newer reading where it was), then trees only the danger trees' run has.
-    const chosen = new Map(trees.map((t) => [t.id, t]))
+    const base = main ?? danger
+    if (!base) return null
+    // In the rest's run's order (each tree by its newest word where it was), then trees only other runs carried.
+    const chosen = new Map([...this.treeWords].map(([id, w]) => [id, w.item]))
     const items: CrewListItem[] = []
-    for (const i of main.items) {
-      if (!isTree(i)) items.push(i)
+    for (const i of base.items) {
+      if (!isDangerTree(i)) items.push(i)
       else if (chosen.has(i.id)) {
         items.push(chosen.get(i.id)!)
         chosen.delete(i.id)
       }
     }
-    return { ...main, items: [...items, ...chosen.values()] }
+    // What either run left out counts: a cut danger trees' run proves nothing gone either.
+    return { ...base, items: [...items, ...chosen.values()], skipped: base.skipped + (main && danger ? danger.skipped : 0) }
   }
 
   // ---- waiting ----
@@ -1373,6 +1458,11 @@ export class CrewSession {
    * doesn't know) named by the run whose whole list is held? False while one
    * switched on is still being asked for.
    */
+  /** An ask of the list is going or due (at the pace, sooner, or after a failure). */
+  listDue(): boolean {
+    return this.listPacer.busy() || this.snap.listAgainAt !== null
+  }
+
   typeListed(symbol: string): boolean {
     const asked = this.mainList?.asked
     if (!this.mainList) return false
@@ -1432,7 +1522,7 @@ export class CrewSession {
     const item = list?.items.find((i) => i.id === id && i.state === 'sent')
     const pending = this.pendingChange(id)
     return {
-      ...(item?.condition ? { condition: item.condition, conditionAsOf: list!.asOf } : {}),
+      ...(item?.condition ? { condition: item.condition, conditionAsOf: (this.runOf.get(item) ?? list!).asOf } : {}),
       ...(item?.canChange ? { canChange: true } : {}),
       ...(pending ? { pendingChange: pending } : {}),
     }
@@ -3613,11 +3703,44 @@ function joinPages(pages: readonly CrewList[], cut: boolean, asked: ListAsk): Cr
   }
 }
 
-/** Is run `a` newer than run `b`: the later `asOf`, or with none to tell them apart, the one asked later. */
+/**
+ * Is run `a` newer than run `b`? Of the two, the one asked later is, when it
+ * is from the server (whatever the times say); when it is a kept copy, only
+ * with a later `asOf` than the other's, or, with no times to tell, when the
+ * other is a kept copy too.
+ */
 function newerRun(a: CrewList, b: CrewList): boolean {
-  if (a.asOf !== null && b.asOf !== null && a.asOf !== b.asOf) return a.asOf > b.asOf
-  return (a.runSeq ?? 0) > (b.runSeq ?? 0)
+  const aLater = (a.runSeq ?? 0) > (b.runSeq ?? 0)
+  const [later, earlier] = aLater ? [a, b] : [b, a]
+  const laterWins = later.fromServer
+    ? true
+    : later.asOf !== null && earlier.asOf !== null && later.asOf !== earlier.asOf
+      ? later.asOf > earlier.asOf
+      : !earlier.fromServer
+  return laterWins === aLater
 }
+
+/** Did a run that asked `held` name everything one that asked `run` named? Naming nothing is naming all. */
+function names(held: ListAsk | undefined, run: ListAsk | undefined): boolean {
+  if (!held || (!held.kinds && !held.markTypes)) return true
+  if (!run) return false
+  const takes = (a: ListAsk, kind: string) => !a.kinds || a.kinds.includes(kind)
+  if (held.kinds && (!run.kinds || run.kinds.some((k) => !held.kinds!.includes(k)))) return false
+  if (!takes(run, 'mark')) return true
+  if (!takes(held, 'mark')) return false
+  if (!held.markTypes) return true
+  return !!run.markTypes && run.markTypes.every((t) => held.markTypes!.includes(t))
+}
+
+const isDangerTree = (i: CrewListItem) => i.kind === 'mark' && i.symbol === 'danger-tree'
+
+/** Runs of one deployment, as far as they tell: one that names none is taken as the same. */
+function sameDeployment(a: CrewList, b: CrewList): boolean {
+  return a.crewKey === null || b.crewKey === null || a.crewKey === b.crewKey
+}
+
+/** A danger trees' run that came whole in an ask: whether it took the place of the one held, and whether from the server. */
+type DangerAnswer = { taken: boolean; fromServer: boolean }
 
 /** Did a run that named `asked` ask for this mark type (any mark type, with `anyType`)? Naming nothing is asking for all. */
 function askedFor(asked: ListAsk | undefined, type: string, anyType = false): boolean {

@@ -222,6 +222,8 @@ describe('the person’s own change back to danger: a danger tree on this phone 
     // Pretend the crew's list still says safe (as an older copy would).
     made.standin.state.changes[id] = made.standin.state.changes[id].filter((c) => c.state === 'safe')
     made.standin.setMode('no-signal')
+    // Its kept copy newer than the list held (it reached the server just after), so the page takes it: it still settles nothing.
+    made.standin.state.reachedAt = new Date(Date.now() + 1).toISOString()
     await vi.advanceTimersByTimeAsync(LIST_EVERY_MS)
     expect(made.crew.state.list!.fromServer).toBe(false)
     expect(made.crew.conditionShown(listed())).toBe('danger')

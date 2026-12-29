@@ -688,8 +688,8 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
                 <div className="meta">
                   {/* A type switched off isn't asked for, so how many isn't known: only that it's hidden here. */}
                   {n > 0 ? `${countOf(n, 'shared', 'shared')}, ` : ''}
-                  {/* Switched on but not yet in a list that named it: being asked for, nothing shown yet. */}
-                  {on ? (n > 0 || session.typeListed(symbol) ? 'shown on your map' : 'asking the crew app for them') : 'hidden on your map only'}
+                  {/* Switched on but not yet in a list that named it: being asked for (only while an ask is going or due). */}
+                  {on ? (n > 0 || session.typeListed(symbol) || !session.listDue() ? 'shown on your map' : 'asking the crew app for them') : 'hidden on your map only'}
                 </div>
               </span>
             </label>
@@ -711,7 +711,8 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
           {listBrokenLine({
             listHeld: !!snap.list,
             mainHeld: snap.mainHeld,
-            dangerFresh: snap.dangerFresh,
+            // By the run's age when drawn, not only by its timer (a phone woken from sleep).
+            dangerFresh: session.dangerUpToDate(),
             dangerCopyAsOf: snap.dangerCopyAsOf,
             dangerAsOf: snap.dangerAsOf,
             againInMinutes:
