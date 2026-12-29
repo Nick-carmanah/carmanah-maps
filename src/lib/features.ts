@@ -65,6 +65,12 @@ export interface UserFeature {
   attributes?: { k: string; v: string }[]
   /** Entry/exit alerting. Radius applies to pin and line fences. */
   geofence?: { enabled: boolean; radiusM?: number }
+  /** When it came onto this phone from outside its Mark and drawing tools:
+   * a file (opened, dropped or handed over by another app), a link or QR
+   * code, plotted photos, or a copy of a built-in pin (arrived.ts). Kept
+   * through edits and moves. A mark with it is never shared with the crew by
+   * itself, whatever kind is kept shared (src/lib/crew/kinds.ts). */
+  importedAt?: number
   createdAt: number
   updatedAt: number
 }

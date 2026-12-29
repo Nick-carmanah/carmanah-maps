@@ -49,6 +49,10 @@ export function asOfLine(list: CrewList | null, status: CrewStatus | null, now =
 
 export const SHARE_PROMISE = 'Only what you choose to share. Nothing is shared by itself, and never where you are now.'
 
+/** Over the Crew layer, for tracks and marks both: what goes by itself, and what never does. */
+export const LAYER_PROMISE =
+  'Only what you choose to share: tracks never go by themselves; a kind of mark you keep shared sends each new one you make here; marks you bring in go only when you share them. Never where you are now.'
+
 /** Who will see it, in the app's words if it gave them. */
 export function audienceLine(status: CrewStatus | null): string {
   return status?.audience ? `Who will see it: ${status.audience}.` : 'Who will see it: the people on your crew in the crew app.'
@@ -178,9 +182,17 @@ export const markEditsWords = (staying: boolean) => (staying ? MARK_EDITS_STAYIN
 /** What deleting a shared mark does, for a type that doesn't stay. */
 export const MARK_DELETES = 'Deleting it here stops sharing it.'
 
+/**
+ * A shared mark that stays, after its maker's account is deleted: what the
+ * join promises (§16.9 items 5 and 6: it stays whatever its maker does, and
+ * comes as `by: { left: true }`, with no name). Said wherever staying is.
+ */
+export const STAYS_AFTER_ACCOUNT = 'even after your account is deleted, then without your name'
+
 /** What happens to a shared mark of a type that stays (mark-item.ts STAYING_TYPES). */
 export function staysWords(many: string): string {
-  return `Once the crew app has them, ${many} aren’t taken off when you delete yours here or leave the crew. Anyone on the crew can mark one safe; only its maker takes one off.`
+  // Said before the crew app has one too: conditional, never "stays with the crew" (which only a stored share proves).
+  return `Once the crew app has them, ${many} aren’t taken off when you delete yours here or leave the crew, nor when your account is deleted: then they’re shown without your name. Anyone on the crew can mark one safe; only its maker takes one off.`
 }
 
 /** A danger-tree mark is a note, never an assessment: said wherever one is shared or read. */
@@ -203,14 +215,24 @@ export function countOf(n: number, one: string, many: string): string {
  * `stays` a type that stays with the crew; `dangerTree` the note that it is
  * not an assessment.
  */
-export function keepWords(input: { one: string; many: string; count: number; keepNew: boolean; stays?: boolean; dangerTree?: boolean }): string[] {
+export function keepWords(input: {
+  one: string
+  many: string
+  count: number
+  keepNew: boolean
+  stays?: boolean
+  dangerTree?: boolean
+  /** Of the kind brought in (arrived.ts) and not shared: never part of this. */
+  imported?: number
+}): string[] {
   const { one, many, count, keepNew } = input
   const have = count ? `the ${countOf(count, one, many)} on your map now` : `your ${many}`
   const first = keepNew
-    ? `This shares ${have}, and each new ${one} you make here or bring in from a file, on this deployment, until you switch it off. It ends by itself when your deployment changes.`
+    ? `This shares ${have}, and each new ${one} you make here, on this deployment, until you switch it off. It ends by itself when your deployment changes.`
     : `This shares ${have}. New ones aren’t shared by themselves.`
   return [
     first,
+    importedLeftOut(input.imported ?? 0, many),
     MARK_WHAT_IS_SENT,
     markEditsWords(!!input.stays),
     input.stays ? staysWords(many) : MARK_DELETES,
@@ -219,6 +241,54 @@ export function keepWords(input: { one: string; many: string; count: number; kee
     LONG_WAITS_MANY,
   ]
 }
+
+// ---- Marks brought in (arrived.ts): asked at the import, never by themselves ----
+
+/** Where a mark brought in comes from, inside a sentence. */
+export const BROUGHT_IN_FROM = 'a file, a link or QR code, a photo, or a built-in pin'
+
+/** Before a kind is switched on: those brought in aren't part of it, now or later. Only an import asks (plotted photos and a built-in pin's copy don't). */
+export function importedLeftOut(imported: number, many: string): string {
+  const now = imported
+    ? `The ${imported === 1 ? 'one' : imported} you brought in (from ${BROUGHT_IN_FROM}) ${imported === 1 ? 'isn’t' : 'aren’t'} part of this. `
+    : ''
+  return `${now}${capital(many)} you bring in never go by themselves: a file or link that brings some asks you then, and any can be shared later from its own sheet or from here.`
+}
+
+/** The one plain line about a file a crew-mate made. */
+export const IMPORT_DOUBLES = 'If a crew-mate made this file, the crew may already have these marks: sharing them again shows them twice.'
+
+/** After "Not now", or with nothing asked: where they can still be shared. */
+export const IMPORT_LATER = 'They aren’t shared by themselves. To share them later: each one’s sheet, or Layers → Crew → Share with crew.'
+
+/** "12 Hotspot marks, 3 Danger tree marks". */
+export function importKindsLine(kinds: readonly { one: string; many: string; count: number }[]): string {
+  return kinds.map((k) => countOf(k.count, k.one, k.many)).join(', ')
+}
+
+/** What the import's ask says, after who will see them (the confirm's own line): what goes, what stays, the double. */
+export function importAskLines(input: { stays: boolean; manyStaying?: string }): string[] {
+  return [
+    MARK_WHAT_IS_SENT,
+    ...(input.stays ? [staysWords(input.manyStaying ?? 'danger-tree marks'), DANGER_TREE_NOTE] : []),
+    IMPORT_DOUBLES,
+    IMPORT_LATER,
+    LONG_WAITS_MANY,
+  ]
+}
+
+/** Said when an import's marks went unasked about because the crew app didn't answer. */
+export function unaskedWords(n: number): string {
+  const them = n === 1 ? 'the mark you brought in' : `the ${n} marks you brought in`
+  return `The crew app didn’t answer, so you weren’t asked about sharing ${them}. ${n === 1 ? 'It isn’t' : 'None of them is'} shared; to share ${n === 1 ? 'it' : 'them'}: Layers → Crew → Share with crew.`
+}
+
+/** On a mark's sheet: brought in, so not shared by itself though its kind is kept. */
+export function importedSheetLine(many: string): string {
+  return `This one came onto this phone from ${BROUGHT_IN_FROM}, so it isn’t shared by itself, though your ${many} are kept shared. Share it here if the crew should have it.`
+}
+
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 /** LONG_WAITS for more than one. */
 export const LONG_WAITS_MANY =
@@ -238,10 +308,10 @@ export function deletedMarkWords(out: { stopped: number; waiting: number; notCon
   else if (out.waiting) words = `Deleted. Stopping sharing ${it}: the crew app does it when it has signal.`
   else words = `Deleted, and stopped sharing ${it} with the crew.`
   if (stayed)
-    words += ` ${stayed === 1 ? 'Its danger-tree mark stays' : `${stayed} danger-tree marks stay`} with the crew. To take ${stayed === 1 ? 'it' : 'them'} off: Layers → Crew → Shared by you.`
+    words += ` ${stayed === 1 ? 'Its danger-tree mark stays' : `${stayed} danger-tree marks stay`} with the crew, ${STAYS_AFTER_ACCOUNT}. To take ${stayed === 1 ? 'it' : 'them'} off: Layers → Crew → Shared by you.`
   // On its way and never confirmed stored: not taken back, and not said to be with the crew.
   if (pending)
-    words += ` ${pending === 1 ? 'Its danger-tree mark is' : `${pending} danger-tree marks are`} still on ${pending === 1 ? 'its' : 'their'} way to the crew app and ${pending === 1 ? 'isn’t' : 'aren’t'} taken back: once there, danger trees stay. To take ${pending === 1 ? 'it' : 'them'} off: Layers → Crew → Shared by you.`
+    words += ` ${pending === 1 ? 'Its danger-tree mark is' : `${pending} danger-tree marks are`} still on ${pending === 1 ? 'its' : 'their'} way to the crew app and ${pending === 1 ? 'isn’t' : 'aren’t'} taken back: once there, danger trees stay, ${STAYS_AFTER_ACCOUNT}. To take ${pending === 1 ? 'it' : 'them'} off: Layers → Crew → Shared by you.`
   return words
 }
 
@@ -253,9 +323,11 @@ export function stoppedKindWords(out: { stopped: number; waiting: number; notCon
   // "Stay with the crew" only for those the crew app said it stored; those on their way are said as that.
   const pending = out.stayedPending ?? 0
   if (out.stayed || pending) {
-    const kept = out.stayed ? ` The ${out.stayed} shared stay with the crew: anyone on it can mark one safe, and you can take yours off from its sheet.` : ''
+    const kept = out.stayed
+      ? ` The ${out.stayed} shared stay with the crew, ${STAYS_AFTER_ACCOUNT}: anyone on it can mark one safe, and you can take yours off from its sheet.`
+      : ''
     const going = pending
-      ? ` ${pending === 1 ? 'One is' : `${pending} are`} still on ${pending === 1 ? 'its' : 'their'} way to the crew app and ${pending === 1 ? 'isn’t' : 'aren’t'} taken back: once there, danger trees stay.`
+      ? ` ${pending === 1 ? 'One is' : `${pending} are`} still on ${pending === 1 ? 'its' : 'their'} way to the crew app and ${pending === 1 ? 'isn’t' : 'aren’t'} taken back: once there, danger trees stay, ${STAYS_AFTER_ACCOUNT}.`
       : ''
     // What happened to the rest (pins of this kind now whose newest version doesn't stay), said too.
     const rest = out.stopped + out.waiting + out.notConfirmed
@@ -276,8 +348,18 @@ export function stoppedKindWords(out: { stopped: number; waiting: number; notCon
   return 'Stopped. The crew no longer gets these.'
 }
 
-/** What sharing all of a kind came to, item by item: which went, and why the rest didn't, in the app's words. */
-export function kindOutcomeWords(out: { taken: number; waiting: number; notConfirmed: number; refused: { message: string }[]; pending?: number }): string {
+/** What sharing all of a kind came to, item by item: which went, and why the rest didn't, in the app's words; those never tried, and why. */
+export function kindOutcomeWords(out: {
+  /** Why nothing (more) went, when something stopped it: said when nothing else is. */
+  message?: string
+  taken: number
+  waiting: number
+  notConfirmed: number
+  refused: { message: string }[]
+  pending?: number
+  notTried?: number
+  notTriedWhy?: string
+}): string {
   const parts: string[] = []
   if (out.taken) parts.push(`${out.taken} shared`)
   if (out.waiting) parts.push(`${out.waiting} waiting for signal`)
@@ -288,6 +370,9 @@ export function kindOutcomeWords(out: { taken: number; waiting: number; notConfi
     const why = out.refused[0].message
     words += `${words ? ' ' : ''}${out.refused.length} not shared: ${why}`
   }
+  // Never "nothing new" while something asked about wasn't tried, or when nothing was sent for a reason: the reason.
+  if (out.notTried) words += `${words ? ' ' : ''}${out.notTried} not tried: ${out.notTriedWhy ?? 'the crew app stopped taking them.'}`
+  if (!words && out.message) return out.message
   return words || 'Nothing new to share.'
 }
 
