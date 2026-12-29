@@ -212,6 +212,29 @@ describe('R1 (c): "asking the crew app for them" only while an ask is going or d
   })
 })
 
+describe('R1 (c), with a row that no ask can name (follow-ups A6, A7)', () => {
+  it('the plain pin’s switch (newer types) on while another is off, a script naming no newer type: no ask can name it, nothing is due, so the row never says it is asking; it says none is known yet', async () => {
+    const made = await started(setup({ withMarks: true }))
+    made.crew.setMarksShown('hotspot', false)
+    made.crew.setMarksShown('', false)
+    made.crew.setMarksShown('', true)
+    await askNow(made)
+    // The panel opened (it asks the list too): once that ask is answered, nothing is due.
+    await layers(made)
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS + 10_000)
+    expect(made.crew.listDue()).toBe(false)
+    const from = made.asks.length
+    await layers(made)
+    const row = [...host.querySelectorAll('label')].map((l) => (l.textContent ?? '').trim()).find((t) => t.startsWith('Crew: Newer kind of mark'))!
+    expect(row).toContain('none known yet')
+    expect(row).not.toContain('asking the crew app for them')
+    expect(row).not.toContain('shown on your map')
+    // And nothing was due: no list asked in the next two minutes.
+    await vi.advanceTimersByTimeAsync(2 * LIST_EVERY_MS)
+    expect(made.asks.length).toBe(from)
+  })
+})
+
 describe('R2: a whole run from the server asked later always takes the held run’s place', () => {
   it('the held runs stamped two hours ahead say my tree is safe; the clock put right, a crew-mate marks it danger: the first later server run reads danger (its `asOf` lower than the one held)', async () => {
     const mine = tree('my-tree')

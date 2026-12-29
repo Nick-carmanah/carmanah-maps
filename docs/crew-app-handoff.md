@@ -1723,6 +1723,12 @@ none of them:
   tracks from the danger trees' run alone; a newer type the script names
   asked for with a switch off; the first list on opening beginning with the
   danger trees' run; another origin or another deployment between pages.
+- `test/crew-list-follow-ups.test.ts` (jsdom, §16.9 item 9): with both
+  danger-tree switches off crew-mates' trees not counted or listed, and
+  none drawn from memory when switched on; a tree gone or replaced not
+  brought back by an older run; a run no longer asked for not counting
+  against a newer one; every run cut, a tree taken off kept and said so; a
+  kept copy with no time never over one with a time.
 - `test/crew-list-newer-run.test.ts` and `test/crew-list-kept-copy.test.ts`
   (jsdom, §16.9 item 9): a held run not replaced by an older kept copy that
   names no more (the danger trees' run, for the person's own tree and a
@@ -2316,12 +2322,22 @@ page.
      was given of it (with nothing switched off the other run names no
      types, so trees come twice): of two runs, the one asked later when it
      came from your server, whatever the times say; one from your kept copy
-     only when its `asOf` is later than the other's, and with no time to
-     tell, never over one from your server. A crew-mate's tree is read only
-     from runs that named danger trees, the person's own from any run (they
-     come in every run), whichever run is otherwise shown; a tree goes only
-     when a newer run that would have carried it comes uncut without it. A
-     change of a tree is settled only when what the page then shows of it
+     only when its `asOf` is later than the other's, and with no time, never
+     over one from your server or a kept copy that has a time. A crew-mate's
+     tree is read only from runs that named danger trees, the person's own
+     from any run (they come in every run), whichever run is otherwise
+     shown. A tree goes when a newer run that would have carried it comes
+     uncut without it, or when a newer run names it in `replaces` (from a
+     cut run too); gone is a word as well, so an older run doesn't bring it
+     back (the page remembers up to 2,000 trees gone). When every run
+     comes cut, whether a tree was taken off can't be told: it stays, and
+     the page says entries couldn't be read, so something taken off may
+     still show. These words live only while the page is open: after a
+     reopen the first run given (your kept copy of before, say) is the
+     first word, whatever it says. While both danger-tree switches are off,
+     crew-mates' trees aren't asked for, counted or listed; switched on
+     again, none is drawn from memory until a run naming danger trees
+     answers. A change of a tree is settled only when what the page then shows of it
      is that change. For one deployment (a run that names none counts as
      the same), a whole run from your server always takes the place of the
      run of its kind the page holds; one from your kept copy does too,
@@ -2342,9 +2358,10 @@ page.
      time, said as soon as a later ask's run of them comes from it). The first broken and the second whole: the second stands for
      everything it named (unless refused, above). The drawing order is the page's (danger trees not
      marked safe first). No danger-tree run when both its switches are off,
-     or when the script's `markTypes` leaves danger trees out; each tree is
-     still read by its newest word (above), and a newer run that came cut
-     takes none away.
+     or when the script's `markTypes` leaves danger trees out; each of the
+     person's own trees is still read by its newest word (above), a newer
+     run that came cut takes none away, and a danger trees' run no longer
+     asked for doesn't count against a newer whole run's proof.
    - **Limits.** The page reads at most 20,000 entries in one run, more
      than a deployment holds (your side caps a deployment's marks so a whole
      run always fits, refusing the next share as `full`, in words); past
@@ -2376,8 +2393,9 @@ page.
      run asked after it that asked for danger trees. With no signal the
      script answers its kept copy the same way, pages and all
      (`fromServer: false`): after a reopen the crew's marks draw from it,
-     and so does a type switched on with no signal; no danger tree there
-     reads with an older word than the newest the page was given.
+     and so does a type switched on with no signal; while the page is open,
+     no danger tree there reads with an older word than the newest it was
+     given.
    - **A list given the old way** (crew-mates' mark entries without
      `geojson`): tracks as before; for marks the page says plainly that this
      crew app can't list crew-mates' marks yet and draws none of them, with
