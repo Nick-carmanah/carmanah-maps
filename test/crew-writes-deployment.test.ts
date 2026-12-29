@@ -116,9 +116,9 @@ describe('every write names its deployment, and the script keeps none of it', ()
     expect(items.some((i) => i.kind === 'change')).toBe(true)
     expect(items.length).toBeGreaterThanOrEqual(4)
     for (const i of items) expect(i.crewKey).toBe(KEY)
-    // Taken off before anything is kept or sent as content.
+    // Taken off before anything is kept or sent as content: what the stand-in keeps, items and changes alike, never has it.
     for (const i of made.standin.state.items) expect('crewKey' in i).toBe(false)
-    for (const i of made.crew.state.list!.items) expect('crewKey' in (i as object)).toBe(false)
+    for (const list of Object.values(made.standin.state.changes)) for (const c of list) expect('crewKey' in c).toBe(false)
   })
 })
 

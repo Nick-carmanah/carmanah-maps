@@ -1737,6 +1737,12 @@ none of them:
   and on a change (said until read), none tried again by itself; and a
   script that doesn't take the field yet, where the tap's own check keeps a
   tap after a change event from reaching the new deployment.
+- `test/crew-writes-deployment-review.test.ts` (jsdom, §16.9 item 10): a
+  share noted for the deployment its write named; a Try again and "Share
+  this version" across a deployment change (through the rendered sheet);
+  a kind kept shared and a followed edit going once back on their
+  deployment; several tracks stopped at the first `crew-changed`; the
+  stand-in's queue; and nothing written with no deployment named.
 - `test/crew-list-follow-ups.test.ts` (jsdom, §16.9 item 9): with both
   danger-tree switches off crew-mates' trees not counted or listed, and
   when switched on said as asked for, then drawn once the first ask ends
@@ -2446,12 +2452,18 @@ page.
      `crewKey`.
 
    What the page does with it: `crew-changed` is a refusal of the whole
-   call, never a hold that tries again by itself. Nothing is noted as
-   shared; the confirm stays open, showing who would get it now, to be
-   asked again; for marks that go by themselves, the rest isn't sent and the
-   kind reads as ended for that deployment, as on any change of deployment,
-   with no mark said refused; a danger tree's change is said refused until
-   read. A write never goes without a `crewKey`: with none named yet, the
+   call, never a hold that tries again by itself, and nothing is noted as
+   shared. On one item's sheet the confirm stays open, showing who would get
+   it now, to be asked again; a Try again or "Share this version" made for
+   another deployment than the one shown goes as a new share to the one
+   shown, nothing of the other copy named or taken off. The share-by-kind
+   and import confirms close, saying the crew app names another deployment
+   now (one outcome, the rest counted as not sent, no item said refused).
+   For marks that go by themselves, and a followed edit, nothing more is
+   sent and nothing is said refused: they go once the page is on their
+   deployment again. A danger tree's change is said refused until read. A
+   share is noted for the deployment its write named, whatever the page
+   knows when the answer comes. A write never goes without a `crewKey`: with none named yet, the
    page waits for `status()`, and with none then, nothing goes. The tap's own
    check stays (a `status()` asked after the last change the page was told
    of, up to about 5 s of "Sharing…"): the page can't tell a script that
@@ -2462,7 +2474,8 @@ page.
 The stand-in plays all of this (`dev/crew-share-standin.ts`), items 9 and 10
 too: a write naming no deployment, or a batch naming two, refused `not-valid`;
 one for another deployment `crew-changed`, whole, with a change event if none
-was fired for the move; the field taken off before anything is kept; and with
+was fired for the move; the field taken off before anything is kept; what is
+queued goes only to the deployment it was taken for; and with
 `ignoresCrewKey`, a script that doesn't take it yet. For item 9:
 pages of `pageSize` with `next`, the kinds and types asked for, runs in the
 order things were stored, oldest first, that hold still (one stored during a
