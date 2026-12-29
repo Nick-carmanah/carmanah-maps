@@ -119,7 +119,6 @@ export async function storedDayKeys(feed: string): Promise<string[]> {
   return ((await db.getAllKeys('days', feedDays(feed))) as string[]).map((k) => k.slice(feed.length + 1))
 }
 
-/** Each stored day's sha256 (undefined for a day the phone fetched itself), without loading the days. */
 /** Each kept day's sha256 (a day taken from the bucket) and when it was fetched, by day, without loading the days. */
 export async function readDayMeta(feed: string): Promise<Map<string, { sha256?: string; fetchedAt?: number }>> {
   const db = await openFeedsDb()

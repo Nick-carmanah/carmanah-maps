@@ -1,7 +1,7 @@
 import type { FileStore } from '../storage/files'
 import type { PackArea } from './area.ts'
 import { packIdFor, type PackManifest } from './manifest.ts'
-import { MANIFEST_FILE, packRegistry, type PackRegistry } from './registry'
+import { JOB_FILE, MANIFEST_FILE, packRegistry, type PackRegistry } from './registry'
 import {
   defaultDeps,
   downloadSmallArea,
@@ -171,7 +171,9 @@ export class PackDownloads {
    * is on the list: the one it was planned with, or a free one if that has
    * been taken since (a map updated or downloaded under it meanwhile, or
    * downloading under it now). A ready-made map's name is its own: if it is
-   * downloading, or saved, it doesn't start.
+   * downloading, saved, or its folder holds any download's job (paused,
+   * failed or interrupted, this map's or another's), it doesn't start, and
+   * that folder is left exactly as it is.
    */
   private async claimId(job: { id: string; name: string; fireNumber?: string; kind?: PackJob['kind'] }): Promise<string> {
     const store = await this.store()
@@ -180,10 +182,13 @@ export class PackDownloads {
     if (job.kind === 'whole') {
       if (this.active.has(job.id) || this.starting.has(job.id)) throw new Error(`${job.name} is already downloading.`)
       this.starting.add(job.id)
-      // Any download that could finish it would be on the list: checked above.
-      if ((await store.size(`${job.id}/${MANIFEST_FILE}`).catch(() => null)) !== null) {
+      // Any download that could finish it, or write a job there, would be on the list: checked above.
+      const [saved, jobThere] = await Promise.all([`${job.id}/${MANIFEST_FILE}`, `${job.id}/${JOB_FILE}`].map((p) => store.size(p).catch(() => 0)))
+      if (saved !== null || jobThere !== null) {
         this.starting.delete(job.id)
-        throw new Error(`${job.name} is already saved.`)
+        throw new Error(
+          saved !== null ? `${job.name} is already saved.` : `A download in the list has the same name as ${job.name}: resume or delete it there first.`,
+        )
       }
       return job.id
     }
@@ -371,6 +376,7 @@ export class PackDownloads {
         ...(job.bufferKm != null ? { bufferKm: job.bufferKm } : {}),
         ...(job.areaHa != null ? { areaHa: job.areaHa } : {}),
         ...(job.keep ? { keep: job.keep } : {}),
+        ...(job.keptBeside ? { keptBeside: job.keptBeside } : {}),
       }
       return this.run(
         id,

@@ -43,6 +43,13 @@ export const FEEDS_URL: string = normalise(
 export const BUCKET_MAX_AGE_MS = 3 * 3600_000
 
 /**
+ * A check time further than this ahead of the phone's clock is never kept
+ * as the newest index seen (`indexAt`): one job run with a wrong clock must
+ * not hold a phone off later copies (heat detections have no other way in).
+ */
+export const INDEX_AHEAD_MAX_MS = 24 * 3600_000
+
+/**
  * A copy the phone wouldn't take: broken, too big, or not believable. Not a
  * network failure. `plain` is what may be shown (a source's own plain
  * reason, like "BC Wildfire Service listed no fires…"); the message and its
@@ -279,7 +286,9 @@ async function fetchDay<D>(source: FeedSource<D, unknown>, base: string, entry: 
  * sha256, so an unchanged day is never fetched twice. The day of the copy
  * shown is left to the refresh itself. A day the phone took from the bucket
  * is replaced only by a copy the job fetched later (the job's own clock both
- * times), so an index from before it never puts an older copy back.
+ * times), so an index from before it never puts an older copy back. From an
+ * index older than the phone's copy (`onlyMissing`), only days the phone
+ * doesn't hold at all are fetched.
  */
 async function fillDays<D>(
   source: FeedSource<D, unknown>,
@@ -289,11 +298,13 @@ async function fillDays<D>(
   shown: string | undefined,
   fetchImpl: FetchImpl,
   more: () => boolean = () => true,
+  onlyMissing = false,
 ): Promise<string[]> {
   const have = await readDayMeta(source.id)
   const filled: string[] = []
   for (const entry of index.days) {
     if (entry.day === shown || !isKept(entry.day, today)) continue
+    if (onlyMissing && have.has(entry.day)) continue
     const mine = have.get(entry.day)
     if (mine?.sha256 === entry.sha256) continue
     if (mine?.sha256 && mine.fetchedAt != null && mine.fetchedAt >= Date.parse(entry.fetchedAt)) continue
@@ -345,7 +356,8 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
   const now = (deps.now ?? Date.now)()
   const today = dayOf(now)
   const prev = newerCopy(await readFeed(source), (deps.current as StoredCopy<D> | null | undefined) ?? null)
-  const prevIndexAt = typeof prev?.indexAt === 'number' && Number.isFinite(prev.indexAt) ? prev.indexAt : null
+  // A check time kept from before that is far ahead of the clock now (a job run with a wrong clock) counts for nothing.
+  const prevIndexAt = typeof prev?.indexAt === 'number' && Number.isFinite(prev.indexAt) && prev.indexAt <= now + INDEX_AHEAD_MAX_MS ? prev.indexAt : null
   /** The job's latest check this phone has read (its clock): kept with the copy this refresh keeps. */
   let seenIndexAt = prevIndexAt
   const itself = deps.direct === false ? null : phoneFetcher(source)
@@ -353,12 +365,14 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
   if (!base && !itself) return { status: 'not-set-up', copy: prev, earlierDays: none }
   let problem: unknown = null
   let index: FeedIndex | null = null
+  /** The index is older than the phone's copy: from it, only days the phone doesn't hold at all. */
+  let olderIndex = false
   /** The copy is ready: hand it back now; earlier days and clean-up follow on their own. */
   const done = (r: Omit<RefreshResult<D>, 'earlierDays'>): RefreshResult<D> => {
     const ix = index
     const before = filling.get(source.id) ?? Promise.resolve()
     const earlierDays = before.then(async () => {
-      const filled = ix && base ? await fillDays(source, base, ix, today, r.copy?.day, fetchImpl, deps.fillEarlierDays).catch(() => []) : []
+      const filled = ix && base ? await fillDays(source, base, ix, today, r.copy?.day, fetchImpl, deps.fillEarlierDays, olderIndex).catch(() => []) : []
       await expireDays(source.id, today).catch(() => [])
       return filled
     })
@@ -379,7 +393,7 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
     try {
       index = parseFeedIndex(await phoneGetJson('The fire data server', fetchImpl, 1024 * 1024)(`${base}${feedIndexKey(source.id)}`, 'the index'), source.id)
       const checkedAt = Date.parse(index.checkedAt)
-      if (Number.isFinite(checkedAt)) seenIndexAt = Math.max(seenIndexAt ?? checkedAt, checkedAt)
+      if (Number.isFinite(checkedAt) && checkedAt <= now + INDEX_AHEAD_MAX_MS) seenIndexAt = Math.max(seenIndexAt ?? checkedAt, checkedAt)
       const newest = index.days[0]
       if (!newest) throw new FeedRejected('the server has no copy yet')
       // Past three hours the publisher is asked instead, when this phone can ask it at all. A source it
@@ -400,11 +414,12 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
       if (prev && ((mine !== null && mine > checkedAt) || (prevIndexAt !== null && checkedAt <= prevIndexAt))) {
         // The phone's copy was checked after this index was (by the phone itself, or an index the
         // server served before this one: a re-run of an old job, a cache's edge): keep its own, and
-        // take no earlier days from this index either: they are as old as it is. Told by the job's
-        // own clock where it can be (an index no later than one this phone had already read when it
-        // kept its copy), which is right even when the phone's clock is slow and its own copies are
-        // stamped too early.
-        index = null
+        // put back none of the earlier days it holds from this index either: they are as old as it
+        // is. Days it doesn't hold at all are still taken (better than none, and the phone may be
+        // out of signal by the next run). Told by the job's own clock where it can be (an index no
+        // later than one this phone had already read when it kept its copy), which is right even
+        // when the phone's clock is slow and its own copies are stamped too early.
+        olderIndex = true
         return done({ status: 'current', copy: prev })
       }
       const { doc, data } = await fetchDay(source, base, newest, fetchImpl)

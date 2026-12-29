@@ -106,15 +106,19 @@ A copy on the phone is only ever replaced by one checked later. An index
 checked before the phone's own copy was (the phone fetched straight from
 BC Wildfire Service since, or the site serves an older run again, or a
 cache's edge) leaves the phone's copy as it is, on screen and in storage,
-and its earlier days too: none are taken from it. Which is older is told
-by the job's own clock where it can be: each copy keeps the job's check
-time of the newest index the phone had read when it kept it (`indexAt`),
-and an index checked no later is older, however wrong the phone's clock
-is (one that is slow stamps the copies it fetches itself too early). An
-earlier day the phone took from the bucket is replaced only by a copy the
-job fetched later. A check time ahead of the phone's clock (stamped while
-the clock was fast) counts for nothing, so it can't hold newer copies off
-once the clock is right.
+and the earlier days it holds too; earlier days it doesn't hold at all are
+still taken from it (better than none, and by the next run the phone may
+be out of signal). Which is older is told by the job's own clock where it
+can be: each copy keeps the job's check time of the newest index the phone
+had read when it kept it (`indexAt`), and an index checked no later is
+older, however wrong the phone's clock is (one that is slow stamps the
+copies it fetches itself too early). A check time more than a day ahead of
+the phone's clock is never kept as the newest seen, so one job run with a
+wrong clock can't hold phones off later copies (heat detections have no
+other way in). An earlier day the phone took from the bucket is replaced
+only by a copy the job fetched later. A check time ahead of the phone's
+clock (stamped while the clock was fast) counts for nothing, so it can't
+hold newer copies off once the clock is right.
 
 ### Every fire, past 1,000
 
@@ -446,19 +450,24 @@ on every path (Download an area, Update, a ready-made map), its name is
 checked again and held until it is on the list
 (`claimId` in `src/lib/packs/manager.ts`); if a map has been saved, updated
 or is downloading under it since, it starts under a free one (`-2`, `-3`…).
-A ready-made map's name is its own: if it is downloading or saved, it
-doesn't start, and says so. So a size panel left open while the same fire's
+A ready-made map's name is its own: if it is downloading or saved, or its
+folder holds any download's job (a paused or failed download, of that map
+or another the same name: the builder names maps the same way), it doesn't
+start, and says so; that folder is left exactly as it is. So a size panel left open while the same fire's
 map was updated under that name downloads beside the update, never over
 it. A name picked for an update being planned is held for it, and a name
 is never handed out while a download has it. "Downloading" and "Updating"
 are said once the download is on the list, never before: one that didn't
-start says why instead.
+start says why instead, and the size panel stays, with **Try again**.
 
 The update covers the fire as it is now with the same buffer, everything
 the old map covered (its outline, with 500 m more margin), **and every tile
 the old map holds**, read from the old map itself and planned in by name
 (`keepTilesOf` in `src/lib/packs/follow.ts`; kept in the download's job, so
-a resumed download plans the same). So however each map was made (cut
+a resumed download plans the same). It also carries, from the moment it is
+planned, the maps kept beside the old map's line (below), in its job and
+then its `pack.json` (`keptBeside`): so it keeps them even if the old map
+is deleted while the update downloads. So however each map was made (cut
 from the hosted maps, or tile by tile), however its outline was
 simplified at each zoom, and however many times it has been updated, the
 new map holds all of the old one. Before the old map is removed, that is
@@ -477,7 +486,12 @@ the old map's folder goes. The new map's `pack.json` is never rewritten, so
 it can't drop off the list. If the app stops at any point, the next start
 finishes the job (`finishReplacements`): an old map that has left the list
 is removed, and a folder left behind after the update was marked done goes
-too.
+too. On a phone too full to write `replaced.json`, the old map's space is
+given back all the same: its map files go, and only its own small record of
+what its line kept stays, for the next start to write the update's record
+from (with nothing kept, its whole folder goes). An update that kept its old
+map and can't record it leaves both maps on the list, where either can be
+deleted, and the next start tries again.
 
 `replaced.json` also lists the maps **kept beside the update's line**
 (`beside`, each by id and date): the old map, if it was kept, and every map
@@ -488,17 +502,17 @@ the next:
 { "replaces": "k10000-20261226", "outcome": "removed", "beside": [{ "id": "k10000-20261220", "created": "2026-12-20T18:02:11Z" }] }
 ```
 
-It is written twice: first as `replaced.json.first`, then as
-`replaced.json`, then the first copy is removed. A file being written can be
-there, empty, from the moment it is created (the website's own storage does
-that), so this way, whenever the app stops, either there is no
-`replaced.json` (the update isn't done: the next start works it out again
-and writes it) or one of the two copies is whole. One that can't be read
-(an earlier version's, cut short; damaged storage) is "not known", never
-"not kept": the next start writes it again from the first copy, or works
-it out again from the maps where that can only give the answer it had (the
-old map gone: removed; the old map there and the new one not holding all
-of it: kept), and never removes a map on its account.
+It is written twice, first as `replaced.json.first`, then as
+`replaced.json`, and both are kept. A file being written can be there,
+empty, from the moment it is created (the website's own storage does that),
+so this way, whenever the app stops, either there is no `replaced.json`
+(the update isn't done: the next start works it out again and writes it) or
+one of the two copies is whole; and if one is damaged later, or reading it
+fails, the other answers. Nothing ever writes over a record that can't be
+read. With neither copy readable (an earlier version's, cut short; damaged
+storage) how the update ended is "not known", never "not kept": the record
+is left exactly as it is, and nothing is removed or changed on its
+account.
 
 A map is called **kept beside its update** (no Update, no message when
 its fire grows, a row saying why both are there and what deleting it

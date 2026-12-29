@@ -298,6 +298,20 @@ describe('the row of a map being updated, or downloading', () => {
     expect(el.querySelector('.pack-follow')?.textContent).toBe('Updating: this map stays until the new one is complete.')
   })
 
+  it('a small map started with the sheet open: its row says how many tiles from the start, not 0', async () => {
+    const p = await page()
+    await savedMap(p)
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => (String(input).startsWith('https://') ? network(input) : cap.fetch(input, init)))
+    const el = await openSheet(p)
+    net.gate = new Promise(() => {})
+    const area = { rings: [GROWN.slice(0, -1)], bufferM: 1000 }
+    void p.packDownloads.startSmall({ id: 'k10000-20261223', name: 'Madeup Ridge (K10001)', fireNumber: 'K10001', area }, SMALL)
+    const { planSmall } = await import('../src/lib/packs/download')
+    const tiles = planSmall(area)
+    const meta = () => [...el.querySelectorAll('.pack-row')].find((r) => r.querySelector('.pack-name')?.textContent === 'Madeup Ridge (K10001)')?.querySelector('.pack-meta')?.textContent
+    await vi.waitFor(() => expect(meta()).toBe(`Downloading 0% of ${(tiles.basemap.length + tiles.terrain.length).toLocaleString()} tiles`))
+  })
+
   it('a small map downloading tile by tile says how many tiles, not a size it doesn’t know yet', async () => {
     const p = await page()
     await savedMap(p)
@@ -560,6 +574,37 @@ describe('a map is called kept only when its update kept it', () => {
       await p.packDownloads.remove('k10000-d')
       expect(ids(p)).toEqual(['k10000-a'])
       await noneKept(p)
+    })
+  })
+
+  it('the map between a kept map and its update deleted while that update downloads: the update still keeps it beside', async () => {
+    const p = await page()
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => (String(input).startsWith('https://') ? network(input) : cap.fetch(input, init)))
+    await minutesApart(async (next) => {
+      await save(p, 'k10000-a', 1000, undefined, undefined, 'A')
+      next()
+      // b can't hold all of a: kept.
+      await save(p, 'k10000-b', 1000, 'k10000-a', EAST, 'B')
+      next()
+      // b's own update, planned and downloading.
+      const seen = await grownPastAll(p)
+      expect(p.fireAreaWatch.states.get('k10000-a')?.kind).toBe('kept')
+      await act(async () => void button(rowOf(seen.el, 'B') as HTMLElement, /^Update: see the size first$/)!.click())
+      await vi.waitFor(() => expect(seen.el.querySelector('.pack-follow .offline-confirm')).not.toBeNull())
+      let open!: () => void
+      net.gate = new Promise((ok) => (open = ok))
+      await act(async () => void button(seen.el.querySelector('.pack-follow .offline-confirm')!, /^Download$/)!.click())
+      await vi.waitFor(() => expect(p.packDownloads.active.size).toBe(1))
+      // The person deletes b (its row still offers Delete) while its update downloads.
+      await p.packDownloads.remove('k10000-b')
+      open()
+      await vi.waitFor(() => expect(p.packDownloads.active.size).toBe(0), { timeout: 15_000 })
+      await p.packRegistry.refresh()
+      const c = p.packRegistry.packs.find((m) => m.id !== 'k10000-a')!
+      expect([c.replaces, ids(p).length]).toEqual(['k10000-b', 2])
+      await act(async () => void (await new Promise((ok) => setTimeout(ok, 30))))
+      // c comes from the update that kept a: a is kept beside it.
+      expect(p.fireAreaWatch.states.get('k10000-a')).toMatchObject({ kind: 'kept', byCreated: c.created })
     })
   })
 

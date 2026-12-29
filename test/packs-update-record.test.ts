@@ -35,8 +35,8 @@ const DONE = 'maps/_packs/k10000-b/replaced.json'
 
 afterEach(() => vi.unstubAllGlobals())
 
-/** The website, its file storage in memory: a map of the fire (a), and its update (b), which can't hold all of it. */
-async function browser() {
+/** The website, its file storage in memory: a map of the fire (a), and (unless `withB` is false) its update (b), which can't hold all of it. */
+async function browser(withB = true) {
   vi.resetModules()
   const opfs = memoryOpfs()
   opfs.install()
@@ -49,10 +49,14 @@ async function browser() {
       { id, name: 'Madeup Creek (K10000)', fireNumber: 'K10000', area: { rings: [rings], bufferM: 1000 }, ...(replaces ? { replaces } : {}), ...(keep ? { keep } : {}) },
       { store, signal: new AbortController().signal, deps, ...SMALL },
     )
-  await get('k10000-a', EDGE)
-  const b = await get('k10000-b', EAST, 'k10000-a')
-  return { opfs, store, follow, b, get }
+  const a = await get('k10000-a', EDGE)
+  const b = withB ? await get('k10000-b', EAST, 'k10000-a') : a
+  /** An update of `of` (its own outline and every tile it has), complete, not yet recorded: it holds all of `of`. */
+  const holding = async (id: string, of: typeof a) => get(id, of.perimeter!.coordinates[0][0].slice(0, -1) as LonLat[], of.id, await follow.keepTilesOf(store, of))
+  return { opfs, store, follow, a, b, get, holding }
 }
+/** Every file under a map's folder, with its text. */
+const filesOf = (opfs: ReturnType<typeof memoryOpfs>, id: string) => opfs.paths().filter((p) => p.startsWith(`maps/_packs/${id}/`))
 
 class Killed extends Error {}
 /** The store, stopping (as the app would) at its `at`-th write, remove or rename; and how many it made. */
@@ -105,12 +109,14 @@ describe('replaced.json cut short or unreadable never makes a kept map an ordina
     expect(JSON.parse(t.opfs.text(DONE)!)).toMatchObject({ replaces: 'k10000-a', outcome: 'kept' })
   })
 
-  it('left empty by an earlier version of the app: the map stays kept, and the file is written again', async () => {
+  it('left empty by an earlier version of the app (no second copy): the map stays kept, and nothing is written over it', async () => {
     const t = await browser()
     expect(await t.follow.removeReplaced(t.store, t.b)).toBe(false)
+    await t.store.remove('k10000-b/replaced.json.first')
     t.opfs.put(DONE, '')
     expect(await nextStart()).toEqual({ ids: ['k10000-a', 'k10000-b'], a: 'kept', b: 'grown' })
-    expect(JSON.parse(t.opfs.text(DONE)!)).toMatchObject({ replaces: 'k10000-a', outcome: 'kept' })
+    expect(t.opfs.text(DONE)).toBe('')
+    expect(t.opfs.text(`${DONE}.first`)).toBeUndefined()
   })
 
   it('half of it there (cut mid-write): the same', async () => {
@@ -141,13 +147,91 @@ describe('replaced.json cut short or unreadable never makes a kept map an ordina
     }
   })
 
-  it('can’t be read at all: how the update ended is not known, so the map is not compared as an ordinary one, and nothing is removed', async () => {
+  it('replaced.json can’t be read: its second copy answers', async () => {
     const t = await browser()
     expect(await t.follow.removeReplaced(t.store, t.b)).toBe(false)
     t.opfs.failReads((path) => path === DONE)
     expect(await nextStart()).toEqual({ ids: ['k10000-a', 'k10000-b'], a: 'kept', b: 'grown' })
+    expect(await t.follow.replacedOutcome(t.store, 'k10000-b')).toBe('kept')
+  })
+
+  it('neither copy can be read: how the update ended is not known, so the map is not compared as an ordinary one; nothing is written or removed', async () => {
+    const t = await browser()
+    expect(await t.follow.removeReplaced(t.store, t.b)).toBe(false)
+    const before = t.opfs.paths().map((p) => [p, t.opfs.text(p)])
+    t.opfs.failReads((path) => path.startsWith(DONE))
+    expect(await nextStart()).toEqual({ ids: ['k10000-a', 'k10000-b'], a: 'kept', b: 'grown' })
     expect(await t.follow.replacedOutcome(t.store, 'k10000-b')).toBe('unknown')
     t.opfs.failReads(null)
+    expect(t.opfs.paths().map((p) => [p, t.opfs.text(p)])).toEqual(before)
     expect(await t.follow.replacedOutcome(t.store, 'k10000-b')).toBe('kept')
+  })
+})
+
+describe('the list of maps kept beside an update is never lost to a read that fails', () => {
+  /** a kept beside b; c holds all of b, so b is removed and c's record lists a. */
+  async function line() {
+    const t = await browser()
+    expect(await t.follow.removeReplaced(t.store, t.b)).toBe(false)
+    const c = await t.holding('k10000-c', t.b)
+    expect(await t.follow.removeReplaced(t.store, c)).toBe(true)
+    expect(await nextStart()).toMatchObject({ ids: ['k10000-a', 'k10000-c'], a: 'kept' })
+    return t
+  }
+  const C_DONE = 'maps/_packs/k10000-c/replaced.json'
+
+  it('reading c’s record fails at one start: nothing is written over it, and at the next a is kept as before', async () => {
+    const t = await line()
+    const before = filesOf(t.opfs, 'k10000-c').map((p) => [p, t.opfs.text(p)])
+    t.opfs.failReads((path) => path.startsWith(C_DONE))
+    expect((await nextStart()).ids).toEqual(['k10000-a', 'k10000-c'])
+    t.opfs.failReads(null)
+    expect(filesOf(t.opfs, 'k10000-c').map((p) => [p, t.opfs.text(p)])).toEqual(before)
+    expect(await nextStart()).toMatchObject({ ids: ['k10000-a', 'k10000-c'], a: 'kept' })
+  })
+
+  it('c’s replaced.json damaged later: read from its second copy, a still kept, and the damaged file not written over', async () => {
+    const t = await line()
+    t.opfs.put(C_DONE, '{"replaces":"k10000-b","outco')
+    expect(await nextStart()).toMatchObject({ ids: ['k10000-a', 'k10000-c'], a: 'kept' })
+    expect(t.opfs.text(C_DONE)).toBe('{"replaces":"k10000-b","outco')
+  })
+
+  it('damaged with no second copy (an earlier version’s record): left as it is, not known; nothing written over it or removed', async () => {
+    const t = await line()
+    await t.store.remove('k10000-c/replaced.json.first')
+    t.opfs.put(C_DONE, '{"replaces":"k10000-b","outco')
+    const before = t.opfs.paths().map((p) => [p, t.opfs.text(p)])
+    expect((await nextStart()).ids).toEqual(['k10000-a', 'k10000-c'])
+    expect(t.opfs.paths().map((p) => [p, t.opfs.text(p)])).toEqual(before)
+  })
+})
+
+describe('a phone too full to record an update still gets the old map’s space back', () => {
+  const recordsOf = (id: string) => (path: string) => path.startsWith(`maps/_packs/${id}/replaced.json`)
+
+  it('removed, nothing kept: the old map’s folder goes all the same, and the next start records the update', async () => {
+    const t = await browser(false)
+    const c = await t.holding('k10000-c', t.a)
+    t.opfs.failWrites(recordsOf('k10000-c'))
+    await expect(t.follow.removeReplaced(t.store, c)).rejects.toThrow()
+    expect(filesOf(t.opfs, 'k10000-a')).toEqual([])
+    t.opfs.failWrites(null)
+    expect((await nextStart()).ids).toEqual(['k10000-c'])
+    expect(JSON.parse(t.opfs.text('maps/_packs/k10000-c/replaced.json')!)).toEqual({ replaces: 'k10000-a', outcome: 'removed', beside: [] })
+    expect(filesOf(t.opfs, 'k10000-a')).toEqual([])
+  })
+
+  it('b removed with a kept beside its line: b’s map files go, its small record stays, and the next start records c with a beside it', async () => {
+    const t = await browser()
+    expect(await t.follow.removeReplaced(t.store, t.b)).toBe(false)
+    const c = await t.holding('k10000-c', t.b)
+    t.opfs.failWrites(recordsOf('k10000-c'))
+    await expect(t.follow.removeReplaced(t.store, c)).rejects.toThrow()
+    expect(filesOf(t.opfs, 'k10000-b')).toEqual(['maps/_packs/k10000-b/replaced.json', 'maps/_packs/k10000-b/replaced.json.first'])
+    t.opfs.failWrites(null)
+    expect(await nextStart()).toMatchObject({ ids: ['k10000-a', 'k10000-c'], a: 'kept' })
+    expect(filesOf(t.opfs, 'k10000-b')).toEqual([])
+    expect(JSON.parse(t.opfs.text('maps/_packs/k10000-c/replaced.json')!)).toEqual({ replaces: 'k10000-b', outcome: 'removed', beside: [{ id: 'k10000-a', created: t.a.created }] })
   })
 })
