@@ -64,6 +64,8 @@ export interface BuildResult {
   /** written: today's file changed; unchanged: same data, index checked; skipped: not due yet, nothing touched; failed: nothing changed. */
   status: 'written' | 'unchanged' | 'skipped' | 'failed'
   reason?: string
+  /** Failed because the copy wasn't believable (`implausible`): the one failure accept_drop can take. */
+  refused?: true
   /** Keys to upload, in order: the day file before the index. */
   put: string[]
   /** Day keys that were dropped. */
@@ -198,7 +200,7 @@ export async function buildFeed(opts: BuildOptions): Promise<BuildResult> {
   // 2. Believable, next to the copy before it?
   const prev = previousCopy(dir, source)
   const why = source.implausible(data, prev ? { data: prev.doc.data, fetchedAt: Date.parse(prev.doc.fetchedAt) } : null, now)
-  if (why && !opts.acceptDrop) return { ...result, reason: `not believable, so nothing was changed: ${why}` }
+  if (why && !opts.acceptDrop) return { ...result, reason: `not believable, so nothing was changed: ${why}`, refused: true }
 
   // 3. Unchanged since today's file? Then only the index says it was checked.
   const todayPath = join(dir, `${today}.json`)

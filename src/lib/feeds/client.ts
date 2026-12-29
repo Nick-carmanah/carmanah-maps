@@ -2,7 +2,7 @@ import { fetchWithin, serverError } from '../net'
 import { dayOf, feedDayKey, feedIndexKey, isKept, parseFeedDoc, parseFeedIndex, type FeedIndex } from './format.ts'
 import { sha256Hex } from '../sha256.ts'
 import type { FeedSource, GetJson } from './source.ts'
-import { expireDays, readDay, readDayShas, readDays, readLatest, storedDayKeys, writeDay, writeLatest, type StoredCopy, type StoredDay } from './store.ts'
+import { expireDays, readDay, readDayMeta, readDays, readLatest, storedDayKeys, writeDay, writeLatest, type StoredCopy, type StoredDay } from './store.ts'
 
 /**
  * Keeping a daily feed current on the phone (docs/daily-fire-data.md §1).
@@ -277,7 +277,9 @@ async function fetchDay<D>(source: FeedSource<D, unknown>, base: string, entry: 
  * signal), and those that changed there since the phone took them (a day's
  * file is rewritten until the day ends: yesterday's afternoon). Each by its
  * sha256, so an unchanged day is never fetched twice. The day of the copy
- * shown is left to the refresh itself.
+ * shown is left to the refresh itself. A day the phone took from the bucket
+ * is replaced only by a copy the job fetched later (the job's own clock both
+ * times), so an index from before it never puts an older copy back.
  */
 async function fillDays<D>(
   source: FeedSource<D, unknown>,
@@ -288,11 +290,13 @@ async function fillDays<D>(
   fetchImpl: FetchImpl,
   more: () => boolean = () => true,
 ): Promise<string[]> {
-  const have = await readDayShas(source.id)
+  const have = await readDayMeta(source.id)
   const filled: string[] = []
   for (const entry of index.days) {
     if (entry.day === shown || !isKept(entry.day, today)) continue
-    if (have.has(entry.day) && have.get(entry.day) === entry.sha256) continue
+    const mine = have.get(entry.day)
+    if (mine?.sha256 === entry.sha256) continue
+    if (mine?.sha256 && mine.fetchedAt != null && mine.fetchedAt >= Date.parse(entry.fetchedAt)) continue
     // Asked only when a day would be fetched: an answer of no means one was left.
     if (!more()) break
     try {
@@ -341,6 +345,9 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
   const now = (deps.now ?? Date.now)()
   const today = dayOf(now)
   const prev = newerCopy(await readFeed(source), (deps.current as StoredCopy<D> | null | undefined) ?? null)
+  const prevIndexAt = typeof prev?.indexAt === 'number' && Number.isFinite(prev.indexAt) ? prev.indexAt : null
+  /** The job's latest check this phone has read (its clock): kept with the copy this refresh keeps. */
+  let seenIndexAt = prevIndexAt
   const itself = deps.direct === false ? null : phoneFetcher(source)
   const none = Promise.resolve([] as string[])
   if (!base && !itself) return { status: 'not-set-up', copy: prev, earlierDays: none }
@@ -372,6 +379,7 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
     try {
       index = parseFeedIndex(await phoneGetJson('The fire data server', fetchImpl, 1024 * 1024)(`${base}${feedIndexKey(source.id)}`, 'the index'), source.id)
       const checkedAt = Date.parse(index.checkedAt)
+      if (Number.isFinite(checkedAt)) seenIndexAt = Math.max(seenIndexAt ?? checkedAt, checkedAt)
       const newest = index.days[0]
       if (!newest) throw new FeedRejected('the server has no copy yet')
       // Past three hours the publisher is asked instead, when this phone can ask it at all. A source it
@@ -385,13 +393,18 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
       const mine = prev && prev.checkedAt <= now ? prev.checkedAt : null
       if (prev && prev.from === 'bucket' && prev.sha256 === newest.sha256) {
         // Nothing new: the copy on the phone was current when the job last checked.
-        const copy = { ...prev, checkedAt: Math.min(now, Math.max(mine ?? 0, checkedAt)) }
+        const copy = { ...prev, checkedAt: Math.min(now, Math.max(mine ?? 0, checkedAt)), ...(seenIndexAt !== null ? { indexAt: seenIndexAt } : {}) }
         const notSaved = await writeLatest(copy as StoredCopy).then(() => undefined, (err: unknown) => err)
         return done({ status: 'current', copy, ...(notSaved ? { notSaved } : {}) })
       }
-      if (prev && mine !== null && mine > checkedAt) {
+      if (prev && ((mine !== null && mine > checkedAt) || (prevIndexAt !== null && checkedAt <= prevIndexAt))) {
         // The phone's copy was checked after this index was (by the phone itself, or an index the
-        // server served before this one: a re-run of an old job, a cache's edge): keep its own.
+        // server served before this one: a re-run of an old job, a cache's edge): keep its own, and
+        // take no earlier days from this index either: they are as old as it is. Told by the job's
+        // own clock where it can be (an index no later than one this phone had already read when it
+        // kept its copy), which is right even when the phone's clock is slow and its own copies are
+        // stamped too early.
+        index = null
         return done({ status: 'current', copy: prev })
       }
       const { doc, data } = await fetchDay(source, base, newest, fetchImpl)
@@ -407,6 +420,7 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
         sha256: newest.sha256,
         credit: doc.credit || (source.creditOf?.(data) ?? source.credit),
         data,
+        ...(seenIndexAt !== null ? { indexAt: seenIndexAt } : {}),
       }
       return done(await saved(copy))
     } catch (err) {
@@ -427,7 +441,19 @@ async function doRefresh<D>(source: FeedSource<D, unknown>, deps: RefreshDeps): 
     }
     const why = source.implausible(data, prev ? { data: prev.data, fetchedAt: prev.fetchedAt } : null, now)
     if (why) throw new FeedRejected(why, why)
-    return done(await saved({ feed: source.id, day: today, fetchedAt: now, checkedAt: now, from: 'direct', credit: source.creditOf?.(data) ?? source.credit, data }))
+    return done(
+      await saved({
+        feed: source.id,
+        day: today,
+        fetchedAt: now,
+        checkedAt: now,
+        from: 'direct',
+        credit: source.creditOf?.(data) ?? source.credit,
+        data,
+        // Fetched after the newest index this phone has read: one served later that is no newer is older than this.
+        ...(seenIndexAt !== null ? { indexAt: seenIndexAt } : {}),
+      }),
+    )
   } catch (err) {
     return done({ status: 'kept', copy: prev, problem: err })
   }
