@@ -31,6 +31,7 @@ const root = process.env.STANDIN_BUCKET
 const fails = (process.env.STANDIN_FAIL || '').split(',').filter(Boolean)
 const [cmd, ...args] = process.argv.slice(2)
 if (cmd === 'version') { process.stdout.write('rclone v1.76.1 (stand-in)\\n'); return }
+if (cmd === 'listremotes') { process.stdout.write(process.env.R2_REMOTE + ':\\n'); return }
 fs.appendFileSync(process.env.STANDIN_LOG, JSON.stringify([cmd, ...args]) + '\\n')
 const keyOf = (arg) => {
   const m = /^[^:/]+:[^/]+\\/?(.*)$/.exec(arg || '')
@@ -70,8 +71,11 @@ if (cmd === 'lsjson') {
     fs.copyFileSync(args[0], path.join(root, key))
     // STANDIN_MEANWHILE: a file that becomes catalog.json once a first upload is done, as if another
     // publish finished meanwhile (used once: the file is moved).
+    // 'gone': catalog.json is deleted instead, as if someone took it away meanwhile.
     const meanwhile = process.env.STANDIN_MEANWHILE
-    if (meanwhile && key !== 'catalog.json' && fs.existsSync(meanwhile)) fs.renameSync(meanwhile, path.join(root, 'catalog.json'))
+    const catalog = path.join(root, 'catalog.json')
+    if (meanwhile === 'gone' && key !== 'catalog.json' && fs.existsSync(catalog)) fs.unlinkSync(catalog)
+    else if (meanwhile && key !== 'catalog.json' && fs.existsSync(meanwhile)) fs.renameSync(meanwhile, catalog)
   }
 } else said(1, 'stand-in: unknown command ' + cmd)
 `
@@ -399,6 +403,19 @@ describe('the catalog is read again right before it is written', () => {
     }
   })
 
+  it('one that was there and is gone by then: no new one listing only this publish; the files are up', () => {
+    put('catalog.json', JSON.stringify(EARLIER))
+    vi.stubEnv('STANDIN_MEANWHILE', 'gone')
+    expect(() => publish.publishArea(publish.r2Target(), area())).toThrow(
+      new RegExp(
+        `^catalog\\.json in ${WHERE} was there before the uploads and isn't now, so no new one was written: it would list only this publish\\. ` +
+          `The files are uploaded, but catalog\\.json was not changed\\. Publishing again skips the files already up and finishes, once catalog\\.json is back`,
+      ),
+    )
+    expect(uploads()).toEqual(['basemap/bc/b2.pmtiles', 'terrain/bc/v1.pmtiles'])
+    expect(existsSync(inBucket('catalog.json'))).toBe(false)
+  })
+
   it('one that can’t be read by then: the files are up, the catalog isn’t changed, and publishing again finishes', () => {
     put('catalog.json', JSON.stringify(EARLIER))
     const meanwhile = join(built, 'meanwhile.json')
@@ -418,5 +435,71 @@ describe('the catalog is read again right before it is written', () => {
     expect(uploads()).toEqual(['basemap/bc/b2.pmtiles', 'terrain/bc/v1.pmtiles', 'catalog.json'])
     expect(catalogIn().sources.basemap.map((s) => s.url)).toEqual(['basemap/bc/b2.pmtiles'])
     expect(catalogIn().packs.map((p) => p.id)).toEqual(['earlier-pack'])
+  })
+})
+
+describe('from the command line, as the docs run it: plain node, which only strips types', () => {
+  const ROOT = join(import.meta.dirname, '..')
+  /** `node scripts/packs/<script> ...args`, as `npm run packs:*` and docs/hosting-r2.md start it (this test's stand-in rclone on PATH). */
+  const node = (script: string, ...args: string[]) =>
+    spawnSync(process.execPath, [`scripts/packs/${script}`, ...args], { cwd: ROOT, encoding: 'utf8', env: { ...process.env } })
+  const IMAGERY = {
+    area: 'bc', product: 's2-quarterly', period: '2026-q3', url: 'imagery/s2-quarterly/bc/2026-q3.pmtiles',
+    bounds: [-139, 48, -114, 60], minzoom: 0, maxzoom: 13, bytes: 1234, format: 'webp', attribution: 'Made-up credit', licence: 'Made-up licence',
+  }
+  /** A made-up local catalog: imagery entry, an unknown top-level key, a pack with a field the app doesn't read. */
+  const local = (packs: unknown[]) => {
+    const folder = join(built, 'local-bucket')
+    mkdirSync(folder, { recursive: true })
+    const catalog = { format: 'carmanah-catalog', version: 1, updated: '2026-12-01T00:00:00Z', note: { madeUp: true }, sources: { basemap: [], terrain: [], imagery: [IMAGERY] }, packs }
+    writeFileSync(join(folder, 'catalog.json'), JSON.stringify(catalog, null, 2))
+    return { folder, catalog, bytes: () => readFileSync(join(folder, 'catalog.json')) }
+  }
+  const kept = { ...EARLIER.packs[0], id: 'kept-pack', extra: { madeUp: 'a field the app doesn’t read' } }
+  const second = { ...EARLIER.packs[0], id: 'second-pack', url: 'packs/second-pack/pack.json' }
+
+  it('publish.ts --remove-pack --to <folder>: only that pack goes; the imagery entry, the unknown key and the extra field stay', () => {
+    const l = local([kept, second])
+    const r = node('publish.ts', '--remove-pack', 'second-pack', '--to', l.folder)
+    expect(r.stderr).not.toMatch(/ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX|SyntaxError/)
+    expect(r.status).toBe(0)
+    expect(r.stdout).toContain(`Published to ${l.folder}`)
+    const after = JSON.parse(l.bytes().toString('utf8'))
+    expect(JSON.stringify(after.sources.imagery)).toBe(JSON.stringify([IMAGERY]))
+    expect(JSON.stringify(after.note)).toBe(JSON.stringify(l.catalog.note))
+    expect(JSON.stringify(after.packs)).toBe(JSON.stringify([kept]))
+  })
+
+  it('publish.ts on a catalog with a pack whose bbox is text: stops, says which, the file untouched', () => {
+    const l = local([kept, { ...second, bbox: '-122, 50, -121, 51' }])
+    const before = l.bytes()
+    const r = node('publish.ts', '--remove-pack', 'kept-pack', '--to', l.folder)
+    expect(r.status).toBe(1)
+    expect(r.stderr).toMatch(/packs\[1\] \("second-pack"\) isn't an entry the app can read, and a catalog written from this one would lose it\. Nothing was published/)
+    expect(l.bytes().equals(before)).toBe(true)
+  })
+
+  it('publish.ts --remove-pack with an id that isn’t listed: says so, changes nothing', () => {
+    const l = local([kept])
+    const before = l.bytes()
+    const r = node('publish.ts', '--remove-pack', 'none-such', '--to', l.folder)
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain(`No pack with the id "none-such" is listed in ${l.folder}'s catalog.json: nothing was changed.`)
+    expect(l.bytes().equals(before)).toBe(true)
+  })
+
+  it('publish.ts --area to the bucket, and upload.ts <file> <key>, through rclone', () => {
+    const r = node('publish.ts', '--area', area())
+    expect(r.stderr).not.toMatch(/ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX|SyntaxError/)
+    expect(r.status).toBe(0)
+    expect(r.stdout).toContain(`Published to ${WHERE}`)
+    expect(catalogIn().sources.basemap.map((s) => s.url)).toEqual(['basemap/bc/b2.pmtiles'])
+    const licence = join(built, 'LICENSE.txt')
+    writeFileSync(licence, 'made-up licence')
+    const u = node('upload.ts', licence, 'LICENSE.txt')
+    expect(u.stderr).not.toMatch(/ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX|SyntaxError/)
+    expect(u.status).toBe(0)
+    expect(readFileSync(inBucket('LICENSE.txt'), 'utf8')).toBe('made-up licence')
+    expect(node('upload.ts').stderr).toMatch(/^usage: node scripts\/packs\/upload\.ts/)
   })
 })

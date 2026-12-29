@@ -10,7 +10,8 @@
     "verbatimModuleSyntax": true,
     "moduleDetection": "force",
     "noEmit": true,
-    "strict": true
+    "strict": true,
+    "erasableSyntaxOnly": true
   },
-  "include": ["vite.config.ts", "vitest.config.ts", "build", "scripts/packs"]
+  "include": ["vite.config.ts", "vitest.config.ts", "build", "scripts/packs", "scripts/feeds", "scripts/heat"]
 }

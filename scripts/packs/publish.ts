@@ -37,8 +37,8 @@ export interface StoredCatalog {
 
 export interface Target {
   describe: string
-  /** catalog.json as it is there, or a new one when a listing shows there is none. Throws CatalogNotRead. */
-  getCatalog(): StoredCatalog
+  /** catalog.json as it is there, or null when a listing shows there is none. Throws CatalogNotRead. */
+  getCatalog(): StoredCatalog | null
   put(file: string, key: string): void
 }
 
@@ -48,11 +48,12 @@ export interface Target {
  * couldn't look, or couldn't read it this time: publishing again may work.
  */
 export class CatalogNotRead extends Error {
-  constructor(
-    message: string,
-    readonly broken: boolean,
-  ) {
+  // A plain field, not a constructor parameter property: Node runs these
+  // scripts by stripping types, which allows only erasable TypeScript.
+  readonly broken: boolean
+  constructor(message: string, broken: boolean) {
     super(message)
+    this.broken = broken
   }
 }
 
@@ -133,7 +134,7 @@ export function localTarget(root: string): Target {
     describe: root,
     getCatalog() {
       const path = join(root, 'catalog.json')
-      return existsSync(path) ? catalogFrom(readFileSync(path), root) : freshCatalog()
+      return existsSync(path) ? catalogFrom(readFileSync(path), root) : null
     },
     put(file, key) {
       const headers = objectHeaders(key)
@@ -166,7 +167,7 @@ export function r2Target(): Target {
       } catch (err) {
         throw new CatalogNotRead(`Couldn't see whether ${where} has a catalog.json yet (${(err as Error).message})`, false)
       }
-      if (!listed) return freshCatalog()
+      if (!listed) return null
       const out = spawnSync('rclone', ['cat', `${where}/catalog.json`], { maxBuffer: 64 * 1024 * 1024 })
       if (out.error || out.status !== 0) {
         const said = out.error?.message ?? (out.stderr.toString().trim().split('\n').pop() || `code ${out.status}`)
@@ -187,10 +188,10 @@ export function r2Target(): Target {
 
 /**
  * The catalog, read before anything is uploaded: one that can't be used
- * stops the publish there, with nothing done. Only a check: it is read
- * again right before it is changed (catalogToChange).
+ * stops the publish there, with nothing done. Null when there is none yet.
+ * Only a check: it is read again right before it is changed (catalogToChange).
  */
-function checkCatalog(target: Target): StoredCatalog {
+function checkCatalog(target: Target): StoredCatalog | null {
   try {
     return target.getCatalog()
   } catch (err) {
@@ -203,21 +204,31 @@ function checkCatalog(target: Target): StoredCatalog {
   }
 }
 
+const UPLOADED_NOT_CHANGED = 'The files are uploaded, but catalog.json was not changed. Publishing again skips the files already up and finishes'
+
 /**
  * The catalog as it is now, read again after the uploads and right before
  * it is changed and written: a publish that finished meanwhile is kept, and
- * only this last short step can overlap another.
+ * only this last short step can overlap another. `before` is what the first
+ * read found: a catalog that was there then and is gone now is not replaced
+ * by a new one listing only this publish.
  */
-function catalogToChange(target: Target): StoredCatalog {
+function catalogToChange(target: Target, before: StoredCatalog | null): StoredCatalog {
+  let now: StoredCatalog | null
   try {
-    return target.getCatalog()
+    now = target.getCatalog()
   } catch (err) {
     if (!(err instanceof CatalogNotRead)) throw err
+    throw new Error(`${err.message}. ${UPLOADED_NOT_CHANGED}${err.broken ? ', once catalog.json is put right (docs/hosting-r2.md §6).' : '.'}`)
+  }
+  if (now) return now
+  if (before) {
     throw new Error(
-      `${err.message}. The files are uploaded, but catalog.json was not changed. Publishing again skips the files already up and finishes` +
-        (err.broken ? ', once catalog.json is put right (docs/hosting-r2.md §6).' : '.'),
+      `catalog.json in ${target.describe} was there before the uploads and isn't now, so no new one was written: it would list only this publish. ` +
+        `${UPLOADED_NOT_CHANGED}, once catalog.json is back (docs/hosting-r2.md §6).`,
     )
   }
+  return freshCatalog()
 }
 
 function putCatalog(target: Target, catalog: StoredCatalog) {
@@ -229,13 +240,13 @@ function putCatalog(target: Target, catalog: StoredCatalog) {
 
 export function publishPack(target: Target, dir: string): void {
   const manifest = parseManifest(JSON.parse(readFileSync(join(dir, 'pack.json'), 'utf8')))
-  checkCatalog(target)
+  const before = checkCatalog(target)
   for (const f of manifest.files) {
     if (statSync(join(dir, f.name)).size !== f.bytes) throw new Error(`${f.name} isn't the size pack.json says`)
     target.put(join(dir, f.name), `packs/${manifest.id}/${f.name}`)
   }
   target.put(join(dir, 'pack.json'), `packs/${manifest.id}/pack.json`)
-  const catalog = catalogToChange(target)
+  const catalog = catalogToChange(target, before)
   setEntries(catalog, 'packs', [
     {
       id: manifest.id,
@@ -260,9 +271,9 @@ export function publishArea(target: Target, dir: string): void {
       if (!readable(kind, s)) throw new Error(`${join(dir, 'sources.json')}: ${kind}[${i}] isn't an entry the app can read. Nothing was published.`)
     })
   }
-  checkCatalog(target)
+  const before = checkCatalog(target)
   for (const kind of kinds) for (const s of sources[kind] ?? []) target.put(join(dir, ...(s.url as string).split('/')), s.url as string)
-  const catalog = catalogToChange(target)
+  const catalog = catalogToChange(target, before)
   for (const kind of kinds) {
     for (const s of sources[kind] ?? []) {
       // One archive per area in the catalog: the newest. Phones that started
@@ -276,7 +287,11 @@ export function publishArea(target: Target, dir: string): void {
 export function removePack(target: Target, id: string): void {
   // Nothing is uploaded first, so one read is both the check and the copy to change.
   const catalog = checkCatalog(target)
-  setEntries(catalog, 'packs', entries(catalog, 'packs').filter((p) => p.id !== id))
+  const packs = catalog ? entries(catalog, 'packs') : []
+  if (!catalog || !packs.some((p) => p.id === id)) {
+    throw new Error(`No pack with the id ${JSON.stringify(id)} is listed in ${target.describe}'s catalog.json: nothing was changed.`)
+  }
+  setEntries(catalog, 'packs', packs.filter((p) => p.id !== id))
   putCatalog(target, catalog)
 }
 

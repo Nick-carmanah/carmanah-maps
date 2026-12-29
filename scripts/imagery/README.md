@@ -178,11 +178,12 @@ use the commands the build printed, in this order:
    ```
 
 2. Then add the entry to the bucket's catalog. **Don't upload
-   `samples/bucket/catalog.json` over the bucket's `catalog.json`.** The
-   bucket's catalog lists the BC base map, terrain and any ready-made packs,
-   and publishing them (`scripts/packs/publish.ts`) updates the bucket's
-   copy only, never this local file. Uploaded over it, this file would drop
-   all of those from the live catalog.
+   `samples/bucket/catalog.json` over the bucket's `catalog.json`.** The two
+   are kept apart: a publish to the bucket (`scripts/packs/publish.ts`)
+   changes only the bucket's, and a publish with `--to samples/bucket` only
+   this local one. The bucket's lists the BC base map, terrain and any
+   ready-made packs as they really are; uploaded over it, this local file
+   would drop whatever it doesn't list from the live catalog.
 
    The imagery entry has to go into the bucket's own `catalog.json`, as it
    is at that moment. There is no tool for that yet; until there is, by hand,

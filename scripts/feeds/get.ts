@@ -37,7 +37,7 @@ export function nodeGetJson({ timeoutMs = 90_000, maxBytes = 60 * 1024 * 1024, f
     const reader = res.body?.getReader()
     if (!reader) throw new Error(`${what}: empty answer`)
     for (;;) {
-      let step: ReadableStreamReadResult<Uint8Array>
+      let step: Awaited<ReturnType<typeof reader.read>>
       try {
         step = await reader.read()
       } catch {

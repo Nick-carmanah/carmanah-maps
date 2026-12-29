@@ -379,11 +379,16 @@ stops there: nothing more is uploaded, and `catalog.json` stays as it is.
 It never writes a catalog from one it couldn't read whole: that would drop
 what it couldn't read. If it stops after the uploads (the catalog became
 unreadable meanwhile), the files are up and `catalog.json` wasn't changed:
-publishing again skips the files and finishes.
+publishing again skips the files and finishes. The same if `catalog.json`
+was there before the uploads and is gone after them: no new one is written
+that would list only this publish. `--remove-pack` with an id the catalog
+doesn't list says so and changes nothing.
 
 **To put it right.** If rclone couldn't reach the bucket, try again later.
 If the catalog itself is broken, look at it in the dashboard (**R2 →
-carmanah-maps → Objects → catalog.json**):
+carmanah-maps → Objects → catalog.json**). While you repair it by hand, run
+no publish (and no other upload of `catalog.json`): one that finished in
+between would be lost when your copy goes up.
 
 - Publish named one entry or list: download the file, put that part right,
   upload it with `node scripts/packs/upload.ts <file> catalog.json`, then
