@@ -2451,7 +2451,18 @@ export class CrewSession {
       const here = this.snap.records
         .filter((r) => r.featureId === feature.id && !r.refused && r.crewKey === pinned && (r.state === 'sent' || r.state === 'waiting' || r.state === 'sending'))
         .sort((a, b) => b.sharedAt - a.sharedAt)[0]
-      const stands = !!here && !here.stopAsked && this.listedNow(here.id, here.crewKey, recordIsMark(here)) !== false
+      // Missing from the crew's list only for a `sent` note a fresh, whole list doesn't carry at all (a queued or unconfirmed
+      // one may not be there yet: it stands, or is tried again under its id).
+      const server = here ? this.freshServerList(here.id) : null
+      const missing =
+        !!here &&
+        here.state === 'sent' &&
+        !(recordIsMark(here) && !this.takesMarks) &&
+        !!server &&
+        server.skipped === 0 &&
+        server.crewKey === here.crewKey &&
+        !server.items.some((i) => i.id === here.id)
+      const stands = !!here && !here.stopAsked && !missing
       if (here && stands) {
         if (here.fingerprint !== this.fingerprintOf(feature)) {
           if (!retypedStaying(here, feature)) return this.shareChanged(feature, here, pinned)
@@ -2646,10 +2657,15 @@ export class CrewSession {
    * across a reopen too. Stopped only when that is confirmed.
    */
   async stopMark(featureId: string, opts: { byPerson?: boolean } = { byPerson: true }): Promise<{ ok: boolean; removed: number; waiting: number; notConfirmed: number; message?: string; code?: string }> {
-    const versions = () =>
+    const listed = () =>
       this.snap.records
         .filter((r) => r.featureId === featureId && recordIsMark(r) && !r.refused && this.onThisDeployment(r))
         .sort((a, b) => b.sharedAt - a.sharedAt)
+    // A danger tree given another type here and shared again: the newest isn't a type that stays, so its earlier versions
+    // that are (the crew's tree) are never taken off, asked to stop or let go by stopping or deleting the pin. Decided once.
+    const first = listed()
+    const staying = new Set(first.length && !isStayingType(first[0].symbol) ? first.filter((r) => isStayingType(r.symbol)).map((r) => r.id) : [])
+    const versions = () => listed().filter((r) => !staying.has(r.id))
     const all = versions()
     if (!all.length) {
       // Nothing of it on the deployment shown: never "stopped".
@@ -3653,7 +3669,8 @@ export class CrewSession {
         continue
       }
       let one: StopOutcome = { ok: true, removed: true }
-      for (const r of versions) {
+      // As here (stopMark): the newest isn't a type that stays, so its earlier versions that are stay with the crew.
+      for (const r of versions.filter((x) => !isStayingType(x.symbol))) {
         const each = await this.stopSharing(r.id)
         if (!each.ok) one = each
         else if (!each.removed && one.ok) one = each
