@@ -97,6 +97,8 @@ export const FULL_WAY_OUT = 'To make room, stop sharing one of your tracks: Laye
 export const FULL_WAY_OUT_MARKS = 'To make room, stop sharing some of your marks: Layers → Crew → Share with crew.'
 const capitalFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 const lowerFirstLetter = (text: string) => text.charAt(0).toLowerCase() + text.slice(1)
+/** A kind switched on by the person: its deployment changed during the run, so the rest wasn't shared. */
+const KEPT_MOVED = 'your deployment changed, so the rest weren’t shared: a kind kept shared holds on the deployment you switched it on for.'
 /** The person's own Share stopped because the crew app names another deployment than their confirm showed. */
 export const ANOTHER_DEPLOYMENT = 'the crew app now names another deployment than the one you were shown, so nothing more was sent. Open it again to see who would get them.'
 /** After a passing refusal (`unavailable`) of what goes by itself, the first wait before trying again, and the longest. */
@@ -921,7 +923,9 @@ export class CrewSession {
     return this.bridge.list().then(
       (list) => {
         // For another deployment than the one status() last named (a saved copy, a late answer): not shown, and status() asked again.
+        // Told of a change all the same: no tap relies on a status() answer from before it.
         if (this.statusKey !== undefined && list.crewKey !== null && list.crewKey !== this.statusKey) {
+          this.changeSeq++
           this.statusPacer.ask()
           return
         }
@@ -2240,10 +2244,11 @@ export class CrewSession {
         else if (records.some((r) => r.featureId === f.id && isLive(r) && !this.onThisDeployment(r))) {
           // Said as shared on another deployment, as its sheet says; one brought in isn't part of the kind's own Share.
           out.elsewhere++
-          if (isImported(f)) out.importedElsewhere++
+          if (isMark(f) && isImported(f)) out.importedElsewhere++
         }
         // Came in from outside and not shared here (refused before included): shared only on its own.
-        else if (isImported(f)) out.imported++
+        // A track from a file is a track like any other: it never goes by itself, and the kind's own Share sends it.
+        else if (isMark(f) && isImported(f)) out.imported++
         else if (this.snap.autoRefused.has(f.id) || mine.some((r) => r.refused)) out.refused++
         else out.unshared++
         continue
@@ -2484,11 +2489,22 @@ export class CrewSession {
    */
   importAskMissed(features: readonly UserFeature[]): number {
     if (!this.started || this.stopped) return 0
-    if (this.snap.status && !this.snap.statusProblem && this.statusSeq === this.changeSeq) return 0
+    // An answer in hand (whatever it said): nothing was missed for want of one.
+    if (this.snap.status && !this.snap.statusProblem) return 0
+    // Only marks that could have been asked about: of a kind the crew app took when it last said, and nothing on their sheet against them.
+    const known = !!this.snap.status
     return features.filter((f) => {
       const kind = isMark(f) && isImported(f) ? kindOf(f) : null
-      return !!kind && isMarkKind(kind)
+      if (!kind || !isMarkKind(kind) || this.problemOf(f)) return false
+      return !known || this.takesType(kindSymbol(kind))
     }).length
+  }
+
+  /** An ask that waited its turn and came to the front with no answer from the crew app: how many of its marks went unasked about. */
+  importAskMissedFor(ask: ImportAsk): number {
+    const ids = new Set(ask.ids)
+    const sharedHere = new Set(this.snap.records.filter((r) => !r.refused && this.onThisDeployment(r)).map((r) => r.featureId))
+    return this.importAskMissed(this.features.filter((f) => ids.has(f.id) && !sharedHere.has(f.id)))
   }
 
   /**
@@ -2629,9 +2645,7 @@ export class CrewSession {
         const crewKey = await deployment(at === 0)
         // A kind kept shared, switched on by the person: its deployment changed after a batch, so the rest isn't for this one.
         const keptMoved =
-          run.auto && run.person && run.kind !== undefined && !!crewKey && this.snap.kept?.kept[run.kind]?.crewKey !== crewKey
-            ? 'your deployment changed, so the rest weren’t shared: a kind kept shared holds on the deployment you switched it on for.'
-            : null
+          run.auto && run.person && run.kind !== undefined && !!crewKey && this.snap.kept?.kept[run.kind]?.crewKey !== crewKey ? KEPT_MOVED : null
         why =
           ended() ??
           (!run.auto && run.crewKey !== undefined && !crewKey
@@ -2682,6 +2696,13 @@ export class CrewSession {
           if (endedNow && current(f)) {
             notTried++
             why ??= endedNow
+          }
+          // The person's own switch-on, its deployment moved while the notes were kept: not sent, and said (one they left out isn't).
+          const kind = kindOf(f)
+          const entry = kind ? this.snap.kept?.kept[kind] : undefined
+          if (!endedNow && run.person && current(f) && !keptStill(f, crewKey) && !entry?.except.includes(f.id)) {
+            notTried++
+            why ??= KEPT_MOVED
           }
           if (endedNow || !current(f) || !keptStill(f, crewKey)) {
             recs.delete(id)

@@ -21,6 +21,8 @@ interface Asker {
   importAskAgain(ask: ImportAsk): Promise<ImportAsk | null>
   /** How many marks went unasked about because the crew app didn't answer. */
   importAskMissed(features: readonly UserFeature[]): number
+  /** The same, for an ask that waited its turn and came to the front with no answer. */
+  importAskMissedFor(ask: ImportAsk): number
 }
 
 /** An ask waiting or shown, and its number (the sheet's key). */
@@ -92,14 +94,18 @@ export class ImportAsks {
     const head = this.queue[0]
     if (!head || !this.waiting.has(head)) return
     let again: ImportAsk | null = null
+    let missed = 0
     try {
       const s = await this.session()
       again = s ? await s.importAskAgain(head.ask) : null
+      if (s && !again) missed = s.importAskMissedFor(head.ask)
     } catch {
       again = null
     }
     this.waiting.delete(head)
     if (!this.queue.includes(head)) return
+    // Dropped for want of an answer from the crew app: said, as for an import with none.
+    if (missed) this.onMissed(missed)
     if (!again) {
       this.queue = this.queue.filter((q) => q !== head)
       this.emit()

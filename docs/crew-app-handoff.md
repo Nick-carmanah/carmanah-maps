@@ -1836,7 +1836,10 @@ page.
   come from the person using Mark or the drawing tools on this phone (a
   file, a link or QR code, plotted photos, a copy of a built-in pin) never
   goes by itself: not at the import, nor after a restart, an edit, a move,
-  or its kind switched off and on. An import asks once, only for kinds your
+  or its kind switched off and on. This is a rule for marks: a track from a
+  file is a track like any other (never shared by itself, shared by the
+  Tracks row's *Share N tracks…*), and lines and areas aren't shared at all.
+  An import asks once, only for kinds your
   script takes and only when `status()` says the person can share on the
   deployment shown, by kind with counts: who will see them, what goes (type,
   place, time), that danger trees stay with the crew once there, and one
@@ -1862,8 +1865,9 @@ page.
     deployment the confirm showed, and a confirm whose `status()` names no
     deployment offers no Share. At the tap the page takes a `status()`
     answer: one from the last 5 s, unless the page has been told of a change
-    since it was asked (your change event, or an answer naming another
-    deployment), and then the next one asked after it, at the pace. If it
+    since it was asked (your change event, or a `status()` or `list()`
+    answer naming another deployment), and then the next one asked after
+    it, at the pace. If it
     names another deployment or can't share, nothing is sent and the confirm
     shows it as it is now. Just before each batch (or each one item) goes,
     after its notes are kept, the deployment the page knows is compared with

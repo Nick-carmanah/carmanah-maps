@@ -324,11 +324,15 @@ function confirmTitle(which: string, session: CrewSession): string {
 function confirmLines(which: string, session: CrewSession): string[] {
   if (which.startsWith(IMPORTED)) {
     const kind = which.slice(IMPORTED.length)
-    const elsewhere = session.kindSummary(kind).importedElsewhere
+    const summary = session.kindSummary(kind)
+    const elsewhere = summary.importedElsewhere
+    const all = broughtIn(summary)
     return [
       ...(elsewhere
         ? [
-            `${elsewhere === 1 ? 'One of them is' : `${elsewhere} of them are`} still shared on another deployment; this shares ${elsewhere === 1 ? 'it' : 'them'} with this crew too.`,
+            all === 1
+              ? 'It is still shared on another deployment; this shares it with this crew too.'
+              : `${elsewhere === 1 ? 'One of them is' : `${elsewhere} of them are`} still shared on another deployment; this shares ${elsewhere === 1 ? 'it' : 'them'} with this crew too.`,
           ]
         : []),
       ...importAskLines({ stays: isStayingType(kindSymbol(kind)), manyStaying: kindWords(kind) }).filter((line) => line !== IMPORT_LATER),
