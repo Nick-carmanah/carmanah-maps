@@ -125,6 +125,12 @@ export interface CrewStatus {
    * these. None given: none (anything else could be refused in bulk).
    */
   markTypes: ReadonlySet<string>
+  /**
+   * Every type the script says it takes, as it named them, this page's or
+   * not (a type newer than this page too): what a list asks for when some
+   * of the Crew layer's switches are off. Null when it named none.
+   */
+  markTypesNamed: readonly string[] | null
 }
 
 export interface CrewListItem {
@@ -146,6 +152,25 @@ export interface CrewListItem {
   sharedAt: number | null
   madeAt: number | null
   state: string
+  /**
+   * A mark's body, whole in its entry (§16.9 item 9: `geojson`, the mark's
+   * Feature as shared), read as a get() answer would be; undefined when it
+   * can't be read. The page never asks get() for a mark.
+   */
+  mark?: CrewMarkShape
+  /** A mark entry with no body at all: a script that lists marks the old way (headers only). Nothing of it is drawn. */
+  bodyless?: true
+  /** A mark's type as the list named it (one this page doesn't know too, drawn as a plain pin). */
+  type?: string
+  /** A mark's new version: the id of the version it replaced (§16.9). In one run the newer is kept, the one it names dropped. */
+  replaces?: string
+}
+
+/** What the page asks of list() (§16.9 item 9, agreed): the kinds and mark types it wants; a run's later pages ask with `next` alone. */
+export interface ListAsk {
+  kinds?: string[]
+  markTypes?: string[]
+  next?: string
 }
 
 export interface CrewList {
@@ -158,7 +183,18 @@ export interface CrewList {
   skipped: number
   /** Of those, past LIST_MAX: the list was longer than the page reads (said on screen). */
   cut: number
+  /** More of the list: handed back as `next` for the following page. None: this was the last page. */
+  next?: string
+  /** A `next` came that the page can't read (not a text, empty, or over NEXT_MAX): this page is broken, never the last. */
+  nextUnreadable?: true
+  /** What the run that gave this list asked for (session.ts joinPages): its absence proves something only about that. */
+  asked?: ListAsk
+  /** Which run gave it, in the order asked (session.ts): tells two runs apart when `asOf` can't. */
+  runSeq?: number
 }
+
+/** The longest `next` the page reads (§16.9 item 9). */
+export const NEXT_MAX = 1024
 
 /** A tree's condition, from the list: the state the crew sees (the newest change's), and that change's who and when. */
 export interface CrewCondition {
@@ -212,7 +248,9 @@ export interface CrewBridge {
   share(item: ShareItem): Promise<ShareAnswer>
   /** Up to BATCH_MAX items in one call, each with its own outcome; only from a script that has it (§16.9). */
   shareMany?: (items: ShareItem[]) => Promise<BatchOutcome[]>
-  list(): Promise<CrewList>
+  /** One page of the list (§16.9 item 9). A script of version 1 takes no argument and answers the whole list at once. */
+  list(ask?: ListAsk): Promise<CrewList>
+  /** A track's body. Never asked for a mark: a mark comes whole in the list. */
   get(id: string): Promise<CrewBody>
   remove(id: string): Promise<RemoveAnswer>
   waiting(): Promise<WaitingList>
@@ -314,6 +352,7 @@ export function readStatus(value: unknown, now = Date.now()): CrewStatus {
     syncNote: cleanText(field(value, 'syncNote'), MESSAGE_MAX),
     kinds: readKinds(field(value, 'kinds')),
     markTypes: readMarkTypes(field(value, 'markTypes')),
+    markTypesNamed: readTypesNamed(field(value, 'markTypes')),
   }
 }
 
@@ -322,6 +361,18 @@ export function readMarkTypes(value: unknown): ReadonlySet<string> {
   const list = listOf(value, 500)
   const out = new Set<string>()
   for (const k of list?.items ?? []) if (isMarkType(k)) out.add(k)
+  return out
+}
+
+/** The types a script names as it named them (ids only, 500 at most), known to this page or not; null when it names none. */
+export function readTypesNamed(value: unknown): readonly string[] | null {
+  const list = listOf(value, 500)
+  if (!list) return null
+  const out: string[] = []
+  for (const k of list.items) {
+    const id = cleanId(k)
+    if (id && !out.includes(id)) out.push(id)
+  }
   return out
 }
 
@@ -347,10 +398,28 @@ function readListItem(value: unknown, now: number): CrewListItem | null {
   if (!id || !kind || !key) return null
   const type = field(value, 'type')
   const symbol = kind === 'mark' && isMarkType(type) ? type : ''
+  // The type as the list named it, a type this page doesn't know too (drawn as a plain pin), so the page can ask for it again.
+  const named = kind === 'mark' ? cleanId(type) : undefined
+  // A mark comes whole: its body read as a get() answer would be. None at all: listed the old way.
+  let body: { mark?: CrewMarkShape; bodyless?: true } = {}
+  if (kind === 'mark') {
+    const geojson = field(value, 'geojson')
+    if (geojson === undefined) body = { bodyless: true }
+    else {
+      try {
+        body = { mark: checkCrewMark(geojson, now) }
+      } catch {
+        // Unreadable: listed, never drawn.
+      }
+    }
+  }
   return {
     id,
     kind,
     symbol,
+    ...(named ? { type: named } : {}),
+    ...(kind === 'mark' && cleanId(field(value, 'replaces')) ? { replaces: cleanId(field(value, 'replaces'))! } : {}),
+    ...body,
     ...(hasCondition(symbol) ? { condition: readCondition(value, now), canChange: field(value, 'canChange') === true } : {}),
     by: byOf(by, left || !given, key),
     sharedAt: isoTime(field(value, 'sharedAt'), now),
@@ -424,6 +493,10 @@ export function readList(value: unknown, now = Date.now()): CrewList {
     seen.add(item.id)
     items.push(item)
   }
+  // `next` absent (or null): the last page. Present and not a readable text of up to NEXT_MAX: the page is broken, never the last.
+  const rawNext = field(value, 'next')
+  const next = opaqueKey(rawNext, NEXT_MAX)
+  const nextUnreadable = rawNext !== undefined && rawNext !== null && next === undefined
   return {
     asOf: isoTime(field(value, 'asOf'), now),
     fromServer: field(value, 'fromServer') === true,
@@ -431,6 +504,8 @@ export function readList(value: unknown, now = Date.now()): CrewList {
     items,
     skipped,
     cut: list.more,
+    ...(next ? { next } : {}),
+    ...(nextUnreadable ? { nextUnreadable: true as const } : {}),
   }
 }
 
@@ -536,7 +611,8 @@ export function wrapBridge(
                 : call('shareMany', [JSON.parse(JSON.stringify(items))], (v) => readBatch(items, v)),
           }
         : {}),
-      list: () => call('list', [], (v) => readList(v)),
+      // The ask as a copy: nothing the script does to it can change ours.
+      list: (ask) => call('list', ask ? [JSON.parse(JSON.stringify(ask))] : [], (v) => readList(v)),
       get: (id) => call('get', [id], (v) => readBody(id, v, Date.now())),
       remove: (id) => call('remove', [id], (v) => readAnswer(id, v, ['waiting', 'removed'] as const)),
       waiting: () => call('waiting', [], (v) => readWaiting(v, Date.now())),

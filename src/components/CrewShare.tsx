@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { CrewStatus } from '../lib/crew/bridge'
-import type { CrewSession, DrawnTrack, ShareView } from '../lib/crew/session'
+import { LIST_EVERY_MS, type CrewSession, type DrawnTrack, type ShareView } from '../lib/crew/session'
 import { CREW_PATTERNS, type CrewStyle } from '../lib/crew/styles'
 import {
   asOfLine,
@@ -14,7 +14,9 @@ import {
   importedSheetLine,
   keptLine,
   LAYER_PROMISE,
+  listBrokenLine,
   LONG_WAITS,
+  NEWER_TYPE_LABEL,
   DANGER_TREE_NOTE,
   MARK_DELETES,
   markEditsWords,
@@ -629,7 +631,14 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
           </div>
           {listProblem && <div className="meta">{listProblem.message}</div>}
         </span>
-        <button onClick={() => session.refresh('layer')} aria-label="Ask the crew app again">
+        <button
+          onClick={() => {
+            // The person's own ask: the list at its pace whatever wait stands after failures, and status() too.
+            session.askList()
+            session.refresh('layer')
+          }}
+          aria-label="Ask the crew app again"
+        >
           ↻
         </button>
       </div>
@@ -652,14 +661,16 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
           map shows the newest ones only.
         </div>
       )}
-      {layerOn && list && drawn.length === 0 && notDrawn.notYet === 0 && notDrawn.overLimit === 0 && markTypes.size === 0 && (
+      {/* Said only once a list of a run that named tracks is held: the danger trees' own run says nothing of tracks or other marks. */}
+      {layerOn && list && snap.mainHeld && drawn.length === 0 && notDrawn.notYet === 0 && notDrawn.overLimit === 0 && markTypes.size === 0 && (
         <div className="meta crew-more">{emptyListLine(list)}</div>
       )}
       {/* A switch per kind of crew-mates' mark there is: crew danger trees without everyone's tracks. */}
       {[...markTypes.entries()]
         .sort((a, b) => kindLabel(markKind(a[0])).localeCompare(kindLabel(markKind(b[0]))))
         .map(([symbol, n]) => {
-          const label = kindLabel(markKind(symbol))
+          // A plain pin among crew-mates' marks is a type this version doesn't know (plain pins are never shared): said so.
+          const label = symbol ? kindLabel(markKind(symbol)) : `${NEWER_TYPE_LABEL} (update the app to see what it is)`
           const on = !marksOff.has(symbol)
           return (
             <label className="layer-row crew-kind-row" key={`kind-${symbol}`}>
@@ -675,15 +686,37 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
               <span className="name">
                 Crew: {label}
                 <div className="meta">
-                  {countOf(n, 'shared', 'shared')}, {on ? 'shown on your map' : 'hidden on your map only'}
+                  {/* A type switched off isn't asked for, so how many isn't known: only that it's hidden here. */}
+                  {n > 0 ? `${countOf(n, 'shared', 'shared')}, ` : ''}
+                  {/* Switched on but not yet in a list that named it: being asked for, nothing shown yet. */}
+                  {on ? (n > 0 || session.typeListed(symbol) ? 'shown on your map' : 'asking the crew app for them') : 'hidden on your map only'}
                 </div>
               </span>
             </label>
           )
         })}
+      {snap.marksNotListed && (
+        <div className="meta crew-more" role="status">
+          This crew app can’t list crew-mates’ marks yet, so none is shown on your map.
+        </div>
+      )}
       {marksNotDrawn.notYet > 0 && (
         <div className="meta crew-more">
-          {countOf(marksNotDrawn.notYet, 'crew mark', 'crew marks')} can’t be shown right now. They’re asked for again when the crew app has them.
+          {countOf(marksNotDrawn.notYet, 'crew mark', 'crew marks')} couldn’t be read from the crew’s list, so {marksNotDrawn.notYet === 1 ? 'it isn’t' : 'they aren’t'}{' '}
+          shown.
+        </div>
+      )}
+      {snap.listBroken && (
+        <div className="meta crew-more" role="status">
+          {listBrokenLine({
+            listHeld: !!snap.list,
+            mainHeld: snap.mainHeld,
+            dangerFresh: snap.dangerFresh,
+            dangerCopyAsOf: snap.dangerCopyAsOf,
+            dangerAsOf: snap.dangerAsOf,
+            againInMinutes:
+              snap.listAgainAt === null ? null : snap.listAgainAt - Date.now() > LIST_EVERY_MS + 1000 ? Math.round((snap.listAgainAt - Date.now()) / 60_000) : 0,
+          })}
         </div>
       )}
       {marksNotDrawn.overLimit > 0 && (
@@ -693,7 +726,7 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
       )}
       {list && list.cut > 0 && (
         <div className="meta crew-more" role="status">
-          The crew’s list is longer than this map reads at once, so some of the crew’s tracks and marks aren’t shown here.
+          The crew’s list is longer than this map reads at once, so the newest of the crew’s tracks and marks aren’t shown here.
         </div>
       )}
       {drawnMarks.length > 0 && <div className="meta crew-more">Tap a crew mark on the map to read it.</div>}

@@ -20,7 +20,7 @@ import {
   wrapBridge,
   type CrewBridge,
 } from '../src/lib/crew/bridge'
-import { CrewSession, FULL_WAY_OUT, LIST_EVERY_MS, STATUS_EVERY_MS, type CrewSnapshot } from '../src/lib/crew/session'
+import { CrewSession, FIRST_STATUS_WAIT_MS, FULL_WAY_OUT, LIST_EVERY_MS, STATUS_EVERY_MS, type CrewSnapshot } from '../src/lib/crew/session'
 import { memoryShareStore } from '../src/lib/crew/shares'
 import type { UserFeature } from '../src/lib/features'
 import { memoryStorage } from './helpers/mock-capacitor'
@@ -508,11 +508,12 @@ describe('the Crew layer', () => {
   it('never asks for the list more than once a minute, however often something asks', async () => {
     const { crew, standin } = setup()
     const asked: number[] = []
-    const raw = standin.bridge as unknown as { list: () => Promise<unknown> }
+    const raw = standin.bridge as unknown as { list: (ask?: { markTypes?: string[] }) => Promise<unknown> }
     const list = raw.list
-    raw.list = () => {
-      asked.push(Date.now())
-      return list()
+    // One ask is two runs (§16.9 item 9: danger trees first, then the rest): an ask counted once, by its second run.
+    raw.list = (ask) => {
+      if (!(ask?.markTypes?.length === 1 && ask.markTypes[0] === 'danger-tree')) asked.push(Date.now())
+      return list(ask)
     }
     await crew.start()
     // Ten minutes of the sheet and the layer opening, signal coming and going, the page coming back, and change events.
@@ -570,7 +571,8 @@ describe('the Crew layer', () => {
   it('the app never answering: nothing drawn, the reason kept to say, and the page goes on', async () => {
     const { crew } = setup({ mode: 'never-answers' })
     await crew.start()
-    await vi.advanceTimersByTimeAsync(CREW_CALL_MS)
+    // The first list waits a short while for the first status() answer (so danger trees come first), then goes.
+    await vi.advanceTimersByTimeAsync(CREW_CALL_MS + FIRST_STATUS_WAIT_MS)
     expect(crew.state.drawn).toEqual([])
     expect(crew.state.listProblem?.code).toBe('no-answer')
     expect(crew.state.statusProblem?.code).toBe('no-answer')

@@ -59,6 +59,7 @@ export const STANDIN_PAGE_HTML = `<!doctype html>
 <p><button id="refusewaiting">The server refuses what is waiting (full)</button></p>
 <p><button id="marksafe">A crew-mate marks your newest danger tree safe</button> <button id="leave">You leave the deployment (your items stay, with your name)</button> <button id="forget">Your name is no longer available</button></p>
 <p><label><input type="checkbox" id="fewtypes"> The crew app takes only Hotspot and Danger tree marks (<code>markTypes</code>; takes effect when the map next opens)</label></p>
+<p><label><input type="checkbox" id="smallpages"> Pages of 2 entries (<code>next</code>; takes effect when the map next opens)</label> <label><input type="checkbox" id="oldlist"> The crew app lists marks the old way, without their bodies</label></p>
 <p>Other things waiting in the crew app (the Home count): <button id="less">−</button><span id="other"></span><button id="more">+</button></p>
 <p><button id="reset">Start again</button></p>
 <p><a href="/">Open the map</a></p>
@@ -77,6 +78,9 @@ export const STANDIN_PAGE_HTML = `<!doctype html>
     mode.value = s.mode || 'signal'
     code.value = s.refuseCode || 'full'
     document.getElementById('v1').checked = !!s.tracksOnly
+    document.getElementById('fewtypes').checked = Array.isArray(s.markTypes) && s.markTypes.length === 2
+    document.getElementById('smallpages').checked = s.pageSize === 2
+    document.getElementById('oldlist').checked = s.oldList === true
     document.getElementById('other').textContent = ' ' + (s.otherWaiting || 0) + ' '
     const h = JSON.parse(localStorage.getItem(HANDOFF) || 'null')
     document.getElementById('who').textContent = h ? 'Signed in as ' + h.ownerId + ', crewShare: ' + h.crewShare : 'Signed out: the map runs as guest, with no sharing.'
@@ -120,8 +124,11 @@ export const STANDIN_PAGE_HTML = `<!doctype html>
     const s = read()
     write({ nameGone: [...(s.nameGone || []), s.me && s.me.key].filter(Boolean) })
   }
+  const small = document.getElementById('smallpages')
+  small.onchange = () => write({ pageSize: small.checked ? 2 : 500 })
+  const old = document.getElementById('oldlist')
+  old.onchange = () => write({ oldList: old.checked })
   const few = document.getElementById('fewtypes')
-  few.checked = Array.isArray(read().markTypes) && read().markTypes.length === 2
   few.onchange = () => write({ markTypes: few.checked ? ['hotspot', 'danger-tree'] : undefined })
   code.onchange = () => write({ refuseCode: code.value })
   document.getElementById('key').onclick = () => { const s = read(); write({ crewKey: 'standin-key-' + Date.now() }) }
