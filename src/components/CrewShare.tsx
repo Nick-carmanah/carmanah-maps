@@ -688,8 +688,8 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
                 <div className="meta">
                   {/* A type switched off isn't asked for, so how many isn't known: only that it's hidden here. */}
                   {n > 0 ? `${countOf(n, 'shared', 'shared')}, ` : ''}
-                  {/* Switched on but not yet in a list that named it: being asked for (only while an ask is going or due). */}
-                  {on ? (n > 0 || session.typeListed(symbol) || !session.listDue() ? 'shown on your map' : 'asking the crew app for them') : 'hidden on your map only'}
+                  {/* Switched on but not yet in a list that named it: being asked for while an ask is going or due, else not known. */}
+                  {on ? (n > 0 || session.typeListed(symbol) ? 'shown on your map' : session.listDue() ? 'asking the crew app for them' : 'none known yet') : 'hidden on your map only'}
                 </div>
               </span>
             </label>
@@ -699,6 +699,10 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
         <div className="meta crew-more" role="status">
           This crew app can’t list crew-mates’ marks yet, so none is shown on your map.
         </div>
+      )}
+      {/* Entries that couldn't be read (not those past the reading limit, said below), in either run: said without a number. */}
+      {list && list.skipped - list.cut > 0 && list.items.length > 0 && (
+        <div className="meta crew-more">Some of the crew’s list couldn’t be read, so something taken off since may still show.</div>
       )}
       {marksNotDrawn.notYet > 0 && (
         <div className="meta crew-more">

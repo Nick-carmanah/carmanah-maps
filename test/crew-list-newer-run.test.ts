@@ -312,7 +312,7 @@ describe('P5: "up to date" by the run’s age when drawn, and off at once with a
 })
 
 describe('small', () => {
-  it('own trees from a cut run: both switches off, the newer danger trees’ run cut and without my tree: my tree stays (the older run’s reading), and the list says something was left out', async () => {
+  it('own trees from a cut run: both switches off, the newer danger trees’ run cut and without my tree: my tree stays (the older run’s reading); that run, no longer asked for, doesn’t count as left out (follow-ups A3)', async () => {
     const { made, id } = await withMyTree()
     await askNow(made)
     const restThen = made.lastRun(false)
@@ -331,7 +331,7 @@ describe('small', () => {
     await askNow(made)
     expect(made.crew.state.listBroken).toBe(false)
     expect(made.crew.state.list!.items.some((i) => i.id === id)).toBe(true)
-    expect(made.crew.state.list!.skipped).toBeGreaterThan(0)
+    expect(made.crew.state.list!.skipped).toBe(0)
   })
 
   it('a sheet opened while an ask is going in the longer wait: the next ask still waits that long, not the pace', async () => {
@@ -411,6 +411,8 @@ describe('small', () => {
     })
     await askNow(made)
     expect(made.crew.state.list!.items.some((i) => i.id === id)).toBe(false)
+    // The tree gone, its change note is settled with it (follow-ups A7): not left open.
+    expect(made.crew.pendingChange(id)).toBeUndefined()
   })
 
   it('(was missing) "up to date" after a deployment change and after stop: no timer of before says anything', async () => {
