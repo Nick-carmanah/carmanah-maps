@@ -21,7 +21,7 @@ import { memoryShareStore } from '../src/lib/crew/shares'
 import type { UserFeature } from '../src/lib/features'
 import { parseImportedFile } from '../src/lib/importers'
 import { commitImport, loadMyData } from '../src/lib/mydata'
-import { saveFeature } from '../src/lib/store'
+import { listFeatures, saveFeature } from '../src/lib/store'
 
 const T0 = Date.parse('2026-08-02T18:00:00Z')
 
@@ -99,6 +99,11 @@ async function reloaded(ids: Set<string>): Promise<UserFeature[]> {
   return features.filter((f) => ids.has(f.id))
 }
 
+/** The records as stored, read straight from the database (no load-time rule in between). */
+async function stored(ids: Set<string>): Promise<UserFeature[]> {
+  return (await listFeatures()).filter((f) => ids.has(f.id))
+}
+
 beforeEach(() => {
   // The database's own scheduling stays real; the session's clock and waits are fake.
   vi.useFakeTimers({ now: T0, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
@@ -121,7 +126,7 @@ describe('ask at the import: nothing brought in goes to the crew by itself', () 
     for (const f of brought) expect(made.crew.view(f)).not.toMatchObject({ kept: 'pending' })
   })
 
-  it('the same after a restart: read back from the database, a new page, the kind still kept', async () => {
+  it('the same after a restart: the mark is stored on each record (read straight from the database, and moved to a layer of the person’s own first), a new page, the kind still kept', async () => {
     const brought = await importGpx([{ sym: 'hotspot' }, { sym: 'hotspot' }])
     const ids = new Set(brought.map((f) => f.id))
     const kinds = memoryKindStore(KEPT('m:hotspot'))
@@ -131,8 +136,11 @@ describe('ask at the import: nothing brought in goes to the crew by itself', () 
     expect(first.calls()).toBe(0)
     first.crew.stop()
 
-    const back = await reloaded(ids)
+    // Moved out of the import's layer into one of the person's own: nothing at load could put the mark back.
+    for (const f of brought) await saveFeature({ ...f, layerId: 'own-marks', updatedAt: T0 + 1 })
+    const back = await stored(ids)
     expect(back.map((f) => f.id).sort()).toEqual([...ids].sort())
+    for (const f of back) expect(f.importedAt).toBe(T0)
     const again = await started(setup({}, { kindStore: kinds, store }), back)
     await aWhile()
     expect(again.calls()).toBe(0)
@@ -178,6 +186,24 @@ describe('ask at the import: nothing brought in goes to the crew by itself', () 
     expect(made.mine()).toHaveLength(2)
     expect(made.crew.isKept('m:hotspot')).toBe(true)
     // What went is what was made here, by place.
+    const places = made.mine().map((i) => JSON.stringify((i.geojson as { geometry: { coordinates: number[] } }).geometry.coordinates))
+    for (const f of brought) expect(places).not.toContain(JSON.stringify(f.coordinates))
+  })
+
+  it('kept on another deployment: after the deployment changes and the kind is switched on there, those brought in never go, on either', async () => {
+    const brought = await importGpx([{ sym: 'hotspot' }, { sym: 'hotspot' }])
+    const made = await started(setup({}, { kindStore: memoryKindStore(KEPT('m:hotspot')) }), [own('h1'), ...brought])
+    await aWhile()
+    expect(made.mine()).toHaveLength(1)
+    made.standin.changeCrewKey()
+    made.crew.refresh('change')
+    await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS)
+    expect(made.crew.isKept('m:hotspot')).toBe(false)
+    const before = made.calls()
+    expect(await made.crew.shareKind('m:hotspot')).toMatchObject({ ok: true, taken: 1 })
+    await aWhile()
+    // Only the one made here went on the new deployment, in one call; nothing brought in, there or before.
+    expect(made.calls()).toBe(before + 1)
     const places = made.mine().map((i) => JSON.stringify((i.geojson as { geometry: { coordinates: number[] } }).geometry.coordinates))
     for (const f of brought) expect(places).not.toContain(JSON.stringify(f.coordinates))
   })

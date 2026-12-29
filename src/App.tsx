@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Map as MlMap } from 'maplibre-gl'
 import MapView from './map/MapView'
 import LayerPanel from './components/LayerPanel'
@@ -83,7 +83,7 @@ import {
 import type { LocateState } from './map/locate'
 import { useReferenceLayers } from './hooks/useReferenceLayers'
 import { useCrew, type Crew } from './hooks/useCrew'
-import type { ImportAsk } from './lib/crew/session'
+import { ImportAsks } from './lib/import-asks'
 
 /** A note about tracks shared with the crew: up long enough to read. */
 const CREW_TOAST_MS = 8000
@@ -189,8 +189,9 @@ export default function App() {
   const showToastRef = useRef<(m: string, e?: boolean, ms?: number) => void>(() => {})
   /** Share with crew (useCrew below), for callbacks made before it. */
   const crewRef = useRef<Crew | null>(null)
-  /** An import's ask about sharing what it brought with the crew (session.importAsk): shown until answered. */
-  const [importAsk, setImportAsk] = useState<ImportAsk | null>(null)
+  /** The imports' asks about sharing what they brought with the crew (lib/import-asks.ts): one at a time, each shown until answered. */
+  const importAsks = useMemo(() => new ImportAsks(() => crewRef.current?.whenReady() ?? Promise.resolve(null)), [])
+  const shownAsk = useSyncExternalStore(importAsks.subscribe, importAsks.current)
   // Live BC fires: the "fires" daily feed (docs/daily-fire-data.md). It keeps
   // itself current while the layer is on, and while an offline map saved
   // from a fire needs today's perimeter to say whether the fire has outgrown it.
@@ -415,20 +416,17 @@ export default function App() {
 
   /** Save an import (layers, features, photos, icons) and show it. */
   const handleImport = useCallback(
-    async (result: ImportResult) => {
+    /** `pick`: one of several files picked together, asked about with the rest once all are in. */
+    async (result: ImportResult, pick?: { add(features: readonly UserFeature[]): void }) => {
       // New top-level layers go below the existing ones.
       let order = Math.max(-1, ...childLayers(layersRef.current, undefined).map((l) => l.order)) + 1
       for (const l of result.layers) if (!l.parentId) l.order = order++
       await commitImport(result)
       setLayers((prev) => [...prev, ...result.layers])
       setUserFeatures((prev) => [...prev, ...result.features])
-      // Share with crew: nothing it brought goes by itself; where sharing is possible, it asks once, by kind (session.importAsk).
-      const brought = result.features
-      void crewRef.current
-        ?.whenReady()
-        .then((s) => s?.importAsk(brought) ?? null)
-        .then((ask) => ask && setImportAsk(ask))
-        .catch(() => {})
+      // Share with crew: nothing it brought goes by itself; where sharing is possible, it asks once, by kind (lib/import-asks.ts).
+      if (pick) pick.add(result.features)
+      else void importAsks.about(result.features)
       const feats = result.features
       const bounds = feats.length ? boundsOf(featuresToGeoJSON(feats)) : null
       if (bounds) {
@@ -451,7 +449,7 @@ export default function App() {
         result.warnings.length > 0,
       )
     },
-    [showToast],
+    [showToast, importAsks],
   )
 
   /** Resolves with whether a map was saved (the library has said why, if not). */
@@ -476,9 +474,9 @@ export default function App() {
    * Resolves with whether it was imported (a cancelled GeoPDF is not).
    */
   const importFile = useCallback(
-    async (file: File, url?: string, show = false) => {
+    async (file: File, url?: string, show = false, pick?: { add(features: readonly UserFeature[]): void }) => {
       if (await isPdfFile(file)) return handlePdfImport(withPdfName(file), show)
-      await handleImport(await parseImportedFile(file, url))
+      await handleImport(await parseImportedFile(file, url), pick)
       return true
     },
     [handleImport, handlePdfImport],
@@ -490,9 +488,11 @@ export default function App() {
   const handleFiles = useCallback(
     async (files: FileList | File[] | null, show = false) => {
       const outcomes: (string | null)[] = []
+      // The files of one pick are asked about together, once all are in (lib/import-asks.ts).
+      const pick = importAsks.pick()
       for (const file of Array.from(files ?? [])) {
         try {
-          outcomes.push((await importFile(file, undefined, show)) ? null : "wasn't imported.")
+          outcomes.push((await importFile(file, undefined, show, pick)) ? null : "wasn't imported.")
         } catch (err) {
           // Which file, and why in plain words (a full phone, not "exceed its storage quota").
           const reason = plainError(err)
@@ -500,9 +500,10 @@ export default function App() {
           outcomes.push(reason)
         }
       }
+      void pick.done()
       return outcomes
     },
-    [importFile, showToast],
+    [importFile, showToast, importAsks],
   )
   const handleFilesRef = useRef(handleFiles)
   handleFilesRef.current = handleFiles
@@ -1858,12 +1859,14 @@ export default function App() {
 
       {gpsTools.view}
 
-      {importAsk && crew.session && crew.ui && (
+      {shownAsk && crew.session && crew.ui && (
+        // Keyed by the ask: one that comes next is a new sheet, never this one changed under a finger.
         <crew.ui.CrewImportAskSheet
+          key={shownAsk.n}
           session={crew.session}
-          ask={importAsk}
+          ask={shownAsk.ask}
           onDone={(said) => {
-            setImportAsk(null)
+            importAsks.answered(shownAsk.n)
             if (said) showToast(said.text, said.error)
           }}
         />

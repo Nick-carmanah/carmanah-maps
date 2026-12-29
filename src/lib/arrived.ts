@@ -12,7 +12,8 @@
  *    import is saved;
  *  - plotted photos: plot-photos.ts photoPlacemark;
  *  - a copy of a built-in pin: reference-layers.ts copyToMyData;
- *  - things imported before the mark existed: arrivedBefore() at load.
+ *  - some things imported before the mark existed: arrivedBefore(), once,
+ *    on the first load of the build that has it (mydata.ts loadMyData).
  */
 import type { UserFeature } from './features'
 import type { Layer } from './layers'
@@ -23,20 +24,32 @@ export function markArrived(features: readonly UserFeature[], now: number): void
 }
 
 /**
- * Things imported before UserFeature.importedAt existed: a feature without it
- * that sits in a layer an import made (every layer of an import, sublayers
- * included, carries its `source`), and was made no later than that import.
- * Set in memory at load; it is stored with the feature's next save, so an
- * edit or a move to another layer keeps it. A pin the person made and later
- * moved into such a layer was made after the import and is left as theirs.
+ * Things imported before UserFeature.importedAt existed, run once on the
+ * first load of the build that has it (mydata.ts), and stored: a feature
+ * without it that sits, at that load, in a layer an import made (a file or
+ * link of KML, KMZ, GPX, GeoJSON, CSV or a shapefile, or a pre-layers
+ * overlay: every layer of an import, sublayers included, carries its
+ * `source`), and was made no later than that import. Returns those it marked.
+ *
+ * What it doesn't cover: plotted photos and copies of built-in pins from
+ * before (their layers carry no `source`), imports already moved out of
+ * their layer, and pins whose file gave a time later than the import. No
+ * build that shares with the crew had shipped before it, so none of those
+ * could have gone by itself. After that one load it never runs again, so a
+ * mark made since is never taken for one brought in.
  */
-export function arrivedBefore(layers: readonly Layer[], features: readonly UserFeature[]): void {
+export function arrivedBefore(layers: readonly Layer[], features: readonly UserFeature[]): UserFeature[] {
   const sourceOf = new Map(layers.filter((l) => l.source).map((l) => [l.id, l.source!]))
+  const marked: UserFeature[] = []
   for (const f of features) {
     if (f.importedAt !== undefined) continue
     const source = sourceOf.get(f.layerId)
-    if (source && Number.isFinite(source.importedAt) && f.createdAt <= source.importedAt) f.importedAt = source.importedAt
+    if (source && Number.isFinite(source.importedAt) && f.createdAt <= source.importedAt) {
+      f.importedAt = source.importedAt
+      marked.push(f)
+    }
   }
+  return marked
 }
 
 /** Came in from outside this phone's Mark and drawing tools. */

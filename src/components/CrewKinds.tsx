@@ -91,19 +91,20 @@ export function CrewKindsSheet({ session, onClose }: { session: CrewSession; onC
   const hasTracks = here.has(TRACK_KIND)
   const hasMarks = kinds.some(isMarkKind)
 
-  const shareKind = async (which: string) => {
+  /** Share tapped on a confirm: `crewKey` is the deployment it showed, the only one this goes to. */
+  const shareKind = async (which: string, crewKey: string | null) => {
     // "imported:<kind>": those of the kind brought in (arrived.ts), shared only by this.
     const imported = which.startsWith(IMPORTED)
     const kind = imported ? which.slice(IMPORTED.length) : which
     setBusy(kind)
     if (imported) {
-      const out = await session.shareImported({ kind })
+      const out = await session.shareImported({ kind, crewKey })
       setBusy(null)
       setConfirm(null)
       setSaid((prev) => ({ ...prev, [kind]: { text: kindOutcomeWords(out), error: !out.ok } }))
       return
     }
-    const out = await session.shareKind(kind)
+    const out = await session.shareKind(kind, crewKey)
     setBusy(null)
     setConfirm(null)
     const outcome = kindOutcomeWords(out)
@@ -248,7 +249,7 @@ export function CrewKindsSheet({ session, onClose }: { session: CrewSession; onC
           lines={confirmLines(confirm, session)}
           action={confirmAction(confirm, session)}
           onCancel={() => setConfirm(null)}
-          onShare={() => shareKind(confirm)}
+          onShare={(crewKey) => shareKind(confirm, crewKey)}
         />
       )}
     </div>
@@ -287,8 +288,8 @@ export function CrewImportAskSheet({
       action={total === 1 ? 'Share it' : `Share ${total}`}
       cancel="Not now"
       onCancel={() => onDone()}
-      onShare={async () => {
-        const out = await session.shareImported({ ids: ask.ids })
+      onShare={async (crewKey) => {
+        const out = await session.shareImported({ ids: ask.ids, crewKey })
         onDone({ text: kindOutcomeWords(out), error: !out.ok })
       }}
     />

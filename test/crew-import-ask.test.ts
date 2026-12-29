@@ -43,10 +43,11 @@ import type { UserFeature } from '../src/lib/features'
 import { parseImportedFile } from '../src/lib/importers'
 import { newLayer, type Layer } from '../src/lib/layers'
 import { markedPin, markTypes } from '../src/lib/mark'
-import { commitImport, loadMyData } from '../src/lib/mydata'
+import { ImportAsks } from '../src/lib/import-asks'
+import { ARRIVED_KEY, commitImport, loadMyData } from '../src/lib/mydata'
 import { photoPlacemark } from '../src/lib/plot-photos'
 import { copyToMyData, type ReferenceFeature } from '../src/lib/reference-layers'
-import { writeBatch } from '../src/lib/store'
+import { listFeatures, setCached, writeBatch } from '../src/lib/store'
 
 ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -187,7 +188,9 @@ describe('every way a mark comes in from outside is marked as brought in; one ma
     expect(read('src/lib/mydata.ts')).toMatch(/markArrived\(result\.features, Date\.now\(\)\)\s+await writeBatch/)
   })
 
-  it('things imported before the mark existed count as brought in at load; a pin made later and moved into that layer does not', async () => {
+  it('things imported before the mark existed: marked once, on the first load of this build, and stored so; a pin made after that import is not', async () => {
+    // Data from before this build: the first load on it hasn't happened yet.
+    await setCached(ARRIVED_KEY, false)
     const layer: Layer = { ...newLayer('Made-up old import'), source: { kind: 'import', fileName: 'old.kml', importedAt: T0 - 10_000 } }
     const old: UserFeature = { ...own('old-1'), layerId: layer.id, createdAt: T0 - 10_000, updatedAt: T0 - 10_000 }
     const later: UserFeature = { ...own('later-1'), layerId: layer.id, createdAt: T0 - 5_000, updatedAt: T0 - 5_000 }
@@ -195,6 +198,10 @@ describe('every way a mark comes in from outside is marked as brought in; one ma
     const { features } = await loadMyData()
     expect(features.find((f) => f.id === 'old-1')?.importedAt).toBe(T0 - 10_000)
     expect(features.find((f) => f.id === 'later-1')?.importedAt).toBeUndefined()
+    // Stored, so it holds without the rule: moved to a layer of the person's own, still brought in.
+    const stored = await listFeatures()
+    expect(stored.find((f) => f.id === 'old-1')?.importedAt).toBe(T0 - 10_000)
+    expect(stored.find((f) => f.id === 'later-1')?.importedAt).toBeUndefined()
     // Pure, too: a layer the person made carries no source.
     const mine = newLayer('Mine')
     const f = { ...own('x'), layerId: mine.id }
@@ -305,6 +312,52 @@ describe('the import asks once, by kind with counts, only where sharing is possi
   })
 })
 
+describe('more than one file: one ask for the files of one pick, asks one after another, an open ask never changes', () => {
+  it('three files in one pick are asked about together; a link while it is open waits; Share on the first sends only its own; then the link’s shows', async () => {
+    const made = await started([])
+    const asks = new ImportAsks(async () => made.crew)
+    const seen: (number | null)[] = []
+    asks.subscribe(() => seen.push(asks.current()?.n ?? null))
+    const pick = asks.pick()
+    const files = [await importGpx(['hotspot']), await importGpx(['hotspot', 'danger-tree']), await importGpx(['hotspot'])]
+    for (const brought of files) pick.add(brought)
+    made.crew.setFeatures(files.flat(), [])
+    expect(asks.current()).toBeNull()
+    await pick.done()
+    const first = asks.current()!
+    expect([...first.ask.ids].sort()).toEqual(files.flat().map((f) => f.id).sort())
+    expect(first.ask.kinds).toEqual([
+      { kind: 'm:hotspot', count: 3 },
+      { kind: 'm:danger-tree', count: 1 },
+    ])
+
+    const link = await importGpx(['hotspot', 'hotspot'])
+    made.crew.setFeatures([...files.flat(), ...link], [])
+    await asks.about(link)
+    // The open ask is the same, with the same marks: the link's waits.
+    expect(asks.current()).toBe(first)
+    expect(first.ask.ids).toHaveLength(4)
+
+    const out = await made.crew.shareImported({ ids: first.ask.ids, crewKey: first.ask.status.crewKey })
+    expect(out).toMatchObject({ ok: true, taken: 4 })
+    expect(made.mine()).toHaveLength(4)
+    asks.answered(first.n)
+    const second = asks.current()!
+    expect([...second.ask.ids].sort()).toEqual(link.map((f) => f.id).sort())
+    asks.answered(second.n)
+    expect(asks.current()).toBeNull()
+    expect(seen).toEqual([first.n, first.n, second.n, null])
+  })
+
+  it('App: the files of one pick go through one pick; the sheet is keyed by its ask; each answer takes only its own', () => {
+    const app = read('src/App.tsx')
+    expect(app).toMatch(/const pick = importAsks\.pick\(\)[\s\S]*importFile\(file, undefined, show, pick\)[\s\S]*void pick\.done\(\)/)
+    expect(app).toMatch(/if \(pick\) pick\.add\(result\.features\)\s+else void importAsks\.about\(result\.features\)/)
+    expect(app).toMatch(/<crew\.ui\.CrewImportAskSheet\s+key=\{shownAsk\.n\}/)
+    expect(app).toMatch(/importAsks\.answered\(shownAsk\.n\)/)
+  })
+})
+
 describe('on screen', () => {
   it('the ask: by kind with counts, who sees them, what goes, danger trees stay, the crew-mate’s file; Not now and the backdrop send nothing', async () => {
     const { CrewImportAskSheet } = await import('../src/components/CrewKinds')
@@ -350,7 +403,9 @@ describe('on screen', () => {
     await click(button('Keep Hotspot marks shared…'))
     await flush()
     expect(text()).toContain('The 2 you brought in (from a file, a link or QR code, a photo, or a built-in pin) aren’t part of this.')
-    expect(text()).toContain('Hotspot marks you bring in never go by themselves: you’re asked when they come in, and can share them later.')
+    expect(text()).toContain(
+      'Hotspot marks you bring in never go by themselves: a file or link that brings some asks you then, and any can be shared later from its own sheet or from here.',
+    )
     await click(button('Cancel'))
     await click(button('Share the 2 brought in…'))
     await flush()

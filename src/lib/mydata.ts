@@ -24,6 +24,8 @@ import {
 } from './store'
 
 export const MIGRATION_KEY = 'migrated:layers-v1'
+/** Set once things imported before UserFeature.importedAt existed have it (arrived.ts arrivedBefore). */
+export const ARRIVED_KEY = 'arrived:v1'
 
 export interface MyData {
   layers: Layer[]
@@ -86,10 +88,20 @@ export function planMigration(
   return { layers, features: migrated, overlayResults }
 }
 
-/** Load layers and features, migrating old data on first run. Things imported before UserFeature.importedAt existed get it (arrived.ts). */
+/**
+ * Load layers and features, migrating old data on first run. On the first
+ * load of the build that marks things brought in, things imported before
+ * get the mark, once, and are stored so (arrived.ts arrivedBefore); never
+ * again after, so nothing made since is taken for one brought in.
+ */
 export async function loadMyData(): Promise<MyData> {
   const data = await loadMyDataAsStored()
-  arrivedBefore(data.layers, data.features)
+  if (!(await getCached<boolean>(ARRIVED_KEY).catch(() => true))) {
+    const marked = arrivedBefore(data.layers, data.features)
+    // One transaction: the flag is set only if every marked record landed. Not landed (a full phone): marked for this
+    // page, and tried again at the next load.
+    await writeBatch({ features: marked, kv: { [ARRIVED_KEY]: true } }).catch(() => {})
+  }
   return data
 }
 

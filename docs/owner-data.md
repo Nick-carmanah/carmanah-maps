@@ -138,11 +138,13 @@ What it guarantees:
 - Removing someone who has no data is not an error.
 - Call it with no map page open as that person, or reload the page after.
 
-What it doesn't reach: what the person shared with the crew is in the crew
-app, not on this phone ([crew-app-handoff.md §16](crew-app-handoff.md#16-share-with-crew-crew-sharejs)).
-A danger tree they shared stays with the crew even after their account is
-deleted, then without their name (the join gives it as `by: { left: true }`);
-the page tells them so before they share one.
+What it doesn't reach: the crew app's own copy of what the person shared
+([crew-app-handoff.md §16](crew-app-handoff.md#16-share-with-crew-crew-sharejs)).
+This phone keeps only the notes in the table above (which shares, which
+kinds, which changes), and they go with the database. A danger tree they
+shared stays with the crew even after their account is deleted, then
+without their name (the join gives it as `by: { left: true }`); the page
+tells them so before they share one.
 
 If the crew app would rather not load our code for this, the same three steps
 by hand are: `Filesystem.rmdir({ path: 'maps/<ownerId>', directory:

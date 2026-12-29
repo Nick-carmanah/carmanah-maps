@@ -49,6 +49,10 @@ export function asOfLine(list: CrewList | null, status: CrewStatus | null, now =
 
 export const SHARE_PROMISE = 'Only what you choose to share. Nothing is shared by itself, and never where you are now.'
 
+/** Over the Crew layer, for tracks and marks both: what goes by itself, and what never does. */
+export const LAYER_PROMISE =
+  'Only what you choose to share: tracks never go by themselves; a kind of mark you keep shared sends each new one you make here; marks you bring in go only when you share them. Never where you are now.'
+
 /** Who will see it, in the app's words if it gave them. */
 export function audienceLine(status: CrewStatus | null): string {
   return status?.audience ? `Who will see it: ${status.audience}.` : 'Who will see it: the people on your crew in the crew app.'
@@ -243,12 +247,12 @@ export function keepWords(input: {
 /** Where a mark brought in comes from, inside a sentence. */
 export const BROUGHT_IN_FROM = 'a file, a link or QR code, a photo, or a built-in pin'
 
-/** Before a kind is switched on: those brought in aren't part of it, now or later. */
+/** Before a kind is switched on: those brought in aren't part of it, now or later. Only an import asks (plotted photos and a built-in pin's copy don't). */
 export function importedLeftOut(imported: number, many: string): string {
   const now = imported
     ? `The ${imported === 1 ? 'one' : imported} you brought in (from ${BROUGHT_IN_FROM}) ${imported === 1 ? 'isn’t' : 'aren’t'} part of this. `
     : ''
-  return `${now}${capital(many)} you bring in never go by themselves: you’re asked when they come in, and can share them later.`
+  return `${now}${capital(many)} you bring in never go by themselves: a file or link that brings some asks you then, and any can be shared later from its own sheet or from here.`
 }
 
 /** The one plain line about a file a crew-mate made. */
@@ -338,8 +342,16 @@ export function stoppedKindWords(out: { stopped: number; waiting: number; notCon
   return 'Stopped. The crew no longer gets these.'
 }
 
-/** What sharing all of a kind came to, item by item: which went, and why the rest didn't, in the app's words. */
-export function kindOutcomeWords(out: { taken: number; waiting: number; notConfirmed: number; refused: { message: string }[]; pending?: number }): string {
+/** What sharing all of a kind came to, item by item: which went, and why the rest didn't, in the app's words; those never tried, and why. */
+export function kindOutcomeWords(out: {
+  taken: number
+  waiting: number
+  notConfirmed: number
+  refused: { message: string }[]
+  pending?: number
+  notTried?: number
+  notTriedWhy?: string
+}): string {
   const parts: string[] = []
   if (out.taken) parts.push(`${out.taken} shared`)
   if (out.waiting) parts.push(`${out.waiting} waiting for signal`)
@@ -350,6 +362,8 @@ export function kindOutcomeWords(out: { taken: number; waiting: number; notConfi
     const why = out.refused[0].message
     words += `${words ? ' ' : ''}${out.refused.length} not shared: ${why}`
   }
+  // Never "nothing new" while something asked about wasn't tried.
+  if (out.notTried) words += `${words ? ' ' : ''}${out.notTried} not tried: ${out.notTriedWhy ?? 'the crew app stopped taking them.'}`
   return words || 'Nothing new to share.'
 }
 

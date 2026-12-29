@@ -68,14 +68,18 @@ export function useCrew(map: MlMap | null) {
     let live = true
     let made: CrewSession | null = null
     const stops: Array<() => void> = []
-    const none = () => ready.current?.done(null)
+    // Only an effect still live answers: one already cleaned up (React's Strict Mode runs each effect twice in development) never says "none" for the live one.
+    const none = () => {
+      if (live) ready.current?.done(null)
+    }
     // Folded away at build time in the website's build, the import with it.
     if (EMBEDDED || import.meta.env.DEV) {
       if (crewShareWanted()) {
         void import('../lib/crew/page').then(async (page) => {
           // After the page has started: never in the way of the map opening.
           const bridge = await page.crewBridge()
-          if (!live || !bridge) return none()
+          if (!live) return
+          if (!bridge) return none()
           const s = new page.CrewSession(bridge, crewSessionOptions(page))
           made = s
           stops.push(s.subscribe(() => setSnap(s.state)))

@@ -1760,10 +1760,9 @@ On sharing by kind (§16.9):
   shared: one that didn't come from the person using Mark or the drawing
   tools on this phone (a file opened, dropped, received from another app or
   handed over by the crew app; a link, a QR code or a `?kml=` link; plotted
-  photos; a copy of a built-in pin; and things imported before this was
-  built). The import's own result asks once, by kind with counts (§16.9,
-  *Brought in*). Built: `src/lib/arrived.ts`, and the one rule in
-  `src/lib/crew/kinds.ts`.
+  photos; a copy of a built-in pin; and some things imported before this
+  was built, §16.9 *Brought in*). An import asks once, by kind with counts.
+  Built: `src/lib/arrived.ts`, and the one rule in `src/lib/crew/kinds.ts`.
 - **Decided** (Nick, 2026-12-29, to the maps master): "the tree stays". A
   shared danger tree stays on the crew's map whatever its maker does, after
   the crew app has removed them too, then without their name (the join's
@@ -1837,18 +1836,39 @@ page.
   come from the person using Mark or the drawing tools on this phone (a
   file, a link or QR code, plotted photos, a copy of a built-in pin) never
   goes by itself: not at the import, nor after a restart, an edit, a move,
-  or its kind switched off and on. The import's own result asks once, only
-  for kinds your script takes and only when `status()` says the person can
-  share on the deployment shown, by kind with counts: who will see them,
-  what goes (type, place, time), that danger trees stay with the crew once
-  there, and one line that a file a crew-mate made may already be on the
-  crew's map (the page doesn't match them up). Two answers: *Share N*, sent
-  as a batch is (above), after which they are ordinary shared marks; or
-  *Not now*, as is closing it any other way. Nothing is asked where the
-  person can't share at all (the website, a guest, a script that takes
-  tracks only, not on a crew). After *Not now* each can still be shared from
-  its own sheet, and the share screen counts them apart (*2 imported, not
-  shared*) with *Share the 2 brought in…*.
+  or its kind switched off and on. An import asks once, only for kinds your
+  script takes and only when `status()` says the person can share on the
+  deployment shown, by kind with counts: who will see them, what goes (type,
+  place, time), that danger trees stay with the crew once there, and one
+  line that a file a crew-mate made may already be on the crew's map (the
+  page doesn't match them up). The files of one pick are asked about
+  together; an ask that comes while another is open waits its turn, and an
+  open ask never changes. Two answers: *Share N*, sent as a batch is
+  (above), after which they are ordinary shared marks; or *Not now*, as is
+  closing it any other way. Nothing is asked where the person can't share
+  at all (the website, a guest, a script that takes tracks only, not on a
+  crew). Plotted photos and a built-in pin's copy aren't asked about
+  (photos are plain pins; a copy opens in its sheet to be changed). After
+  *Not now*, and for those, each can still be shared from its own sheet,
+  and the share screen counts them apart (*2 imported, not shared*) with
+  *Share the 2 brought in…*.
+  - **The person's own Share** (any confirm: a mark's, a kind's, the
+    import's ask, *Share the 2 brought in…*) goes only to the deployment the
+    confirm showed: asked again at the tap, and if your script names another
+    or can't share, nothing is sent and the confirm shows it as it is now;
+    before each later batch the page asks `status()` again, and stops if it
+    names another. A hold on what goes by itself (above) doesn't stop it; a
+    refusal for the rest in its own run does. Whatever stops a run part way,
+    the page says how many weren't tried and why.
+  - **Things imported before this was built** get the mark once, on the
+    first load of the build that has it, and keep it: a mark still in a
+    layer an import made (a file or link of KML, KMZ, GPX, GeoJSON, CSV or a
+    shapefile, or a pre-layers overlay) and made no later than that import.
+    Not covered: plotted photos and copies of built-in pins from before,
+    imports already moved out of their layer, and pins whose file gave a
+    time later than the import. No build that shares had shipped before, so
+    none of those could have gone by itself; a mark made since is never
+    taken for one brought in.
 - **All of a kind, in batches.** Marks go through `shareMany` up to 100 at a
   time, one batch after another. Each item has its own outcome; when a
   limit refuses some, the page says how many went and why the rest didn't,

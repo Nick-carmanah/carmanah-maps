@@ -95,6 +95,9 @@ export const MAX_DRAWN_MARKS = 500
 export const FULL_WAY_OUT = 'To make room, stop sharing one of your tracks: Layers → Crew tracks → Shared by you.'
 /** The same for marks: no number of ours, only the app's words before it. */
 export const FULL_WAY_OUT_MARKS = 'To make room, stop sharing some of your marks: Layers → Crew → Share with crew.'
+const capitalFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+/** The person's own Share stopped because the crew app names another deployment than their confirm showed. */
+export const ANOTHER_DEPLOYMENT = 'the crew app now names another deployment than the one you were shown, so nothing more was sent. Open it again to see who would get them.'
 /** After a passing refusal (`unavailable`) of what goes by itself, the first wait before trying again, and the longest. */
 export const HOLD_WAIT_MIN_MS = 30_000
 export const HOLD_WAIT_MAX_MS = 15 * 60_000
@@ -317,8 +320,10 @@ export interface KindSummary {
   notListed: number
   /** Of this type here, shared as a danger tree before they were given this type: the crew still has them as danger trees. */
   retypedHere: number
-  /** Came in from outside this phone's Mark and drawing tools (arrived.ts), never shared here: they go only when the person shares them. Not in `unshared`. */
+  /** Came in from outside this phone's Mark and drawing tools (arrived.ts), not shared here nor on another deployment: they go only when the person shares them. Not in `unshared`. */
   imported: number
+  /** Of `elsewhere`, those brought in: not part of the kind's own Share. */
+  importedElsewhere: number
 }
 
 /** What the import's own result asks (§16.9): the kinds of mark it brought that this crew app takes, with counts. */
@@ -354,6 +359,9 @@ export interface KindOutcome {
   refused: RefusedItem[]
   /** Kept shared but open in a sheet now: they go when it closes. */
   pending?: number
+  /** The run ended part way (a refusal for the rest, another deployment, the page closed): how many weren't tried, and why. */
+  notTried?: number
+  notTriedWhy?: string
 }
 
 /** What a change of a tree's condition came to: stored by the crew app (the list then says it), waiting for signal, or not. */
@@ -2174,6 +2182,7 @@ export class CrewSession {
       retypedHere: 0,
       notListed: 0,
       imported: 0,
+      importedElsewhere: 0,
     }
     const records = this.recordsOfKind(kind)
     const ours = records.filter((r) => this.onThisDeployment(r))
@@ -2187,9 +2196,13 @@ export class CrewSession {
       const rec = mine.find((r) => isLive(r)) ?? mine.find((r) => !r.refused)
       if (!rec) {
         if (this.problemOf(f)) out.cant++
-        // Came in from outside and not shared here (refused before, or shared on another deployment, included): shared only on its own.
+        else if (records.some((r) => r.featureId === f.id && isLive(r) && !this.onThisDeployment(r))) {
+          // Said as shared on another deployment, as its sheet says; one brought in isn't part of the kind's own Share.
+          out.elsewhere++
+          if (isImported(f)) out.importedElsewhere++
+        }
+        // Came in from outside and not shared here (refused before included): shared only on its own.
         else if (isImported(f)) out.imported++
-        else if (records.some((r) => r.featureId === f.id && isLive(r) && !this.onThisDeployment(r))) out.elsewhere++
         else if (this.snap.autoRefused.has(f.id) || mine.some((r) => r.refused)) out.refused++
         else out.unshared++
         continue
@@ -2288,18 +2301,22 @@ export class CrewSession {
    * and the rule shares the rest and each new one. Tracks: the finished
    * tracks the person has now, and nothing later.
    */
-  async shareKind(kind: string): Promise<KindOutcome> {
+  async shareKind(kind: string, crewKey?: string | null): Promise<KindOutcome> {
     const none = { taken: 0, waiting: 0, notConfirmed: 0, refused: [] as RefusedItem[] }
     if (this.snap.recordsUnreadable)
       return { ok: false, message: 'The phone can’t read what you’ve shared just now, so nothing new is shared. Try again in a moment.', ...none }
+    // Only to the deployment the person's confirm showed (`crewKey`, when it named one).
+    const pinned = typeof crewKey === 'string' ? crewKey : undefined
+    if (pinned !== undefined && this.key !== pinned) return { ok: false, message: capitalFirst(ANOTHER_DEPLOYMENT), ...none }
     if (isMarkKind(kind) && !this.takesMarks) return { ok: false, message: 'The crew app on this phone shares tracks only.', ...none }
     if (isMarkKind(kind) && !this.takesType(kindSymbol(kind)))
       return { ok: false, message: `The crew app on this phone doesn’t take ${kindWords(kind)} yet.`, ...none }
     if (isMarkKind(kind) && this.keepSharingNew) {
       if (this.snap.keptUnreadable || !this.snap.kept)
         return { ok: false, message: 'The phone can’t read which kinds you keep shared just now. Try again in a moment.', ...none }
-      // On the deployment shown, which only the crew app's status() says.
+      // On the deployment shown, which only the crew app's status() says: the one the person's confirm showed.
       if (this.statusKey === undefined) return { ok: false, message: 'The crew app hasn’t said which deployment you’re on yet. Try again in a moment.', ...none }
+      if (pinned !== undefined && this.statusKey !== pinned) return { ok: false, message: capitalFirst(ANOTHER_DEPLOYMENT), ...none }
       // A fresh choice, for this deployment: none of the kind left out.
       if (!(await this.writeKept({ ...this.snap.kept, kept: { ...this.snap.kept.kept, [kind]: { crewKey: this.statusKey, since: this.now(), except: [] } } })))
         return { ok: false, message: 'The phone couldn’t keep this setting, so nothing was shared. It may be out of space.', ...none }
@@ -2318,12 +2335,30 @@ export class CrewSession {
     const noted = new Set(this.snap.records.filter((r) => !r.refused && (this.onThisDeployment(r) || this.retypedNote(r))).map((r) => r.featureId))
     // Marks that came in from outside are shared only on their own (shareImported).
     const todo = (this.kindsHere().get(kind) ?? []).filter((f) => !noted.has(f.id) && !this.problemOf(f) && !(isMarkKind(kind) && isImported(f)))
-    if (isMarkKind(kind)) return this.shareBatch(todo, { kind, person: true })
+    if (isMarkKind(kind)) return this.shareBatch(todo, { kind, person: true, ...(pinned !== undefined ? { crewKey: pinned } : {}) })
     // Tracks one at a time: each can be large. Stopping tracks meanwhile ends it.
     const gen = this.kindGen.get(kind) ?? 0
     const out: KindOutcome = { ok: true, ...none }
-    for (const f of todo) {
-      if (this.stopped || (this.kindGen.get(kind) ?? 0) !== gen) break
+    /** Ended part way: those not tried are counted and said. */
+    const stop = (i: number, why: string) => {
+      out.ok = false
+      out.notTried = todo.length - i
+      out.notTriedWhy = why
+      out.message ??= why
+    }
+    for (const [i, f] of todo.entries()) {
+      if (this.stopped) {
+        stop(i, 'the map page closed.')
+        break
+      }
+      if ((this.kindGen.get(kind) ?? 0) !== gen) {
+        stop(i, 'you stopped sharing them.')
+        break
+      }
+      if (pinned !== undefined && this.key !== pinned) {
+        stop(i, ANOTHER_DEPLOYMENT)
+        break
+      }
       if (!this.features.some((x) => x.id === f.id)) continue
       const one = await this.share(f)
       if (one.ok) {
@@ -2335,20 +2370,26 @@ export class CrewSession {
       out.ok = false
       out.refused.push({ featureId: f.id, message: one.message, ...(one.code ? { code: one.code } : {}) })
       out.message ??= one.message
-      if (one.code && FOR_ALL.includes(one.code)) break
+      if (one.code && FOR_ALL.includes(one.code)) {
+        if (i + 1 < todo.length) stop(i + 1, one.message)
+        break
+      }
     }
     return out
   }
 
   /**
    * Marks that came in from outside this phone's Mark and drawing tools
-   * (arrived.ts) and aren't shared on the deployment shown (refused before,
-   * or shared on another deployment, included): of these ids, of this kind,
-   * or all. Only kinds this crew app takes, and only ones that can be shared.
+   * (arrived.ts) and aren't shared on the deployment shown nor still on
+   * another one (refused before included): of these ids, of this kind, or
+   * all. Only kinds this crew app takes, and only ones that can be shared.
    */
   importedUnshared(which: { kind?: string; ids?: readonly string[] } = {}): UserFeature[] {
     const ids = which.ids ? new Set(which.ids) : null
-    const noted = new Set(this.snap.records.filter((r) => !r.refused && (this.onThisDeployment(r) || this.retypedNote(r))).map((r) => r.featureId))
+    // Shared here, or still shared on another deployment (its own sheet offers "Share with this crew"): not among these.
+    const noted = new Set(
+      this.snap.records.filter((r) => !r.refused && (this.onThisDeployment(r) || this.retypedNote(r) || isLive(r))).map((r) => r.featureId),
+    )
     return this.features.filter((f) => {
       if (!isMark(f) || !isImported(f) || (ids && !ids.has(f.id))) return false
       const kind = kindOf(f)
@@ -2392,14 +2433,31 @@ export class CrewSession {
    * signal, refusals said item by item, `full` with its way out). From then
    * on they are ordinary shared marks (a change of one follows).
    */
-  async shareImported(which: { kind?: string; ids?: readonly string[] }): Promise<KindOutcome> {
+  async shareImported(which: { kind?: string; ids?: readonly string[]; crewKey?: string | null }): Promise<KindOutcome> {
     const none = { taken: 0, waiting: 0, notConfirmed: 0, refused: [] as RefusedItem[] }
     if (this.snap.recordsUnreadable || !this.recordsRead)
       return { ok: false, message: 'The phone can’t read what you’ve shared just now, so nothing new is shared. Try again in a moment.', ...none }
     if (!this.takesMarks) return { ok: false, message: 'The crew app on this phone shares tracks only.', ...none }
     const todo = this.importedUnshared(which).sort((a, b) => a.createdAt - b.createdAt)
-    if (!todo.length) return { ok: true, ...none }
-    return this.shareBatch(todo, { person: true })
+    // Asked about, still on the phone and not shared here, but not shareable now (a type the crew app no longer takes, a problem on its sheet): said, never "nothing new".
+    const going = new Set(todo.map((f) => f.id))
+    const sharedHere = new Set(this.snap.records.filter((r) => !r.refused && this.onThisDeployment(r)).map((r) => r.featureId))
+    const left = which.ids
+      ? which.ids.filter((id) => !going.has(id) && !sharedHere.has(id) && this.features.some((f) => f.id === id && isMark(f))).length
+      : 0
+    const notNow = 'they can’t be shared just now: each one’s sheet says why.'
+    // Only to the deployment the person's confirm showed.
+    const crewKey = typeof which.crewKey === 'string' ? which.crewKey : undefined
+    if (crewKey !== undefined && this.key !== crewKey)
+      return { ok: false, message: capitalFirst(ANOTHER_DEPLOYMENT), ...none, notTried: todo.length + left, notTriedWhy: ANOTHER_DEPLOYMENT }
+    if (!todo.length) return left ? { ok: false, message: capitalFirst(notNow), ...none, notTried: left, notTriedWhy: notNow } : { ok: true, ...none }
+    const out = await this.shareBatch(todo, { person: true, ...(crewKey !== undefined ? { crewKey } : {}) })
+    if (left) {
+      out.ok = false
+      out.notTried = (out.notTried ?? 0) + left
+      out.notTriedWhy ??= notNow
+    }
+    return out
   }
 
   /**
@@ -2416,11 +2474,30 @@ export class CrewSession {
    * themselves (`auto`) a status() answer taken just then can share and names
    * the deployment each mark's kind was switched on for, which is still on.
    */
-  private async shareBatch(features: readonly UserFeature[], run: { auto?: boolean; kind?: string; person?: boolean } = {}): Promise<KindOutcome> {
+  private async shareBatch(
+    features: readonly UserFeature[],
+    run: { auto?: boolean; kind?: string; person?: boolean; crewKey?: string } = {},
+  ): Promise<KindOutcome> {
     const out: KindOutcome = { ok: true, taken: 0, waiting: 0, notConfirmed: 0, refused: [] }
     const gen = run.kind === undefined ? undefined : (this.kindGen.get(run.kind) ?? 0)
-    const ended = () =>
-      this.stopped || this.snap.recordsUnreadable || !!this.snap.keptHeld || (gen !== undefined && (this.kindGen.get(run.kind!) ?? 0) !== gen)
+    /** A refusal for the rest (`full`, `unavailable`, …) in this run: what is left of it isn't tried. */
+    let stoppedBy: string | null = null
+    /**
+     * Why the run ends here, or null while it goes on. What goes by itself
+     * waits out any hold; the person's own Share (not `auto`) is tried
+     * whatever holds the rule, and stops only on a refusal for the rest in
+     * its own run.
+     */
+    const ended = (): string | null => {
+      if (this.stopped) return 'the map page closed.'
+      if (this.snap.recordsUnreadable) return 'the phone can’t read what you’ve shared just now.'
+      if (gen !== undefined && (this.kindGen.get(run.kind!) ?? 0) !== gen) return 'you stopped sharing them.'
+      if (run.auto) return this.snap.keptHeld
+      return stoppedBy
+    }
+    /** Not tried because the run ended part way: how many, and why. */
+    let notTried = 0
+    let why: string | null = null
     const refusedNow = (f: UserFeature, message: string, code?: string) => {
       out.ok = false
       out.refused.push({ featureId: f.id, message, ...(code ? { code } : {}) })
@@ -2430,7 +2507,10 @@ export class CrewSession {
       this.set({ autoRefused: refused })
       if (code) this.refusedCode.set(f.id, code)
       this.autoTried.set(f.id, this.fingerprintOf(f))
-      if (code && FOR_ALL.includes(code)) this.hold(message, code)
+      if (code && FOR_ALL.includes(code)) {
+        this.hold(message, code)
+        stoppedBy ??= message
+      }
     }
     /** The mark as it is on the phone now, if it still is. */
     const current = (f: UserFeature) => {
@@ -2445,20 +2525,42 @@ export class CrewSession {
       return !!kind && !!entry && this.isKept(kind) && !!crewKey && entry.crewKey === crewKey && !entry.except.includes(f.id)
     }
     const sharedHere = (f: UserFeature) => this.snap.records.some((r) => r.featureId === f.id && !r.refused && this.onThisDeployment(r))
-    /** For marks going by themselves: a status() answer taken now (the person's own first batch may use the one their confirm showed). */
+    /**
+     * The deployment this batch goes to, or null for none. For marks going by
+     * themselves: a status() answer taken now (the person's own first batch
+     * may use the one their confirm showed). For the person's own Share pinned
+     * to the deployment their confirm showed (`crewKey`): that one only, and
+     * before each later batch a status() answer taken then must still name it.
+     */
     const deployment = async (first: boolean): Promise<string | null | undefined> => {
-      if (!run.auto) return this.key
+      if (!run.auto) {
+        if (run.crewKey === undefined) return this.key
+        if (!first) {
+          const st = await this.freshStatus()
+          if (!st || !st.canShare || st.crewKey !== run.crewKey) return null
+        }
+        return this.key === run.crewKey ? run.crewKey : null
+      }
       const st = first && run.person ? await this.status() : await this.freshStatus()
       return st && st.canShare && st.crewKey !== null && st.crewKey === this.statusKey ? st.crewKey : null
     }
     const batchSize = this.bridge.shareMany ? BATCH_MAX : 1
-    for (let at = 0; at < features.length; at += batchSize) {
-      if (ended()) break
+    let at = 0
+    for (; at < features.length; at += batchSize) {
+      why = ended()
+      if (why) break
       let release!: () => void
       this.batchInFlight = new Promise<void>((done) => (release = done))
       try {
         const crewKey = await deployment(at === 0)
-        if (ended() || (run.auto && !crewKey)) break
+        why =
+          ended() ??
+          (!run.auto && run.crewKey !== undefined && !crewKey
+            ? ANOTHER_DEPLOYMENT
+            : run.auto && run.person && !crewKey
+              ? 'the crew app can’t share right now.'
+              : null)
+        if (why || (run.auto && !crewKey)) break
         const chunk = features
           .slice(at, at + batchSize)
           .map(current)
@@ -2495,7 +2597,12 @@ export class CrewSession {
         }
         // Just before it goes: anything deleted, stopped or switched off meanwhile is left out, and its note goes.
         for (const [id, { f }] of [...recs]) {
-          if (ended() || !current(f) || !keptStill(f, crewKey)) {
+          const endedNow = ended()
+          if (endedNow && current(f)) {
+            notTried++
+            why ??= endedNow
+          }
+          if (endedNow || !current(f) || !keptStill(f, crewKey)) {
             recs.delete(id)
             items.splice(
               items.findIndex((i) => i.id === id),
@@ -2574,6 +2681,14 @@ export class CrewSession {
         this.batchInFlight = null
         release()
       }
+    }
+    // Ended part way: those never tried are counted and said, never dropped without a word.
+    notTried += Math.max(0, features.length - at)
+    if (notTried && why) {
+      out.ok = false
+      out.notTried = notTried
+      out.notTriedWhy = why
+      out.message ??= why
     }
     return out
   }
