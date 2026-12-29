@@ -83,6 +83,7 @@ import {
 import type { LocateState } from './map/locate'
 import { useReferenceLayers } from './hooks/useReferenceLayers'
 import { useCrew, type Crew } from './hooks/useCrew'
+import type { ImportAsk } from './lib/crew/session'
 
 /** A note about tracks shared with the crew: up long enough to read. */
 const CREW_TOAST_MS = 8000
@@ -188,6 +189,8 @@ export default function App() {
   const showToastRef = useRef<(m: string, e?: boolean, ms?: number) => void>(() => {})
   /** Share with crew (useCrew below), for callbacks made before it. */
   const crewRef = useRef<Crew | null>(null)
+  /** An import's ask about sharing what it brought with the crew (session.importAsk): shown until answered. */
+  const [importAsk, setImportAsk] = useState<ImportAsk | null>(null)
   // Live BC fires: the "fires" daily feed (docs/daily-fire-data.md). It keeps
   // itself current while the layer is on, and while an offline map saved
   // from a fire needs today's perimeter to say whether the fire has outgrown it.
@@ -419,6 +422,13 @@ export default function App() {
       await commitImport(result)
       setLayers((prev) => [...prev, ...result.layers])
       setUserFeatures((prev) => [...prev, ...result.features])
+      // Share with crew: nothing it brought goes by itself; where sharing is possible, it asks once, by kind (session.importAsk).
+      const brought = result.features
+      void crewRef.current
+        ?.whenReady()
+        .then((s) => s?.importAsk(brought) ?? null)
+        .then((ask) => ask && setImportAsk(ask))
+        .catch(() => {})
       const feats = result.features
       const bounds = feats.length ? boundsOf(featuresToGeoJSON(feats)) : null
       if (bounds) {
@@ -1847,6 +1857,17 @@ export default function App() {
       {maps.importStatus && !maps.pendingPick && <ImportChip status={maps.importStatus} />}
 
       {gpsTools.view}
+
+      {importAsk && crew.session && crew.ui && (
+        <crew.ui.CrewImportAskSheet
+          session={crew.session}
+          ask={importAsk}
+          onDone={(said) => {
+            setImportAsk(null)
+            if (said) showToast(said.text, said.error)
+          }}
+        />
+      )}
 
       {toast && (
         <div className={`toast${toast.isError ? ' error' : ''}`} role={toast.isError ? 'alert' : 'status'}>

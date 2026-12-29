@@ -10,6 +10,8 @@ import {
   CREW_PROMISE,
   crewTrackTitle,
   emptyListLine,
+  IMPORT_DOUBLES,
+  importedSheetLine,
   keptLine,
   LONG_WAITS,
   DANGER_TREE_NOTE,
@@ -76,13 +78,14 @@ interface Said {
 
 const aboutOf = (view: ShareView) => (view.kind === 'shared' ? `${view.record.id}:${view.state}:${view.busy}` : view.kind)
 
-/** What a confirm sheet says for one mark, before anything is sent. */
-export function markConfirmLines(type: string, many: string): string[] {
+/** What a confirm sheet says for one mark, before anything is sent. `imported`: it came in from outside (arrived.ts). */
+export function markConfirmLines(type: string, many: string, imported = false): string[] {
   return [
     MARK_WHAT_IS_SENT,
     markEditsWords(isStayingType(type)),
     isStayingType(type) ? staysWords(many) : MARK_DELETES,
     ...(type === 'danger-tree' ? [DANGER_TREE_NOTE] : []),
+    ...(imported ? [IMPORT_DOUBLES] : []),
     MARK_WHERE,
     LONG_WAITS,
   ]
@@ -168,6 +171,7 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
   } else if (view.kind === 'none') {
     body = (
       <>
+        {view.imported && <div className="crew-note">{importedSheetLine(kindName)}</div>}
         {view.kept === 'stopped' && (
           <div className="crew-note">Not shared: you stopped sharing this one. Your other {kindName} are kept shared.</div>
         )}
@@ -349,7 +353,7 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
         <CrewShareConfirm
           session={session}
           title={confirm === 'changed' ? 'Share this version with the crew?' : `Share this ${thing} with the crew?`}
-          {...(isMark ? { lines: markConfirmLines(type, kindName) } : {})}
+          {...(isMark ? { lines: markConfirmLines(type, kindName, feature.importedAt !== undefined) } : {})}
           onCancel={() => setConfirm(null)}
           onShare={async () => {
             const current = view.kind === 'shared' ? view.record : undefined
@@ -395,12 +399,14 @@ interface ConfirmProps {
   lines?: readonly string[]
   /** The button's words ("Share with crew"). */
   action?: string
+  /** The other button's words ("Cancel"). */
+  cancel?: string
   onShare: () => Promise<void>
   onCancel: () => void
 }
 
 /** Who will see it and what is sent, before anything is. */
-export function CrewShareConfirm({ session, title, lines, action = 'Share with crew', onShare, onCancel }: ConfirmProps) {
+export function CrewShareConfirm({ session, title, lines, action = 'Share with crew', cancel = 'Cancel', onShare, onCancel }: ConfirmProps) {
   const [status, setStatus] = useState<CrewStatus | null | 'asking'>('asking')
   const [sending, setSending] = useState(false)
   const sendingRef = useRef(false)
@@ -466,7 +472,7 @@ export function CrewShareConfirm({ session, title, lines, action = 'Share with c
           )}
           {/* Once sent, there is nothing to cancel: the answer comes within 10 s. */}
           <button className="btn" disabled={sending} onClick={onCancel}>
-            Cancel
+            {cancel}
           </button>
         </div>
       </div>

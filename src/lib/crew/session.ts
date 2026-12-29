@@ -37,6 +37,7 @@
  * After a confirmed Stop nothing says "Shared" until a list asked
  * afterwards does.
  */
+import { isImported } from '../arrived'
 import type { UserFeature } from '../features'
 import {
   BATCH_MAX,
@@ -64,6 +65,7 @@ import {
   kindWords,
   markKind,
   memoryKindStore,
+  sortKinds,
   TRACK_KIND,
   type KindSettings,
   type KindStore,
@@ -203,6 +205,8 @@ export type ShareView =
       refused?: string
       /** Refused `nothing-to-replace`: the mark isn't shared any more; "Share it as it is now" is the plain share. */
       replaceGone?: boolean
+      /** Its kind is kept shared, but it came in from outside this phone's Mark and drawing tools (arrived.ts): it goes only when shared here. */
+      imported?: true
     }
   /** The phone couldn't read this person's share notes: not known, and Share isn't offered. */
   | { kind: 'unknown' }
@@ -313,6 +317,20 @@ export interface KindSummary {
   notListed: number
   /** Of this type here, shared as a danger tree before they were given this type: the crew still has them as danger trees. */
   retypedHere: number
+  /** Came in from outside this phone's Mark and drawing tools (arrived.ts), never shared here: they go only when the person shares them. Not in `unshared`. */
+  imported: number
+}
+
+/** What the import's own result asks (§16.9): the kinds of mark it brought that this crew app takes, with counts. */
+export interface ImportAsk {
+  /** By kind, in the share screen's order. */
+  kinds: { kind: string; count: number }[]
+  /** The marks asked about, by feature id. */
+  ids: string[]
+  /** The crew app's answer the ask was made with: who will see them. */
+  status: CrewStatus
+  /** Some are of a type that stays with the crew (danger trees). */
+  stays: boolean
 }
 
 /** One item an "all of a kind" didn't share: which, and the crew app's words (or ours). */
@@ -654,10 +672,14 @@ export class CrewSession {
   /** Read this person's shares, then ask the app what it knows; listen for its change event. */
   async start(): Promise<void> {
     this.offChange ??= this.bridge.onChange(() => this.refresh('change'))
-    await Promise.all([this.readRecords(), this.readKept(), this.readChanges()])
+    this.started ??= Promise.all([this.readRecords(), this.readKept(), this.readChanges()]).then(() => {})
+    await this.started
     this.refresh('start')
     this.runAuto()
   }
+
+  /** The person's notes read (start()); null before start. */
+  private started: Promise<void> | null = null
 
   private async readChanges(): Promise<void> {
     try {
@@ -1688,6 +1710,8 @@ export class CrewSession {
       const refused = this.snap.autoRefused.get(feature.id) ?? all.find((r) => r.refused)?.refused?.message
       const replaceGone = this.refusedCode.get(feature.id) === 'nothing-to-replace'
       if (refused && !kept) return { kind: 'none', ...its, refused, ...(replaceGone ? { replaceGone: true } : {}) }
+      // Came in from a file, a link, a photo or a built-in pin: never by itself, whatever kind is kept (arrived.ts).
+      if (kept && isImported(feature)) return { kind: 'none', ...its, imported: true, ...(refused ? { refused } : {}), ...(replaceGone ? { replaceGone: true } : {}) }
       if (kept) {
         if (kept.except.includes(feature.id)) return { kind: 'none', ...its, kept: 'stopped' }
         const refused = this.snap.autoRefused.get(feature.id)
@@ -2118,7 +2142,9 @@ export class CrewSession {
     if (!this.isKept(kind)) return 0
     const noted = new Set(this.snap.records.map((r) => r.featureId))
     const except = this.snap.kept?.kept[kind]?.except ?? []
-    return (this.kindsHere().get(kind) ?? []).filter((f) => this.open.has(f.id) && !noted.has(f.id) && !except.includes(f.id) && !this.problemOf(f)).length
+    return (this.kindsHere().get(kind) ?? []).filter(
+      (f) => this.open.has(f.id) && !noted.has(f.id) && !except.includes(f.id) && !isImported(f) && !this.problemOf(f),
+    ).length
   }
 
   /**
@@ -2147,6 +2173,7 @@ export class CrewSession {
       retyped: 0,
       retypedHere: 0,
       notListed: 0,
+      imported: 0,
     }
     const records = this.recordsOfKind(kind)
     const ours = records.filter((r) => this.onThisDeployment(r))
@@ -2160,6 +2187,8 @@ export class CrewSession {
       const rec = mine.find((r) => isLive(r)) ?? mine.find((r) => !r.refused)
       if (!rec) {
         if (this.problemOf(f)) out.cant++
+        // Came in from outside and not shared here (refused before, or shared on another deployment, included): shared only on its own.
+        else if (isImported(f)) out.imported++
         else if (records.some((r) => r.featureId === f.id && isLive(r) && !this.onThisDeployment(r))) out.elsewhere++
         else if (this.snap.autoRefused.has(f.id) || mine.some((r) => r.refused)) out.refused++
         else out.unshared++
@@ -2287,7 +2316,8 @@ export class CrewSession {
     }
     // What is shared on another deployment can be shared here too, by the person's choice; a danger tree given another type here stays as it is.
     const noted = new Set(this.snap.records.filter((r) => !r.refused && (this.onThisDeployment(r) || this.retypedNote(r))).map((r) => r.featureId))
-    const todo = (this.kindsHere().get(kind) ?? []).filter((f) => !noted.has(f.id) && !this.problemOf(f))
+    // Marks that came in from outside are shared only on their own (shareImported).
+    const todo = (this.kindsHere().get(kind) ?? []).filter((f) => !noted.has(f.id) && !this.problemOf(f) && !(isMarkKind(kind) && isImported(f)))
     if (isMarkKind(kind)) return this.shareBatch(todo, { kind, person: true })
     // Tracks one at a time: each can be large. Stopping tracks meanwhile ends it.
     const gen = this.kindGen.get(kind) ?? 0
@@ -2308,6 +2338,68 @@ export class CrewSession {
       if (one.code && FOR_ALL.includes(one.code)) break
     }
     return out
+  }
+
+  /**
+   * Marks that came in from outside this phone's Mark and drawing tools
+   * (arrived.ts) and aren't shared on the deployment shown (refused before,
+   * or shared on another deployment, included): of these ids, of this kind,
+   * or all. Only kinds this crew app takes, and only ones that can be shared.
+   */
+  importedUnshared(which: { kind?: string; ids?: readonly string[] } = {}): UserFeature[] {
+    const ids = which.ids ? new Set(which.ids) : null
+    const noted = new Set(this.snap.records.filter((r) => !r.refused && (this.onThisDeployment(r) || this.retypedNote(r))).map((r) => r.featureId))
+    return this.features.filter((f) => {
+      if (!isMark(f) || !isImported(f) || (ids && !ids.has(f.id))) return false
+      const kind = kindOf(f)
+      if (!kind || !isMarkKind(kind) || (which.kind !== undefined && kind !== which.kind) || !this.takesType(kindSymbol(kind))) return false
+      return !noted.has(f.id) && !this.problemOf(f)
+    })
+  }
+
+  /**
+   * What the import's own result asks, once (§16.9): the marks it brought,
+   * by kind with counts, of the kinds this crew app takes, and only when
+   * sharing is possible on the deployment shown (a status() answer taken now
+   * says so). Null when nothing is asked: the crew app shares tracks only or
+   * can't share now, no deployment is named, the share notes can't be read,
+   * or nothing it brought could go. Nothing goes until the person answers.
+   */
+  async importAsk(features: readonly UserFeature[]): Promise<ImportAsk | null> {
+    if (!this.started || this.stopped) return null
+    const marks = features.filter((f) => isMark(f) && isImported(f))
+    if (!marks.length) return null
+    await this.started
+    const status = await this.status()
+    if (this.stopped || !status?.canShare || status.crewKey === null || !this.takesMarks) return null
+    if (!this.recordsRead || this.snap.recordsUnreadable) return null
+    const counts = new Map<string, number>()
+    const ids: string[] = []
+    for (const f of marks) {
+      const kind = kindOf(f)
+      if (!kind || !isMarkKind(kind) || !this.takesType(kindSymbol(kind)) || this.problemOf(f)) continue
+      counts.set(kind, (counts.get(kind) ?? 0) + 1)
+      ids.push(f.id)
+    }
+    if (!ids.length) return null
+    const kinds = sortKinds(counts.keys()).map((kind) => ({ kind, count: counts.get(kind)! }))
+    return { kinds, ids, status, stays: kinds.some((k) => isStayingType(kindSymbol(k.kind))) }
+  }
+
+  /**
+   * The person shares marks that came in from outside (the import's ask, or
+   * the share screen's "Share … imported"): as a batch does (queued with no
+   * signal, refusals said item by item, `full` with its way out). From then
+   * on they are ordinary shared marks (a change of one follows).
+   */
+  async shareImported(which: { kind?: string; ids?: readonly string[] }): Promise<KindOutcome> {
+    const none = { taken: 0, waiting: 0, notConfirmed: 0, refused: [] as RefusedItem[] }
+    if (this.snap.recordsUnreadable || !this.recordsRead)
+      return { ok: false, message: 'The phone can’t read what you’ve shared just now, so nothing new is shared. Try again in a moment.', ...none }
+    if (!this.takesMarks) return { ok: false, message: 'The crew app on this phone shares tracks only.', ...none }
+    const todo = this.importedUnshared(which).sort((a, b) => a.createdAt - b.createdAt)
+    if (!todo.length) return { ok: true, ...none }
+    return this.shareBatch(todo, { person: true })
   }
 
   /**

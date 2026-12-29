@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { CrewStatus } from '../lib/crew/bridge'
-import type { CrewSession, DrawnMark, KindSummary } from '../lib/crew/session'
+import type { CrewSession, DrawnMark, ImportAsk, KindSummary } from '../lib/crew/session'
 import { isMarkKind, kindLabel, kindSymbol, kindWord, kindWords, sortKinds, TRACK_KIND } from '../lib/crew/kinds'
 import { isStayingType } from '../lib/crew/mark-item'
 import {
@@ -14,6 +14,9 @@ import {
   pendingChangeWords,
   SAFE_NOT_ASSESSMENT,
   DANGER_TREE_NOTE,
+  importAskLines,
+  importKindsLine,
+  IMPORT_LATER,
   keepWords,
   keptLine,
   kindOutcomeWords,
@@ -88,8 +91,18 @@ export function CrewKindsSheet({ session, onClose }: { session: CrewSession; onC
   const hasTracks = here.has(TRACK_KIND)
   const hasMarks = kinds.some(isMarkKind)
 
-  const shareKind = async (kind: string) => {
+  const shareKind = async (which: string) => {
+    // "imported:<kind>": those of the kind brought in (arrived.ts), shared only by this.
+    const imported = which.startsWith(IMPORTED)
+    const kind = imported ? which.slice(IMPORTED.length) : which
     setBusy(kind)
+    if (imported) {
+      const out = await session.shareImported({ kind })
+      setBusy(null)
+      setConfirm(null)
+      setSaid((prev) => ({ ...prev, [kind]: { text: kindOutcomeWords(out), error: !out.ok } }))
+      return
+    }
     const out = await session.shareKind(kind)
     setBusy(null)
     setConfirm(null)
@@ -175,6 +188,7 @@ export function CrewKindsSheet({ session, onClose }: { session: CrewSession; onC
                 armed={armed}
                 said={said[kind]}
                 onShare={() => setConfirm(kind)}
+                onShareImported={() => setConfirm(`${IMPORTED}${kind}`)}
                 onArm={setArmed}
                 onStop={() => void stopKind(kind)}
               />
@@ -243,19 +257,70 @@ export function CrewKindsSheet({ session, onClose }: { session: CrewSession; onC
   return page ? createPortal(sheet, page) : sheet
 }
 
+/**
+ * The import's own result asks once (§16.9): the marks it brought, by kind
+ * with counts, only of kinds this crew app takes and only when sharing is
+ * possible on the deployment shown (session.importAsk; App shows this only
+ * for an ask it answered). Who will see them, what goes, that danger trees
+ * stay, and the plain line about a file a crew-mate made. Two answers:
+ * Share, or Not now; closing it any other way is Not now. Nothing goes
+ * before Share, and nothing of it ever goes by itself.
+ */
+export function CrewImportAskSheet({
+  session,
+  ask,
+  onDone,
+}: {
+  session: CrewSession
+  ask: ImportAsk
+  /** Closed: with what sharing came to, when it was shared. */
+  onDone: (said?: { text: string; error: boolean }) => void
+}) {
+  const total = ask.kinds.reduce((n, k) => n + k.count, 0)
+  const staying = ask.kinds.find((k) => isStayingType(kindSymbol(k.kind)))
+  const kinds = importKindsLine(ask.kinds.map((k) => ({ one: kindWord(k.kind), many: kindWords(k.kind), count: k.count })))
+  return (
+    <CrewShareConfirm
+      session={session}
+      title={total === 1 ? 'Share the mark you brought in with your crew?' : `Share the ${total} marks you brought in with your crew?`}
+      lines={[`From what you brought in: ${kinds}.`, ...importAskLines({ stays: !!staying, manyStaying: staying ? kindWords(staying.kind) : undefined })]}
+      action={total === 1 ? 'Share it' : `Share ${total}`}
+      cancel="Not now"
+      onCancel={() => onDone()}
+      onShare={async () => {
+        const out = await session.shareImported({ ids: ask.ids })
+        onDone({ text: kindOutcomeWords(out), error: !out.ok })
+      }}
+    />
+  )
+}
+
 /** New marks of a kind switched on are shared too (kinds.ts, KEEP_SHARING_NEW_MARKS): the session knows. */
 const keepsNew = (session: CrewSession) => session.keepsNewMarks
+
+/** A confirm for those of a kind brought in (arrived.ts): "imported:<kind>". */
+const IMPORTED = 'imported:'
 
 /** Not shared on this deployment, and can be: never shared, refused before, or shared on another deployment. */
 const toShare = (s: KindSummary) => s.unshared + s.refused + s.elsewhere
 
-function confirmTitle(kind: string, session: CrewSession): string {
+function confirmTitle(which: string, session: CrewSession): string {
+  if (which.startsWith(IMPORTED)) {
+    const kind = which.slice(IMPORTED.length)
+    return `Share ${countOf(session.kindSummary(kind).imported, `${kindWord(kind)} you brought in`, `${kindWords(kind)} you brought in`)}?`
+  }
+  const kind = which
   const n = toShare(session.kindSummary(kind))
   if (kind === TRACK_KIND) return `Share ${countOf(n, 'track', 'tracks')} with the crew?`
   return keepsNew(session) ? `Keep your ${kindWords(kind)} shared?` : `Share your ${kindWords(kind)} with the crew?`
 }
 
-function confirmLines(kind: string, session: CrewSession): string[] {
+function confirmLines(which: string, session: CrewSession): string[] {
+  if (which.startsWith(IMPORTED)) {
+    const kind = which.slice(IMPORTED.length)
+    return importAskLines({ stays: isStayingType(kindSymbol(kind)), manyStaying: kindWords(kind) }).filter((line) => line !== IMPORT_LATER)
+  }
+  const kind = which
   const summary = session.kindSummary(kind)
   const n = toShare(summary)
   if (kind === TRACK_KIND)
@@ -265,10 +330,23 @@ function confirmLines(kind: string, session: CrewSession): string[] {
       LONG_WAITS_MANY,
     ]
   const type = kindSymbol(kind)
-  return keepWords({ one: kindWord(kind), many: kindWords(kind), count: n, keepNew: keepsNew(session), stays: isStayingType(type), dangerTree: type === 'danger-tree' })
+  return keepWords({
+    one: kindWord(kind),
+    many: kindWords(kind),
+    count: n,
+    keepNew: keepsNew(session),
+    stays: isStayingType(type),
+    dangerTree: type === 'danger-tree',
+    imported: summary.imported,
+  })
 }
 
-function confirmAction(kind: string, session: CrewSession): string {
+function confirmAction(which: string, session: CrewSession): string {
+  if (which.startsWith(IMPORTED)) {
+    const kind = which.slice(IMPORTED.length)
+    return `Share ${countOf(session.kindSummary(kind).imported, kindWord(kind), kindWords(kind))}`
+  }
+  const kind = which
   if (kind === TRACK_KIND) return `Share ${countOf(toShare(session.kindSummary(kind)), 'track', 'tracks')}`
   return keepsNew(session) ? `Keep ${kindWords(kind)} shared` : `Share ${kindWords(kind)}`
 }
@@ -288,6 +366,8 @@ interface RowProps {
   armed: string | null
   said?: { text: string; error: boolean }
   onShare: () => void
+  /** Share those of the kind brought in (arrived.ts): never by themselves. */
+  onShareImported: () => void
   onArm: (id: string | null) => void
   onStop: () => void
 }
@@ -303,6 +383,7 @@ function standing(s: KindSummary): string {
   if (s.refused) parts.push(`${s.refused} refused by the crew app (why is on each one’s sheet)`)
   if (s.pending) parts.push(`${s.pending} ${s.pending === 1 ? 'goes' : 'go'} when you close ${s.pending === 1 ? 'its sheet' : 'their sheets'}`)
   if (s.unshared - s.pending > 0) parts.push(`${s.unshared - s.pending} not shared`)
+  if (s.imported) parts.push(`${s.imported} imported, not shared`)
   if (s.elsewhere) parts.push(`${s.elsewhere} shared on another deployment, not this one`)
   if (s.cant) parts.push(`${s.cant} can’t be shared`)
   if (s.notHere) parts.push(`${s.notHere} more shared that ${s.notHere === 1 ? 'isn’t' : 'aren’t'} on your map now`)
@@ -314,7 +395,7 @@ function standing(s: KindSummary): string {
   return parts.join(', ') || 'None shared'
 }
 
-function KindRow({ kind, first, heldAbove, summary, canKeep, pause, canShare, busy, armed, said, onShare, onArm, onStop }: RowProps) {
+function KindRow({ kind, first, heldAbove, summary, canKeep, pause, canShare, busy, armed, said, onShare, onShareImported, onArm, onStop }: RowProps) {
   const label = kindLabel(kind)
   const keepNew = summary.kept
   const live = summary.sent + summary.notListed + summary.waiting + summary.notConfirmed + summary.notHere + summary.retyped > 0
@@ -350,6 +431,11 @@ function KindRow({ kind, first, heldAbove, summary, canKeep, pause, canShare, bu
               : canKeep
                 ? `Keep ${many} shared…`
                 : `Share ${countOf(shareable, kindWord(kind), many)}…`}
+          </button>
+        )}
+        {summary.imported > 0 && (
+          <button className="btn" disabled={!canShare || busy} onClick={onShareImported}>
+            {summary.imported === 1 ? 'Share the one brought in…' : `Share the ${summary.imported} brought in…`}
           </button>
         )}
         {(live || keepNew) && (!summary.stays || keepNew) && (

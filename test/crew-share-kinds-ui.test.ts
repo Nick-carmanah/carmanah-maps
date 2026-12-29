@@ -133,7 +133,7 @@ describe('the one share screen', () => {
     const confirm = dialog()[1]
     expect(confirm.textContent).toContain('Keep your Hotspot marks shared?')
     expect(confirm.textContent).toContain(
-      'This shares the 2 Hotspot marks on your map now, and each new Hotspot mark you make here or bring in from a file, on this deployment, until you switch it off. It ends by itself when your deployment changes.',
+      'This shares the 2 Hotspot marks on your map now, and each new Hotspot mark you make here, on this deployment, until you switch it off. It ends by itself when your deployment changes.',
     )
     expect(confirm.textContent).toContain('Its name and notes stay on this phone')
     expect(confirm.textContent).toContain('A new name or note stays on this phone.')
@@ -154,7 +154,9 @@ describe('the one share screen', () => {
     await click(button('Keep Danger tree marks shared…'))
     await flush()
     const confirm = dialog()[1]
-    expect(confirm.textContent).toContain('Once the crew app has them, Danger tree marks aren’t taken off when you delete yours here or leave the crew. Anyone on the crew can mark one safe; only its maker takes one off.')
+    expect(confirm.textContent).toContain(
+      'Once the crew app has them, Danger tree marks aren’t taken off when you delete yours here or leave the crew, nor when your account is deleted: then they’re shown without your name. Anyone on the crew can mark one safe; only its maker takes one off.',
+    )
     expect(confirm.textContent).toContain('It isn’t a danger tree assessment: use the crew app’s assessment form for that.')
     expect(confirm.textContent).not.toContain('Deleting it here stops sharing it.')
   })
@@ -170,7 +172,9 @@ describe('the one share screen', () => {
     await click(stop())
     await flush()
     expect(mine()).toHaveLength(1)
-    expect(text()).toContain('New Danger tree marks won’t be shared. The 1 shared stay with the crew: anyone on it can mark one safe')
+    expect(text()).toContain(
+      'New Danger tree marks won’t be shared. The 1 shared stay with the crew, even after your account is deleted, then without your name: anyone on it can mark one safe',
+    )
   })
 
   it('a kind kept on another deployment reads as ended', async () => {
@@ -253,7 +257,7 @@ describe('a mark’s Crew part', () => {
     const { crew } = await part(pin('d1', 'danger-tree'))
     await act(async () => void (await crew.share(pin('d1', 'danger-tree'))))
     await flush()
-    expect(text()).toContain('aren’t taken off when you delete yours here or leave the crew. Anyone on the crew can mark one safe')
+    expect(text()).toContain('aren’t taken off when you delete yours here or leave the crew, nor when your account is deleted: then they’re shown without your name. Anyone on the crew can mark one safe')
     expect(text()).toContain('It isn’t a danger tree assessment')
     expect(text()).not.toContain('Deleting it stops sharing it with the crew too.')
     expect(button('Take it off for the crew')).toBeTruthy()

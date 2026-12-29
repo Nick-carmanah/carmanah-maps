@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Map as MlMap } from 'maplibre-gl'
 import type { CrewSession, CrewSessionOptions, CrewSnapshot, ShareView } from '../lib/crew/session'
 import { crewShareWanted } from '../lib/crew/wanted'
@@ -56,18 +56,26 @@ export function useCrew(map: MlMap | null) {
   const [ui, setUi] = useState<CrewPage | null>(null)
   const [session, setSession] = useState<CrewSession | null>(null)
   const [snap, setSnap] = useState<CrewSnapshot | null>(null)
+  // The session once there is one, or null once it is known there is none (the website, a guest, no script, a broken install).
+  const ready = useRef<{ promise: Promise<CrewSession | null>; done: (s: CrewSession | null) => void } | null>(null)
+  if (!ready.current) {
+    let done!: (s: CrewSession | null) => void
+    const promise = new Promise<CrewSession | null>((resolve) => (done = resolve))
+    ready.current = { promise, done }
+  }
 
   useEffect(() => {
     let live = true
     let made: CrewSession | null = null
     const stops: Array<() => void> = []
+    const none = () => ready.current?.done(null)
     // Folded away at build time in the website's build, the import with it.
     if (EMBEDDED || import.meta.env.DEV) {
       if (crewShareWanted()) {
         void import('../lib/crew/page').then(async (page) => {
           // After the page has started: never in the way of the map opening.
           const bridge = await page.crewBridge()
-          if (!live || !bridge) return
+          if (!live || !bridge) return none()
           const s = new page.CrewSession(bridge, crewSessionOptions(page))
           made = s
           stops.push(s.subscribe(() => setSnap(s.state)))
@@ -85,11 +93,13 @@ export function useCrew(map: MlMap | null) {
             () => document.removeEventListener('visibilitychange', visible),
           )
           void s.start()
+          ready.current?.done(s)
         }, () => {
           // The chunk didn't load (a broken install): no sharing, nothing else changes.
+          none()
         })
-      }
-    }
+      } else none()
+    } else none()
     return () => {
       live = false
       for (const stop of stops) stop()
@@ -130,6 +140,8 @@ export function useCrew(map: MlMap | null) {
     /** Things saved in the crew app and not sent yet: the count on ‹ Home. */
     appWaiting: snap?.status?.appWaiting ?? 0,
     viewFor,
+    /** The session once the sharing code is here (an import at launch can come first), or null where there is no sharing. */
+    whenReady: () => ready.current!.promise,
   }
 }
 

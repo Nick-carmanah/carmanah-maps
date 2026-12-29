@@ -446,6 +446,8 @@ export function copyToMyData(feature: ReferenceFeature, layerId: string, now = D
     layerId,
     coordinates: [...feature.coordinates],
     ...(feature.attributes ? { attributes: feature.attributes.map((a) => ({ ...a })) } : {}),
+    // A built-in pin's copy, not made with Mark or drawn here: never shared with the crew by itself (arrived.ts).
+    importedAt: now,
     createdAt: now,
     updatedAt: now,
   }

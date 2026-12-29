@@ -3,6 +3,7 @@
  * committing imports, and the read API for other modules.
  * Storage itself stays in store.ts.
  */
+import { arrivedBefore, markArrived } from './arrived'
 import { DEFAULT_LAYERS, type UserFeature } from './features'
 import { geojsonToImport } from './importers'
 import {
@@ -85,8 +86,14 @@ export function planMigration(
   return { layers, features: migrated, overlayResults }
 }
 
-/** Load layers and features, migrating old data on first run. */
+/** Load layers and features, migrating old data on first run. Things imported before UserFeature.importedAt existed get it (arrived.ts). */
 export async function loadMyData(): Promise<MyData> {
+  const data = await loadMyDataAsStored()
+  arrivedBefore(data.layers, data.features)
+  return data
+}
+
+async function loadMyDataAsStored(): Promise<MyData> {
   const [layers, features, done] = await Promise.all([
     listLayers(),
     listFeatures(),
@@ -115,8 +122,14 @@ export async function loadMyData(): Promise<MyData> {
   }
 }
 
-/** Save everything an import produced, atomically. */
+/**
+ * Save everything an import produced, atomically: the one place a file, a
+ * link or a QR code's things are saved. Each comes in marked as imported
+ * (arrived.ts), so a mark of a kind kept shared never goes to the crew by
+ * itself.
+ */
 export async function commitImport(result: ImportResult): Promise<void> {
+  markArrived(result.features, Date.now())
   await writeBatch({
     layers: result.layers,
     features: result.features,

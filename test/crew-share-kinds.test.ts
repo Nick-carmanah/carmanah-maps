@@ -595,7 +595,9 @@ describe('danger trees stay; anyone on the crew can mark one safe, and back', ()
     await made.crew.share(pin('d1', 'danger-tree'))
     const out = await made.crew.deleted(['d1'])
     expect(out).toEqual({ stopped: 0, waiting: 0, notConfirmed: 0, stayed: 1, stayedPending: 0 })
-    expect(deletedMarkWords(out)).toMatch(/danger-tree mark stays with the crew\. To take it off: Layers → Crew → Shared by you\./)
+    expect(deletedMarkWords(out)).toMatch(
+      /danger-tree mark stays with the crew, even after your account is deleted, then without your name\. To take it off: Layers → Crew → Shared by you\./,
+    )
     expect(made.calls('remove')).toBe(0)
     expect(made.mine()).toHaveLength(1)
   })
@@ -605,7 +607,9 @@ describe('danger trees stay; anyone on the crew can mark one safe, and back', ()
     await made.crew.shareKind('m:danger-tree')
     const out = await made.crew.stopKind('m:danger-tree')
     expect(out).toEqual({ stopped: 0, waiting: 0, notConfirmed: 0, stayed: 2, stayedPending: 0, elsewhere: 0 })
-    expect(stoppedKindWords(out, 'Danger tree marks')).toMatch(/New Danger tree marks won’t be shared\. The 2 shared stay with the crew: anyone on it can mark one safe/)
+    expect(stoppedKindWords(out, 'Danger tree marks')).toMatch(
+      /New Danger tree marks won’t be shared\. The 2 shared stay with the crew, even after your account is deleted, then without your name: anyone on it can mark one safe/,
+    )
     expect(made.calls('remove')).toBe(0)
     expect(made.mine()).toHaveLength(2)
     expect(made.crew.isKept('m:danger-tree')).toBe(false)
