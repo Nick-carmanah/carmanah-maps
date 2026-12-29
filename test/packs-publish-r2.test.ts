@@ -58,6 +58,8 @@ if (cmd === 'lsjson') {
   if (failing(key)) said(1, 'ERROR : ' + key + ': Failed to open: operation error S3: GetObject, https response error StatusCode: 500')
   // cat-empty: the read gives nothing and succeeds, as rclone 1.76.1 does for a file it doesn't find.
   else if (fails.includes('cat-empty')) {}
+  // cat-short: the read stops part way, and says it worked.
+  else if (fails.includes('cat-short') && fs.existsSync(at)) process.stdout.write(fs.readFileSync(at).subarray(0, 40))
   // Not there: nothing, and success.
   else if (fs.existsSync(at) && fs.statSync(at).isFile()) process.stdout.write(fs.readFileSync(at))
 } else if (cmd === 'copyto') {
@@ -66,6 +68,10 @@ if (cmd === 'lsjson') {
   else {
     fs.mkdirSync(path.dirname(path.join(root, key)), { recursive: true })
     fs.copyFileSync(args[0], path.join(root, key))
+    // STANDIN_MEANWHILE: a file that becomes catalog.json once a first upload is done, as if another
+    // publish finished meanwhile (used once: the file is moved).
+    const meanwhile = process.env.STANDIN_MEANWHILE
+    if (meanwhile && key !== 'catalog.json' && fs.existsSync(meanwhile)) fs.renameSync(meanwhile, path.join(root, 'catalog.json'))
   }
 } else said(1, 'stand-in: unknown command ' + cmd)
 `
@@ -157,6 +163,7 @@ beforeEach(() => {
   vi.stubEnv('STANDIN_LOG', log)
   vi.stubEnv('STANDIN_FAIL', '')
   vi.stubEnv('STANDIN_OLD', '')
+  vi.stubEnv('STANDIN_MEANWHILE', '')
   vi.spyOn(console, 'log').mockImplementation(() => {})
 })
 afterEach(() => void vi.restoreAllMocks())
@@ -192,63 +199,79 @@ describe('a bucket with no catalog.json yet', () => {
   })
 })
 
-describe('a catalog.json that is there but can’t be read: the publish stops, nothing is uploaded, and it stays as it was', () => {
-  const stops = (why: RegExp) => {
-    const before = readFileSync(inBucket('catalog.json'))
-    expect(() => publish.publishArea(publish.r2Target(), area())).toThrow(why)
-    expect(() => publish.publishArea(publish.r2Target(), area())).toThrow(/Nothing was published and it was left as it is, since a new one in its place would drop every map it lists/)
-    expect(uploads()).toEqual([])
-    expect(readFileSync(inBucket('catalog.json')).equals(before)).toBe(true)
-    expect(existsSync(inBucket('basemap/bc/b2.pmtiles'))).toBe(false)
-  }
+const BROKEN_ADVICE = /\. Nothing was published, and catalog\.json was left as it is\. Put it right \(or, if it should list nothing yet, delete it\), then publish again \(docs\/hosting-r2\.md §6\)\.$/
+const AGAIN_ADVICE = /\. Nothing was published\. Publish again; if it says the same each time, see docs\/hosting-r2\.md §6\.$/
 
+/** Every publish stops on this catalog, uploads nothing, and leaves catalog.json as it was. */
+function everyPublishStops(why: RegExp, advice: RegExp) {
+  const before = readFileSync(inBucket('catalog.json'))
+  const target = publish.r2Target()
+  for (const run of [() => publish.publishArea(target, area()), () => publish.publishPack(target, pack()), () => publish.removePack(target, 'earlier-pack')]) {
+    expect(run).toThrow(why)
+    expect(run).toThrow(advice)
+  }
+  expect(uploads()).toEqual([])
+  expect(readFileSync(inBucket('catalog.json')).equals(before)).toBe(true)
+}
+
+describe('a catalog.json that is there but can’t be read whole: every publish stops, nothing is uploaded, and it stays as it was', () => {
   it('empty (0 bytes)', () => {
     put('catalog.json', '')
-    stops(new RegExp(`^catalog\\.json in ${WHERE} is there, but couldn't be read: it is empty \\(0 bytes\\)\\.`))
-  })
-
-  it('there, but the read gives nothing and says it worked (as rclone 1.76.1 does for a file it can’t find)', () => {
-    put('catalog.json', JSON.stringify(EARLIER))
-    vi.stubEnv('STANDIN_FAIL', 'cat-empty')
-    stops(new RegExp(`couldn't be read: the listing says ${statSync(inBucket('catalog.json')).size} bytes, but rclone read 0\\.`))
-  })
-
-  it('there, and rclone says it couldn’t read it', () => {
-    put('catalog.json', JSON.stringify(EARLIER))
-    vi.stubEnv('STANDIN_FAIL', 'cat:catalog.json')
-    stops(/couldn't be read: rclone couldn't read it \(.*StatusCode: 500\)\./)
+    everyPublishStops(new RegExp(`^catalog\\.json in ${WHERE} is there, but couldn't be read whole: it is empty \\(0 bytes\\)\\.`), BROKEN_ADVICE)
   })
 
   it('not JSON: an error page, or cut short', () => {
     put('catalog.json', '<html><body>Error</body></html>')
-    stops(/couldn't be read: it isn't JSON\./)
+    everyPublishStops(/couldn't be read whole: it isn't JSON\./, BROKEN_ADVICE)
     put('catalog.json', JSON.stringify(EARLIER).slice(0, 80))
-    stops(/couldn't be read: it isn't JSON\./)
+    everyPublishStops(/couldn't be read whole: it isn't JSON\./, BROKEN_ADVICE)
   })
 
   it('JSON, but not a catalog', () => {
     put('catalog.json', '{"hello": "world"}')
-    stops(/couldn't be read: it isn't a catalog this tool can read \(.*not a Carmanah catalog\)\./)
+    everyPublishStops(/couldn't be read whole: it isn't a catalog this tool can read \(.*not a Carmanah catalog\)\./, BROKEN_ADVICE)
   })
 
-  it('a ready-made pack is not uploaded either', () => {
-    put('catalog.json', '')
-    expect(() => publish.publishPack(publish.r2Target(), pack())).toThrow(/is there, but couldn't be read: it is empty/)
-    expect(() => publish.removePack(publish.r2Target(), 'earlier-pack')).toThrow(/is there, but couldn't be read: it is empty/)
-    expect(uploads()).toEqual([])
-    expect(statSync(inBucket('catalog.json')).size).toBe(0)
+  it('an entry the app can’t read (a pack with a mistyped bbox): it would be lost, so nothing is written', () => {
+    const badPack = { ...EARLIER.packs[0], id: 'bad-pack', bbox: [-122, 50, -121] }
+    put('catalog.json', JSON.stringify({ ...EARLIER, packs: [...EARLIER.packs, badPack] }, null, 2))
+    everyPublishStops(/couldn't be read whole: packs\[1\] \("bad-pack"\) isn't an entry the app can read, and a catalog written from this one would lose it\./, BROKEN_ADVICE)
+  })
+
+  it('a list that isn’t a list ("packs": {}, or imagery that isn’t one)', () => {
+    put('catalog.json', JSON.stringify({ ...EARLIER, packs: {} }))
+    everyPublishStops(/couldn't be read whole: its "packs" isn't a list\./, BROKEN_ADVICE)
+    put('catalog.json', JSON.stringify({ ...EARLIER, sources: { ...EARLIER.sources, imagery: 'none' } }))
+    everyPublishStops(/couldn't be read whole: its "sources\.imagery" isn't a list\./, BROKEN_ADVICE)
+  })
+})
+
+describe('a catalog.json that couldn’t be read this time: every publish stops, nothing is uploaded, publishing again may work', () => {
+  it('the read gives nothing and says it worked (as rclone 1.76.1 does for a file it can’t find)', () => {
+    put('catalog.json', JSON.stringify(EARLIER))
+    vi.stubEnv('STANDIN_FAIL', 'cat-empty')
+    everyPublishStops(new RegExp(`^catalog\\.json in ${WHERE} is ${statSync(inBucket('catalog.json')).size} bytes, but rclone read 0 of them\\.`), AGAIN_ADVICE)
+  })
+
+  it('the read is cut short part way, and says it worked', () => {
+    put('catalog.json', JSON.stringify(EARLIER))
+    vi.stubEnv('STANDIN_FAIL', 'cat-short')
+    everyPublishStops(new RegExp(`^catalog\\.json in ${WHERE} is ${statSync(inBucket('catalog.json')).size} bytes, but rclone read 40 of them\\.`), AGAIN_ADVICE)
+  })
+
+  it('rclone says it couldn’t read it', () => {
+    put('catalog.json', JSON.stringify(EARLIER))
+    vi.stubEnv('STANDIN_FAIL', 'cat:catalog.json')
+    everyPublishStops(new RegExp(`^catalog\\.json in ${WHERE} couldn't be read: rclone said .*StatusCode: 500\\.`), AGAIN_ADVICE)
   })
 })
 
 describe('a listing that fails', () => {
-  it('of the bucket’s top: the publish stops before anything is uploaded; the catalog stays as it was', () => {
+  it('of the bucket’s top: every publish stops before anything is uploaded; the catalog stays as it was', () => {
     put('catalog.json', JSON.stringify(EARLIER))
     put('basemap/bc/b2.pmtiles', 'an older, different file')
     vi.stubEnv('STANDIN_FAIL', 'lsjson')
-    expect(() => publish.publishArea(publish.r2Target(), area())).toThrow(
-      new RegExp(`^Couldn't see whether ${WHERE} has a catalog\\.json yet \\(couldn't list ${WHERE}/: .*StatusCode: 500\\)\\. Nothing was published\\.$`),
-    )
-    expect(uploads()).toEqual([])
+    everyPublishStops(new RegExp(`^Couldn't see whether ${WHERE} has a catalog\\.json yet \\(couldn't list ${WHERE}/: .*StatusCode: 500\\)\\.`), AGAIN_ADVICE)
     expect(catalogIn()).toEqual(EARLIER)
     expect(readFileSync(inBucket('basemap/bc/b2.pmtiles'), 'utf8')).toBe('an older, different file')
   })
@@ -273,8 +296,7 @@ describe('a listing that fails', () => {
   it('an answer that isn’t a list of files is a failed listing too, never "nothing there"', () => {
     put('catalog.json', JSON.stringify(EARLIER))
     vi.stubEnv('STANDIN_FAIL', 'lsjson-garbage')
-    expect(() => publish.publishArea(publish.r2Target(), area())).toThrow(/^Couldn't see whether .* \(couldn't list .*: rclone's answer wasn't a list of files\)\. Nothing was published\.$/)
-    expect(uploads()).toEqual([])
+    everyPublishStops(/^Couldn't see whether .* \(couldn't list .*: rclone's answer wasn't a list of files\)\./, AGAIN_ADVICE)
     expect(catalogIn()).toEqual(EARLIER)
   })
 })
@@ -298,5 +320,103 @@ describe('a catalog.json that reads whole', () => {
       expect(upload.uploadOne(file, key)).toBe('uploaded')
       expect(readFileSync(inBucket(key), 'utf8')).toBe('made-up terrain')
     }
+  })
+})
+
+describe('what a publish doesn’t mean to change goes back exactly as it was', () => {
+  /** Made up, shaped as scripts/imagery writes it: fields the app's reading leaves out. */
+  const IMAGERY = {
+    area: 'bc', product: 's2-quarterly', period: '2026-q3', url: 'imagery/s2-quarterly/bc/2026-q3.pmtiles',
+    bounds: [-139, 48, -114, 60], minzoom: 0, maxzoom: 13, bytes: 1234, format: 'webp',
+    attribution: 'Made-up credit', licence: 'Made-up licence',
+  }
+  const FULL = {
+    format: 'carmanah-catalog',
+    version: 1,
+    updated: '2026-12-01T00:00:00Z',
+    note: { madeUp: ['a top-level key this tool doesn’t know'] },
+    sources: {
+      basemap: [src('basemap/bc/b1.pmtiles'), { ...src('basemap/yt/y1.pmtiles'), area: 'yt', extra: { kept: true } }],
+      terrain: [],
+      imagery: [IMAGERY],
+      hillshade: [{ unknown: 'kind of source' }],
+    },
+    packs: [
+      { ...EARLIER.packs[0], note: 'a field the app doesn’t read' },
+      { ...EARLIER.packs[0], id: 'second-pack', url: 'packs/second-pack/pack.json' },
+    ],
+  }
+  const text = (v: unknown) => JSON.stringify(v)
+  type Full = typeof FULL
+  const kept = (c: Full, before: Full) => {
+    expect(text(c.note)).toBe(text(before.note))
+    expect(text(c.sources.imagery)).toBe(text(before.sources.imagery))
+    expect(text(c.sources.hillshade)).toBe(text(before.sources.hillshade))
+    expect(text(c.sources.basemap.find((s) => s.area === 'yt'))).toBe(text(before.sources.basemap[1]))
+    expect(Object.keys(c)).toEqual(Object.keys(before))
+    expect(Object.keys(c.sources)).toEqual(Object.keys(before.sources))
+  }
+
+  it('an area, a pack and a removal, one after another', () => {
+    put('catalog.json', JSON.stringify(FULL, null, 2))
+    publish.publishArea(publish.r2Target(), area())
+    let c = catalogIn() as unknown as Full
+    kept(c, FULL)
+    expect(c.sources.basemap.map((s) => s.url)).toEqual(['basemap/bc/b2.pmtiles', 'basemap/yt/y1.pmtiles'])
+    expect(text(c.packs)).toBe(text(FULL.packs))
+
+    publish.publishPack(publish.r2Target(), pack())
+    c = catalogIn() as unknown as Full
+    kept(c, FULL)
+    expect(c.packs.map((p) => p.id)).toEqual(['made-up-pack', 'earlier-pack', 'second-pack'])
+    expect(text(c.packs.slice(1))).toBe(text(FULL.packs))
+
+    publish.removePack(publish.r2Target(), 'second-pack')
+    c = catalogIn() as unknown as Full
+    kept(c, FULL)
+    expect(c.packs.map((p) => p.id)).toEqual(['made-up-pack', 'earlier-pack'])
+    expect(text(c.packs[1])).toBe(text(FULL.packs[0]))
+    expect(c.updated).not.toBe(FULL.updated)
+  })
+})
+
+describe('the catalog is read again right before it is written', () => {
+  /** The same catalog with one more pack, as another publish would leave it. */
+  const withOther = () => ({ ...EARLIER, packs: [{ ...EARLIER.packs[0], id: 'other-pack', url: 'packs/other-pack/pack.json' }, ...EARLIER.packs] })
+
+  it('a publish that finishes meanwhile is kept', () => {
+    for (const run of ['area', 'pack'] as const) {
+      put('catalog.json', JSON.stringify(EARLIER))
+      const meanwhile = join(built, `meanwhile-${run}.json`)
+      writeFileSync(meanwhile, JSON.stringify(withOther()))
+      vi.stubEnv('STANDIN_MEANWHILE', meanwhile)
+      if (run === 'area') publish.publishArea(publish.r2Target(), area())
+      else publish.publishPack(publish.r2Target(), pack())
+      expect(existsSync(meanwhile), run).toBe(false)
+      const ids = catalogIn().packs.map((p) => p.id)
+      expect(ids, run).toContain('other-pack')
+      expect(ids, run).toContain('earlier-pack')
+    }
+  })
+
+  it('one that can’t be read by then: the files are up, the catalog isn’t changed, and publishing again finishes', () => {
+    put('catalog.json', JSON.stringify(EARLIER))
+    const meanwhile = join(built, 'meanwhile.json')
+    writeFileSync(meanwhile, '')
+    vi.stubEnv('STANDIN_MEANWHILE', meanwhile)
+    expect(() => publish.publishArea(publish.r2Target(), area())).toThrow(
+      new RegExp(
+        `^catalog\\.json in ${WHERE} is there, but couldn't be read whole: it is empty \\(0 bytes\\)\\. The files are uploaded, but catalog\\.json was not changed\\. ` +
+          `Publishing again skips the files already up and finishes, once catalog\\.json is put right \\(docs/hosting-r2\\.md §6\\)\\.$`,
+      ),
+    )
+    expect(uploads()).toEqual(['basemap/bc/b2.pmtiles', 'terrain/bc/v1.pmtiles'])
+    expect(statSync(inBucket('catalog.json')).size).toBe(0)
+    // Put right (here: the catalog as it was), then again: the archives are skipped, only the catalog goes up.
+    put('catalog.json', JSON.stringify(EARLIER))
+    publish.publishArea(publish.r2Target(), area())
+    expect(uploads()).toEqual(['basemap/bc/b2.pmtiles', 'terrain/bc/v1.pmtiles', 'catalog.json'])
+    expect(catalogIn().sources.basemap.map((s) => s.url)).toEqual(['basemap/bc/b2.pmtiles'])
+    expect(catalogIn().packs.map((p) => p.id)).toEqual(['earlier-pack'])
   })
 })

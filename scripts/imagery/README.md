@@ -177,13 +177,27 @@ use the commands the build printed, in this order:
    node scripts/packs/upload.ts "samples/bucket/imagery/s2-quarterly/bc/2026-q3.pmtiles" imagery/s2-quarterly/bc/2026-q3.pmtiles
    ```
 
-2. Then upload the catalog. If the pack builder also keeps a
-   `samples/bucket/catalog.json`, it's the same file: the imagery entry is
-   added to it.
+2. Then add the entry to the bucket's catalog. **Don't upload
+   `samples/bucket/catalog.json` over the bucket's `catalog.json`.** The
+   bucket's catalog lists the BC base map, terrain and any ready-made packs,
+   and publishing them (`scripts/packs/publish.ts`) updates the bucket's
+   copy only, never this local file. Uploaded over it, this file would drop
+   all of those from the live catalog.
 
-   ```bash
-   node scripts/packs/upload.ts samples/bucket/catalog.json catalog.json
-   ```
+   The imagery entry has to go into the bucket's own `catalog.json`, as it
+   is at that moment. There is no tool for that yet; until there is, by hand,
+   with no publish running meanwhile:
+
+   - Download the bucket's `catalog.json` (Cloudflare dashboard: **R2 →
+     carmanah-maps → Objects → catalog.json → Download**).
+   - Copy the new entry from `sources.imagery` in `samples/bucket/catalog.json`
+     into its `sources.imagery`, in place of any entry with the same `area`
+     and `product`. Change nothing else.
+   - Upload that downloaded file straight away:
+
+     ```bash
+     node scripts/packs/upload.ts <the downloaded catalog.json> catalog.json
+     ```
 
 3. Point the app at the file's public URL with `VITE_SATELLITE_PMTILES_URL`.
    It's a build setting, never in a committed `.env` (the repo is public):

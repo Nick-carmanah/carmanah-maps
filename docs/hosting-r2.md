@@ -366,19 +366,37 @@ node scripts/packs/publish.ts --area samples/packs/area-bc
 ```
 
 **The first publish** to a bucket with no `catalog.json` starts one. Every
-publish after that reads the catalog in the bucket and updates it.
+publish after that changes the catalog in the bucket as it is: only the
+entry it publishes, replaces or removes (and the `updated` time) changes;
+everything else in the file goes back exactly as it was, satellite imagery
+entries included. It reads the catalog before uploading anything, and again
+just before writing it, so a publish that finished meanwhile is kept.
 
 **If publish stops** because `catalog.json` is there but can't be read
-(empty, cut short, not a catalog), or because rclone can't list the bucket,
-it says why and stops there: nothing more is uploaded, and `catalog.json`
-stays as it is. It never puts a new catalog in place of one it couldn't
-read: that would drop every map the old one lists. If rclone couldn't reach
-the bucket, try again later. If the catalog itself is broken, look at it in
-the dashboard (**R2 → carmanah-maps → Objects → catalog.json**). If it
-should list nothing yet, delete it and publish again. If it listed maps,
-delete it and publish each of them again from the builder's output
-(`--area`, `--pack`): their files are already up and are skipped, and the
-new catalog lists them all.
+whole (empty, cut short, not a catalog, or with an entry or list the app
+couldn't read), or because rclone can't list the bucket, it says why and
+stops there: nothing more is uploaded, and `catalog.json` stays as it is.
+It never writes a catalog from one it couldn't read whole: that would drop
+what it couldn't read. If it stops after the uploads (the catalog became
+unreadable meanwhile), the files are up and `catalog.json` wasn't changed:
+publishing again skips the files and finishes.
+
+**To put it right.** If rclone couldn't reach the bucket, try again later.
+If the catalog itself is broken, look at it in the dashboard (**R2 →
+carmanah-maps → Objects → catalog.json**):
+
+- Publish named one entry or list: download the file, put that part right,
+  upload it with `node scripts/packs/upload.ts <file> catalog.json`, then
+  publish again.
+- It should list nothing yet: delete it and publish again.
+- It listed maps but can't be read at all: delete it, then publish the base
+  map, terrain and each pack again from the builder's output (`--area`,
+  `--pack`). Their files are already up and are skipped, and the new
+  catalog lists them. Satellite imagery (`sources.imagery`) isn't published
+  that way: add its entry back by hand, taken from `sources.imagery` in the
+  satellite build's `samples/bucket/catalog.json` (or from the broken file,
+  if that part can still be read), as
+  [scripts/imagery/README.md](../scripts/imagery/README.md) "Publish" says.
 
 Refresh rhythm: the vector archive monthly in fire season (OSM edits to
 roads and trails show up), terrain never. Keep the previous vector archive
@@ -413,11 +431,16 @@ the app saves small areas only, straight from OpenFreeMap
 which the deploy workflow (`.github/workflows/deploy.yml`) passes to its
 build:
 
-1. Open <https://github.com/Nick-carmanah/carmanah-maps> → **Settings** →
+1. Publish first (§6), and check the bucket from outside with
+   `npm run packs:check` without `--key` (§5). Only then set the variable:
+   set before the bucket has a catalog the app can read, the app says
+   "Hosted offline maps can’t be reached right now, so only small areas can
+   be saved", and saves small areas only.
+2. Open <https://github.com/Nick-carmanah/carmanah-maps> → **Settings** →
    **Secrets and variables** → **Actions** → **Variables** tab.
-2. **New repository variable**: name `VITE_PACKS_URL`, value the bucket's
+3. **New repository variable**: name `VITE_PACKS_URL`, value the bucket's
    public address ending in `/`, e.g. `https://pub-XXXX.r2.dev/`.
-3. The next deploy uses it. To deploy now: **Actions → Deploy to GitHub
+4. The next deploy uses it. To deploy now: **Actions → Deploy to GitHub
    Pages → Run workflow**.
 
 Not set, or empty: the site is built exactly as before, without hosted

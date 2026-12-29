@@ -147,7 +147,7 @@ describe('publish to a bucket folder', () => {
     writeFileSync(join(area, 'basemap', 'bc', 'b2.pmtiles'), 'b')
     writeFileSync(join(area, 'sources.json'), JSON.stringify({ basemap: [src('basemap/bc/b2.pmtiles')], terrain: [src('terrain/bc/v1.pmtiles')] }))
     publishArea(target, area)
-    const c = target.getCatalog()
+    const c = parseCatalog(target.getCatalog())
     expect(c.sources.basemap.map((s) => s.url)).toEqual(['basemap/bc/b2.pmtiles'])
     expect(c.sources.terrain.map((s) => s.url)).toEqual(['terrain/bc/v1.pmtiles'])
   })
