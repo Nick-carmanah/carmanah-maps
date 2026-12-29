@@ -14,7 +14,10 @@
  *    what its button showed (the tree's own button names the tree); E2, the
  *    tree's row in "Shared by you" is the tree's own; E4, a newer share
  *    being stopped is no "earlier version"; E5, a changed share not
- *    confirmed goes as one new share.
+ *    confirmed goes as one new share;
+ *  - and the review of da17044 (each against that head): F1, a tree that
+ *    replaces a plain share is one share, and its Stop stops all of it; F2,
+ *    a button whose share isn't here any more does nothing.
  *
  * Against the stand-in (dev/crew-share-standin.ts) through the real
  * wrapper. Fake time; everything made up.
@@ -285,5 +288,79 @@ describe('review of c5ab80e: a Stop acts on what its button showed', () => {
     made.crew.setFeatures([moved], [])
     expect(await made.crew.share(moved, undefined, undefined, A)).toMatchObject({ ok: true })
     expect(made.written.at(-1)!.replaces).toBeUndefined()
+  })
+})
+
+describe('review of da17044: a tree that replaces a plain share is one share', () => {
+  /** A Hotspot pin shared (H0, sent); no signal; given type Danger tree, its new version T names H0 (waiting). */
+  async function hotspotThenTree(silentT = false) {
+    const h = pin('my-pin', 'hotspot')
+    const made = await started(setup(), [h])
+    expect((await made.crew.share(h, undefined, undefined, A)).ok).toBe(true)
+    const h0 = [...made.store.records.values()][0]
+    await askNow(made)
+    made.standin.setMode('no-signal')
+    if (silentT) {
+      const passOn = made.raw.share
+      made.raw.share = (item: unknown) => ((item as { replaces?: string }).replaces === h0.id ? new Promise(() => {}) : passOn(item))
+    }
+    const tree = { ...h, symbol: 'danger-tree' }
+    made.crew.setFeatures([tree], [])
+    await vi.advanceTimersByTimeAsync(12_000)
+    const t = [...made.store.records.values()].find((r) => r.id !== h0.id)!
+    expect(t).toMatchObject({ replaces: h0.id, state: silentT ? 'sending' : 'waiting' })
+    return { made, tree, h0, t }
+  }
+  const nothingShared = (made: ReturnType<typeof setup>, feature: UserFeature) => {
+    for (const m of made.crew.mine().filter((x) => x.featureId === feature.id)) expect(m.state).not.toBe('sent')
+    const view = made.crew.view(feature)
+    if (view.kind === 'shared') expect(view.state).not.toBe('sent')
+  }
+  async function treeButton(made: ReturnType<typeof setup>, tree: UserFeature) {
+    await sheet(made, tree)
+    await tap('Take it off for the crew', 0)
+    await tap('Tap again: off for everyone')
+  }
+  async function nothingGoesAgain(made: ReturnType<typeof setup>) {
+    const writes = made.written.length
+    await vi.advanceTimersByTimeAsync(3 * LIST_EVERY_MS)
+    expect(made.written.length).toBe(writes)
+  }
+
+  it('F1: the tree’s button, remove(T) answering waiting: both come off together; nothing reads as shared; nothing goes again', async () => {
+    const { made, tree, h0, t } = await hotspotThenTree()
+    await treeButton(made, tree)
+    expect(made.removed).toEqual([t.id])
+    expect(made.store.records.get(h0.id)).toMatchObject({ state: 'removing' })
+    nothingShared(made, tree)
+    await nothingGoesAgain(made)
+  })
+
+  it('F1: the tree’s button with signal back and T still queued, remove(T) answering removed: both notes go; the crew has neither; nothing goes again', async () => {
+    const { made, tree, h0, t } = await hotspotThenTree()
+    made.standin.setMode('signal')
+    await treeButton(made, tree)
+    expect(made.removed).toEqual([t.id])
+    expect(made.store.records.has(h0.id)).toBe(false)
+    expect(made.standin.state.items.some((i) => i.id === h0.id)).toBe(false)
+    nothingShared(made, tree)
+    await nothingGoesAgain(made)
+  })
+
+  it('F1: the tree’s button with T never arrived, remove(T) answering gone: the next older, H0, is asked; the crew has neither; nothing goes again', async () => {
+    const { made, tree, h0, t } = await hotspotThenTree(true)
+    made.standin.setMode('signal')
+    await treeButton(made, tree)
+    expect(made.removed).toEqual([t.id, h0.id])
+    expect(made.standin.state.items.some((i) => i.id === h0.id)).toBe(false)
+    nothingShared(made, tree)
+    await nothingGoesAgain(made)
+  })
+
+  it('F2: a button whose share isn’t among the pin’s notes here any more: nothing is stopped, and it says so', async () => {
+    const { made, retyped, treeRec, newer } = await treeThenHotspot()
+    expect(await made.crew.stopMark(retyped.id, { byPerson: true, forId: 'no-such-note-1234' })).toMatchObject({ ok: false, message: 'It isn’t shared here any more.' })
+    expect(made.removed).toEqual([])
+    expect(made.store.records.has(treeRec.id) && made.store.records.has(newer.id)).toBe(true)
   })
 })

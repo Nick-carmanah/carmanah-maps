@@ -2233,16 +2233,19 @@ page.
    **Stopping or deleting a pin never takes off a danger tree the crew has
    unless the person asked for the tree itself.** When a danger tree has
    been given another type here and then shared again (as a new share: the
-   crew's tree stays), a Stop acts on what its button showed. The pin's
-   share's Stop (its sheet showing that share, or its row) stops only its
-   versions that aren't a type that stays, whatever their `remove(id)`
-   answers, and so does deleting the pin; the crew's tree, and the page's
-   note of it, stay. The tree's own button (the sheet showing the tree, as
-   it does while the other share is being stopped, or the tree's row in
-   "Shared by you", which reads "Take off for crew" whatever the pin's type
-   is now) takes the tree off: `remove(id)` names the tree, whatever state
-   the other share is in, and what is said is said of that call. Neither is
-   called "the earlier version" of the other. A pin that is a danger tree is
+   crew's tree stays), the pin has two shares. Two notes of a pin are one
+   share when one replaces the other, directly or through others (a mark
+   moved, or given another type, follows as a new version naming the one
+   before); otherwise they are separate shares. A Stop acts on the share
+   its button showed (its sheet, or its row in "Shared by you"): all its
+   versions, as for any mark (coming off together, the next older asked on
+   `gone`, none of it going again by itself), never a separate share of the
+   same pin; a button whose share isn't among the pin's notes here any
+   more does nothing and says so. Deleting the pin stops each share whose
+   newest version isn't a type that stays; the crew's tree, and the page's
+   note of it, stay. A row reads as its share: the tree's reads "Take off
+   for crew" whatever the pin's type is now. "The earlier version" is said
+   only of a note in the same share. A pin that is a danger tree is
    as before: its own "Take it off for the crew" takes the tree off, and
    deleting it leaves the tree with the crew.
 7. **A tree's condition.** A danger tree's item never changes. Its condition
