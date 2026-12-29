@@ -227,10 +227,52 @@ describe('a download that doesn’t start never says it did', () => {
     expect([...p.packDownloads.active.keys()]).toEqual(['k10000-ready'])
   })
 
+  it('a ready-made map whose name a paused download has: refused with the reason, the paused download untouched', async () => {
+    const p = await page()
+    const { onList } = await import('../src/lib/packs/manager')
+    const store = (await p.files.openSharedPackFiles())!
+    const cut = await p.download.planCut(
+      { id: 'k10000-20261118', name: 'Madeup Creek (K10000)', fireNumber: 'K10000', area: { rings: [EDGE.slice(0, -1)], bufferM: 0 } },
+      { url: `${BUCKET}basemap/bc/b1.pmtiles`, build: 'b1' },
+      { url: `${BUCKET}terrain/bc/v1.pmtiles`, version: 'v1' },
+    )
+    // A download of the area, paused part way: its job, and part of its first file.
+    await store.write('k10000-20261118/job.json', [JSON.stringify({ ...cut.job, state: 'paused', wasRunning: false })])
+    await store.write('k10000-20261118/basemap.pmtiles.part', [new Uint8Array([1, 2, 3, 4, 5])])
+    await p.packRegistry.refresh()
+    const before = [await (await store.read('k10000-20261118/job.json'))!.text(), await store.size('k10000-20261118/basemap.pmtiles.part')]
+    // A ready-made map the builder named the same way.
+    const ready = { ...cut, job: { ...cut.job, kind: 'whole' as const, name: 'Madeup Creek (ready-made)', files: cut.job.files.map((f) => ({ ...f })) } }
+    const listed = vi.fn()
+    await expect(onList((registered) => p.packDownloads.start(ready, () => (listed(), registered())))).rejects.toThrow(/in the list/)
+    expect(listed).not.toHaveBeenCalled()
+    expect([await (await store.read('k10000-20261118/job.json'))!.text(), await store.size('k10000-20261118/basemap.pmtiles.part')]).toEqual(before)
+    expect(p.packDownloads.active.size).toBe(0)
+  })
+
   it('an update with nothing to start (its step already spent) says so, and nothing says "Updating"', async () => {
     const p = await page()
     const old = await savedMap(p)
     expect(await p.packDownloads.startUpdate(old.id, SMALL)).toBe(false)
+  })
+})
+
+describe('a download that didn’t start can be tried again from the same panel', () => {
+  it('Download fails to start: the panel says why and offers Try again; tapping it downloads, area unchanged', async () => {
+    const p = await page()
+    await savedMap(p)
+    const { el, said } = await openSheet(p)
+    const download = await checkSize(el)
+    const start = vi.spyOn(p.packDownloads, 'start').mockRejectedValueOnce(new Error('This phone is full.'))
+    await download()
+    await vi.waitFor(() => expect(el.querySelector('section .offline-confirm')?.textContent).toContain('Couldn’t start the download: this phone is full.'))
+    expect(said.some((m) => /^Downloading /.test(m))).toBe(false)
+    const again = button(el.querySelector('section .offline-confirm')!, /^Try again$/)
+    expect(again).toBeDefined()
+    await act(async () => void again!.click())
+    await vi.waitFor(() => expect(said).toContain('Downloading Madeup Creek (K10000). It carries on if you close this.'))
+    expect(start).toHaveBeenCalledTimes(2)
+    await vi.waitFor(() => expect(p.packDownloads.active.size).toBe(0), { timeout: 15_000 })
   })
 })
 

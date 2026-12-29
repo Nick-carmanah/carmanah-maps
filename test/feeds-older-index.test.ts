@@ -10,7 +10,7 @@
  * test/helpers/fake-bcws.ts. Made-up fires.
  */
 import 'fake-indexeddb/auto'
-import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -117,5 +117,45 @@ describe('an index older than the phone’s copy changes nothing on the phone', 
     expect(again.status).toBe('current')
     expect(firstFireHa((await readFeed(firesSource))!.data)).toBe(180)
     expect(firstFireHa((await readFeedDay(firesSource, '2026-12-22'))!.data)).toBe(180)
+  })
+})
+
+describe('an older index still gives what the phone hasn’t got', () => {
+  it('a phone that fetched its fires itself, then reads an index checked a little before: the earlier day it doesn’t hold at all is taken', async () => {
+    const b = bucket()
+    await b.job(at('2026-12-21T20:00:00Z'), 121)
+    await b.job(at('2026-12-22T20:00:00Z'), 160)
+    // The bucket can't be reached: the phone asks BC Wildfire Service itself, and has today's fires only.
+    b.net.serving = 'down'
+    const direct = await refreshFeed(firesSource, { base: BASE, fetch: b.fetch, now: () => at('2026-12-22T20:30:00Z') })
+    await direct.earlierDays
+    expect(direct.copy?.from).toBe('direct')
+    expect(await readFeedDay(firesSource, '2026-12-21')).toBeNull()
+    // Back: the job's last index, checked before the phone's own copy.
+    b.net.serving = b.root
+    resetRefreshes()
+    const again = await refreshFeed(firesSource, { base: BASE, fetch: b.fetch, now: () => at('2026-12-22T20:40:00Z') })
+    expect(again.status).toBe('current')
+    expect(await again.earlierDays).toEqual(['2026-12-21'])
+    expect(firstFireHa((await readFeedDay(firesSource, '2026-12-21'))!.data)).toBe(121)
+    expect((await readFeed(firesSource))!.from).toBe('direct')
+  })
+})
+
+describe('a job clock far ahead doesn’t hold phones off', () => {
+  it('an index stamped three days ahead (a wrong clock on the job’s machine) isn’t kept as the newest seen: the next run’s copy is taken', async () => {
+    const b = bucket()
+    await b.job(at('2026-12-22T20:00:00Z'), 121)
+    const indexPath = join(b.root, 'feeds/fires/index.json')
+    writeFileSync(indexPath, readFileSync(indexPath, 'utf8').replace(/"checkedAt": "[^"]+"/, '"checkedAt": "2026-12-25T20:00:00Z"'))
+    await (await refreshFeed(firesSource, { base: BASE, fetch: b.fetch, now: () => at('2026-12-22T20:10:00Z') })).earlierDays
+    expect(firstFireHa((await readFeed(firesSource))!.data)).toBe(121)
+    // The clock right again: the next run, the fire grown.
+    await b.job(at('2026-12-22T21:00:00Z'), 180)
+    resetRefreshes()
+    const next = await refreshFeed(firesSource, { base: BASE, fetch: b.fetch, now: () => at('2026-12-22T21:10:00Z') })
+    await next.earlierDays
+    expect(next.status).toBe('updated')
+    expect(firstFireHa((await readFeed(firesSource))!.data)).toBe(180)
   })
 })

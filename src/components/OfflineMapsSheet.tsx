@@ -8,7 +8,7 @@ import { areaBbox, bboxRing, ringsFromGeoJSON, ringsHectares, type Bbox, type Lo
 import { loadCatalog, resolveUrl, sourceFor, PACKS_URL, type LoadedCatalog } from '../lib/packs/catalog'
 import { OFM_MAX_TILES, planCut, planSmall, planWhole, type AreaRequest, type PlannedDownload } from '../lib/packs/download'
 import { fireAreaWatch } from '../lib/packs/fire-watch'
-import { followText, keepTilesOf, noPerimetersText, UPDATE_LABEL, updateConfirmText, updateRequest, type FireAreaState } from '../lib/packs/follow'
+import { followText, keepTilesOf, keptBesideLineOf, noPerimetersText, UPDATE_LABEL, updateConfirmText, updateRequest, type FireAreaState } from '../lib/packs/follow'
 import { isFresh, whenLabel } from '../lib/feeds/age'
 import type { PackManifest } from '../lib/packs/manifest'
 import { onList, packDownloads, type SmallSources } from '../lib/packs/manager'
@@ -39,8 +39,9 @@ type Choice = 'fire' | 'area' | 'view'
 type Check =
   | { state: 'idle' }
   | { state: 'checking' }
-  | { state: 'cut'; planned: PlannedDownload; partial: boolean }
-  | { state: 'small'; tiles: number; estimate: number }
+  /** `failed`: Download was tapped and the download didn't start, and why: the same panel, to try again. */
+  | { state: 'cut'; planned: PlannedDownload; partial: boolean; failed?: string }
+  | { state: 'small'; tiles: number; estimate: number; failed?: string }
   /** Download tapped: being put on the list (a second tap starts nothing). */
   | { state: 'starting' }
   | { state: 'error'; message: string }
@@ -101,7 +102,7 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
       }
     },
     () =>
-      `${packRegistry.packs.length}/${packRegistry.jobs.length}/${[...packDownloads.active.values()].map((d) => `${d.id}:${d.progress.done}:${d.progress.waiting}`).join()}` +
+      `${packRegistry.packs.length}/${packRegistry.jobs.length}/${[...packDownloads.active.values()].map((d) => `${d.id}:${d.progress.done}/${d.progress.total}:${d.progress.waiting}`).join()}` +
       `/${[...packDownloads.updatePlans].map(([id, p]) => `${id}:${p.state}`).join()}`,
   )
 
@@ -218,7 +219,9 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
       if (!store) throw new Error('This browser can’t keep offline maps.')
       // Held for this update while it is planned; checked again when it starts.
       const id = await packDownloads.pickUpdateId(pack.id, state.fireNumber)
-      const req: AreaRequest = { id, ...updateRequest(pack, state), keep: await keepTilesOf(store, pack) }
+      // What this map's line keeps beside it goes with the update from now on: it holds even if this map is deleted before the update is complete.
+      const keptBeside = await keptBesideLineOf(store, pack)
+      const req: AreaRequest = { id, ...updateRequest(pack, state), keep: await keepTilesOf(store, pack), ...(keptBeside.length ? { keptBeside } : {}) }
       const planned = await planFor(req)
       if (planned.state === 'error') throw new Error(planned.message)
       packDownloads.setUpdatePlan(pack.id, {
@@ -338,7 +341,8 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
       setCheck({ state: 'idle' })
       onNotify(`Downloading ${r.name}. It carries on if you close this.`)
     } catch (err) {
-      setCheck({ state: 'error', message: `Couldn’t start the download: ${lowerFirst(plainError(err))}` })
+      // The same size panel, saying why, with Download to try again: no need to change the area first.
+      setCheck({ ...sized, failed: `Couldn’t start the download: ${lowerFirst(plainError(err))}` })
       onNotify(plainError(err), true)
     }
   }
@@ -539,7 +543,14 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
             )}
             {check.state === 'checking' && <p className="offline-note">Working out the size…</p>}
             {check.state === 'starting' && <p className="offline-note">Starting the download…</p>}
-            {check.state === 'error' && <p className="offline-note warn">{check.message}</p>}
+            {check.state === 'error' && (
+              <>
+                <p className="offline-note warn">{check.message}</p>
+                <button className="btn primary wide" disabled={!request()} onClick={() => void checkSize()}>
+                  Check size again
+                </button>
+              </>
+            )}
             {(check.state === 'cut' || check.state === 'small') && (
               <div className="offline-confirm">
                 <div>
@@ -552,8 +563,9 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
                     : `About ${formatMB(check.estimate)} · ${check.tiles.toLocaleString()} tiles from the map server`}
                 </div>
                 {check.state === 'cut' && check.partial && <div className="muted">Part of this area is outside the hosted maps; that part will need signal.</div>}
+                {check.failed && <div className="warn">{check.failed}</div>}
                 <button className="btn primary wide" onClick={() => void download()}>
-                  Download
+                  {check.failed ? 'Try again' : 'Download'}
                 </button>
               </div>
             )}

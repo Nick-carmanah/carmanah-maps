@@ -1,7 +1,7 @@
 import type { FileStore } from '../storage/files'
 import type { PackArea } from './area.ts'
-import { packIdFor, type PackManifest } from './manifest.ts'
-import { MANIFEST_FILE, packRegistry, type PackRegistry } from './registry'
+import { packIdFor, parseManifest, type PackManifest } from './manifest.ts'
+import { JOB_FILE, MANIFEST_FILE, packRegistry, type PackRegistry } from './registry'
 import {
   defaultDeps,
   downloadSmallArea,
@@ -171,7 +171,11 @@ export class PackDownloads {
    * is on the list: the one it was planned with, or a free one if that has
    * been taken since (a map updated or downloaded under it meanwhile, or
    * downloading under it now). A ready-made map's name is its own: if it is
-   * downloading, or saved, it doesn't start.
+   * downloading, saved, or its folder holds a download the list shows
+   * (paused, failed or interrupted, this map's or another's), it doesn't
+   * start, and that folder is left exactly as it is. A job file the list
+   * wouldn't show (empty, broken, naming another folder: a first write cut
+   * short) is no download: it starts, over it (folderHolds).
    */
   private async claimId(job: { id: string; name: string; fireNumber?: string; kind?: PackJob['kind'] }): Promise<string> {
     const store = await this.store()
@@ -180,11 +184,20 @@ export class PackDownloads {
     if (job.kind === 'whole') {
       if (this.active.has(job.id) || this.starting.has(job.id)) throw new Error(`${job.name} is already downloading.`)
       this.starting.add(job.id)
-      // Any download that could finish it would be on the list: checked above.
-      if ((await store.size(`${job.id}/${MANIFEST_FILE}`).catch(() => null)) !== null) {
+      // Any download that could finish it, or write a job there, would be on the list: checked above.
+      const holds = await folderHolds(store, job.id)
+      if (holds !== 'nothing listed') {
         this.starting.delete(job.id)
-        throw new Error(`${job.name} is already saved.`)
+        throw new Error(
+          holds === 'a map'
+            ? `${job.name} is already saved.`
+            : holds === 'a download'
+              ? `A download in the list has the same name as ${job.name}: resume or delete it there first.`
+              : `Couldn’t check whether ${job.name} is already on this ${store.backend === 'native' ? 'phone' : 'browser'}: reading its folder failed. Try again.`,
+        )
       }
+      // What is there is nothing the list shows: a job file cut short, and parts no listed download can carry on.
+      await clearUnlisted(store, job.id)
       return job.id
     }
     const taken = this.taken(listed)
@@ -371,6 +384,7 @@ export class PackDownloads {
         ...(job.bufferKm != null ? { bufferKm: job.bufferKm } : {}),
         ...(job.areaHa != null ? { areaHa: job.areaHa } : {}),
         ...(job.keep ? { keep: job.keep } : {}),
+        ...(job.keptBeside ? { keptBeside: job.keptBeside } : {}),
       }
       return this.run(
         id,
@@ -419,6 +433,51 @@ export class PackDownloads {
       if (job?.wasRunning && job.state !== 'failed') void this.resume(job.id, small)
     }
   }
+}
+
+/**
+ * What a map's folder holds, as the offline maps list would show it (./registry.ts):
+ * a map (a pack.json that reads, naming this folder), a download (a job.json
+ * that reads, naming this folder), nothing the list shows (no such files, or
+ * ones that are empty, broken or name another folder), or not known (reading
+ * a file there failed).
+ */
+async function folderHolds(store: FileStore, id: string): Promise<'a map' | 'a download' | 'nothing listed' | 'not known'> {
+  const read = async (name: string): Promise<unknown> => {
+    let blob: Blob | null
+    try {
+      blob = await store.read(`${id}/${name}`)
+    } catch {
+      return NOT_READ
+    }
+    if (!blob) return null
+    try {
+      return JSON.parse(await blob.text())
+    } catch {
+      return null
+    }
+  }
+  const manifest = await read(MANIFEST_FILE)
+  if (manifest === NOT_READ) return 'not known'
+  try {
+    if (manifest && parseManifest(manifest).id === id) return 'a map'
+  } catch {
+    // Not a map the list shows.
+  }
+  const job = await read(JOB_FILE)
+  if (job === NOT_READ) return 'not known'
+  return (job as { id?: unknown } | null)?.id === id ? 'a download' : 'nothing listed'
+}
+const NOT_READ = Symbol('not read')
+
+/**
+ * Before a ready-made map downloads into a folder that holds nothing the list
+ * shows: partial files there belong to no download anyone can carry on (its
+ * job file was cut short), so they go, and the download starts clean. Its own
+ * job file is written over as it starts.
+ */
+async function clearUnlisted(store: FileStore, id: string): Promise<void> {
+  for (const name of await store.list(id)) if (name.endsWith('.part')) await store.remove(`${id}/${name}`)
 }
 
 /** Ask the browser not to clear website storage under pressure (no-op in the app). */

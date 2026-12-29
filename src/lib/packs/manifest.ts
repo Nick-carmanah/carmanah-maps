@@ -34,6 +34,12 @@ export interface PackFile {
   attribution: string
 }
 
+/** A map kept beside an update's line, as it was then: the same id and date are the same map (ids come back; ./follow.ts). */
+export interface KeptMap {
+  id: string
+  created: string
+}
+
 export interface PackManifest {
   format: typeof PACK_FORMAT
   version: typeof PACK_VERSION
@@ -66,6 +72,12 @@ export interface PackManifest {
    * replaces, removed once this one is complete (./follow.ts).
    */
   replaces?: string
+  /**
+   * An update: the maps kept beside the line of the map it replaces, as they
+   * were when this update was planned, so it keeps them whatever happens to
+   * that map before this one is complete (./follow.ts).
+   */
+  keptBeside?: KeptMap[]
 }
 
 export interface CatalogSource {
@@ -200,7 +212,18 @@ export function parseManifest(raw: unknown): PackManifest {
     attribution: typeof m.attribution === 'string' ? m.attribution.slice(0, 1000) : '',
     madeBy: m.madeBy === 'app' ? 'app' : 'builder',
     ...(isPackId(m.replaces) && m.replaces !== m.id ? { replaces: m.replaces } : {}),
+    ...(Array.isArray(m.keptBeside) ? { keptBeside: keptMaps(m.keptBeside) } : {}),
   }
+}
+
+/** A list of kept maps read without trusting it: entries that aren't one are left out; at most 200. */
+export function keptMaps(list: unknown[]): KeptMap[] {
+  return list
+    .flatMap((k) => {
+      const e = k as Record<string, unknown> | null
+      return e && isPackId(e.id) && typeof e.created === 'string' && e.created.length <= 40 ? [{ id: e.id, created: e.created }] : []
+    })
+    .slice(0, 200)
 }
 
 function source(raw: unknown, what: string): CatalogSource {
