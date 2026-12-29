@@ -390,11 +390,11 @@ describe('small', () => {
     expect(made.crew.state.drawnMarks.length).toBeGreaterThan(0)
   })
 
-  it('(was missing) a change note isn’t dropped as gone by a run without the tree while the page still shows the tree', async () => {
-    const { made, mine, id } = await withMyTree()
+  it('(was missing; since R2) a danger trees’ run stamped ahead, then a later server run of the rest without my tree: the later run stands (gone), whatever the times say', async () => {
+    const { made, id } = await withMyTree()
     made.standin.crewMateMarks(id, 'safe')
     await askNow(made)
-    // A danger trees' run as of later than any run asked after (the crew app's clock ahead), the rest's broken.
+    // A danger trees' run as of later than any run asked after (a clock ahead), the rest's broken.
     made.standin.state.breakAtPage = 3
     made.listAs(async (ask) => {
       const page = await made.realList(ask)
@@ -402,7 +402,7 @@ describe('small', () => {
     })
     await askNow(made)
     expect((await made.crew.changeCondition(id, 'danger')).ok).toBe(true)
-    // The rest's run whole from the server, without my tree (newer than the rest's run held, older than the danger trees').
+    // The rest's run whole from the server, without my tree, asked later.
     made.standin.state.breakAtPage = 0
     made.listAs(async (ask) => {
       if (isDangerRun(ask)) throw new Error('not had')
@@ -410,9 +410,7 @@ describe('small', () => {
       return { ...page, items: page.items.filter((i) => i.id !== id) }
     })
     await askNow(made)
-    expect(made.crew.state.list!.items.some((i) => i.id === id)).toBe(true)
-    expect(made.crew.pendingChange(id)).toBeDefined()
-    expect(made.crew.conditionShownFor(made.crew.view(mine) as Shared)).toBe('danger')
+    expect(made.crew.state.list!.items.some((i) => i.id === id)).toBe(false)
   })
 
   it('(was missing) "up to date" after a deployment change and after stop: no timer of before says anything', async () => {

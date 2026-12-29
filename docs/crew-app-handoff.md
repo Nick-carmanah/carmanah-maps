@@ -1723,10 +1723,14 @@ none of them:
   tracks from the danger trees' run alone; a newer type the script names
   asked for with a switch off; the first list on opening beginning with the
   danger trees' run; another origin or another deployment between pages.
-- `test/crew-list-newer-run.test.ts` (jsdom, §16.9 item 9): a held run
-  never replaced by an older one (the danger trees' run, for the person's
-  own tree and a crew-mate's, and the rest's run); a kept copy with no time
-  never newer than a server run; the own tree's time from the run its word
+- `test/crew-list-newer-run.test.ts` and `test/crew-list-kept-copy.test.ts`
+  (jsdom, §16.9 item 9): a held run not replaced by an older kept copy that
+  names no more (the danger trees' run, for the person's own tree and a
+  crew-mate's, and the rest's run); a type switched on with no signal drawn
+  from the kept copy, every tree by its newest word; a later server run
+  taking the held run's place whatever the times say; a run of before a
+  deployment change let go; "asking" said only while an ask is going or
+  due; a kept copy with no time never newer than a server run; the own tree's time from the run its word
   came from; a run naming no deployment hiding nothing; "up to date" by the
   run's age as drawn and off as a kept copy comes; own trees from a cut run;
   a sheet or a wait ended unwanted in the longer wait.
@@ -2308,18 +2312,26 @@ page.
      sooner ask). Each run proves something only about what it named: the
      danger-tree run settles changes of danger trees and takes off only
      danger trees; the other run, when it doesn't name danger trees, does
-     neither for them. When both runs have a danger tree (with nothing
-     switched off the other run names no types, so they come twice), the
-     page reads it from the newer run: the later `asOf`; with none to tell
-     them apart (or the same), your server's over your kept copy, then the
-     run asked later; whoever shared it (the person's own danger trees
-     too). A change of a tree is settled only when what the page then
-     shows of it is that change. For one deployment (a run that names none
-     counts as the same), a whole run takes the place of the run of its
-     kind the page holds only when it is newer: an older one (your kept
-     copy of before, say) changes nothing shown, removes nothing and
-     settles nothing, and the ask counts as answered. The sheet of the
-     person's own tree gives the time of the run its word came from. Nothing is said of tracks or of other
+     neither for them. A danger tree is read by the newest word the page
+     was given of it (with nothing switched off the other run names no
+     types, so trees come twice): of two runs, the one asked later when it
+     came from your server, whatever the times say; one from your kept copy
+     only when its `asOf` is later than the other's, and with no time to
+     tell, never over one from your server. A crew-mate's tree is read only
+     from runs that named danger trees, the person's own from any run (they
+     come in every run), whichever run is otherwise shown; a tree goes only
+     when a newer run that would have carried it comes uncut without it. A
+     change of a tree is settled only when what the page then shows of it
+     is that change. For one deployment (a run that names none counts as
+     the same), a whole run from your server always takes the place of the
+     run of its kind the page holds; one from your kept copy does too,
+     unless it is older and the run held named everything it names: then it
+     changes nothing shown, removes nothing and settles nothing, and the
+     ask counts as answered. So a type switched on with no signal is drawn
+     from the kept copy, older or not, and the page says it shows the copy
+     on the phone, as of its time. A run asked before the deployment
+     changed is let go, whatever it names. The sheet of the person's own
+     tree gives the time of the run its word came from. Nothing is said of tracks or of other
      kinds of mark (none shared, say) until a whole run that named them is
      held: the danger trees' run says nothing of them. The first whole and the second broken:
      danger trees as the first says, the rest as before, and the page says
@@ -2328,13 +2340,11 @@ page.
      judged as the line is drawn (older than that, with its time, or as
      from before when it had none; from the crew app's kept copy, with its
      time, said as soon as a later ask's run of them comes from it). The first broken and the second whole: the second stands for
-     everything it named (when newer than the run held). The drawing order is the page's (danger trees not
+     everything it named (unless refused, above). The drawing order is the page's (danger trees not
      marked safe first). No danger-tree run when both its switches are off,
-     or when the script's `markTypes` leaves danger trees out; the run of
-     them from before is then let go once a run of the rest newer than it
-     is held, and the person's own trees are read from the newer run that
-     carried them, whichever that is (they come in every run), and from the
-     older too where the newer came cut.
+     or when the script's `markTypes` leaves danger trees out; each tree is
+     still read by its newest word (above), and a newer run that came cut
+     takes none away.
    - **Limits.** The page reads at most 20,000 entries in one run, more
      than a deployment holds (your side caps a deployment's marks so a whole
      run always fits, refusing the next share as `full`, in words); past
@@ -2365,7 +2375,9 @@ page.
      proves nothing by its absence. A change of a tree is settled only by a
      run asked after it that asked for danger trees. With no signal the
      script answers its kept copy the same way, pages and all
-     (`fromServer: false`), so the crew's marks still draw after a reopen.
+     (`fromServer: false`): after a reopen the crew's marks draw from it,
+     and so does a type switched on with no signal; no danger tree there
+     reads with an older word than the newest the page was given.
    - **A list given the old way** (crew-mates' mark entries without
      `geojson`): tracks as before; for marks the page says plainly that this
      crew app can't list crew-mates' marks yet and draws none of them, with
