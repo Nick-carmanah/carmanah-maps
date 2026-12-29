@@ -86,6 +86,24 @@ import { useCrew, type Crew } from './hooks/useCrew'
 
 /** A note about tracks shared with the crew: up long enough to read. */
 const CREW_TOAST_MS = 8000
+
+/**
+ * Shared marks just deleted from the person's map stop being shared too
+ * (docs/crew-app-handoff.md §16.9): said at once, then what the stop came to,
+ * only as far as it is known. `before`: what was said about deleted tracks,
+ * kept in front.
+ */
+function stopDeletedMarks(crew: Crew | null, featureIds: string[], toast: (m: string, e?: boolean, ms?: number) => void, before: string | null): void {
+  const session = crew?.session
+  const ui = crew?.ui
+  if (!session || !ui || !session.marksSharedOf(featureIds)) return
+  const lead = before ? `${before} ` : ''
+  toast(`${lead}Asking the crew app to stop sharing the deleted marks…`, false, CREW_TOAST_MS)
+  void session.deleted(featureIds).then((out) => {
+    const words = ui.deletedMarkWords(out)
+    if (words) toast(`${lead}${words}`, out.notConfirmed > 0, CREW_TOAST_MS)
+  })
+}
 import { HomeLink } from './components/HomeLink'
 import { CREW_PREFIX, crewShareId, isCrewId } from './lib/crew/ids'
 import { boundsOfPositions } from './lib/geo'
@@ -588,10 +606,11 @@ export default function App() {
       setUserFeatures((prev) => prev.filter((f) => !gone.has(f.id)))
       setEditingLayerId(null)
       setEditingId((cur) => (cur && gone.has(cur) ? null : cur))
-      // Tracks in it shared with the crew stay with the crew: said as far as it is known.
+      // Tracks in it shared with the crew stay with the crew; its marks stop. Said as far as it is known.
       const crewNow = crewRef.current
       const said = crewNow?.ui && crewNow.session ? crewNow.ui.deletedShareWords(crewNow.session.sharesOf(featureIds)) : null
       if (said) showToastRef.current(said, false, CREW_TOAST_MS)
+      stopDeletedMarks(crewNow, featureIds, showToastRef.current, said)
     },
     [],
   )
@@ -934,6 +953,8 @@ export default function App() {
       void handleFeatureDelete(id).then(
         () => {
           if (said) showToastRef.current(said, false, CREW_TOAST_MS)
+          // A shared mark stops being shared with it.
+          stopDeletedMarks(crewRef.current, [id], showToastRef.current, said)
         },
         () => showToastRef.current("Couldn't delete it: the phone didn't take the change. Try again.", true),
       )
@@ -941,11 +962,17 @@ export default function App() {
     [handleFeatureDelete],
   )
 
-  // A crew-mate's track whose sheet is open and that leaves the list (they stopped sharing, another deployment): the sheet closes, for good.
+  // A crew-mate's track or mark whose sheet is open and that leaves the list (they stopped sharing, another deployment): the sheet closes, for good.
   const crewDrawn = crew.snap?.drawn
+  const crewMarks = crew.snap?.drawnMarks
   useEffect(() => {
-    if (isCrewId(editingId) && !(crewDrawn ?? []).some((d) => `${CREW_PREFIX}${d.item.id}` === editingId)) setEditingId(null)
-  }, [editingId, crewDrawn])
+    if (
+      isCrewId(editingId) &&
+      !(crewDrawn ?? []).some((d) => `${CREW_PREFIX}${d.item.id}` === editingId) &&
+      !(crewMarks ?? []).some((d) => `${CREW_PREFIX}${d.item.id}` === editingId)
+    )
+      setEditingId(null)
+  }, [editingId, crewDrawn, crewMarks])
 
   /** Put away the sheets a tap on the tool bar can find open beside it (phone on its side). */
   const closeOtherSheets = useCallback(() => {
@@ -954,6 +981,29 @@ export default function App() {
     setHeatOpen(null)
     setSendAreaOpen(false)
   }, [])
+
+  /**
+   * Pins Mark's Undo is taking away: its sheet closes before the pin is
+   * gone, and until it is, the pin isn't finished either (a kind kept shared
+   * with the crew must never send it).
+   */
+  const [undoing, setUndoing] = useState<ReadonlySet<string>>(() => new Set())
+  const undoMark = useCallback(
+    async (id: string) => {
+      setUndoing((prev) => new Set(prev).add(id))
+      try {
+        await handleFeatureDelete(id)
+        stopDeletedMarks(crewRef.current, [id], showToastRef.current, null)
+      } finally {
+        setUndoing((prev) => {
+          const next = new Set(prev)
+          next.delete(id)
+          return next
+        })
+      }
+    },
+    [handleFeatureDelete],
+  )
 
   // Mark: one tap saves a pin, then asks what it is (src/hooks/useMark.tsx).
   const markTools = useMark({
@@ -967,7 +1017,7 @@ export default function App() {
       setUserFeatures((prev) => [...prev, feature])
     },
     changeFeature: handleFeatureChange,
-    removeFeature: handleFeatureDelete,
+    removeFeature: undoMark,
     removeLayers: removeEmptyLayers,
     showLayer: (id) => {
       const layer = layersRef.current.find((l) => l.id === id)
@@ -989,6 +1039,14 @@ export default function App() {
     },
     notify: showToast,
   })
+  // Share with crew by kind: the person's things, and which are open in a
+  // sheet (a mark of a kind kept shared goes once it is finished).
+  const markingPinId = markTools.pinId
+  const crewSession = crew.session
+  useEffect(() => {
+    crewSession?.setFeatures(userFeatures, [editingId, markingPinId, ...undoing].filter((id): id is string => !!id))
+  }, [crewSession, userFeatures, editingId, markingPinId, undoing])
+
   // Its sheet makes way for whatever opens over the map (the hook hears each
   // one open) and for My Maps, which the map closes into.
   const closeMark = markTools.close
@@ -1644,7 +1702,9 @@ export default function App() {
           if (isCrewId(editingId)) {
             const id = crewShareId(editingId)
             const drawn = crew.snap?.drawn.find((d) => d.item.id === id)
-            return drawn && crew.ui ? <crew.ui.CrewTrackSheet drawn={drawn} onClose={() => setEditingId(null)} /> : null
+            if (drawn && crew.ui) return <crew.ui.CrewTrackSheet drawn={drawn} onClose={() => setEditingId(null)} />
+            const mark = crew.snap?.drawnMarks.find((d) => d.item.id === id)
+            return mark && crew.ui ? <crew.ui.CrewMarkSheet drawn={mark} onClose={() => setEditingId(null)} /> : null
           }
           const builtIn = reference.feature(editingId)
           if (builtIn) {

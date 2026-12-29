@@ -118,3 +118,108 @@
 .crew-swatch-casing {
   stroke: var(--crew-casing);
 }
+
+/* Sharing by kind (CrewKinds.tsx): the share screen, a mark's Crew part, the Crew layer's switch per kind. */
+.crew-share-entry {
+  padding: 4px 12px 8px;
+}
+
+.crew-share-entry .btn {
+  min-height: 44px;
+}
+
+.crew-more-link {
+  align-self: flex-start;
+  border: none;
+  background: none;
+  color: var(--text-link);
+  text-decoration: underline;
+  padding: 6px 0;
+  min-height: 44px;
+  font-size: 14px;
+}
+
+.crew-kind-icon {
+  flex: none;
+  display: inline-block;
+  width: 28px;
+  height: 28px;
+}
+
+.crew-kind-row {
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.crew-kinds {
+  max-height: 85vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.crew-kinds-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.crew-kinds-scroll {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.crew-kinds-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.crew-kind {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+  border-top: 1px solid var(--divider-strong);
+}
+
+.crew-kind-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.crew-kind-name {
+  font-weight: 700;
+  font-size: 15px;
+}
+
+/* A crew-mate's mark: their symbol in their colour's ring, as on the map. */
+.crew-mark-ring {
+  border: 3px solid;
+  border-radius: 50%;
+  padding: 2px;
+  width: 34px;
+  height: 34px;
+  box-sizing: border-box;
+}
+
+.crew-mark-name {
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.crew-mark-notes {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  line-height: 1.4;
+}

@@ -9,6 +9,17 @@ import { readOwnerPref, writeOwnerPref } from '../lib/storage/prefs'
 
 /** This person's choice for the Crew layer on the map: on unless switched off. */
 const LAYER_PREF = 'crew-layer'
+/** Crew-mates' mark types (symbols) this person switched off on the map: a JSON list. */
+const MARKS_OFF_PREF = 'crew-layer-marks-off'
+
+function readMarksOff(): string[] {
+  try {
+    const list = JSON.parse(readOwnerPref(MARKS_OFF_PREF) ?? '[]') as unknown
+    return Array.isArray(list) ? list.filter((k): k is string => typeof k === 'string').slice(0, 500) : []
+  } catch {
+    return []
+  }
+}
 
 type CrewPage = typeof import('../lib/crew/page')
 
@@ -42,6 +53,9 @@ export function useCrew(map: MlMap | null) {
             store: page.ownerShareStore,
             layerOn: readOwnerPref(LAYER_PREF) !== 'off',
             saveLayerOn: (on) => writeOwnerPref(LAYER_PREF, on ? 'on' : 'off'),
+            marksOff: readMarksOff(),
+            saveMarksOff: (off) => writeOwnerPref(MARKS_OFF_PREF, JSON.stringify(off)),
+            kindStore: page.ownerKindStore,
             newId,
           })
           made = s
@@ -74,19 +88,22 @@ export function useCrew(map: MlMap | null) {
 
   // The Crew layer on the map, under the person's own things.
   const drawn = snap?.drawn
+  const drawnMarks = snap?.drawnMarks
   useEffect(() => {
     if (!map || !drawn || !ui) return
-    return ui.drawCrewWhenReady(map, drawn)
-  }, [map, drawn, ui])
+    return ui.drawCrewWhenReady(map, drawn, drawnMarks ?? [])
+  }, [map, drawn, drawnMarks, ui])
   useEffect(() => {
     if (!map || !ui) return
     return () => ui.removeCrew(map)
   }, [map, ui])
 
-  /** What a saved track's sheet says about sharing it; null when it can't be shared here. */
+  /** What a saved track's or a mark's sheet says about sharing it; null when it can't be shared here (a mark, when the crew app takes tracks only). */
   const viewFor = useCallback(
     (feature: UserFeature): ShareView | null =>
-      session && snap && ui && ui.isShareableTrack(feature) ? session.view(feature) : null,
+      session && snap && ui && (ui.isShareableTrack(feature) || (ui.isMark(feature) && (session.takesMarks || session.hasShareOf(feature.id))))
+        ? session.view(feature)
+        : null,
     // snap is here because the view changes with it.
     [session, snap, ui],
   )

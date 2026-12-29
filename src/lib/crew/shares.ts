@@ -1,6 +1,7 @@
 /**
- * Which of this person's own tracks they shared with the crew, and under
- * which ids: all the map page keeps about sharing (docs/owner-data.md).
+ * Which of this person's own tracks and marks they shared with the crew, and
+ * under which ids: all the map page keeps about sharing (docs/owner-data.md),
+ * with the kinds they keep shared (kinds.ts, `crew-kinds`).
  *
  * One record per share, in the person's own database (`kv`, key
  * `crew-share/<share id>`), so it goes with them when the crew app removes
@@ -9,6 +10,7 @@
  * and kept in the page's memory only.
  */
 import { deleteCached, getKvGroup, setCached } from '../store'
+import { isSymbolKeyShaped } from '../symbol-set'
 import { cleanId, field, isRecord, opaqueKey } from './untrusted'
 
 export const SHARES_KEY = 'crew-share'
@@ -29,14 +31,18 @@ export type ShareState = 'sending' | 'waiting' | 'sent' | 'removing' | 'stopping
 const STATES: readonly ShareState[] = ['sending', 'waiting', 'sent', 'removing', 'stopping']
 
 export interface ShareRecord {
-  /** The id the track was shared under (a UUID this page made). */
+  /** The id the track or mark was shared under (a UUID this page made). */
   id: string
-  /** The track in My Data; '' for one shared from elsewhere whose removal is waiting. */
+  /** The track or mark in My Data; '' for one shared from elsewhere whose removal is waiting. */
   featureId: string
+  /** 'mark' for a mark; a note without it is a track's (every note before marks could be shared). */
+  kind?: 'mark'
+  /** A mark's type when it was shared (a symbol key, '' for a plain pin): its name in "Shared by you" once it is gone. */
+  symbol?: string
   /** The phone's clock when Share was tapped. */
   sharedAt: number
   state: ShareState
-  /** The track's line when it was shared (item.ts trackFingerprint). */
+  /** The track's line, or the mark as the crew sees it, when it was shared (trackFingerprint, markFingerprint). */
   fingerprint: string
   /** "Share this version": the share this one replaces, taken off once this one is sent. */
   replaces?: string
@@ -63,9 +69,13 @@ export function readShareRecord(raw: unknown): ShareRecord | null {
   if (!STATES.includes(state as ShareState) || typeof fingerprint !== 'string') return null
   const replaces = cleanId(field(raw, 'replaces'))
   const crewKey = opaqueKey(field(raw, 'crewKey'))
+  const kind = field(raw, 'kind')
+  if (kind !== undefined && kind !== 'mark') return null
+  const symbol = field(raw, 'symbol')
   return {
     id,
     featureId,
+    ...(kind === 'mark' ? { kind, symbol: typeof symbol === 'string' && (symbol === '' || isSymbolKeyShaped(symbol)) ? symbol : '' } : {}),
     sharedAt,
     state: state as ShareState,
     fingerprint,

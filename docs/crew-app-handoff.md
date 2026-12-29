@@ -1316,7 +1316,8 @@ position: only what the person chooses to share.
 
 This section is our half, built against a stand-in for your script
 (§16.6). The join below was agreed between the two masters on 2026-12-26:
-any change to it goes through both.
+any change to it goes through both. Sharing marks as well as tracks (§16.9)
+is a proposal to add to it, not agreed yet.
 
 ### 16.1 The script and when it loads
 
@@ -1328,7 +1329,7 @@ any change to it goes through both.
   only in this build (the website build hasn't even got the loader). It stays
   for the life of the page.
 - **What it defines:** `window.carmanahCrew` with `version: 1` and the six
-  calls below, before its `load` event. It may run timers and listen for
+  calls below, before its `load` event (and, proposed in §16.9, `kinds`). It may run timers and listen for
   signal and visibility; it draws nothing and touches only its own storage.
 - **Missing, failed, too slow (10 s), another version, or a call missing:**
   no sharing anywhere on the page (no button, no layer, no count), and
@@ -1471,8 +1472,9 @@ never retried by itself:
   version**: a new id, and the old one comes off only once the new one is
   confirmed; if taking the old one off fails, the sheet says the earlier
   version is still shared, with a way to stop it. A track still recording
-  isn't a saved track, so it has no button. Pins, areas and drawn lines have
-  none.
+  isn't a saved track, so it has no button. Drawn lines and areas have
+  none. A mark (a pin) has the same Crew part when your script takes marks
+  (§16.9), and whenever it has a share note.
 - **The Crew layer**, under Layers after the built-in layers: "Crew tracks"
   with a switch (on unless the person switches it off), its "as of" time
   always shown (from the app, or "the crew app's copy on this phone, as of
@@ -1566,6 +1568,30 @@ half, 2026-12-27; passed to the crew app's master):
   each answer. The page paces its calls so it can't spin, but every event
   costs a round of asking.
 
+**Open points on marks** (§16.9, raised 2026-12-28, for the crew app's
+side; nothing on your side is assumed):
+
+- Is the mark item in §16.9 what your server should take, and refuse? The
+  limits there (500 marks per person per deployment, counted apart from
+  tracks; 16 KB of JSON text per mark; a name of 120 characters, notes of
+  2,000) are ours to start from, yours to set.
+- A mark's name and notes are text one person typed, shown to others. Can
+  a first version with marks carry them? If not, a way to say so on the
+  bridge (`markText: false`, say) lets the page send `""` for both and say
+  so before anything is shared.
+- A mark made where the person stands, shared a moment later, tells the
+  crew where they were then. Does that change your privacy wording or store
+  answers (Nick's to declare)? The page says it on screen before any mark is
+  shared.
+- When a shared mark changes with no signal, the page takes back the
+  version it shared that hasn't gone yet (`remove(id)` on a share still in
+  `waiting()`) and queues the new one, so crew-mates never get two. This
+  needs `remove(id)` to cancel a share still on its way (the point above).
+- Will your phone's copy of the list hold crew-mates' marks, so they show
+  with no signal? The page draws what `get()` answers, one at a time.
+- Whether your own pages show crew marks; if they do, by the same symbol
+  keys (docs/symbols.md), which never change meaning.
+
 ### 16.7 Tested
 
 - `test/crew-share-item.test.ts`: the item's shape (exactly six
@@ -1612,6 +1638,24 @@ half, 2026-12-27; passed to the crew app's master):
   "<name>'s track", and this section's wording.
 - `test/crew-layer-map.test.ts`: where the layer sits, the tap order, one look
   per person.
+- `test/crew-share-kinds.test.ts` (§16.9), against the stand-in: a script that
+  says which kinds it takes and one that doesn't (tracks only, nothing of a
+  mark reaches it, marks shared before still shown and never proven gone by
+  its list); share one mark (exactly the six properties, plain text, photos
+  never); a kind (tracks now and never later; a kind of mark kept shared, a
+  new one only once its sheet closes, another kind's never; the rule switched
+  off); a recording never; no signal then signal; stop one (stays stopped),
+  stop a kind, with no signal; edits (a new version, the old one off once
+  sent, one never sent taken back, a refused change said and not resent);
+  deletes (stopped, waiting, not confirmed, a track untouched); the proof
+  rules for marks; "full" holding the rule; the Crew layer's switch per kind;
+  hostile marks; and `carmanahMapsRemovePerson` taking the kinds with the
+  person.
+- `test/crew-share-kinds-ui.test.ts` (jsdom): the share screen (only the
+  kinds there are, with counts; tracks only; the plain words before a kind is
+  kept shared; the rule off; all tracks; stop a kind in two taps), a mark's
+  Crew part, a crew mark's sheet (their words as text, read-only), and the
+  Crew layer's switches.
 - `test/embedded-build.test.ts`: this build asks for no script or stylesheet
   outside its own files except `/capacitor.js` and `/crew-share.js`, and has
   none of the stand-in. `test/notices.test.ts`: the website build has no
@@ -1638,4 +1682,166 @@ Content-Security-Policy; hours-long waits on a real phone.
 - Whether crew tracks print in "Send this area as a map". If yes, they are
   drawn without names.
 
-The Crew layer is view-only until then; both are small additions.
+The Crew layer is view-only until then; both are small additions. The same
+two questions stand for crew-mates' marks.
+
+On sharing by kind (§16.9), asked 2026-12-28:
+
+- Does a kind of mark switched on keep sharing each new one until it is
+  switched off (built so, `KEEP_SHARING_NEW_MARKS = true`), or share only
+  what exists at the tap (the same switch set to `false`)?
+- Marks brought in from a file into a kind kept shared are shared too (built
+  so: the kind is "my hotspots on the map", wherever they came from). Or
+  only marks made on the phone?
+- A shared mark's change goes to the crew by itself when its sheet closes
+  (proposed and built), or only with "Share this version" as for tracks?
+- Deleting a shared mark stops sharing it (proposed and built), or the crew
+  keeps it, as for a deleted track?
+
+### 16.9 Sharing by kind: marks as well as tracks (a proposal)
+
+Nick asked on 2026-12-28 to share "in layers": tracks (all or one),
+hotspots, danger trees and the other marks. This is the map page's half,
+built against the stand-in. The change to the join below is a proposal to
+your side: nothing of it is fixed until both masters agree, and a script of
+version 1 as first agreed keeps working for tracks.
+
+**What the page does**
+
+- **One "Share with crew" screen**, from Layers → Crew → *Share with crew…*
+  and from *Share more with crew…* under the Crew part of a track's or a
+  mark's sheet. It lists only the kinds the person has, with counts: Tracks,
+  then each mark type they have (in the Mark sheet's order, then any other
+  symbol by its name). Each row says how its things stand ("3 shared, 1
+  waiting for signal, 2 not shared"). It says who will see it (your
+  `audience`), what is sent for a track and for a mark, that photos aren't,
+  and that with no signal they wait in the crew app. Drawn lines and areas,
+  and pins whose picture came in a file (it lives on this phone only),
+  aren't listed, and the screen says so. There is no share button per kind
+  anywhere else.
+- **One item is the building block.** Every mark's sheet has the Crew part a
+  track's has: Share with crew (who will see it and what is sent, first), how
+  it stands, Stop sharing in two taps. All of a kind is that, for each item
+  of the kind, one after another.
+- **Tracks never share by themselves.** *Share N tracks…* shares the finished
+  tracks the person has at the tap that aren't shared. A track being
+  recorded isn't one of the person's saved things (it lives in the recorder
+  until it is saved) and is never shared; a track saved later is shared only
+  when the person shares it. Where the person is now is never shared.
+- **A kind of mark kept shared.** *Keep Hotspot marks shared…* first says,
+  every time, in plain words: it shares the ones on the map now and each new
+  one, made here or brought in from a file, until it is switched off; what
+  is sent, not the photos; that a change goes when its sheet closes and
+  deleting one stops it; that a mark made where you stand shows the crew
+  where you were when you made it; that with no signal they wait in the crew
+  app. A new mark of a kind kept shared goes once the person has finished
+  with it, never while its Mark sheet or its own sheet is open, so Mark's
+  Undo or a type changed in the sheet never sends a wrong one; until then
+  its sheet says *Shared when you close this*, with *Don't share this one*. A
+  mark stopped on its own sheet stays stopped while the kind stays kept.
+  *Stop sharing these* (two taps) switches the kind off and stops every one
+  of it. A refusal that holds for the rest (`full`, `not-on-a-crew`,
+  `not-allowed`, `unavailable`) is said once and nothing more is shared by
+  itself until something changes; a refusal of one mark is said on that mark
+  and it isn't sent again in that version.
+- **Not confirmed by Nick yet.** Whether a kind kept shared shares new ones
+  is one switch, `KEEP_SHARING_NEW_MARKS` in `src/lib/crew/kinds.ts`. Set to
+  `false`, a kind shares what exists at the tap (*Share 2 Hotspot marks…*),
+  the screen says new ones aren't shared by themselves, and a setting stored
+  by a build with it on is ignored.
+- **A shared mark that changes** (moved, retyped, renamed, its notes) goes to
+  the crew as it is now once its sheet closes, as a new version under a new
+  id: the crew keeps the version before until the new one is confirmed sent,
+  then it comes off, as *Share this version* does for a track (§16.4). A
+  version not sent yet is taken back first (`remove(id)`), so the crew never
+  gets two. A change your app refuses is said on the mark, with *Share this
+  version*, and isn't sent again by itself. Tracks keep §16.4's rule.
+- **A shared mark that is deleted** stops being shared: a mark says
+  something is there, and deleted it no longer does. What the page says is
+  only what is known: *Deleted, and stopped sharing it with the crew* only
+  when `remove()` answered `removed` (or `gone` on the deployment it was
+  shared on); *Stopping … when it has signal* while your app holds the
+  removal; otherwise *Stopping sharing it isn't confirmed, so the crew may
+  still have it*, with the share kept under Shared by you to stop again. A
+  deleted track stays with the crew until it is stopped, as before.
+- **Proof** is §16.4's, for marks as for tracks: `removed` anywhere, `gone`
+  only on the deployment the share was made on, a list proves a share gone
+  only when it is from the server, whole, asked after the change, for the
+  same `crewKey`, with `waiting()` read whole. A list from a script that
+  doesn't take marks carries none, so it says nothing of a mark: a mark
+  shared before keeps its Crew part and its row, never marked missing.
+- **Receiving.** Layers → Crew has a switch per kind of crew-mates' mark
+  there is (*Crew: Hotspot · 2 shared*, *Crew: Danger tree*), beside Crew
+  tracks, so a person can show crew danger trees without everyone's tracks;
+  each choice is kept per person (`crew-layer-marks-off`). A crew mark is the
+  same symbol an own mark of that type has, in a ring of its person's colour
+  (their tracks' colour), with their name under it from zoom 11, drawn just
+  under the person's own pins; a tap opens it with the built-in pins' rank.
+  Its sheet: *<who>'s Hotspot*, where, when it was marked and shared, its
+  name and notes as plain text (never a link, never markup), read-only. Only
+  the types switched on are fetched, one `get()` at a time, newest first, by
+  §16.2's rules; the newest 500 are drawn. Nothing of anyone else's is
+  stored.
+- **What the page keeps**, per person (owner-data.md): a share note per mark
+  as per track (`crew-share/<id>`, with `kind: "mark"` and its type), and the
+  kinds kept shared (`kv` `crew-kinds`: since when, and the marks stopped one
+  by one). Both go with `carmanahMapsRemovePerson` (tested).
+
+**The join, proposed: additive**
+
+1. **`kinds`** on `window.carmanahCrew`: `["track", "mark"]`. A script without
+   it (version 1 as first agreed) takes tracks only. The page reads it once,
+   when the script has loaded. It never hands a mark to a script without
+   `"mark"` (refused on the page as `not-valid`), offers none, and draws none.
+   `version` stays `1`.
+2. **The item of kind `"mark"`**, through the same `share(item)`:
+
+   ```json
+   {
+     "id": "<UUID the page made>",
+     "kind": "mark",
+     "madeAt": "2026-08-02T18:00:00.000Z",
+     "geojson": {
+       "type": "Feature",
+       "geometry": { "type": "Point", "coordinates": [-120.61, 50.41] },
+       "properties": {
+         "kind": "mark",
+         "symbol": "hotspot",
+         "name": "Made-up name",
+         "notes": "Made-up notes.\nA second line.",
+         "markedAt": "2026-08-02T17:58:00.000Z",
+         "v": 1
+       }
+     }
+   }
+   ```
+
+   One Feature, a Point `[lon, lat]` rounded to 5 decimals, no height.
+   Properties exactly these six. `symbol` is the mark's type: a symbol key
+   (lower-case letters and digits in words joined by single hyphens, 2 to 64
+   characters; field symbols and NWCG ones, docs/symbols.md; a key is
+   forever, and one your app doesn't know is kept as it is) or `""` for a
+   plain pin. `name` one line, at most 120 characters; `notes` at most 2,000
+   characters with their line breaks; neither has a control character other
+   than a line break in notes. `markedAt` is when the mark was made on the
+   phone, `madeAt` when it was shared; both ISO UTC with milliseconds and `Z`,
+   from 2020 to a day ahead. No photo, attribute, colour, layer or height.
+   The page checks all of it before anything is sent, and a mark that
+   doesn't fit says why on its sheet (a name or notes too long are not cut).
+3. **`list()`**: a mark's entry also carries `symbol`, the same value, so the
+   page can offer a switch per type and fetch only the types switched on.
+   Anything there that isn't the shape of a key is drawn as a plain pin.
+4. **`get(id)`** answers `{ id, kind: "mark", geojson }` for a mark, checked
+   as strictly as a file being imported; words are cleaned and cut (names
+   120 characters, notes 2,000 and 60 lines).
+5. **`waiting()`** entries carry `kind: "mark"` for marks. Refusals are the
+   same codes; `full` for marks counted apart from tracks.
+
+The stand-in plays all of this (`dev/crew-share-standin.ts`): `kinds`, mark
+items checked as above, 500 marks per person, made-up crew-mates' marks, and
+*An older crew app: tracks only* on `/crew-standin.html` for a script
+without `kinds`.
+
+**Not in this proposal:** photos (they stay on the phone), drawn lines and
+areas, pins whose picture came in a file, crew marks on printed maps or kept
+as copies (§16.8).

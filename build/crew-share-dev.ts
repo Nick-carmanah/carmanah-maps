@@ -53,7 +53,9 @@ export const STANDIN_PAGE_HTML = `<!doctype html>
 <h2>What the crew app does</h2>
 <p><select id="mode"></select> <select id="code"></select></p>
 <p><button id="key">Change crewKey (another deployment)</button></p>
+<p><label><input type="checkbox" id="v1"> An older crew app: tracks only (no <code>kinds</code>; takes effect when the map next opens)</label></p>
 <p><button id="send">Send what is waiting now</button><button id="add">A crew-mate shares a track</button></p>
+<p><button id="addmark">A crew-mate shares a mark</button> <select id="marksym"><option value="hotspot">Hotspot</option><option value="danger-tree">Danger tree</option><option value="hazard">Hazard</option><option value="">Plain pin</option></select></p>
 <p>Other things waiting in the crew app (the Home count): <button id="less">−</button><span id="other"></span><button id="more">+</button></p>
 <p><button id="reset">Start again</button></p>
 <p><a href="/">Open the map</a></p>
@@ -71,6 +73,7 @@ export const STANDIN_PAGE_HTML = `<!doctype html>
     const s = read()
     mode.value = s.mode || 'signal'
     code.value = s.refuseCode || 'full'
+    document.getElementById('v1').checked = !!s.tracksOnly
     document.getElementById('other').textContent = ' ' + (s.otherWaiting || 0) + ' '
     const h = JSON.parse(localStorage.getItem(HANDOFF) || 'null')
     document.getElementById('who').textContent = h ? 'Signed in as ' + h.ownerId + ', crewShare: ' + h.crewShare : 'Signed out: the map runs as guest, with no sharing.'
@@ -83,6 +86,16 @@ export const STANDIN_PAGE_HTML = `<!doctype html>
     write({ me: { label: owner === 'dev-b' ? 'Person B (stand-in)' : 'Person A (stand-in)', key: 'standin-' + (owner || 'guest') }, items: s.items })
   }
   mode.onchange = () => write({ mode: mode.value })
+  document.getElementById('v1').onchange = (e) => write({ tracksOnly: e.target.checked })
+  document.getElementById('addmark').onclick = () => {
+    const s = read(); const items = s.items || []; const n = items.length + 1
+    const symbol = document.getElementById('marksym').value
+    const now = new Date().toISOString()
+    const lon = Math.round((-120.6 + Math.random() * 0.03) * 1e5) / 1e5, lat = Math.round((50.4 + Math.random() * 0.02) * 1e5) / 1e5
+    items.push({ id: 'standin-addedmark-' + Date.now(), kind: 'mark', by: { label: 'Crew-mate ' + n + ' (stand-in)', key: 'standin-added-' + n }, sharedAt: now, madeAt: now,
+      geojson: { type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties: { kind: 'mark', symbol, name: 'Stand-in mark ' + n, notes: 'Made up for the stand-in.', markedAt: now, v: 1 } } })
+    write({ items })
+  }
   code.onchange = () => write({ refuseCode: code.value })
   document.getElementById('key').onclick = () => { const s = read(); write({ crewKey: 'standin-key-' + Date.now() }) }
   document.getElementById('send').onclick = () => {

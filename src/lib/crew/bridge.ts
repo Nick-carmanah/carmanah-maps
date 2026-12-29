@@ -19,6 +19,8 @@ import { EMBEDDED } from '../embedded'
 import { crewShareWanted } from './wanted'
 export { crewShareWanted } from './wanted'
 import { checkCrewTrack, type CrewItem, type CrewTrackShape } from './item'
+import { checkCrewMark, type CrewMarkItem, type CrewMarkShape } from './mark-item'
+import { isSymbolKeyShaped } from '../symbol-set'
 import { cleanId, cleanText, count, field, isoTime, isRecord, listOf, opaqueKey } from './untrusted'
 
 /** The crew app's script, at a fixed address, never one read from data. */
@@ -33,6 +35,16 @@ export const CREW_CALL_MS = 10_000
 export const CREW_LOAD_MS = 10_000
 /** The optional event on `window` when something changed. */
 export const CREW_CHANGE_EVENT = 'carmanahcrewchange'
+
+/**
+ * The kinds of item this page can share and draw. A script says which it
+ * takes with `kinds` on the bridge (§16.9, a proposal); a script without it
+ * is one of version 1 as first agreed, and takes tracks only.
+ */
+export const ITEM_KINDS = ['track', 'mark'] as const
+export type ItemKind = (typeof ITEM_KINDS)[number]
+/** What a script without `kinds` takes. */
+export const V1_KINDS: ReadonlySet<ItemKind> = new Set<ItemKind>(['track'])
 
 /** Refusals the join defines; anything else the app says is `unavailable`. */
 export const REFUSAL_CODES = ['unavailable', 'not-on-a-crew', 'too-big', 'not-allowed', 'gone', 'not-valid', 'full'] as const
@@ -105,8 +117,10 @@ export interface CrewStatus {
 
 export interface CrewListItem {
   id: string
-  /** 'track' today; others are kept open for later and not drawn. */
+  /** 'track' or 'mark'; others are kept open for later and not drawn. */
   kind: string
+  /** A mark's type, from its header: a symbol key, or '' for a plain pin (and for anything that isn't a mark). */
+  symbol?: string
   by: { label: string; key: string; me: boolean }
   sharedAt: number | null
   madeAt: number | null
@@ -123,11 +137,10 @@ export interface CrewList {
   skipped: number
 }
 
-export interface CrewBody {
-  id: string
-  kind: 'track'
-  track: CrewTrackShape
-}
+export type CrewBody = { id: string; kind: 'track'; track: CrewTrackShape } | { id: string; kind: 'mark'; mark: CrewMarkShape }
+
+/** One `share(item)`: a track (item.ts) or a mark (mark-item.ts). */
+export type ShareItem = CrewItem | CrewMarkItem
 
 export interface WaitingEntry {
   id: string
@@ -155,8 +168,10 @@ export interface RemoveAnswer {
 
 /** The bridge as this page uses it: every call limited in time and checked. */
 export interface CrewBridge {
+  /** The kinds the script takes: from its `kinds`, or tracks only for a script without it. */
+  kinds: ReadonlySet<ItemKind>
   status(): Promise<CrewStatus>
-  share(item: CrewItem): Promise<ShareAnswer>
+  share(item: ShareItem): Promise<ShareAnswer>
   list(): Promise<CrewList>
   get(id: string): Promise<CrewBody>
   remove(id: string): Promise<RemoveAnswer>
@@ -264,9 +279,11 @@ function readListItem(value: unknown, now: number): CrewListItem | null {
   const by = field(value, 'by')
   const key = opaqueKey(field(by, 'key'))
   if (!id || !kind || !key) return null
+  const symbol = field(value, 'symbol')
   return {
     id,
     kind,
+    symbol: kind === 'mark' && typeof symbol === 'string' && isSymbolKeyShaped(symbol) ? symbol : '',
     by: {
       label: cleanText(field(by, 'label'), LABEL_MAX) ?? 'A crew-mate',
       key,
@@ -303,10 +320,34 @@ export function readList(value: unknown, now = Date.now()): CrewList {
   }
 }
 
-function readBody(id: string, value: unknown, now: number): CrewBody {
+function readBody(id: string, value: unknown, now: number, kinds: ReadonlySet<ItemKind>): CrewBody {
   if (field(value, 'id') !== id) throw new Error('get: another id')
-  if (field(value, 'kind') !== 'track') throw new Error('get: not a track')
-  return { id, kind: 'track', track: checkCrewTrack(field(value, 'geojson'), now) }
+  const kind = field(value, 'kind')
+  if (kind === 'track') return { id, kind: 'track', track: checkCrewTrack(field(value, 'geojson'), now) }
+  // A mark only from a script that says it takes them.
+  if (kind === 'mark' && kinds.has('mark')) return { id, kind: 'mark', mark: checkCrewMark(field(value, 'geojson'), now) }
+  throw new Error('get: not a kind this page draws')
+}
+
+/**
+ * The kinds a script takes, from its `kinds`: a list holding 'track',
+ * 'mark' or both. Without it (a script of version 1 as first agreed):
+ * tracks only. Anything unreadable there: tracks only too, never more.
+ */
+export function readKinds(raw: unknown): ReadonlySet<ItemKind> {
+  if (!isRecord(raw) && typeof raw !== 'function') return V1_KINDS
+  let value: unknown
+  try {
+    value = Object.prototype.hasOwnProperty.call(raw, 'kinds') ? (raw as Record<string, unknown>).kinds : undefined
+  } catch {
+    return V1_KINDS
+  }
+  if (value === undefined) return V1_KINDS
+  const list = listOf(value, 16)
+  if (!list) return V1_KINDS
+  const out = new Set<ItemKind>()
+  for (const k of list.items) if ((ITEM_KINDS as readonly unknown[]).includes(k)) out.add(k as ItemKind)
+  return out.size ? out : V1_KINDS
 }
 
 function readWaiting(value: unknown, now: number): WaitingList {
@@ -349,12 +390,18 @@ export function wrapBridge(
     for (const m of METHODS) if (typeof field(bridge, m) !== 'function') return null
     const call = <T>(m: (typeof METHODS)[number], args: unknown[], read: (v: unknown) => T) =>
       limited(bridge, m, args, read, limitMs, timers)
+    // Read once: what the script takes doesn't change while the page is open.
+    const kinds = readKinds(bridge)
     return {
+      kinds,
       status: () => call('status', [], (v) => readStatus(v)),
-      // A copy: nothing the script does to it can change ours.
-      share: (item) => call('share', [JSON.parse(JSON.stringify(item))], (v) => readAnswer(item.id, v, ['waiting', 'sent'] as const)),
+      // A copy: nothing the script does to it can change ours. A kind the script doesn't take is never handed to it.
+      share: (item) =>
+        item.kind !== 'mark' || kinds.has('mark')
+          ? call('share', [JSON.parse(JSON.stringify(item))], (v) => readAnswer(item.id, v, ['waiting', 'sent'] as const))
+          : Promise.reject(new CrewError('not-valid', 'The crew app on this phone can’t take this kind yet.')),
       list: () => call('list', [], (v) => readList(v)),
-      get: (id) => call('get', [id], (v) => readBody(id, v, Date.now())),
+      get: (id) => call('get', [id], (v) => readBody(id, v, Date.now(), kinds)),
       remove: (id) => call('remove', [id], (v) => readAnswer(id, v, ['waiting', 'removed'] as const)),
       waiting: () => call('waiting', [], (v) => readWaiting(v, Date.now())),
       onChange(listener) {

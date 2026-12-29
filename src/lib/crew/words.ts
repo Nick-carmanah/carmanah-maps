@@ -102,7 +102,8 @@ export function shareStateLine(view: Extract<ShareView, { kind: 'shared' }>, sta
   switch (view.state) {
     case 'sending':
       if (view.busy) return 'Sending to the crew app…'
-      return view.changed
+      // A mark's change follows by itself once its sheet closes: its button is Try again, as for one unchanged.
+      return view.changed && view.item !== 'mark'
         ? 'Not confirmed: the crew app hasn’t said it has this. Share this version, or stop sharing it.'
         : 'Not confirmed: the crew app hasn’t said it has this. Try again, or stop sharing it.'
     case 'waiting':
@@ -143,4 +144,81 @@ export function myShareWord(state: ShareState, busy = false): string {
     case 'stopping':
       return busy ? 'Stopping…' : 'Stopping not confirmed'
   }
+}
+
+// ---- Marks, and sharing by kind (kinds.ts) ----
+
+/** On a mark's sheet and over the Crew layer: true whether or not a kind is kept shared. */
+export const CREW_PROMISE = 'Only what you choose to share, and never where you are now.'
+
+/** On the share screen: what is chosen, said for both kinds. */
+export const KINDS_PROMISE = 'Only what you choose to share. Tracks are never shared by themselves, and where you are now never is.'
+
+export const MARK_WHAT_IS_SENT =
+  'What is sent for a mark: where it is, its symbol, its name and notes, and when it was made. Not its photos.'
+
+export const TRACK_WHAT_IS_SENT = 'What is sent for a track: the line, its start and end time and its length. Not its name, notes or photos.'
+
+/** What changing and deleting a shared mark does: said wherever a mark is shared. */
+export const MARK_EDITS = 'A change you make to a shared mark goes to the crew when you close its sheet. Deleting it stops sharing it.'
+
+/** A mark made at the phone's position says where the person was then: said before any mark is shared. */
+export const MARK_WHERE =
+  'A mark made where you stand shows the crew where you were when you made it. Nothing else of where you are is shared.'
+
+/** "1 Hotspot mark", "3 Hotspot marks", "2 plain pins", "4 tracks". */
+export function countOf(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`
+}
+
+/**
+ * The plain words before a kind of mark is switched on (kept shared): every
+ * time, before anything is sent. `count` is how many of the kind the person
+ * has; `keepNew` whether new ones go too (kinds.ts, KEEP_SHARING_NEW_MARKS).
+ */
+export function keepWords(input: { one: string; many: string; count: number; keepNew: boolean }): string[] {
+  const { one, many, count, keepNew } = input
+  const have = count ? `the ${countOf(count, one, many)} on your map now` : `your ${many}`
+  return keepNew
+    ? [
+        `This shares ${have}, and each new ${one}, whether you make it here or bring it in from a file, until you switch this off.`,
+        MARK_WHAT_IS_SENT,
+        MARK_EDITS,
+        MARK_WHERE,
+        LONG_WAITS_MANY,
+      ]
+    : [`This shares ${have}. New ones aren’t shared by themselves.`, MARK_WHAT_IS_SENT, MARK_EDITS, MARK_WHERE, LONG_WAITS_MANY]
+}
+
+/** LONG_WAITS for more than one. */
+export const LONG_WAITS_MANY =
+  'With no signal they wait in the crew app until they can be sent. That can be until you next open Home with signal.'
+
+/** What deleting shared marks came to, said only as far as it is known; null when none was shared. */
+export function deletedMarkWords(out: { stopped: number; waiting: number; notConfirmed: number }): string | null {
+  const all = out.stopped + out.waiting + out.notConfirmed
+  if (!all) return null
+  const it = all === 1 ? 'it' : 'them'
+  if (out.notConfirmed)
+    return `Deleted here. Stopping sharing ${it} isn’t confirmed, so the crew may still have ${it}. Stop ${it} again: Layers → Crew → Shared by you.`
+  if (out.waiting) return `Deleted. Stopping sharing ${it}: the crew app does it when it has signal.`
+  return `Deleted, and stopped sharing ${it} with the crew.`
+}
+
+/** Before a shared mark is deleted: the words beside Delete. */
+export const DELETE_STOPS_MARK = 'Deleting it stops sharing it with the crew too.'
+
+/** What stopping a kind came to. */
+export function stoppedKindWords(out: { stopped: number; waiting: number; notConfirmed: number }): string {
+  const all = out.stopped + out.waiting + out.notConfirmed
+  if (!all) return 'Stopped: none was shared.'
+  if (out.notConfirmed)
+    return `Stopping ${out.notConfirmed === all ? 'isn’t' : `${out.notConfirmed} of them isn’t`} confirmed: the crew may still have ${out.notConfirmed === 1 ? 'it' : 'them'}. Stop again.`
+  if (out.waiting) return 'Stopping: the crew app does it when it has signal.'
+  return 'Stopped. The crew no longer gets these.'
+}
+
+/** A crew-mate's mark: "<who>'s Hotspot", "<who>'s pin". */
+export function crewMarkTitle(by: string, label: string): string {
+  return `${by}’s ${label}`
 }

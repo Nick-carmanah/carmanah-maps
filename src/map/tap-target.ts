@@ -7,7 +7,9 @@
  * order, and within a kind the top-most wins:
  *
  *  1. one of the person's own pins (My Data),
- *  2. a built-in layer's pin (src/map/reference-layers.ts),
+ *  2. a built-in layer's pin (src/map/reference-layers.ts), or a crew-mate's
+ *     shared mark (src/map/crew-layer.ts, read-only): both are pins someone
+ *     else made, drawn just under the person's own,
  *  3. a live fire's point,
  *  4. a heat detection (src/map/heat-layers.ts),
  *  5. one of the person's own lines or areas,
@@ -37,7 +39,7 @@
 export function tapRank(layerId: string): number | null {
   if (layerId.endsWith('-label')) return null
   if (layerId === 'uf-pts' || layerId === 'uf-sym') return 1
-  if (layerId.startsWith('ref-')) return 2
+  if (layerId.startsWith('ref-') || layerId.startsWith('crew-mark-')) return 2
   if (layerId === 'live-pts') return 3
   if (layerId === 'heat-pt' || layerId === 'heat-sq-fill') return 4
   if (layerId.startsWith('uf-')) return 5
