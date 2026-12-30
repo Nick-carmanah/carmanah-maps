@@ -243,6 +243,12 @@ html, body, #root {
 .layer-panel .layer-row.earlier-row .name {
   flex-basis: 100%;
 }
+/* Room for two lines, whichever it says (a day's edge, the prompt, or that
+   nothing is drawn with the fires off): its changing moves no row. */
+.layer-panel .layer-row.earlier-row .meta {
+  line-height: 1.3;
+  min-height: 2.6em;
+}
 .basemap-choice.earlier-days {
   flex-wrap: wrap;
 }
@@ -354,7 +360,8 @@ html, body, #root {
   opacity: 0.55;
 }
 
-.layer-panel .layer-row.off :is(input, button) {
+.layer-panel .layer-row.off input,
+.layer-panel .layer-row.off button {
   cursor: default;
 }
 

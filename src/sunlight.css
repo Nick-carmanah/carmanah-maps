@@ -134,7 +134,11 @@
   opacity: 1;
 }
 
-:root[data-theme='sunlight'] .layer-panel .layer-row.off :is(.name, .meta, button) {
+/* Written out, not :is(): Chrome 87 drops a rule it can't read, and the
+   opacity above would then leave the row unmarked. */
+:root[data-theme='sunlight'] .layer-panel .layer-row.off .name,
+:root[data-theme='sunlight'] .layer-panel .layer-row.off .meta,
+:root[data-theme='sunlight'] .layer-panel .layer-row.off button {
   color: var(--text-disabled);
 }
 
