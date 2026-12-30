@@ -51,9 +51,13 @@ interface MyMapsProps {
   onOfflineAreas: () => void
   /** Things saved in the crew app and not sent yet: a count on ‹ Home (HomeLink.tsx). */
   homeWaiting?: number
-  /** A track not finished yet (recording, paused or stopped unsaved): said at the top, one tap back to the map. */
-  track?: TrackUnderway | null
-  onBackToTrack?: () => void
+  /**
+   * A track not finished yet (recording, paused or stopped unsaved), null for
+   * none: said at the top, one tap back to the map. Required, so My Maps can't
+   * be shown without saying so.
+   */
+  track: TrackUnderway | null
+  onBackToTrack: () => void
 }
 
 /** A track that isn't finished: how far it has gone, and whether it is recording now. */
@@ -116,7 +120,7 @@ export default function MyMaps({
   onSharpen,
   onOfflineAreas,
   homeWaiting = 0,
-  track = null,
+  track,
   onBackToTrack,
 }: MyMapsProps) {
   const [filter, setFilter] = useState('')
@@ -222,7 +226,7 @@ export default function MyMaps({
         </button>
       </header>
 
-      {track && onBackToTrack && <TrackUnderwayRow track={track} onBack={onBackToTrack} />}
+      {track && <TrackUnderwayRow track={track} onBack={onBackToTrack} />}
 
       {importOpen && (
         <ImportMenu
