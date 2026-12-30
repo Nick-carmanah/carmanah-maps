@@ -25,6 +25,42 @@ numbers, a pin on a remote icefield).
 Tapping another feature while a sheet is open starts again with that
 feature's read view.
 
+A line or a recorded track opens from beside it too, not only from its few
+drawn pixels: on the flat map, a tap within 22 px of its drawn edge (a 44 px
+finger touching it) opens it (for a line up to 16 px wide, the widest the
+app draws being 8; a wider one, which only an imported file can set,
+reaches less far past its edge). That counts for everything of your own drawn
+as a line, imported lines, tracks and areas' edges included, and for
+crew-mates' shared tracks. Something right under the finger still wins (a
+pin, a fire's point or its drawn perimeter, a heat mark, another line).
+Beside the finger, a heat mark comes first, then a pin whose drawn mark is
+within 8 px of the finger (yours, a built-in one, a crew-mate's mark, a
+danger tree among them, a fire's point), then the nearest line. So a danger
+tree marked on your track opens from up to about 28 px from its middle, a
+plain pin about 16, before the track; further along, and right on the
+track's drawn line, the track. Of two lines beside the finger the nearer
+opens, yours on a tie. Inside one of your areas the area still opens,
+except beside a line nearer than the area's edge; another area's edge never
+takes a tap from inside one of yours. An area is measured to its whole
+outline as you drew or imported it, never to the pieces the map cuts it into
+(cutting a horseshoe-shaped area adds an edge across its gap that is never
+drawn).
+
+With 3D hills on, and while planning a route, a tap opens what it is right
+on, or the nearest heat mark beside it: in 3D a line behind a ridge can lie
+beside the finger on the screen though the ridge hides it, so only what the
+finger is on opens. The same where there is too much round the finger to
+measure: the work for one tap is counted, and every corner of every line
+the map finds round the finger counts, however far off the rest of the line
+runs, so a few dozen long tracks walked from one camp are enough, and two
+dozen that spent long at one camp can be. Each feature in your list counts
+too, on a tap beside a line of yours, so a list of more than about 120,000
+features (of any kind) gives the reach up beside lines. Past a set amount
+the tap opens what is right under the finger, or a heat mark beside it, as
+before lines had a reach. A double tap to zoom beside a line opens it on the
+first tap, as a double tap right on a pin or line always has. The whole rule
+is at the top of `src/map/tap-target.ts`.
+
 ## The read view (`src/components/FeatureReadView.tsx`)
 
 Top to bottom: the name with **Edit** and **Close**; coordinates (or length,

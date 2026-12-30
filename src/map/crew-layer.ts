@@ -31,8 +31,10 @@ export const CREW_START_MIN_ZOOM = CREW_LABEL_MIN_ZOOM
 /**
  * Bottom to top. `crew-hit` is a wide, unseen line under the rest: a finger in
  * a glove near a track still opens it, while a finger on the drawn line finds
- * the line first, and a heat mark beside the finger wins over the band alone
- * (tap-target.ts).
+ * the line first, and a heat mark or a pin beside the finger wins over the
+ * band alone (tap-target.ts). On the flat map the track itself is measured
+ * from the finger too, so of it and one of the person's lines beside the
+ * finger the nearer opens.
  */
 export const CREW_LAYERS = ['crew-hit', 'crew-casing', 'crew-line-0', 'crew-line-1', 'crew-line-2', 'crew-start', 'crew-label'] as const
 /** The lowest layer of the person's own data (MapView): the Crew layer goes just under it. */
@@ -75,6 +77,9 @@ const lineLayer = (pattern: 0 | 1 | 2): LayerSpecification => ({
   },
 })
 
+/** How wide a crew track is drawn at its widest, its casing: what a tap near one measures to (tap-target.ts). */
+export const CREW_TRACK_WIDTH = 7
+
 const LAYER_SPECS: LayerSpecification[] = [
   {
     id: 'crew-hit',
@@ -89,7 +94,7 @@ const LAYER_SPECS: LayerSpecification[] = [
     source: CREW_SOURCE,
     filter: LINES(),
     layout: { 'line-join': 'round', 'line-cap': 'round' },
-    paint: { 'line-color': '#111111', 'line-width': 7, 'line-opacity': 0.75 },
+    paint: { 'line-color': '#111111', 'line-width': CREW_TRACK_WIDTH, 'line-opacity': 0.75 },
   },
   lineLayer(0),
   lineLayer(1),
