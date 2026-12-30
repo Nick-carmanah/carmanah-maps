@@ -693,28 +693,74 @@ describe('"no map" is said only once every streets tile in view has answered', (
     expect(status.cover).toBe('drawn')
   })
 
-  it('a drawn tile that has loaded stays a map while MapLibre loads it again (Try again, or its cache time running out), where the same server tile failed for another zoom', async () => {
+  /**
+   * Drawn from zoom-14 tiles at 14.3; signal lost, a step closer: those server
+   * tiles asked for zoom 15 fail, and the ones for 14 stay on screen. Then
+   * every copy is loaded again ('expired', as Try again's refresh does; the
+   * app's protocols give MapLibre no cache time, so nothing else does).
+   */
+  async function drawn14Failed15Reloading() {
     map.zoom = 14.3
     map.held = { openmaptiles: [] }
-    for (const t of map.own().map((t) => ({ ...t, oz: 14 }))) await act(() => map.load(t))
+    const z14 = map.own().map((t) => ({ ...t, oz: 14 }))
+    for (const t of z14) await act(() => map.load(t))
     await wait(200)
     expect(status.cover).toBe('drawn')
-    // Signal lost, a step closer: those server tiles asked for zoom 15 fail; the ones for 14 stay on screen.
     await jump({ zoom: 15.3 }, () => (map.loading.openmaptiles = map.own().map((t) => ({ ...t, oz: 15 }))))
     await draw()
-    for (const t of [...map.loading.openmaptiles]) await act(() => map.fail(t))
+    const z15 = [...map.loading.openmaptiles]
+    for (const t of z15) await act(() => map.fail(t))
     await wait(200)
     expect(status.cover).toBe('drawn')
-    const said = coversFrom()
-    // Every copy of those server tiles is loaded again ('expired', as a retry does), slowly: the ones for 14 that loaded, and the failed ones for 15.
-    map.expired.openmaptiles = [...map.drawn!, ...map.held!.openmaptiles]
+    map.expired.openmaptiles = [...z14, ...z15]
     map.drawn = []
     map.held!.openmaptiles = []
-    await jump({ center: { lng: map.center.lng + 0.00002, lat: map.center.lat } }, () => {}) // a redraw meanwhile
-    await draw()
+    return { z14, z15 }
+  }
+  /** One copy loaded again answers: it loads, or fails. */
+  const answers = async (t: Held, loads: boolean) => {
+    map.expired.openmaptiles = map.expired.openmaptiles.filter((e) => e !== t)
+    await act(() => (loads ? map.load(t) : map.fail(t)))
+  }
+
+  it('a drawn tile that has loaded stays a map while MapLibre loads it again, where the same server tile failed for another zoom, until MapLibre next updates its tiles', async () => {
+    const { z14, z15 } = await drawn14Failed15Reloading()
+    const said = coversFrom()
+    // One copy for 15 fails again at 0.8 s; the rest answer at 4 s.
+    await wait(800)
+    await answers(z15[0], false)
+    await wait(200)
+    expect(status.cover).toBe('drawn')
     await wait(3000)
+    for (const t of z14) await answers(t, true)
+    for (const t of z15.slice(1)) await answers(t, true)
+    await wait(200)
     expect(status.cover).toBe('drawn')
     expect(said()).not.toContain('blank')
+  })
+
+  it('a move while they load again: MapLibre lets go of the copies for 14 (those for 15, `expired`, count as holding data), the screen is blank, and the note says so', async () => {
+    await drawn14Failed15Reloading()
+    await jump({ center: { lng: map.center.lng + 0.00002, lat: map.center.lat } }, () => {
+      map.expired.openmaptiles = map.expired.openmaptiles.filter((t) => t.oz !== 14)
+    })
+    await draw()
+    expect(status.cover).toBe('blank')
+  })
+
+  it('an empty copy being loaded again is no map, even once another copy of its server tile has loaded: no note while it is on its way, and the note if it fails', async () => {
+    const { z14, z15 } = await drawn14Failed15Reloading()
+    // The copies for 14 answer first (which says the server tiles load)...
+    for (const t of z14) await answers(t, true)
+    await wait(200)
+    expect(status.cover).toBe('drawn')
+    // ...then a move: MapLibre lets go of them, as those for 15 count as holding data. Only the empty ones for 15 are drawn.
+    await jump({ center: { lng: map.center.lng + 0.00002, lat: map.center.lat } }, () => (map.drawn = []))
+    await draw()
+    expect(status.cover).toBe('loading')
+    for (const t of z15) await answers(t, false)
+    await wait(200)
+    expect(status.cover).toBe('blank')
   })
 
   it('a failed tile MapLibre loads again with nothing in it (`reloading`, as its reload of the source does) is no map', async () => {
@@ -777,7 +823,7 @@ describe('"no map" is said only once every streets tile in view has answered', (
 
   // A guard only. In the app the map never holds tiles when its description comes after going down
   // (setUrl is called only when it never started), and MapLibre reloading failed tiles it holds makes
-  // them 'expired', not 'loading': the note then stays until they load, as it does through Try again.
+  // them 'expired', not 'loading': the note then stays until they answer, as it does through Try again.
   it('guard: when the description comes after going down, the hook looks again once MapLibre has drawn: a stand-in there asking for failed tiles afresh shows no note while they load', async () => {
     const here = await failHere()
     // Its description fails (no tile): down.
