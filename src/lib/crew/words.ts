@@ -332,12 +332,30 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 export const LONG_WAITS_MANY =
   'With no signal they wait in the crew app until they can be sent. That can be until you next open Home with signal.'
 
+/**
+ * An older share not stopped because its mark's danger tree is with the crew (or on its way there): stopping it could take
+ * the tree off too, so only the tree's own Stop comes first. `where` says where to find them.
+ */
+export function heldByTreeWords(held: number, where: string): string {
+  if (!held) return ''
+  const it = held === 1 ? 'it' : 'them'
+  return ` ${held === 1 ? 'An older share isn’t' : `${held} older shares aren’t`} stopped: ${held === 1 ? 'its mark’s danger tree is' : 'their marks’ danger trees are'} with the crew (or on the way there), and stopping ${it} could take the tree off too. To stop ${it}, take the tree off first, then stop ${it}: ${where}.`
+}
+
 /** What deleting shared marks came to, said only as far as it is known; null when none was shared. */
-export function deletedMarkWords(out: { stopped: number; waiting: number; notConfirmed: number; stayed?: number; stayedPending?: number }): string | null {
+export function deletedMarkWords(out: {
+  stopped: number
+  waiting: number
+  notConfirmed: number
+  stayed?: number
+  stayedPending?: number
+  heldByTree?: number
+}): string | null {
   const stopping = out.stopped + out.waiting + out.notConfirmed
   const stayed = out.stayed ?? 0
   const pending = out.stayedPending ?? 0
-  if (!stopping && !stayed && !pending) return null
+  const held = out.heldByTree ?? 0
+  if (!stopping && !stayed && !pending && !held) return null
   const it = stopping === 1 ? 'it' : 'them'
   let words: string
   if (!stopping) words = 'Deleted here.'
@@ -350,14 +368,25 @@ export function deletedMarkWords(out: { stopped: number; waiting: number; notCon
   // On its way and never confirmed stored: not taken back, and not said to be with the crew.
   if (pending)
     words += ` ${pending === 1 ? 'Its danger-tree mark is' : `${pending} danger-tree marks are`} still on ${pending === 1 ? 'its' : 'their'} way to the crew app and ${pending === 1 ? 'isn’t' : 'aren’t'} taken back: once there, danger trees stay, ${STAYS_AFTER_ACCOUNT}. To take ${pending === 1 ? 'it' : 'them'} off: Layers → Crew → Shared by you.`
-  return words
+  return words + heldByTreeWords(held, 'Layers → Crew → Shared by you')
 }
 
 /** Before a shared mark is deleted: the words beside Delete. */
 export const DELETE_STOPS_MARK = 'Deleting it stops sharing it with the crew too.'
 
 /** What stopping a kind came to. */
-export function stoppedKindWords(out: { stopped: number; waiting: number; notConfirmed: number; stayed?: number; stayedPending?: number }, many = 'these'): string {
+export function stoppedKindWords(
+  out: { stopped: number; waiting: number; notConfirmed: number; stayed?: number; stayedPending?: number; heldByTree?: number },
+  many = 'these',
+): string {
+  const held = heldByTreeWords(out.heldByTree ?? 0, 'Layers → Crew → Shared by you')
+  if (!held) return stoppedKindWordsOf(out, many)
+  // Nothing else to say: the held shares alone.
+  if (!(out.stopped + out.waiting + out.notConfirmed + (out.stayed ?? 0) + (out.stayedPending ?? 0))) return `New ${many} won’t be shared.${held}`
+  return stoppedKindWordsOf(out, many) + held
+}
+
+function stoppedKindWordsOf(out: { stopped: number; waiting: number; notConfirmed: number; stayed?: number; stayedPending?: number }, many: string): string {
   // "Stay with the crew" only for those the crew app said it stored; those on their way are said as that.
   const pending = out.stayedPending ?? 0
   if (out.stayed || pending) {

@@ -1745,8 +1745,18 @@ none of them:
   keeping a first share not confirmed from going again by itself; a share
   whose Stop wasn't confirmed staying on its sheet; a Stop for a note on
   another deployment said as such; a new version letting go of its own
-  share's notes only; deleting a pin that holds a tree beside another share
-  saying the tree stays, here and on another deployment.
+  share's notes only (and of a leftover note only when no whole list from
+  the server carries it), never another deployment's, across a reopen;
+  deleting a pin that holds a tree beside another share saying the tree
+  stays, here and on another deployment, each tree's share counted; and
+  an older version's note never taking the crew's tree off, however a
+  link broke (notes kept by an older page, an answer arriving after a
+  clear, two refused versions in the middle) or the tree's note stands
+  (stored, on its way, not confirmed, naming no deployment), a Stop held
+  back for it changing nothing and saying why, and deleting a pin asking
+  for each of its shares apart; with a stand-in that answers a `remove`
+  of a swapped-out version as item 6 describes, and `gone` for a refused
+  version once its entry is cleared.
 - `test/crew-trees-stay.test.ts` (jsdom, §16.9 items 6 and 10): a danger
   tree given another type here and shared again stays with the crew when
   the pin's newer share is stopped (its remove answering gone, or failing)
@@ -2254,10 +2264,17 @@ page.
    any more does nothing and says so (one on another deployment, that it
    can only be stopped there), while a row in "Shared by you" for a note on
    another deployment, like deleting the pin there, asks `remove(id)` for
-   it by id. Whatever the page's notes say, it never asks `remove(id)` for
-   a mark's note older than a danger tree of the same pin that is stored
-   (a `remove` on any version takes off whichever is live): that Stop does
-   nothing and says why; only the tree's own Stop takes the tree off.
+   it by id. However the page's notes link versions, no Stop, row or deletion asks
+   `remove(id)` for a mark's note older than a danger tree of the same pin
+   that the page holds a note of, stored or not yet (on its way, or not
+   confirmed), on the same deployment or one it can't tell apart (a `remove`
+   on any version takes off whichever is live): that Stop does nothing and
+   says why, and that the tree's own Stop comes first; only the tree's own
+   Stop takes the tree off. The one other `remove(id)` the page asks for a
+   mark's version is to clear an entry `waiting()` showed refused (again,
+   from its saved note, if the answer to that was lost): by the terms above
+   it only clears that entry, since a refused version is no part of the
+   mark's versions.
    Deleting the pin: when its newest share is a
    danger tree, everything of it stays with the crew, as for any danger
    tree; otherwise each share whose newest version isn't a type that stays

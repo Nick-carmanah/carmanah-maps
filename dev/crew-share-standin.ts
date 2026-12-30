@@ -939,8 +939,14 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
           return { id: String(id), state: 'waiting' }
         }
         if (queued) {
-          // Never sent: taken off the queue.
+          // Never sent: taken off the queue. A refused one is no part of its mark from then on (§16.9 item 6): a later
+          // remove(id) of it, as of anything never stored, answers gone.
           state.queue = state.queue.filter((q) => q !== queued)
+          if (queued.refused && state.chains[String(id)] !== undefined) {
+            const { [String(id)]: _version, ...rest } = state.chains
+            void _version
+            state.chains = rest
+          }
           save()
           return { id: String(id), state: 'removed' }
         }
