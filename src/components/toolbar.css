@@ -124,6 +124,21 @@
   white-space: nowrap;
 }
 
+/* The view isn't saved and its note has no room on the map: a dot over More's
+   corner, where the badge goes (never both), so nothing moves. Its words are
+   in the button's name. */
+.bar-mark {
+  position: absolute;
+  top: 3px;
+  right: 6px;
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--chrome-on-bg);
+  border: 2px solid var(--chrome-on);
+}
+
 /* The bar takes the bottom edge (and its inset) from what is on the map.
    So does the Mark sheet, in the bar's place. */
 .map-container:not(.bar-away) .map-chrome,

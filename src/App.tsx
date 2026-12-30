@@ -262,6 +262,8 @@ export default function App() {
   // The tool bar under the map, and the two sheets it opens itself (Go to is navTools').
   const [barSheet, setBarSheet] = useState<'more' | 'track' | null>(null)
   const download = useDownloadStatus()
+  // The view isn't saved and its note has no room on the map: More says so (ToolBar.tsx).
+  const [unsavedMark, setUnsavedMark] = useState(false)
   // The Locate button's state (MapView's), for Mark; and a way to tap it from here.
   const [locate, setLocate] = useState<LocateState>('off')
   const [locateNonce, setLocateNonce] = useState(0)
@@ -1293,6 +1295,7 @@ export default function App() {
           onNavigateTo={navTools.goToPoint}
           quiet={sendAreaOpen || markTools.open}
           bannerUp={track.phase !== 'idle'}
+          onUnsavedMark={setUnsavedMark}
         />
 
         <ToolBar
@@ -1301,6 +1304,7 @@ export default function App() {
           trackElapsed={formatDuration(trackTimeMs)}
           navigating={navTools.navigating}
           download={download}
+          unsaved={unsavedMark}
           // Mark puts the other sheets away itself, and only once it knows
           // the tap is a mark (not a double tap's second touch).
           onMark={markTools.mark}
@@ -1509,6 +1513,7 @@ export default function App() {
             title="More tools"
             rows={moreRows({
               download,
+              unsaved: unsavedMark,
               gpsTools: gpsTools.tools,
               actions: {
                 pin: () => {

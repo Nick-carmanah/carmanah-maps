@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import type { Map as MlMap } from 'maplibre-gl'
 import type { LocateState } from '../map/locate'
-import { noteMayShow, wordsSpill } from '../lib/map-note'
+import { NOTE_KEEPS_OFF, noteMayShow, wordsSpill } from '../lib/map-note'
 import { LayersIcon, LocateIcon, MinusIcon, PlusIcon, TerrainIcon } from './icons'
 
 const LOCATE_LABEL: Record<LocateState, string> = {
@@ -89,6 +89,7 @@ export default function MapButtons({
   compassSlot,
   footSlot,
   note,
+  onNoteWaits,
 }: {
   map: MlMap | null
   locate: LocateState
@@ -99,11 +100,12 @@ export default function MapButtons({
   footSlot: Ref<HTMLDivElement>
   /**
    * Shown over the scale bar, beside the buttons: its coming and going moves
-   * no button. It waits (hidden, still in its place) while it would come near
-   * the crosshair or its words don't fit: a list docked under the map, the
-   * credits open, a short or narrow map (src/lib/map-note.ts).
+   * no button. It shows only where all of it is on the map and usable, and
+   * otherwise waits, unseen in its place (src/lib/map-note.ts).
    */
   note?: ReactNode
+  /** Whether the note is waiting now (so something smaller can say it: the mark on More). */
+  onNoteWaits?: (waits: boolean) => void
 }) {
   const [terrain, setTerrain] = useState(false)
   const [zoomEnd, setZoomEnd] = useState<'in' | 'out' | null>(null)
@@ -125,25 +127,71 @@ export default function MapButtons({
     return () => watcher.disconnect()
   }, [])
 
-  // The note: shown only where it stays clear of the crosshair, with its words
-  // inside it. Checked whenever the map, the column it is in, the credits and
-  // scale under it, or the note itself change size (a list docked under the
-  // map shortens the map and lifts the note; open credits lift it too).
+  // The note: shown only where all of it is on the map and usable (clear of
+  // the crosshair, its words and buttons inside it, over or under nothing
+  // else on the map), else it waits in its place, unseen. Checked whenever
+  // the map, its column, the credits and scale under it, the note, or what
+  // it keeps off change size, and when one of those comes or goes. The class
+  // is set here, not through React, so the note is never drawn in a frame
+  // where it doesn't fit.
   const leftRef = useRef<HTMLDivElement>(null)
   const noteRef = useRef<HTMLDivElement>(null)
-  const [noteFits, setNoteFits] = useState(true)
+  const onWaitsRef = useRef(onNoteWaits)
+  onWaitsRef.current = onNoteWaits
   const hasNote = !!note
   useLayoutEffect(() => {
     const left = leftRef.current
     const slot = noteRef.current
     if (!hasNote || !left || !slot) return
+    const page = left.closest('.app') ?? left.ownerDocument.body
     const mapBox = left.closest('.map-stage') ?? left.ownerDocument.documentElement
-    const check = () =>
-      setNoteFits(noteMayShow(slot.getBoundingClientRect(), mapBox.getBoundingClientRect(), wordsSpill(slot.querySelector('.map-hint-text'))))
+    const box = (el: Element) => el.getBoundingClientRect()
+    let others: Element[] = []
+    let waits: boolean | null = null
+    const watcher = new ResizeObserver(() => check())
+    const watch = () => {
+      const now = [...page.querySelectorAll(NOTE_KEEPS_OFF)]
+      if (now.length === others.length && now.every((el, i) => el === others[i])) return
+      others = now
+      watcher.disconnect()
+      for (const el of [mapBox, left, left.querySelector('.map-foot'), slot, ...others]) if (el) watcher.observe(el)
+    }
+    const check = () => {
+      const fits = noteMayShow({
+        note: box(slot),
+        map: box(mapBox),
+        parts: [...slot.querySelectorAll('.map-hint-text, .map-hint .btn')].map(box),
+        others: others.map(box),
+        wordsSpill: wordsSpill(slot.querySelector('.map-hint-text')),
+      })
+      slot.classList.toggle('waits', !fits)
+      if (fits) slot.removeAttribute('aria-hidden')
+      else slot.setAttribute('aria-hidden', 'true')
+      if (waits !== !fits) {
+        waits = !fits
+        onWaitsRef.current?.(waits)
+      }
+    }
+    // Something on the map came or went (the recording banner, the navigation
+    // panel): watch what is there now, and check again before the next frame.
+    let frame = 0
+    const changed = new MutationObserver(() => {
+      if (frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        watch()
+        check()
+      })
+    })
+    changed.observe(page, { childList: true, subtree: true })
+    watch()
     check()
-    const watcher = new ResizeObserver(check)
-    for (const el of [mapBox, left, left.querySelector('.map-foot'), slot]) if (el) watcher.observe(el)
-    return () => watcher.disconnect()
+    return () => {
+      changed.disconnect()
+      watcher.disconnect()
+      cancelAnimationFrame(frame)
+      if (waits) onWaitsRef.current?.(false)
+    }
   }, [hasNote])
 
   useEffect(() => {
@@ -172,7 +220,7 @@ export default function MapButtons({
     <div className={`map-rails${wrapped ? ' wrapped' : ''}${columns > 2 ? ` cols-${Math.min(columns, 4)}` : ''}`}>
       <div className="map-left" ref={leftRef}>
         {note && (
-          <div ref={noteRef} className={`map-note${noteFits ? '' : ' waits'}`} aria-hidden={noteFits ? undefined : true}>
+          <div ref={noteRef} className="map-note">
             {note}
           </div>
         )}

@@ -53,6 +53,7 @@ point, a pin at a place).
 | Navigating | Go to is yellow |
 | Measuring | Measure is outlined yellow |
 | An offline map downloading | A yellow tag on More: a percentage, or "Wait" while it waits for signal. The Offline maps row inside says it in words ("Saving a map now: 45%", "Saving a map: waiting for signal") |
+| The view isn't saved, and its note on the map has no room (`src/lib/map-note.ts`) | A yellow dot on More's corner (never with the tag). The button's name and the Offline maps row inside say "This view isn't saved for offline use". ✕ on the note puts it away |
 
 ![A recording track and a download in progress](phone-ui/toolbar-status.jpg)
 

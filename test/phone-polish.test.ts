@@ -12,24 +12,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import LayerPanel from '../src/components/LayerPanel'
 import MapButtons from '../src/components/MapButtons'
 import { UnsavedHint } from '../src/components/MapNotice'
-import { noteMayShow, wordsSpill, type ScreenBox } from '../src/lib/map-note'
+import { NOTE_KEEPS_OFF, noteMayShow, wordsSpill, type NotePlace, type ScreenBox } from '../src/lib/map-note'
 
 ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 /** ResizeObservers the page made: `resized()` calls them all, as a change of size would. */
 const watchers = new Set<() => void>()
-vi.stubGlobal(
-  'ResizeObserver',
-  class {
-    constructor(private readonly fn: () => void) {}
-    observe() {
-      watchers.add(this.fn)
-    }
-    unobserve() {}
-    disconnect() {
-      watchers.delete(this.fn)
-    }
-  },
-)
+class Watcher {
+  constructor(private readonly fn: () => void) {}
+  observe() {
+    watchers.add(this.fn)
+  }
+  unobserve() {}
+  disconnect() {
+    watchers.delete(this.fn)
+  }
+}
+vi.stubGlobal('ResizeObserver', Watcher)
 const resized = () => act(async () => watchers.forEach((fn) => fn()))
 
 let root: Root
@@ -73,70 +71,169 @@ describe('the "not saved" note on the map', () => {
     expect(host.querySelector('.map-rail.right .map-hint')).toBeNull()
   })
 
-  // Boxes measured in headless Chrome at the sizes and states the review named
-  // (the map's box, the note's box; crosshair 44 px in the middle of the map).
-  const MEASURED: { name: string; map: ScreenBox; note: ScreenBox; clear: boolean }[] = [
-    { name: '844 × 390, a route list docked', map: box(0, 53, 844, 222), note: box(8, 126, 580, 180), clear: false },
-    { name: '375 × 553, a route list docked', map: box(0, 61, 375, 336), note: box(8, 202, 239, 294), clear: false },
-    { name: '320 × 568, a route list docked', map: box(0, 61, 320, 315), note: box(8, 181, 184, 273), clear: false },
-    { name: '320 × 460, the credits open', map: box(0, 53, 320, 395), note: box(8, 130, 184, 222), clear: false },
-    { name: '568 × 320, the credits open', map: box(72, 53, 568, 320), note: box(80, 149, 458, 203), clear: false },
-    { name: '375 × 553, nothing open', map: box(0, 61, 375, 488), note: box(8, 354, 239, 446), clear: true },
-    { name: '844 × 390, nothing open', map: box(72, 53, 844, 390), note: box(80, 290, 708, 344), clear: true },
-  ]
+  // Boxes measured in headless Chrome at the sizes and states the reviews named
+  // (CSS px): the map, the note, its words and buttons, and what else is on the
+  // map near it. The crosshair is 44 px in the middle of the map.
   function box(left: number, top: number, right: number, bottom: number): ScreenBox {
     return { left, top, right, bottom }
   }
+  const place = (map: ScreenBox, note: ScreenBox, parts: ScreenBox[] = [], others: ScreenBox[] = []): NotePlace => ({
+    map,
+    note,
+    parts,
+    others,
+    wordsSpill: false,
+  })
+  const COORD_320 = box(8, 61, 312, 109)
+  const MEASURED: { name: string; at: NotePlace; shows: boolean }[] = [
+    { name: '844 × 390, a route list docked: at the crosshair', at: place(box(0, 53, 844, 222), box(8, 126, 580, 180)), shows: false },
+    { name: '375 × 553, a route list docked: at the crosshair', at: place(box(0, 61, 375, 336), box(8, 202, 239, 294)), shows: false },
+    { name: '320 × 568, a route list docked: at the crosshair', at: place(box(0, 61, 320, 315), box(8, 181, 184, 273)), shows: false },
+    { name: '320 × 460, the credits open: at the crosshair', at: place(box(0, 53, 320, 395), box(8, 130, 184, 222)), shows: false },
+    { name: '568 × 320, the credits open: at the crosshair', at: place(box(72, 53, 568, 320), box(80, 149, 458, 203)), shows: false },
+    {
+      // Clear of the crosshair, but over the coordinate bar, with its ✕ out of its box (under 3D).
+      name: '320 × 460, a route list docked: over the coordinate bar, ✕ out of its box',
+      at: place(
+        box(0, 53, 320, 256),
+        box(8, 62, 120, 188),
+        [box(21, 68, 115, 136), box(21, 140, 92, 184), box(98, 140, 142, 184)],
+        [COORD_320, box(128, 128, 184, 184)],
+      ),
+      shows: false,
+    },
+    {
+      name: '320 × 460, recording: under the recording banner',
+      at: place(
+        box(0, 53, 320, 395),
+        box(8, 261, 184, 353),
+        [box(21, 266, 179, 300), box(58, 304, 129, 348), box(135, 304, 179, 348)],
+        [COORD_320, box(256, 267, 312, 323), box(192, 267, 248, 323), box(8, 125, 248, 272)],
+      ),
+      shows: false,
+    },
+    {
+      name: '640 × 360, navigating while recording: under the recording banner',
+      at: place(
+        box(72, 53, 640, 360),
+        box(80, 260, 440, 314),
+        [box(93, 270, 308, 304), box(314, 265, 385, 309), box(391, 265, 435, 309)],
+        [box(126, 61, 586, 109), box(448, 292, 504, 348), box(80, 117, 568, 199), box(80, 205, 568, 292)],
+      ),
+      shows: false,
+    },
+    {
+      name: '640 × 360, recording: the banner above it, clear',
+      at: place(
+        box(72, 53, 640, 360),
+        box(80, 260, 440, 314),
+        [box(93, 270, 308, 304), box(314, 265, 385, 309), box(391, 265, 435, 309)],
+        [box(126, 61, 586, 109), box(448, 292, 504, 348), box(80, 125, 568, 212)],
+      ),
+      shows: true,
+    },
+    {
+      name: '320 × 460, nothing open',
+      at: place(
+        box(0, 53, 320, 395),
+        box(8, 261, 184, 353),
+        [box(21, 266, 179, 300), box(58, 304, 129, 348), box(135, 304, 179, 348)],
+        [COORD_320, box(256, 267, 312, 323), box(192, 267, 248, 323)],
+      ),
+      shows: true,
+    },
+    { name: '375 × 553, nothing open', at: place(box(0, 61, 375, 488), box(8, 354, 239, 446)), shows: true },
+    { name: '844 × 390, nothing open', at: place(box(72, 53, 844, 390), box(80, 290, 708, 344)), shows: true },
+  ]
 
-  it.each(MEASURED)('$name: shown only when clear of the crosshair', ({ map, note, clear }) => {
-    expect(noteMayShow(note, map, false)).toBe(clear)
+  it.each(MEASURED)('$name: shows only if all of it is on the map and usable', ({ at, shows }) => {
+    expect(noteMayShow(at)).toBe(shows)
   })
 
-  it('a word wider than its box: the note waits, wherever it is', () => {
-    const { map, note } = MEASURED.find((m) => m.clear)!
-    expect(noteMayShow(note, map, true)).toBe(false)
+  it('each rule on its own: the coordinate bar, a button out of its box, the map’s edge, the crosshair, a word', () => {
+    const docked = MEASURED.find((m) => m.name.startsWith('320 × 460, a route list docked: over'))!.at
+    // Without the coordinate bar it still waits: its ✕ is out of its box.
+    expect(noteMayShow({ ...docked, others: [] })).toBe(false)
+    // With its buttons inside it, still waits: over the coordinate bar.
+    expect(noteMayShow({ ...docked, parts: [] })).toBe(false)
+    expect(noteMayShow({ ...docked, parts: [], others: [] })).toBe(true)
+    // Not wholly on the map (under the top bar): waits.
+    expect(noteMayShow({ ...docked, parts: [], others: [], map: box(0, 100, 320, 256) })).toBe(false)
+    // 8 px is as near the crosshair as it comes.
+    const map = box(0, 0, 400, 400) // crosshair 178 to 222
+    expect(noteMayShow(place(map, box(8, 229, 300, 280)))).toBe(false)
+    expect(noteMayShow(place(map, box(8, 230, 300, 280)))).toBe(true)
+    expect(noteMayShow(place(map, box(8, 180, 170, 230)))).toBe(true)
+    // A word wider than its box.
+    expect(noteMayShow({ ...place(map, box(8, 230, 300, 280)), wordsSpill: true })).toBe(false)
     expect(wordsSpill({ scrollWidth: 130, clientWidth: 112 })).toBe(true)
     expect(wordsSpill({ scrollWidth: 112, clientWidth: 112 })).toBe(false)
     expect(wordsSpill(null)).toBe(false)
   })
 
-  it('8 px is as near as it comes: 7 px below the crosshair waits, 8 px shows', () => {
-    const map = box(0, 0, 400, 400) // crosshair 178 to 222
-    expect(noteMayShow(box(8, 229, 300, 280), map, false)).toBe(false)
-    expect(noteMayShow(box(8, 230, 300, 280), map, false)).toBe(true)
-    // Beside it, at the same height, 8 px off: shows.
-    expect(noteMayShow(box(8, 180, 170, 230), map, false)).toBe(true)
+  it('keeps off the coordinate bar, the map’s buttons, the recording banner and the navigation panel', () => {
+    for (const what of ['.coord-bar', '.map-rail.right > *', '.track-chip', '.nav-panel']) expect(NOTE_KEEPS_OFF).toContain(what)
   })
 
-  it('on the page: waits while a docked list or open credits lift it near the crosshair, and comes back when they go', async () => {
+  it('a waiting note is unseen: phone-ui.css hides it', async () => {
+    const { readFileSync } = await import('node:fs')
+    const css = readFileSync('src/phone-ui.css', 'utf8')
+    const at = css.indexOf('\n.map-note.waits {')
+    expect(at).toBeGreaterThan(-1)
+    expect(css.slice(at, css.indexOf('}', at))).toMatch(/visibility:\s*hidden/)
+  })
+
+  it('on the page: waits while something lifts it near the crosshair or lies over it, says so, and comes back when it goes', async () => {
     const boxes = new Map<string, ScreenBox>()
     const real = Element.prototype.getBoundingClientRect
     Element.prototype.getBoundingClientRect = function (this: Element) {
       const b = [...boxes].find(([cls]) => this.classList.contains(cls))?.[1] ?? box(0, 0, 0, 0)
       return { ...b, x: b.left, y: b.top, width: b.right - b.left, height: b.bottom - b.top, toJSON() {} } as DOMRect
     }
+    vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => setTimeout(() => fn(0), 0) as unknown as number)
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id))
+    const waits: boolean[] = []
     try {
-      const plain = MEASURED.find((m) => m.name === '375 × 553, nothing open')!
-      const docked = MEASURED.find((m) => m.name === '375 × 553, a route list docked')!
-      const stage = host.appendChild(document.createElement('div'))
+      const app = host.appendChild(document.createElement('div'))
+      app.className = 'app'
+      const stage = app.appendChild(document.createElement('div'))
       stage.className = 'map-stage'
       const stageRoot = createRoot(stage)
+      const plain = place(box(0, 61, 375, 488), box(8, 354, 239, 446))
+      const docked = place(box(0, 61, 375, 336), box(8, 202, 239, 294))
       boxes.set('map-stage', plain.map).set('map-note', plain.note)
-      await act(async () => stageRoot.render(buttons(true)))
+      await act(async () =>
+        stageRoot.render(createElement(MapButtons, { ...buttons(true).props, onNoteWaits: (w: boolean) => void waits.push(w) })),
+      )
       const slot = () => stage.querySelector('.map-note')!
       expect(slot().classList.contains('waits')).toBe(false)
+      expect(waits).toEqual([false])
 
       // A route list docks: the map shortens, the note is lifted to the crosshair.
       boxes.set('map-stage', docked.map).set('map-note', docked.note)
       await resized()
       expect(slot().classList.contains('waits')).toBe(true)
       expect(slot().getAttribute('aria-hidden')).toBe('true')
+      expect(waits.at(-1)).toBe(true)
       // Still in its place (unseen), so nothing else moves.
       expect(slot().nextElementSibling!.className).toBe('map-foot')
 
       // The list goes: it shows again.
       boxes.set('map-stage', plain.map).set('map-note', plain.note)
       await resized()
+      expect(slot().classList.contains('waits')).toBe(false)
+      expect(waits.at(-1)).toBe(false)
+
+      // The recording banner comes, over it: it waits, without anything changing size.
+      const banner = app.appendChild(document.createElement('div'))
+      banner.className = 'track-chip'
+      boxes.set('track-chip', box(8, 300, 248, 380))
+      await act(async () => void (await new Promise((r) => setTimeout(r, 20))))
+      expect(slot().classList.contains('waits')).toBe(true)
+      // It goes: back.
+      banner.remove()
+      boxes.delete('track-chip')
+      await act(async () => void (await new Promise((r) => setTimeout(r, 20))))
       expect(slot().classList.contains('waits')).toBe(false)
 
       // A word too wide for its box: it waits.
@@ -146,9 +243,55 @@ describe('the "not saved" note on the map', () => {
       await resized()
       expect(slot().classList.contains('waits')).toBe(true)
       await act(async () => stageRoot.unmount())
+      // Gone with the note: nothing waits any more.
+      expect(waits.at(-1)).toBe(false)
     } finally {
       Element.prototype.getBoundingClientRect = real
+      vi.unstubAllGlobals()
+      vi.stubGlobal('ResizeObserver', Watcher)
     }
+  })
+})
+
+describe('the mark on More: the view isn’t saved and its note has no room', () => {
+  it('a dot on More, its words in the button’s name, and under Offline maps; never with a download’s badge', async () => {
+    const { default: ToolBar } = await import('../src/components/ToolBar')
+    const { moreRows, UNSAVED_WORDS } = await import('../src/lib/toolbar')
+    const bar = (unsaved: boolean, download = '') =>
+      createElement(ToolBar, {
+        measuring: false, track: 'idle', trackElapsed: '0:00', navigating: false, download, unsaved,
+        onMark() {}, onMeasure() {}, onTrack() {}, onGoTo() {}, onMore() {},
+      })
+    const more = () => host.querySelector('[data-ctl=bar-more]')!
+    await act(async () => root.render(bar(false)))
+    const plain = more().getBoundingClientRect()
+    expect(more().querySelector('.bar-mark')).toBeNull()
+    expect(more().getAttribute('aria-label')).toBe('More tools')
+
+    await act(async () => root.render(bar(true)))
+    expect(more().querySelector('.bar-mark')).not.toBeNull()
+    expect(more().getAttribute('aria-label')).toBe(`More tools. ${UNSAVED_WORDS}: Offline maps is here`)
+    // Over the corner (absolute, toolbar.css): the button is the same size.
+    expect(more().getBoundingClientRect()).toEqual(plain)
+
+    // A download under way: its badge, not the dot.
+    await act(async () => root.render(bar(true, '45%')))
+    expect(more().querySelector('.bar-mark')).toBeNull()
+    expect(more().querySelector('.bar-badge')!.textContent).toBe('45%')
+
+    const offline = (unsaved: boolean, download = '') =>
+      moreRows({ actions: new Proxy({}, { get: () => () => {} }) as never, gpsTools: [], download, unsaved }).find((r) => r.key === 'offline')!.note
+    expect(offline(true)).toBe(UNSAVED_WORDS)
+    expect(offline(false)).toBeUndefined()
+    expect(offline(true, '45%')).toBe('Saving a map now: 45%')
+  })
+
+  it('the dot is drawn over the corner, so no button moves (toolbar.css)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const css = readFileSync('src/components/toolbar.css', 'utf8')
+    const at = css.indexOf('\n.bar-mark {')
+    expect(at).toBeGreaterThan(-1)
+    expect(css.slice(at, css.indexOf('}', at))).toMatch(/position:\s*absolute/)
   })
 })
 
