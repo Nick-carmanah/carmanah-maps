@@ -339,7 +339,7 @@ export const LONG_WAITS_MANY =
 export function heldByTreeWords(held: number, where: string): string {
   if (!held) return ''
   const it = held === 1 ? 'it' : 'them'
-  return ` ${held === 1 ? 'An older share isn’t' : `${held} older shares aren’t`} stopped yet: ${held === 1 ? 'a newer danger tree of its mark is' : 'newer danger trees of their marks are'} with the crew (or on the way there), and until the crew’s list shows them apart, stopping ${it} could take the tree off too. Stop ${it} again in a moment, with signal: ${where}.`
+  return ` ${held === 1 ? 'An older share isn’t' : `${held} older shares aren’t`} stopped: ${held === 1 ? 'a newer danger tree of its mark is' : 'newer danger trees of their marks are'} with the crew (or on the way there), and stopping ${it} could take the tree off too. To stop ${it}, take the tree off first with its own Stop, then stop ${it}: ${where}.`
 }
 
 /** What deleting shared marks came to, said only as far as it is known; null when none was shared. */
@@ -373,6 +373,10 @@ export function deletedMarkWords(out: {
 
 /** Before a shared mark is deleted: the words beside Delete. */
 export const DELETE_STOPS_MARK = 'Deleting it stops sharing it with the crew too.'
+
+/** A Stop that left an earlier version of the share, a danger tree, with the crew (never asked from a Stop that isn't its own). */
+export const TREE_KEPT =
+  'Stopped sharing this version. An earlier version of this mark was a danger tree: it is left with the crew, and only its own Stop takes it off (Layers → Crew → Shared by you).'
 
 /** What stopping a kind came to. */
 export function stoppedKindWords(

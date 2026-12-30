@@ -1834,13 +1834,14 @@ none of them:
   the type it sent; a Try again of a mark sending what its
   first try sent (its Feature and `madeAt`, whatever the pin is now) and
   answered as the same item, re-pointed `replaces` too (item 3); an older
-  separate hotspot beside a live danger tree stopped on its own once a
-  fresh, whole list shows both stored (held while the tree is only on its
-  way), after the pin is deleted too, and a version such a list doesn't
-  carry let go with nothing asked; a `removed` from a version not known
-  stored going on to the next older, so nothing is said stopped while it
-  is still shared; `gone` for a note naming no deployment, another one
-  shown, keeping the note; with a
+  separate hotspot beside a live danger tree held back even with a list
+  showing both stored, here and after the pin is deleted, and a version a
+  fresh, whole list doesn't carry let go with nothing asked; a `removed`
+  from a version not known stored going on to the next older, so nothing
+  is said stopped while it is still shared, but never on to a danger tree
+  from a Stop that isn't its own; `gone` for a note naming no deployment
+  taken by its linked versions' deployment, or, with none, said and let
+  go on the person's second Stop; with a
   stand-in that answers a `remove` of a swapped-out version as item 6
   describes, `gone` for a refused version once its entry is cleared, and
   the same id sent again as item 3 says.
@@ -2339,7 +2340,10 @@ page.
    cleared (next). So when the page asks a version it doesn't know stored
    (on its way, or not confirmed) and gets `removed`, it asks the next older
    version too, and says the share stopped only once that one answers
-   `removed`, or `gone`.
+   `removed`, or `gone`. It never goes on to a danger tree's version from a
+   Stop whose own version isn't a danger tree: that tree is left with the
+   crew, its note kept, and the page says so (only its own Stop takes it
+   off).
    **`remove(id)` acts by what the id is at that moment**: on an entry
    `waiting()` shows as refused it only clears that entry and answers
    `removed`, never taking anything off the crew's map or cancelling
@@ -2353,9 +2357,11 @@ page.
    Asked of another version of the same mark, it answers `removed` or
    `gone`, and there (a mark on the deployment shown) `gone` counts as done;
    everywhere else `gone` is proof only for the deployment shown, as in
-   §16.4: before the crew app has said which deployment is shown, or for a
-   note naming no deployment (one from before notes named theirs, which a
-   list here doesn't carry), it proves nothing, and the note stays.
+   §16.4, and before the crew app has said which deployment is shown it
+   proves nothing: the note stays. A note naming no deployment (one from
+   before notes named theirs) is taken as on the deployment its linked
+   versions name; with none to say, `gone` proves nothing at first: the page
+   says it can't tell, and the person's second Stop lets the note go.
 
    **Stopping or deleting a pin never takes off a danger tree the crew has
    unless the person asked for the tree itself.** When a danger tree has
@@ -2378,18 +2384,17 @@ page.
    naming the same deployment, or both none), that the page holds a note of,
    stored or not yet (on its way, or not confirmed) and not already on its
    way off, on the same deployment or one it can't tell apart (a `remove`
-   on any version takes off whichever is live), until a fresh, whole list
-   from the server for the deployment shown carries both as stored (each is
-   then the live version of a mark of its own, the crew having one version
-   of a mark, so a `remove` of the note takes off that one alone). Until
-   then that Stop does nothing and says why: Stop again in a moment, with
-   signal, or the newer tree's own Stop first; only a tree's own Stop takes
-   that tree off. When such a list doesn't carry the note at all, the crew
-   has nothing under its id: its Stop asks nothing, and the note goes. The
-   page lets go of such a note too once a fresh, whole list from the server
-   for its deployment doesn't carry it at all, as a new version is stored;
-   a note naming no deployment, only as a version of the same share as the
-   stored version that replaced it, by that version's deployment.
+   on any version takes off whichever is live): that Stop does nothing and
+   says why, and that the newer tree's own Stop comes first; only a tree's
+   own Stop takes that tree off (a list showing both stored is not taken as
+   proof of two marks: it can be runs asked at different times, or one run
+   with a swap inside it). When a fresh, whole list from the server for the
+   note's deployment, asked after its note last changed, doesn't carry the
+   note at all, the crew has nothing under its id: its Stop asks nothing,
+   and the note goes. The page lets go of such a note too once such a list
+   doesn't carry it, as a new version is stored; a note naming no
+   deployment, only as a version of the same share as the stored version
+   that replaced it, by that version's deployment.
    The one other `remove(id)` the page asks for a mark's version is to
    clear an entry `waiting()` showed refused (asked again after a reopen if
    no answer came): by the terms above it only clears that entry, since a
