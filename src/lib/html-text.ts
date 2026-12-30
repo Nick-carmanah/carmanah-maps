@@ -236,7 +236,7 @@ const NAMED_ENTITIES = new Map<string, number>([
 ])
 
 /** `&amp;`, `&#233;`, `&#xE9;` and the names above, decoded as a browser does; anything else left as written. */
-function decodeByTable(text: string): string {
+export function decodeByTable(text: string): string {
   return text.replace(/&(#[xX][0-9a-fA-F]{1,6}|#\d{1,7}|[a-zA-Z][a-zA-Z0-9]{1,31});/g, (all, ref: string) => {
     if (ref[0] !== '#') {
       const code = NAMED_ENTITIES.get(ref)

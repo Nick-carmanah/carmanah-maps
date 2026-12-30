@@ -105,38 +105,65 @@ export function decodeXml(bytes: Uint8Array): string {
 export const NOT_KML = 'Not a valid KML file'
 
 /**
- * The file's text with its document type taken out, or null when it has one
- * the page won't read. A document type can only stand in the prolog, before
- * the first element; this walks the prolog the way an XML parser does (the
- * declaration and other processing instructions, comments, white space),
- * so a decoy in a comment or an instruction can't stand in for the real
- * one. A document type with an internal part (`[…]`, where entities,
- * attribute lists, elements and notations are declared) is refused: KML and
- * GPX need none, and its declarations would act inside the parser, after
- * any check of the text. A plain one is dropped. Anything after the first
- * element is the file's content, where `<!DOCTYPE` or `<!ENTITY` can only
- * be text (in a comment or CDATA) or an error the parser refuses itself.
- * One pass, so a crafted prolog can't hold the page.
+ * The file's text with its prolog made plain (no XML declaration, no
+ * document type, no byte-order mark), or null when the page won't read it.
+ *
+ * A document type can only stand in the prolog, before the first element.
+ * This walks the prolog the way an XML parser does (processing
+ * instructions, comments, white space), so a decoy in a comment or an
+ * instruction can't stand in for the real one, and the parser is handed
+ * exactly what was walked:
+ *  - a document type with an internal part (`[…]`, where entities,
+ *    attribute lists, elements and notations are declared) is refused: KML
+ *    and GPX need none, and its declarations would act inside the parser,
+ *    after any check of the text. A plain one is dropped; a second one is
+ *    refused;
+ *  - the XML declaration is dropped: the text is already decoded, so the
+ *    encoding it names could only mislead a parser into reading the rest
+ *    again some other way;
+ *  - a byte-order mark (U+FEFF) is dropped wherever it stands in the
+ *    prolog: some parsers skip one there and go on, others stop. Here
+ *    `<?xml …?>` + U+FEFF + `<!DOCTYPE … [ … ]>` is refused, not passed on;
+ *  - anything else that isn't white space, an instruction, a comment or the
+ *    first element's `<` and name is refused: the walk never hands on what
+ *    it didn't read, and stops only where the first element starts.
+ * After the first element is the file's content, where `<!DOCTYPE` or
+ * `<!ENTITY` can only be text (in a comment or CDATA) or an error the
+ * parser refuses itself. One pass, so a crafted prolog can't hold the page.
  */
 export function withoutDocumentType(text: string): string | null {
-  let n = text.length
-  let i = text.charCodeAt(0) === 0xfeff ? 1 : 0
+  const n = text.length
+  const kept: string[] = []
+  let i = 0
+  let started = false
   let seen = false
   while (i < n) {
     const c = text[i]
-    if (c === ' ' || c === '\t' || c === '\n' || c === '\r') {
+    if (c === '\ufeff') {
+      i++
+    } else if (c === ' ' || c === '\t' || c === '\n' || c === '\r') {
+      kept.push(c)
+      started = true
       i++
     } else if (text.startsWith('<?', i)) {
       const end = text.indexOf('?>', i + 2)
       if (end < 0) return null
+      const declaration = /^<\?xml[\s?]/i.test(text.slice(i, i + 6))
+      // The declaration only ever stands first; anywhere else it is an error.
+      if (declaration && started) return null
+      if (!declaration) kept.push(text.slice(i, end + 2))
+      started = true
       i = end + 2
     } else if (text.startsWith('<!--', i)) {
       const end = text.indexOf('-->', i + 4)
       if (end < 0) return null
+      kept.push(text.slice(i, end + 3))
+      started = true
       i = end + 3
     } else if (text.startsWith('<!DOCTYPE', i)) {
       if (seen) return null
       seen = true
+      started = true
       // To its end, past quoted names (which may hold ">" or "["); an internal part is refused.
       let j = i + 9
       for (;;) {
@@ -150,14 +177,21 @@ export function withoutDocumentType(text: string): string | null {
           j = close + 1
         } else j++
       }
-      // Taken out (once: a second one is refused above), and on through the rest of the prolog.
-      text = text.slice(0, i) + text.slice(j + 1)
-      n = text.length
+      i = j + 1
+    } else if (c === '<' && isNameStart(text[i + 1])) {
+      kept.push(text.slice(i))
+      return kept.join('')
     } else {
-      break
+      return null
     }
   }
-  return text
+  return null
+}
+
+/** Can an XML name start with this character (ASCII letters, "_", ":", and the letters past U+00BF)? */
+function isNameStart(c: string | undefined): boolean {
+  if (!c) return false
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '_' || c === ':' || c.charCodeAt(0) >= 0xc0
 }
 
 /**

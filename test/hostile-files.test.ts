@@ -274,6 +274,23 @@ describe('a description written in HTML', () => {
     expect(decodeHtmlEntities('&Eacute;&deg;&euro;&#x1F525;')).toBe('É°€🔥')
   })
 
+  it('decodes by its own table, where there is no browser reader, as a browser does for the numbers and the names it knows', async () => {
+    const { decodeByTable } = await import('../src/lib/html-text')
+    const browser = (text: string) => new DOMParser().parseFromString(text, 'text/html').body.textContent ?? ''
+    const refs = [
+      // Windows-1252's punctuation for 128 to 159, and the five numbers it leaves as they are.
+      ...Array.from({ length: 32 }, (_, i) => `&#${128 + i};`),
+      ...Array.from({ length: 32 }, (_, i) => `&#x${(128 + i).toString(16)};`),
+      // Nothing, surrogates, past Unicode.
+      '&#0;', '&#xD800;', '&#55296;', '&#xDFFF;', '&#1114112;', '&#x110000;',
+      // Ordinary numbers and the names in the table.
+      '&#233;', '&#x1F525;', '&#65;', '&amp;', '&lt;', '&gt;', '&quot;', '&apos;', '&nbsp;', '&eacute;', '&Eacute;', '&deg;', '&euro;', '&ndash;', '&mdash;', '&rsquo;', '&hellip;', '&trade;', '&yuml;', '&THORN;',
+    ]
+    for (const ref of refs) expect(decodeByTable(ref), ref).toBe(browser(ref))
+    // Names it doesn't know stay as written (the browser's reader, where there is one, knows them all).
+    expect(decodeByTable('&rarr; &bogus;')).toBe('&rarr; &bogus;')
+  })
+
   // The same descriptions through main's reader before this change (which let the browser read the whole HTML).
   const MAIN = (html: string): string => {
     if (!/[<&]/.test(html)) return html.trim()
@@ -380,6 +397,74 @@ describe('a file made to be slow to read', () => {
       expect(result.features[0].notes).toBe('Saved from a page:   [notes]')
     }
     expect(withoutDocumentType('<!DOCTYPE a><!DOCTYPE b><kml/>')).toBeNull()
+  })
+
+  // The walk is tested on its own: a parse in jsdom may not show what another engine does with what is handed on.
+  describe('the prolog walk (withoutDocumentType)', () => {
+    const DECL = '<?xml version="1.0" encoding="UTF-8"?>'
+    const EVIL = '<!DOCTYPE kml [<!ENTITY e "X"><!ATTLIST kml pwn CDATA "X">]>'
+    const BODY = '<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>&e;</name></Document></kml>'
+    const PLAIN = '<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Gate</name></Document></kml>'
+
+    it('refuses a document type behind a byte-order mark after the declaration, however it is dressed', async () => {
+      const { withoutDocumentType } = await import('../src/lib/kml')
+      for (const prolog of [
+        `${DECL}\ufeff`,
+        `${DECL}\ufeff \n\t`,
+        `${DECL}\n\ufeff\n`,
+        `\ufeff${DECL}\ufeff`,
+        `<?xml version="1.1"?>\ufeff`,
+        `${DECL}<!DOCTYPE kml>\ufeff`,
+        `${DECL}<!-- a -->\ufeff<?pi x?>\ufeff`,
+      ]) {
+        expect(withoutDocumentType(`${prolog}${EVIL}${BODY}`), JSON.stringify(prolog)).toBeNull()
+      }
+      // The same files without the document type are read, with every mark gone and no declaration left.
+      expect(withoutDocumentType(`\ufeff${DECL}\ufeff\n<!-- a -->\ufeff${PLAIN}`)).toBe(`\n<!-- a -->${PLAIN}`)
+    })
+
+    it('refuses anything it can\u2019t read, wherever in the prolog it stands, so it never hands on what it skipped', async () => {
+      const { withoutDocumentType } = await import('../src/lib/kml')
+      const parts = [DECL, '\n', '<!-- made by a tool -->', '<?xml-stylesheet href="x"?>', '<!DOCTYPE kml SYSTEM "kml.dtd">', ' ']
+      for (let at = 0; at <= parts.length; at++) {
+        // A whole declaration can only stand first.
+        if (at === 0) continue
+        for (const odd of ['x', '\u00a0', '\u0000', '\u200b', '\u2028', '>', '&', ']', '<!', '<!-', '</', '< kml', '<1']) {
+          const text = [...parts.slice(0, at), odd, ...parts.slice(at)].join('') + PLAIN
+          expect(withoutDocumentType(text), `${JSON.stringify(odd)} after part ${at}`).toBeNull()
+        }
+        const marked = [...parts.slice(0, at), '\ufeff', ...parts.slice(at)].join('') + PLAIN
+        const read = withoutDocumentType(marked)
+        expect(read, `U+FEFF after part ${at}`).not.toBeNull()
+        expect(read).not.toMatch(/\ufeff|<!DOCTYPE|<\?xml /)
+        expect(read!.endsWith(PLAIN)).toBe(true)
+      }
+      // The declaration anywhere but first is refused; nothing at all after the prolog is refused.
+      expect(withoutDocumentType(`<!-- a -->${DECL}${PLAIN}`)).toBeNull()
+      expect(withoutDocumentType(`${DECL}<!-- only a prolog -->`)).toBeNull()
+      expect(withoutDocumentType('')).toBeNull()
+    })
+
+    it('drops the declaration, so an encoding it names never reaches the parser', async () => {
+      const { withoutDocumentType } = await import('../src/lib/kml')
+      for (const encoding of ['UTF-16BE', 'UTF-16LE', 'UTF-7', 'ISO-2022-JP', 'utf-8']) {
+        const read = withoutDocumentType(`<?xml version="1.0" encoding="${encoding}" standalone="yes"?>\n${PLAIN}`)
+        expect(read, encoding).toBe(`\n${PLAIN}`)
+      }
+    })
+
+    it('reads a ">" or "[" inside a quoted public or system id as part of it, and drops that document type', async () => {
+      const { withoutDocumentType } = await import('../src/lib/kml')
+      for (const doctype of [
+        '<!DOCTYPE kml PUBLIC "-//Made Up//[KML] 2.2>//EN" "kml[1].dtd">',
+        "<!DOCTYPE kml SYSTEM 'a>b[c].dtd'>",
+        '<!DOCTYPE kml PUBLIC \'x"y\' "p\'q">',
+      ]) {
+        expect(withoutDocumentType(`${DECL}${doctype}${PLAIN}`), doctype).toBe(PLAIN)
+      }
+      expect(withoutDocumentType(`${DECL}<!DOCTYPE kml SYSTEM "x.dtd" [<!ENTITY e "X">]>${PLAIN}`)).toBeNull()
+      expect(withoutDocumentType(`${DECL}<!DOCTYPE kml SYSTEM "unclosed.dtd>${PLAIN}`)).toBeNull()
+    })
   })
 
   it('descriptions of half-written tags, quotes, comments and spaces are read in a time that grows with their length only', async () => {

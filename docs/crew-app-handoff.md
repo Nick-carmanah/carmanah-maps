@@ -2684,8 +2684,11 @@ a feed says, it reaches the page as text and nothing else:
 - **The XML of a KML or GPX file** may not carry a document type with an
   internal part (where entities, attribute lists, elements and notations
   are declared), wherever in the prolog it stands and whatever comes before
-  it; a plain one is dropped. A file that only mentions one in its text is
-  read as usual. Nothing in the XML can set the parsed document's address.
+  it. The prolog is read as an XML parser reads it, and the parser gets
+  exactly what was read: the XML declaration, a plain document type and any
+  byte-order mark are dropped, and anything else that can't be read there
+  is refused. A file that only mentions a document type in its text is read
+  as usual. Nothing in the XML can set the parsed document's address.
 - **Turning a description into text, and the checks made before a file's
   XML is parsed,** take time in step with its length, whatever it holds:
   half-written tags or a crafted document type can't hold the page.
