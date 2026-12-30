@@ -23,21 +23,29 @@ byte for byte; only the file name was changed. They hold facility names,
 addresses, phone numbers, hours and access notes, and were read through
 before they were committed: no private person's name, no email address.
 
-## Private packs: the local folder
+## The local folder: trying a pack on your own machine
 
-A pack that must not be public goes in `public/reference/local/` instead,
-with its own `index.json`. Git ignores that folder. For anything put there:
+`public/reference/local/`, with its own `index.json`, is for trying a pack
+on your own machine: the dev server (`npm run dev`) shows what is in it,
+beside the other packs. Git ignores the folder. For anything put there:
 
 - **Never commit it.** `.gitignore` has `public/reference/local/`, so
   `git add -A` can't pick it up, and `npm test` asks git to confirm that.
-- **Only the crew app's build ships it**: `npm run build:embedded`, made on
-  a machine that has the folder. The website is public, so `npm run build`
-  leaves `reference/local/` out of `dist/` even on that machine
-  (`localWanted` in `build/reference.ts`).
-- **`dist-embedded/` from such a build contains the private packs.** Commit
-  it only to a private repository (the crew app's). Never attach it to a
-  public issue or pull request, and never upload it anywhere public.
-- **The public test site never shows them.**
+- **No build ships it.** `npm run build` (the website) and
+  `npm run build:embedded` (the crew app) both leave `reference/local/` out
+  of their output, even on a machine that has the folder: none of its files,
+  no entry of its index, and the built app is never told it exists
+  (`localWanted` in `build/reference.ts`). `test/reference-build.test.ts`
+  and `test/embedded-build.test.ts` build with a made-up pack in the folder
+  and find nothing of it in either build.
+- **Anything in a build is public.** A store app can be unpacked by anyone
+  who installs it, and a web page's files can be fetched by anyone who has
+  their address. So a pack put into any build is public, whichever build it
+  is and wherever it is served.
+- **There is no safe way to ship a private pack yet.** It would need a way
+  in that asks who the person is before the pack is handed over, and no such
+  way exists. Until one does, a pack ships only once it may be public, from
+  `public/reference/`.
 
 There are no private packs today.
 
@@ -57,7 +65,7 @@ public/reference/
   medical-kamloops.kml
   medical-northwest.kml
   medical-southeast.kml
-  local/                NOT in the repo (.gitignore): private packs
+  local/                NOT in the repo (.gitignore), in no build: packs being tried
     index.json
     <pack>.kml
   sample/               committed: one invented pack, for tests
@@ -68,9 +76,9 @@ public/reference/
 - **`public/reference/`** holds the public packs and the index that lists
   them. Everything here is public: only add a pack once its owner has agreed
   to that.
-- **`public/reference/local/`** holds private packs and their own
-  `index.json`, as above. The crew app's build made on a machine that has it
-  ships those packs, and the dev server shows them.
+- **`public/reference/local/`** holds packs being tried on this machine,
+  with their own `index.json`, as above. The dev server shows them; no build
+  ships them.
 - **`public/reference/sample/`** is invented data (made-up places, 555 phone
   numbers) in the same shape as an Avenza export. The unit tests read it. It
   is left out of every build and of the dev server, so invented places never
@@ -78,8 +86,8 @@ public/reference/
   test with it.
 
 The three indexes are merged in that order. If two list the same `id`, the
-later one wins, so a pack in `local/` stands in for a committed pack with the
-same id.
+later one wins, so on the dev server a pack in `local/` stands in for a
+committed pack with the same id (a way to try a new version of one).
 
 A build with no packs at all (an empty index and no local folder) shows no
 "Built-in layers" section in the Layers panel.
@@ -134,8 +142,9 @@ supported (export KML, without photos).
 ## Add or update a pack
 
 1. Export the layer from Avenza Maps as KML.
-2. Put the file in `public/reference/` if the pack is public, or in
-   `public/reference/local/` if it is private. A short plain name is best,
+2. Put the file in `public/reference/` if the pack may be public, or in
+   `public/reference/local/` to try it on the dev server first (it goes no
+   further from there). A short plain name is best,
    e.g. `medical-cariboo.kml`; the name Avenza gave it works too. Copy the
    file; don't open and save it, so it stays the original.
 3. Add an entry to the `index.json` in the same folder (create the file from
@@ -148,9 +157,9 @@ supported (export KML, without photos).
 5. `npm run dev` to look at it (restart the dev server after adding the
    `local/` folder or an index file for the first time).
 6. Build as usual: `npm run build` for the website, `npm run build:embedded`
-   for the crew app. A private pack is only in the crew app's build, in
-   `dist-embedded/reference/local/`, and that folder goes only into the crew
-   app's private repository.
+   for the crew app. Both ship the packs in `public/reference/` and nothing
+   from `local/`. A pack tried in `local/` reaches a build only by moving it
+   to `public/reference/`, which makes it public.
 
 Before a public pack is committed, read the file through: it must hold only
 what may be public (no private person's name, personal phone number or email
@@ -159,11 +168,10 @@ address). `git status` must never show anything under
 
 ## What a build ships
 
-| | Public packs (`reference/index.json`, `reference/*.kml`) | Private packs (`reference/local/`) | `reference/sample/` |
+| | Public packs (`reference/index.json`, `reference/*.kml`) | Packs being tried (`reference/local/`) | `reference/sample/` |
 |---|---|---|---|
 | Website, `npm run build` (CI, the public test site, or any machine) | **yes** | **never** | no |
-| Crew app, `npm run build:embedded`, on a machine with `public/reference/local/` | **yes** | yes | no |
-| Crew app build on any other machine | **yes** | none | no |
+| Crew app, `npm run build:embedded` (any machine, one with `public/reference/local/` too) | **yes** | **never** | no |
 | Dev server, `npm run dev` | yes | yes, if the machine has them | no |
 | Any of the above started with `REFERENCE_SAMPLE=1` | as above | as above | yes |
 
@@ -178,13 +186,15 @@ Both builds work with no signal:
   them under `/maps/`, and they are listed in `precache-manifest.json` like
   every other file, so the crew app's own offline cache picks them up with no
   change on its side (this build has no service worker of its own). Their
-  names have no content hash. A private pack keeps the file name it was given,
-  which can have spaces: use each manifest entry's `url` (percent-encoded),
-  not its `path`.
+  names have no content hash. A pack keeps the file name it was given, which
+  can have spaces: use each manifest entry's `url` (percent-encoded), not its
+  `path`.
 
-`test/reference-build.test.ts` makes both builds and checks each has the
+`test/reference-build.test.ts` (the website) and
+`test/embedded-build.test.ts` (the crew app) make the two builds, each from
+a public folder with a made-up pack in `local/`, and check each has the
 index and the five packs, at the right path, unchanged, and listed for
-offline use.
+offline use, and nothing of the made-up pack.
 
 The app is told at build time which index files the build has, so it never
 asks for one that isn't there. Each pack file is fetched and read the first
