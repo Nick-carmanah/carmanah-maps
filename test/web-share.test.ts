@@ -5,7 +5,9 @@
  * is a cancel and must not start a download (seen on an iPhone: Safari asked
  * "Do you want to download …kmz?" and the app said "Downloaded …" after the
  * share sheet was dismissed). A share that fails for another reason still
- * downloads.
+ * downloads: Chrome on Android says it can share a KMZ, KML or GPX, then
+ * refuses every time with NotAllowedError, and the download is the only way
+ * those leave the phone there.
  */
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -59,6 +61,18 @@ describe('shareOrDownload on the website', () => {
     webShare(domError('AbortError', 'Share canceled'))
     expect(await shareOrDownload('pins.gpx', 'application/gpx+xml', 'x')).toBe('cancelled')
     expect(clicks).toEqual([])
+  })
+
+  it('downloads instead on Chrome for Android, whose share refuses a KMZ (NotAllowedError: Permission denied)', async () => {
+    webShare(domError('NotAllowedError', 'Permission denied'))
+    expect(await shareOrDownload('layer.kmz', 'application/vnd.google-earth.kmz', 'x')).toBe('downloaded')
+    expect(clicks).toEqual(['layer.kmz'])
+  })
+
+  it('takes only an AbortError as a cancel, whatever another error’s message says', async () => {
+    webShare(domError('NotAllowedError', 'The share was cancelled by the system'))
+    expect(await shareOrDownload('pins.gpx', 'application/gpx+xml', 'x')).toBe('downloaded')
+    expect(clicks).toEqual(['pins.gpx'])
   })
 
   it('downloads instead when the tap’s permission has lapsed (NotAllowedError)', async () => {

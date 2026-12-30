@@ -649,9 +649,12 @@ export async function shareOrDownload(
       await navigator.share({ files: [file], title: filename })
       return 'shared'
     } catch (err) {
-      if (isCancel(err)) return 'cancelled'
-      // Any other failure downloads instead: NotAllowedError when the tap's
-      // permission lapsed while the file was made (photos in a KMZ), say.
+      // Only AbortError is the person closing the sheet. Every other failure
+      // downloads instead: NotAllowedError when the tap's permission lapsed
+      // while the file was made (photos in a KMZ), and Chrome on Android,
+      // whose canShare says yes to a KMZ, KML or GPX and whose share then
+      // answers "NotAllowedError: Permission denied" every time.
+      if ((err as { name?: unknown } | null)?.name === 'AbortError') return 'cancelled'
     }
   }
   const url = URL.createObjectURL(file)
