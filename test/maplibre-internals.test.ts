@@ -1,6 +1,7 @@
 /**
  * What the app reads of MapLibre beyond its documented API
- * (hooks/useBasemapStatus.ts, drawnTiles; map/locate.ts, the follow),
+ * (hooks/useBasemapStatus.ts, the tiles held and drawn and when MapLibre
+ * takes them up; map/locate.ts, the follow),
  * checked against the installed library itself: a MapLibre update that
  * renames any of it fails here, not quietly on a phone. (useBasemapStatus
  * falls back without them, but "No map saved here" would then go by its own
@@ -41,10 +42,55 @@ describe('the installed MapLibre', () => {
     expect(types).toMatch(/getTileByID\(id: string\): Tile \| undefined;/)
   })
 
-  it('a tile has its canonical z/x/y, and a refreshed tile counts as having data (why retries fetch first)', () => {
+  it('a tile has its canonical z/x/y and the zoom it is drawn for, and a refreshed tile counts as having data (why retries fetch first)', () => {
     expect(types).toMatch(/canonical: CanonicalTileID;/)
+    expect(types).toMatch(/\n\toverscaledZ: number;/)
     expect(js).toMatch(/hasData\(\) \{\s*return this\.state === 'loaded' \|\| this\.state === 'reloading' \|\| this\.state === 'expired';/)
     expect(js).toMatch(/_reloadTile\(id, 'expired'\)/)
+  })
+
+  it('a tile is in one of six states; only "loading" is on its way (the hook counts any other name as answered, so a new one can’t keep "No map" from being said)', () => {
+    expect(types).toMatch(/type TileState = "loading" \| "loaded" \| "reloading" \| "unloaded" \| "errored" \| "expired";/)
+  })
+
+  it('the view’s own tiles are those not drawn in place of another: a stand-in is an ancestor (scaledTo), and in 3D they are at several zooms', () => {
+    const tm = classBody('TileManager')
+    // A tile with no data is drawn from its parents, one zoom less at a time, or from loaded children kept.
+    expect(tm).toMatch(/const parentId = tileID\.scaledTo\(overscaledZ\);/)
+    expect(tm).toMatch(/this\._retainLoadedChildren\(retainTileMap, idealTilesWithoutData\)/)
+    // scaledTo, as the hook's parentOf: past the server's last zoom the same server tile, else the canonical parent.
+    expect(js).toMatch(
+      /scaledTo\(targetZ\) \{[\s\S]{0,200}?const zDifference = this\.canonical\.z - targetZ;\s*if \(targetZ > this\.canonical\.z\) \{\s*return new OverscaledTileID\(targetZ, this\.wrap, this\.canonical\.z, this\.canonical\.x, this\.canonical\.y\);\s*\}\s*else \{\s*return new OverscaledTileID\(targetZ, this\.wrap, targetZ, this\.canonical\.x >> zDifference, this\.canonical\.y >> zDifference\);/,
+    )
+    // With terrain, or tilted past about 60°, each tile's zoom goes by its distance: no single zoom is the view's.
+    expect(js).toMatch(/return \(!!options\.terrain \|\| transform\.pitch > maxConstantZoomPitch\);/)
+  })
+
+  it('a move, or a style change, takes effect on the tiles as MapLibre next draws, before it says `render` (why the hook looks again then)', () => {
+    const map = classBody('Map')
+    expect(map).toMatch(/this\.on\('moveend', \(\) => this\._update\(false\)\);/)
+    expect(map).toMatch(/_update\(updateStyle\) \{[\s\S]{0,200}?this\._sourcesDirty = true;/)
+    const render = map.slice(map.indexOf('_render(paintStartTimeStamp) {'))
+    const at = (code: string) => {
+      const i = render.indexOf(code)
+      expect(i, code).toBeGreaterThan(-1)
+      return i
+    }
+    // The ease's last frame (and its moveend) first; then the style (and styledata), then the tiles, then `render`.
+    expect(at('this._renderTaskQueue.run(paintStartTimeStamp);')).toBeLessThan(at('this.style.update(parameters);'))
+    expect(at('this.style.update(parameters);')).toBeLessThan(at('this.style._updateSources(this.transform);'))
+    expect(at('this.style._updateSources(this.transform);')).toBeLessThan(at("this.fire(new symbol_layout.Event('render'));"))
+  })
+
+  it('isSourceLoaded says every tile has answered once any has failed, until it next asks for a tile (why the hook goes by the list where it can)', () => {
+    const tm = classBody('TileManager')
+    expect(tm).toMatch(/this\.on\('dataloading', \(\) => \{\s*this\._sourceErrored = false;/)
+    expect(tm).toMatch(/this\.on\('error', \(\) => \{[\s\S]{0,120}?this\._sourceErrored = this\._source\.loaded\(\);/)
+    expect(tm).toMatch(/loaded\(\) \{\s*if \(this\._sourceErrored\) \{\s*return true;/)
+  })
+
+  it('the streets map’s description arriving is a `metadata` sourcedata event (how the hook hears that a map that failed to start has started)', () => {
+    expect(classBody('VectorTileSource')).toMatch(/sourceDataType: 'metadata'/)
   })
 
   it('has the documented calls the app relies on: refreshTiles, isSourceLoaded, setUrl, a source’s tiles', () => {
