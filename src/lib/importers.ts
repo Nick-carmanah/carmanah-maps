@@ -138,14 +138,21 @@ export function addGeoJsonFeatures(b: ImportBuilder, layer: Layer, features: Fea
   }
 }
 
+/** `mustHaveFeatures`: a file someone opened, where nothing usable is an
+ * error (saying how many items were skipped) rather than an empty layer. */
 export function geojsonToImport(
   name: string,
   data: unknown,
   source: Omit<LayerSource, 'importedAt'> & { importedAt?: number },
+  mustHaveFeatures = false,
 ): ImportResult {
   const b = new ImportBuilder(source)
   const layer = b.addLayer(name)
   addGeoJsonFeatures(b, layer, geojsonFeatures(data))
+  if (mustHaveFeatures && !b.features.length) {
+    const skipped = b.skippedText()
+    throw new Error(`GeoJSON contains no map features${skipped ? `: ${skipped}` : ''}`)
+  }
   return b.result(name)
 }
 
@@ -441,15 +448,13 @@ async function parseBytes(bytes: Uint8Array, ctx: Ctx): Promise<ImportResult> {
     } catch {
       throw new Error('Not a valid GeoJSON file')
     }
-    const result = geojsonToImport(stripExtension(ctx.fileName), data, {
-      kind: 'import',
-      fileName: ctx.fileName,
-      format: 'geojson',
-      url: ctx.url,
-    })
     // As GPX, CSV and shapefiles: no empty layer from a file with nothing in it.
-    if (!result.features.length) throw new Error('GeoJSON contains no map features')
-    return result
+    return geojsonToImport(
+      stripExtension(ctx.fileName),
+      data,
+      { kind: 'import', fileName: ctx.fileName, format: 'geojson', url: ctx.url },
+      true,
+    )
   }
   if (ext === 'gpx' || /<gpx[\s>]/.test(head)) return parseGpxBytes(bytes, ctx)
   // What is left is KML, if it is anything. A file named .kml (or .xml) gets

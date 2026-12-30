@@ -27,6 +27,7 @@ import { AVENZA_NS, CARMANAH_NS, GX_NS, KML_NS, NOTES_FIELD, PHOTOS_FIELD } from
 import { CSV_COLUMNS, dotPng, GPX_CREATOR, sharedSymbolKey } from './symbols'
 import { isFirstSetSymbol, isImportedIcon, isSymbolKeyShaped } from './symbol-set'
 import { toCsv } from './csv'
+import { lowerFirst, plainError } from './plain-errors'
 import { bytesToBase64, filesystemPlugin, nativeCapacitor, sharePlugin } from './storage/capacitor'
 import { splitSegments } from './track'
 
@@ -550,6 +551,12 @@ export class NothingToExport extends Error {
     )
     this.name = 'NothingToExport'
   }
+}
+
+/** What to tell the person when an export makes no file: nothing to export
+ * in its own words (it isn't a failure), anything else as "Export failed: …". */
+export function exportProblem(err: unknown): string {
+  return err instanceof NothingToExport ? plainError(err) : `Export failed: ${lowerFirst(plainError(err))}`
 }
 
 export async function buildExport(input: ExportInput, opts: ExportOptions): Promise<ExportFile> {

@@ -148,19 +148,36 @@ export function subtreeIds(layers: Layer[], id: string): Set<string> {
   return out
 }
 
+/** Avenza's built-in schema fields: the placemark's notes and its photos.
+ * Every layer a KML from this app carries has them, and the reader takes
+ * them as notes and photos, never as fields of the layer (kml.ts). */
+export const NOTES_FIELD = 'Description'
+export const PHOTOS_FIELD = 'pdfmaps_photos'
+
+/**
+ * Does a field with this name make a layer a form, wherever the layer is?
+ * Not one of the two built-ins above (no file carries them as a field), nor
+ * one of Avenza's seven photo fields (Avenza puts them in every layer, so on
+ * a layer from a file they say nothing). Asked the same way of a layer made
+ * here and of one from a file: a layer an export sends as a form is a form
+ * on the phone that opens the file too, never sent and then dropped there.
+ */
+export function isFormField(name: string): boolean {
+  return name.trim() !== '' && name !== NOTES_FIELD && name !== PHOTOS_FIELD && !AVENZA_PHOTO_FIELDS.has(name)
+}
+
 /**
  * The layers that hold something: features of their own, attribute fields
  * someone set up (a form to fill in, which is what Avenza's "schema only"
- * export sends, so it counts even with nothing in it yet), or a sublayer
- * that holds something. The rest are empty, and are left out of a file
- * going to someone else and out of a file coming in: they would only arrive
- * as "Placemarks · 0". Avenza's photo fields are no form: Avenza puts them
- * in every layer (listedSchema). Parents are looked up among `layers` only.
+ * export sends, so it counts even with nothing in it yet: isFormField), or
+ * a sublayer that holds something. The rest are empty, and are left out of
+ * a file going to someone else and out of a file coming in: they would only
+ * arrive as "Placemarks · 0". Parents are looked up among `layers` only.
  */
 export function layersThatHold(layers: Layer[], features: Iterable<{ layerId: string }>): Set<string> {
   const holding = new Set<string>()
   for (const f of features) holding.add(f.layerId)
-  for (const l of layers) if (listedSchema(l).some((f) => f.name.trim() !== '')) holding.add(l.id)
+  for (const l of layers) if (l.schema.some((f) => isFormField(f.name))) holding.add(l.id)
   const byId = new Map(layers.map((l) => [l.id, l]))
   const out = new Set<string>()
   for (const id of holding) {
@@ -675,13 +692,16 @@ export class ImportBuilder {
     }
   }
 
+  /** "3 items without usable coordinates skipped", or nothing if none were. */
+  skippedText(): string | undefined {
+    if (!this.dropped) return undefined
+    return `${this.dropped} item${this.dropped === 1 ? '' : 's'} without usable coordinates skipped`
+  }
+
   result(name: string): ImportResult {
     this.nameUnnamed()
-    if (this.dropped) {
-      this.warnings.push(
-        `${this.dropped} item${this.dropped === 1 ? '' : 's'} without usable coordinates skipped`,
-      )
-    }
+    const skipped = this.skippedText()
+    if (skipped) this.warnings.push(skipped)
     return {
       // File names from Avenza end in a space ("Name of layer .kml").
       name: name.trim() || this.layers[0]?.name || 'Imported file',
