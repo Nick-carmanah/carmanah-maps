@@ -1840,9 +1840,12 @@ none of them:
   (every note of the share naming the deployment shown, and no tree in it
   or the tree's own Stop), a `removed` from a version not known stored
   followed by the next older, and the tree's own Stop never held by
-  itself; outside it, the calls, outcomes and words of the version before,
-  taken case by case from it; a retyped danger tree never sent as a
-  version naming the tree; with a
+  itself, nor by a tree its own Stop has just taken off; no walk after a
+  version noted as stored; "not there" only for a note noted as stored,
+  and never from a cut list; outside the clean case, a table of chains
+  whose calls, outcomes and words are the version before's, taken case by
+  case from it; a retyped danger tree never sent as a version naming the
+  tree; with a
   stand-in that answers a `remove` of a swapped-out version as item 6
   describes, `gone` for a refused version once its entry is cleared, and
   the same id sent again as item 3 says.
@@ -2344,7 +2347,7 @@ page.
    version it doesn't know stored (on its way, or not confirmed) answering
    `removed` is followed by the next older version, and the share is said
    stopped only once that one answers `removed`, or `gone`. Everywhere else
-   Stop is as it was.
+   Stop asks what it asked before.
    **`remove(id)` acts by what the id is at that moment**: on an entry
    `waiting()` shows as refused it only clears that entry and answers
    `removed`, never taking anything off the crew's map or cancelling
@@ -2363,10 +2366,11 @@ page.
 
    **Stopping or deleting a pin never takes off a danger tree the crew has
    unless the person asked for the tree itself.** This holds for every note
-   the page makes today. With a note of an older shape (a danger tree
-   retyped and sent as a new version of the same mark, which the page no
-   longer sends, and a test pins that), two paths can still take the tree
-   off; they are listed for a later change. When a danger tree has
+   the page makes today, but for a race: a row's Stop that comes just as
+   its note is let go. With a note of an older shape (a danger tree retyped
+   and sent as a new version of the same mark, which the page no longer
+   sends, and a test pins that), other paths can still take the tree off.
+   Both are listed for a later change. When a danger tree has
    been given another type here and then shared again (as a new share: the
    crew's tree stays), the pin has two shares. Two notes of a pin are one
    share when one replaces the other, directly or through others (a mark

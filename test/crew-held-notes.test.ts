@@ -74,7 +74,7 @@ function setup(standin: StandinOptions = {}, opts: Partial<CrewSessionOptions> =
     ...opts,
   })
   /** The page opened again on the same phone (the same crew app): its notes as given (an older page's, say). */
-  const reopen = (records: ShareRecord[], features: UserFeature[]) => {
+  const reopen = (records: ShareRecord[], features: UserFeature[], more: Partial<CrewSessionOptions> = {}) => {
     const again = memoryShareStore(records)
     const page = new CrewSession(wrapBridge(s.bridge, target)!, {
       store: again,
@@ -84,6 +84,7 @@ function setup(standin: StandinOptions = {}, opts: Partial<CrewSessionOptions> =
       newId: () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`,
       mono: () => Date.now() - T0,
       ...opts,
+      ...more,
     })
     page.setFeatures(features, [])
     return { crew: page, store: again }
@@ -1653,5 +1654,91 @@ describe('#81 narrowed: the clean case, and what pins it', () => {
     await vi.advanceTimersByTimeAsync(3 * STATUS_EVERY_MS)
     expect(sent.filter((i) => i.replaces === t.id)).toEqual([])
     expect(crewHas(made, t.id)).toBe(true)
+  })
+})
+
+describe('#81, last push: the hold worked out as each version is reached; three conditions pinned', () => {
+  it('a tree taken off by its own Stop (gone) holds nothing below it: V1 (naming no deployment) is asked too, and it says stopped', async () => {
+    const h = pin('h1')
+    const made = await started(setup(), [h])
+    expect((await made.crew.share(h, undefined, undefined, A)).ok).toBe(true)
+    const v1 = notesOf(made, h.id)[0]
+    made.crew.setFeatures([{ ...h, symbol: 'danger-tree' }], [])
+    await vi.advanceTimersByTimeAsync(2 * STATUS_EVERY_MS)
+    const t = notesOf(made, h.id).find((r) => r.id !== v1.id)!
+    expect(t).toMatchObject({ symbol: 'danger-tree', state: 'sent', replaces: v1.id })
+    made.crew.stop()
+    // All of it is already off the crew's maps.
+    expect(await (made.raw.remove as (id: unknown) => Promise<unknown>)(t.id)).toMatchObject({ state: 'removed' })
+    expect(crewHas(made, t.id) || crewHas(made, v1.id)).toBe(false)
+    made.standin.setMode('no-signal')
+    const page = made.reopen([noKeyOf(v1), { ...t }], [{ ...h, symbol: 'danger-tree' }])
+    await page.crew.start()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(page.crew.deployment).toBe(A)
+    const before = made.removed.length
+    const out = await page.crew.stopMark(h.id, { byPerson: true, forId: t.id })
+    expect(out).toMatchObject({ ok: true })
+    expect(out.code).toBeUndefined()
+    expect(made.removed.slice(before)).toEqual([t.id, v1.id])
+    expect([...page.store.records.values()].filter((r) => r.featureId === h.id)).toEqual([])
+  })
+
+  it('“not there” only for a note noted as stored: one never confirmed (its share may still arrive), not carried by a fresh, whole list, is held', async () => {
+    const h = pin('h1')
+    const made = await started(setup(), [h])
+    const passOn = made.raw.share
+    let lost = true
+    made.raw.share = (item: unknown) => (lost ? never() : passOn(item))
+    const first = made.crew.share(h, undefined, undefined, A)
+    await vi.advanceTimersByTimeAsync(11_000)
+    expect(await first).toMatchObject({ ok: true, state: 'sending' })
+    const v1 = notesOf(made, h.id)[0]
+    lost = false
+    // A separate, newer danger tree's share of the same pin (a plain Share: nothing named).
+    expect((await made.crew.share({ ...h, symbol: 'danger-tree' })).ok).toBe(true)
+    await askNow(made)
+    expect(made.store.records.get(v1.id)).toMatchObject({ state: 'sending' })
+    expect(await made.crew.stopShare(v1.id)).toMatchObject({ ok: false, code: 'tree-stays' })
+    expect(made.store.records.has(v1.id)).toBe(true)
+  })
+
+  it('“not there” never from a cut list: a run stopped at its limit proves nothing missing; the Stop is held', async () => {
+    const { made: first, h, v1, t3 } = await hotspotThenTree()
+    first.crew.stop()
+    // The same stand-in, a page of one item, and a run of at most one: the list comes cut.
+    first.standin.state.pageSize = 1
+    const page = first.reopen([{ ...v1 }, { ...t3, replaces: MISSING }], [{ ...h, symbol: 'hotspot' }], { listRunMax: 1 })
+    await page.crew.start()
+    await listCame(page)
+    expect(page.crew.state.list?.fromServer).toBe(true)
+    expect(page.crew.state.list?.cut).toBeGreaterThan(0)
+    expect(page.crew.state.list?.items.some((i) => i.id === v1.id)).toBe(false)
+    expect(await page.crew.stopShare(v1.id)).toMatchObject({ ok: false, code: 'tree-stays' })
+    expect(page.store.records.get(v1.id)).toMatchObject({ state: 'sent' })
+  })
+
+  it('the walk never goes on after a version noted as stored: its `removed` means every version is off (one ask, as before)', async () => {
+    let h = pin('h1')
+    const made = await started(setup(), [h])
+    expect((await made.crew.share(h, undefined, undefined, A)).ok).toBe(true)
+    const v1 = notesOf(made, h.id)[0]
+    h = moved(h, 0.001)
+    made.crew.setFeatures([h], [])
+    await vi.advanceTimersByTimeAsync(2 * STATUS_EVERY_MS)
+    const v2 = notesOf(made, h.id).find((r) => r.replaces === v1.id)!
+    expect(v2).toMatchObject({ state: 'sent' })
+    made.crew.stop()
+    // No waiting() or list() answer yet: V1's note is still beside V2's (nothing has let it go).
+    made.raw.waiting = () => never()
+    made.raw.list = () => never()
+    const page = made.reopen([{ ...v1 }, { ...v2 }], [h])
+    await page.crew.start()
+    await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS + 1_000)
+    expect(page.crew.deployment).toBe(A)
+    expect(page.store.records.has(v1.id)).toBe(true)
+    const before = made.removed.length
+    expect(await page.crew.stopMark(h.id, { byPerson: true, forId: v2.id })).toMatchObject({ ok: true, waiting: 0 })
+    expect(made.removed.slice(before)).toEqual([v2.id])
   })
 })

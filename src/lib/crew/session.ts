@@ -2866,7 +2866,9 @@ export class CrewSession {
       for (const r of share) {
         if (this.stopped) break
         if (!this.snap.records.some((x) => x.id === r.id)) continue
-        const one = await this.stopOne(r.id, { hold: holds.get(r.id) })
+        // Only "not there" is taken from before the Stop (a note changed after the crew's list isn't one it shows); whether
+        // a tree holds it back is worked out as each version is reached, as before (a tree taken off meanwhile holds nothing).
+        const one = await this.stopOne(r.id, holds.get(r.id) === 'not-there' ? { hold: 'not-there' } : {})
         if (one.ok && one.removed && (one.gone || (walks && r.state !== 'sent' && share.some((o) => o.sharedAt < r.sharedAt)))) {
           // Not there: this one is done; the next older is asked.
           removed++
