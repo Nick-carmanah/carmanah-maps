@@ -61,7 +61,16 @@ export interface ShareRecord {
    * across a reopen too.
    */
   stopAsked?: boolean
+  /**
+   * A mark's `madeAt` and place as first sent (rounded as sent): a Try again sends the same item under the same id (§16.9
+   * item 3), whatever the pin is now. A note kept before these were noted has neither; a track's note never has them.
+   */
+  madeAt?: string
+  point?: [number, number]
 }
+
+/** An ISO UTC time with milliseconds and `Z`, as items carry. */
+const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
 
 export const shareKey = (id: string) => `${SHARES_KEY}/${id}`
 
@@ -83,6 +92,9 @@ export function readShareRecord(raw: unknown): ShareRecord | null {
   const refused = field(raw, 'refused')
   const refusedCode = cleanId(field(refused, 'code'))
   const refusedWords = field(refused, 'message')
+  const madeAt = field(raw, 'madeAt')
+  const point = field(raw, 'point')
+  const pointOk = Array.isArray(point) && point.length === 2 && point.every((n) => typeof n === 'number' && Number.isFinite(n))
   return {
     ...(refusedCode && typeof refusedWords === 'string' ? { refused: { code: refusedCode, message: refusedWords.slice(0, 240) } } : {}),
     id,
@@ -94,6 +106,8 @@ export function readShareRecord(raw: unknown): ShareRecord | null {
     ...(replaces ? { replaces } : {}),
     ...(crewKey ? { crewKey } : {}),
     ...(field(raw, 'stopAsked') === true ? { stopAsked: true } : {}),
+    ...(kind === 'mark' && typeof madeAt === 'string' && ISO_UTC.test(madeAt) && Number.isFinite(Date.parse(madeAt)) ? { madeAt } : {}),
+    ...(kind === 'mark' && pointOk ? { point: [point[0] as number, point[1] as number] as [number, number] } : {}),
   }
 }
 

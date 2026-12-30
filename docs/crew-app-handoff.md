@@ -1740,6 +1740,33 @@ none of them:
   and on a change (said until read), none tried again by itself; and a
   script that doesn't take the field yet, where the tap's own check keeps a
   tap after a change event from reaching the new deployment.
+- `test/crew-held-notes.test.ts` (jsdom, §16.9 item 6): a refused version
+  in the middle joining the versions on either side; a resend's Stop
+  keeping a first share not confirmed from going again by itself; a share
+  whose Stop wasn't confirmed staying on its sheet; a Stop for a note on
+  another deployment said as such; a new version letting go of its own
+  share's notes only (and of a leftover note only when a fresh, whole list
+  from the server doesn't carry it), never another deployment's, across a
+  reopen, and nothing before the deployment is known;
+  deleting a pin that holds a tree beside another share saying the tree
+  stays, here and on another deployment, each tree's share counted; and
+  an older version's note never taking the crew's tree off, however a
+  link broke (notes kept by an older page, an answer arriving after a
+  clear, two refused versions in the middle) or the tree's note stands
+  (stored, on its way, not confirmed, naming no deployment), a Stop held
+  back for it changing nothing and saying why, and deleting a pin asking
+  for each of its shares apart; an old danger tree's own row held back by
+  a newer tree beside it, here and from another deployment; `gone` before
+  the deployment is known keeping the note; a link to a note of another
+  deployment, or one naming none, never exempting a tree; a note naming no
+  deployment let go only as a version of the same share; a list carrying
+  a note as waiting, or not whole, letting nothing go; a Try again noting
+  the type it sent; a Try again of a mark sending what its
+  first try sent (its Feature and `madeAt`, whatever the pin is now) and
+  answered as the same item, re-pointed `replaces` too (item 3); with a
+  stand-in that answers a `remove` of a swapped-out version as item 6
+  describes, `gone` for a refused version once its entry is cleared, and
+  the same id sent again as item 3 says.
 - `test/crew-trees-stay.test.ts` (jsdom, §16.9 items 6 and 10): a danger
   tree given another type here and shared again stays with the crew when
   the pin's newer share is stopped (its remove answering gone, or failing)
@@ -2188,8 +2215,20 @@ page.
      at once or after queuing, in `waiting()` with `refused`. The page says
      so in its own words and offers *Share it as it is now*: a plain share,
      with no `replaces`.
-   - The same id sent again, `replaces` and all, answers the same as the
-     first time.
+   - The same id sent again answers the same as the first time, `replaces`
+     and all; it may instead name an earlier version of the same mark (the
+     one a refused version named), and is still the same item. Everything
+     else is as the first time: a different Feature or `madeAt` under an id
+     already used is refused as not valid, and nothing held changes. The
+     answer is what `share()` answers for that id at that moment (`waiting`,
+     `sent`, or the refusal the item already has), never a second item and
+     never a refusal for the changed `replaces` alone: if the first try was
+     stored, `sent`, and the new `replaces` changes nothing; if the script
+     never got it, it is an ordinary edit, answered `nothing-to-replace` if
+     what it names is no longer shared by then. The page's Try again sends
+     the first try's Feature and `madeAt` again, whatever the pin is now (a
+     change made meanwhile follows as a new version once that one is
+     settled), and names in `replaces` what its note names now.
 
    A shared danger tree given another type is not sent at all (the page
    behaviour above). Nothing carries over to a new place: a tree moved
@@ -2216,8 +2255,11 @@ page.
 
    **`remove(id)` on any version of a mark** takes off whichever version is
    live and cancels the queued ones after it; a queued newer version is
-   cancelled, never sent. So Stop is one call on the newest version: on
-   `removed` every version is off, on `waiting` every one is on its way off.
+   cancelled, never sent. So Stop is one call on the newest version: asked
+   of a version (live, or queued and not refused), `removed` means every
+   version is off and `waiting` that every one is on its way off; asked of
+   an entry `waiting()` shows as refused, `removed` means only that entry is
+   cleared (next).
    **`remove(id)` acts by what the id is at that moment**: on an entry
    `waiting()` shows as refused it only clears that entry and answers
    `removed`, never taking anything off the crew's map or cancelling
@@ -2231,7 +2273,8 @@ page.
    Asked of another version of the same mark, it answers `removed` or
    `gone`, and there (a mark on the deployment shown) `gone` counts as done;
    everywhere else `gone` is proof only for the deployment shown, as in
-   §16.4.
+   §16.4, and before the crew app has said which deployment is shown it
+   proves nothing: the note stays.
 
    **Stopping or deleting a pin never takes off a danger tree the crew has
    unless the person asked for the tree itself.** When a danger tree has
@@ -2243,10 +2286,32 @@ page.
    its button showed (its sheet, or its row in "Shared by you"): all its
    versions, as for any mark (coming off together, the next older asked on
    `gone`, none of it going again by itself), never a separate share of the
-   same pin; a button whose share isn't among the pin's notes here any
-   more does nothing and says so. Deleting the pin stops each share whose
-   newest version isn't a type that stays; the crew's tree, and the page's
-   note of it, stay. A row reads as its share: the tree's reads "Take off
+   same pin; a sheet's Stop whose share isn't among the pin's notes here
+   any more does nothing and says so (one on another deployment, that it
+   can only be stopped there), while a row in "Shared by you" for a note on
+   another deployment, like deleting the pin there, asks `remove(id)` for
+   it by id, unless a newer danger tree holds it back (next). However the
+   page's notes link versions, no Stop, row or deletion asks `remove(id)`
+   for a mark's note (a danger tree's too) older than a danger tree of the
+   same pin outside that note's own share (a link counts only between notes
+   naming the same deployment, or both none), that the page holds a note of,
+   stored or not yet (on its way, or not confirmed) and not already on its
+   way off, on the same deployment or one it can't tell apart (a `remove`
+   on any version takes off whichever is live): that Stop does nothing and
+   says why, and that the newer tree's own Stop comes first; only a tree's
+   own Stop takes that tree off. The page lets go of such a note once a
+   fresh, whole list from the server for its deployment doesn't carry it at
+   all; a note naming no deployment, only as a version of the same share as
+   the stored version that replaced it, by that version's deployment.
+   The one other `remove(id)` the page asks for a mark's version is to
+   clear an entry `waiting()` showed refused (asked again after a reopen if
+   no answer came): by the terms above it only clears that entry, since a
+   refused version is no part of the mark's versions.
+   Deleting the pin: when its newest share is a
+   danger tree, everything of it stays with the crew, as for any danger
+   tree; otherwise each share whose newest version isn't a type that stays
+   is stopped, and a danger tree's share beside it stays, with its note,
+   and the page says so. A row reads as its share: the tree's reads "Take off
    for crew" whatever the pin's type is now. "The earlier version" is said
    only of a note in the same share. A pin that is a danger tree is
    as before: its own "Take it off for the crew" takes the tree off, and
