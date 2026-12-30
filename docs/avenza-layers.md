@@ -55,8 +55,14 @@ with one sublayer each).
 KML/KMZ:
 - `<Folder>` (or nested `<Document>`) → layer; nesting → sublayers. Hidden
   folders (`<visibility>0`) come in hidden. Placemarks directly under the
-  Document go into a layer named after the Document. Empty folders with a
-  schema still make a layer (that's Avenza's "schema only" export).
+  Document go into a layer named after the Document. A folder with nothing
+  in it (no placemarks, no attribute fields of its own, no sublayer with
+  something in it) makes no layer, and neither does a CSV layer path whose
+  rows have no usable coordinates or an empty shapefile in a zip. An empty
+  folder *with* attribute fields still makes a layer: that's Avenza's
+  "schema only" export, a form to fill in. Avenza's seven photo fields don't
+  count, since every Avenza layer has them. (`layersThatHold` in
+  `layers.ts`, `ImportBuilder.dropEmptyLayers`.)
 - Attributes from `<SchemaData>/<SimpleData>` (typed by the `<Schema>`'s
   `SimpleField type`) and from `<ExtendedData><Data>` (per-feature, text).
   A schema that only placemarks point at (QGIS, ArcGIS) becomes the layer's.
@@ -239,7 +245,17 @@ in") is separate work.
 Export sheet: pick layers (a parent ticks its sublayers), format, include
 photos (KMZ), tracks as lines. The ✎ row's **Share** sends that layer and its
 sublayers as KMZ with photos. Sharing goes through `shareOrDownload` (Web
-Share → AirDrop on iPhone, download elsewhere).
+Share → AirDrop on iPhone, download elsewhere). The Web Share call carries
+the file alone: Safari turns a `title` into a second item (a `text.txt`
+beside the file in "Save to Files").
+
+A ticked layer that holds nothing (the same rule as reading: no features, no
+attribute fields, no sublayer with something in it) is left out of every
+format and of Send by QR, so ticking **All** doesn't send the default
+"Placemarks" layer empty. A layer with attribute fields and no features yet
+still goes, as a form. If the ticked layers hold no features at all (no
+placemarks, for CSV) no file is made; the app says there is nothing to
+export.
 
 KMZ = `doc.kml` (first entry) + `files/` (icons) + `images/` (photos):
 

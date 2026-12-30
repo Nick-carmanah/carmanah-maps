@@ -22,7 +22,7 @@
 import type { Position } from 'geojson'
 import { strToU8, zipSync, type Zippable } from 'fflate'
 import { DEFAULT_FILL_OPACITY, DEFAULT_LINE_WIDTH, type UserFeature } from './features'
-import { KML_TYPE, layerTree, type AttrField, type Layer } from './layers'
+import { KML_TYPE, layersThatHold, layerTree, type AttrField, type Layer } from './layers'
 import { AVENZA_NS, CARMANAH_NS, GX_NS, KML_NS, NOTES_FIELD, PHOTOS_FIELD } from './kml'
 import { CSV_COLUMNS, dotPng, GPX_CREATOR, sharedSymbolKey } from './symbols'
 import { isFirstSetSymbol, isImportedIcon, isSymbolKeyShaped } from './symbol-set'
@@ -113,14 +113,19 @@ const isTrack = (f: UserFeature) =>
   f.kind === 'line' && !!f.times && f.times.length === (f.coordinates as Position[]).length
 
 /** The exported layer tree: chosen layers, a layer at the top if its parent
- * wasn't chosen. Features of chosen layers only. */
-export function exportSelection(input: ExportInput, layerIds: string[]) {
+ * wasn't chosen. Features of chosen layers only. A chosen layer that holds
+ * nothing (no features, no attribute fields, no sublayer that holds
+ * something: layersThatHold) is left out, so ticking every layer doesn't
+ * send the receiver an empty "Placemarks" layer. */
+export function exportSelection(input: Pick<ExportInput, 'layers' | 'features'>, layerIds: Iterable<string>) {
   const chosen = new Set(layerIds)
-  const layers = input.layers
-    .filter((l) => chosen.has(l.id))
-    .map((l) => (l.parentId && chosen.has(l.parentId) ? l : { ...l, parentId: undefined }))
-  const tree = layerTree(layers)
   const features = input.features.filter((f) => chosen.has(f.layerId))
+  const picked = input.layers.filter((l) => chosen.has(l.id))
+  const holding = layersThatHold(picked, features)
+  const layers = picked
+    .filter((l) => holding.has(l.id))
+    .map((l) => (l.parentId && holding.has(l.parentId) ? l : { ...l, parentId: undefined }))
+  const tree = layerTree(layers)
   return { layers, tree, features }
 }
 
@@ -488,13 +493,19 @@ export function featuresToGpx(input: ExportInput, opts: ExportOptions): string {
 
 /** Placemarks only (like Avenza): one row each, one column per attribute.
  * The first columns are CSV_COLUMNS, always: the reader knows its own files
- * by them (symbols.ts, isOwnCsvHeader). */
+ * by them (symbols.ts, isOwnCsvHeader). A layer's fields are columns only if
+ * it has placemarks here: a CSV has no room for a layer's form, so a layer
+ * with no placemarks holds nothing for it. */
 export function featuresToCsv(input: ExportInput, opts: ExportOptions): string {
   const { tree, features } = exportSelection(input, opts.layerIds)
   const paths = pathsIn(tree)
   const pins = features.filter((f) => f.kind === 'pin')
+  const pinLayers = new Set(pins.map((f) => f.layerId))
   const keys: string[] = []
-  for (const { layer } of tree) for (const s of layer.schema) if (!keys.includes(s.name)) keys.push(s.name)
+  for (const { layer } of tree) {
+    if (!pinLayers.has(layer.id)) continue
+    for (const s of layer.schema) if (!keys.includes(s.name)) keys.push(s.name)
+  }
   for (const f of pins) for (const a of f.attributes ?? []) if (a.k && !keys.includes(a.k)) keys.push(a.k)
   const reserved = new Set(CSV_COLUMNS.map((c) => c.toLowerCase()))
   const header = [
@@ -528,7 +539,23 @@ export function localDay(d: Date = new Date()): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
+/** The layers picked hold nothing the format can carry: no file is made. The
+ * message is for the person who asked for it. */
+export class NothingToExport extends Error {
+  constructor(format: ExportFormat) {
+    super(
+      format === 'csv'
+        ? 'Nothing to export: the layers you picked have no placemarks, and a CSV holds placemarks only.'
+        : 'Nothing to export: the layers you picked have no features.',
+    )
+    this.name = 'NothingToExport'
+  }
+}
+
 export async function buildExport(input: ExportInput, opts: ExportOptions): Promise<ExportFile> {
+  // Never an empty file: one with no features would only arrive as empty layers.
+  const { features } = exportSelection(input, opts.layerIds)
+  if (!features.some((f) => opts.format !== 'csv' || f.kind === 'pin')) throw new NothingToExport(opts.format)
   const stamp = localDay()
   const base = `${asciiSlug(opts.docName, 'carmanah-maps').toLowerCase().replace(/_/g, '-')}-${stamp}`
   switch (opts.format) {
@@ -616,6 +643,10 @@ export async function shareNatively(file: File): Promise<'shared' | 'cancelled' 
       offset += SHARE_CHUNK
     } while (offset < file.size)
     try {
+      // Unlike the Web Share API's, the Share plugin's title adds no item: it
+      // is the subject line only (iOS: the share sheet's "subject", for Mail;
+      // Android: EXTRA_SUBJECT). @capacitor/share 8.0.3, SharePlugin.swift
+      // and SharePlugin.java.
       await share.share({ title: file.name, files: [uri] })
       outcome = 'shared'
     } catch (err) {
@@ -646,7 +677,10 @@ export async function shareOrDownload(
   if (native) return native
   if (navigator.canShare?.({ files: [file] })) {
     try {
-      await navigator.share({ files: [file], title: filename })
+      // The file alone. Safari makes a title a second item: "Save to Files"
+      // offered "Save as 2 Items" and wrote a text.txt holding the file's
+      // name beside it, and other targets got that text with the file.
+      await navigator.share({ files: [file] })
       return 'shared'
     } catch (err) {
       // Only AbortError is the person closing the sheet. Every other failure

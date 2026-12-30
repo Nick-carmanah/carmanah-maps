@@ -172,7 +172,9 @@ export async function shareMapFile(file: File): Promise<'shared' | 'cancelled' |
   if (native) return native
   if (navigator.canShare?.({ files: [file] })) {
     try {
-      await navigator.share({ files: [file], title: file.name })
+      // The file alone: Safari makes a title a second item (a text.txt
+      // beside the PDF in "Save to Files"). See shareOrDownload in export.ts.
+      await navigator.share({ files: [file] })
       return 'shared'
     } catch (err) {
       if (isCancel(err)) return 'cancelled'
