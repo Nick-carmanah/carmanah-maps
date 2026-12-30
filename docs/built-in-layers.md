@@ -42,10 +42,7 @@ beside the other packs. Git ignores the folder. For anything put there:
   who installs it, and a web page's files can be fetched by anyone who has
   their address. So a pack put into any build is public, whichever build it
   is and wherever it is served.
-- **There is no safe way to ship a private pack yet.** It would need a way
-  in that asks who the person is before the pack is handed over, and no such
-  way exists. Until one does, a pack ships only once it may be public, from
-  `public/reference/`.
+- **A pack ships only once it may be public**, from `public/reference/`.
 
 There are no private packs today.
 
