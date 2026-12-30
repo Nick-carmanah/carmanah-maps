@@ -613,6 +613,8 @@ export class CrewSession {
   private readonly stoppingNow = new Set<string>()
   /** Shares this page stopped, confirmed, and the epoch of it: not "Shared" until a list asked after says so. */
   private readonly removedAt = new Map<string, number>()
+  /** Notes this page let go, with the epoch it did so at: a row drawn before then is stale (stopShare). */
+  private readonly letGoAt = new Map<string, number>()
   private readonly kindStore: KindStore
   /** The person's own things (App), and which of them are open in a sheet now. */
   private features: readonly UserFeature[] = []
@@ -1907,6 +1909,10 @@ export class CrewSession {
       next.push(next_)
     }
     if (changed.length || dropped.length) {
+      if (dropped.length) {
+        this.epoch++
+        for (const id of dropped) this.letGoAt.set(id, this.epoch)
+      }
       this.set({ records: next })
       for (const r of changed) void this.opts.store.put(r).catch(() => {})
       for (const id of dropped) void this.opts.store.drop(id).catch(() => {})
@@ -2316,8 +2322,13 @@ export class CrewSession {
     await this.opts.store.put(rec)
   }
 
-  private async dropRecord(id: string): Promise<void> {
+  /**
+   * The note goes. `letGo` (the default): its share went or was replaced, and a row drawn from it is stale from now on
+   * (stopShare); false for a note of something never shared (a first try refused or not sent) or made only for a call.
+   */
+  private async dropRecord(id: string, letGo = true): Promise<void> {
     this.epoch++
+    if (letGo) this.letGoAt.set(id, this.epoch)
     this.set({ records: this.snap.records.filter((r) => r.id !== id), waiting: null })
     await this.opts.store.drop(id).catch(() => {})
   }
@@ -2526,7 +2537,7 @@ export class CrewSession {
    * leave it not confirmed, and a Try again that is refused keeps it, since
    * an earlier try may have gone through.
    */
-  async share(feature: UserFeature, again?: ShareRecord, replaces?: string, pinned?: string | null): Promise<ShareOutcome> {
+  async share(feature: UserFeature, again?: ShareRecord, replaces?: string, pinned?: string | null, plain = false): Promise<ShareOutcome> {
     // A Try again of a share made for another deployment than the one this confirm showed: that one may have gone there
     // (it belongs there for good, under its id); what goes now is a new share, with a new id, to the deployment shown.
     if (again?.crewKey && typeof pinned === 'string' && again.crewKey !== pinned) again = undefined
@@ -2534,7 +2545,8 @@ export class CrewSession {
     // second copy there, but only where that share really stands. Live there, not asked to stop, and not known missing from
     // the crew's list: unchanged, as it stands (not confirmed: Try again under its id); changed, its new version, except a
     // danger tree given another type here (the crew's tree stays: a new share, as on every other path). Otherwise a new share.
-    if (!again && !replaces && typeof pinned === 'string') {
+    // (`plain`: a new share asked for by shareChanged itself, which has already looked at what stands here.)
+    if (!plain && !again && !replaces && typeof pinned === 'string') {
       const here = this.snap.records
         .filter((r) => r.featureId === feature.id && !r.refused && r.crewKey === pinned && (r.state === 'sent' || r.state === 'waiting' || r.state === 'sending'))
         .sort((a, b) => b.sharedAt - a.sharedAt)[0]
@@ -2607,12 +2619,12 @@ export class CrewSession {
     try {
       await this.putRecord(rec)
     } catch {
-      if (!again) await this.dropRecord(id)
+      if (!again) await this.dropRecord(id, false)
       return { ok: false, message: 'The phone couldn’t keep a note of this share, so nothing was sent. It may be out of space.' }
     }
     // Just before it goes, after its note is kept: still the deployment the confirm showed, or nothing goes and no note stays.
     if (typeof pinned === 'string' && this.key !== pinned) {
-      if (!again) await this.dropRecord(id)
+      if (!again) await this.dropRecord(id, false)
       return { ok: false, message: capitalFirst(ANOTHER_DEPLOYMENT), code: 'crew-changed' }
     }
     this.setBusy(id, true)
@@ -2644,7 +2656,7 @@ export class CrewSession {
       // Another deployment now (§16.9 item 10): told of a change, so no tap relies on a status() answer from before it.
       if (problem === 'crew-changed') this.changeSeq++
       // Refused. A first try: nothing was shared. Said once, in the app's words; never sent again by itself.
-      if (!again) await this.dropRecord(id)
+      if (!again) await this.dropRecord(id, false)
       if (problem === 'nothing-to-replace') {
         // What it named, and every version after it, is no longer shared: their notes go, and the plain share is offered.
         await this.dropVersionsOf(feature.id, undefined, replacing)
@@ -2678,7 +2690,27 @@ export class CrewSession {
       .filter((r) => r.featureId === feature.id && recordIsMark(r) && !r.refused && this.onThisDeployment(r))
       .sort((a, b) => b.sharedAt - a.sharedAt)[0]
     if (!newest && elsewhere) return this.share(feature, undefined, undefined, pinned)
-    return this.share(feature, undefined, (newest ?? old).id, pinned)
+    const named = newest ?? old
+    // Never a danger tree's note named by a version that isn't a danger tree (a tree given another type here), nor a tree
+    // of a separate share (a newer tree beside the share being changed): the swap would take that tree off (§16.9 item 6).
+    // The sheet doesn't offer either; this is the second lock. The changed share's own newest version is named instead; when
+    // that is itself the tree the pin no longer is, or there is none here, it goes as a new share, as a plain Share does.
+    if (isStayingType(named.symbol) && (!isStayingType(markSymbol(feature)) || !this.oneShare(old, named))) {
+      const own = this.snap.records
+        .filter((r) => r.featureId === feature.id && recordIsMark(r) && !r.refused && this.onThisDeployment(r) && this.oneShare(old, r))
+        .sort((a, b) => b.sharedAt - a.sharedAt)[0]
+      if (!own && isStayingType(markSymbol(feature))) return this.share(feature, undefined, named.id, pinned)
+      if (!own || (isStayingType(own.symbol) && !isStayingType(markSymbol(feature)))) return this.share(feature, undefined, undefined, pinned, true)
+      return this.share(feature, undefined, own.id, pinned)
+    }
+    return this.share(feature, undefined, named.id, pinned)
+  }
+
+  /** Are these two notes of one share (linked by `replaces`, directly or through others, among the pin's notes)? */
+  private oneShare(a: ShareRecord, b: ShareRecord): boolean {
+    if (a.id === b.id) return true
+    const pin = this.snap.records.filter((r) => r.featureId === a.featureId && recordIsMark(r))
+    return sharesOf(pin, pin).some((g) => g.some((r) => r.id === a.id) && g.some((r) => r.id === b.id))
   }
 
   /**
@@ -2753,7 +2785,8 @@ export class CrewSession {
       // Refused outright: still shared as it was. Silence, nonsense or a fault: not confirmed, and the note stays (Stop again).
       if (wasRefused(problem)) {
         if (rec) await this.putRecord(asNow(rec.state)).catch(() => {})
-        else await this.dropRecord(id)
+        // The note made only for this call (a row with no note): it goes, and the row's Stop asks again next time.
+        else await this.dropRecord(id, false)
       }
       return { ok: false, message: (err as Error).message, code: problem }
     } finally {
@@ -2909,6 +2942,11 @@ export class CrewSession {
   /** Stop from a row in "Shared by you": a mark on this deployment as on its sheet (every version, kept from going again); else that one share. */
   async stopShare(id: string): Promise<StopOutcome> {
     const rec = this.snap.records.find((r) => r.id === id)
+    // A row drawn from a note this page has since let go (replaced by a newer version, stopped, proven gone), tapped before
+    // the row went: nothing is asked, since a bare remove(id) could take off the version that replaced it (§16.9 item 6). A
+    // list asked after the note went that carries it shows its row again, and that row's Stop asks as before.
+    const letGo = rec ? undefined : this.letGoAt.get(id)
+    if (letGo !== undefined && this.listEpoch < letGo) return { ok: false, code: 'gone', message: 'It isn’t shared here any more.' }
     if (rec && recordIsMark(rec) && rec.featureId && this.onThisDeployment(rec)) {
       // What its row showed: the crew's tree for a tree's note, else the pin's share (stopMark, `forId`).
       const out = await this.stopMark(rec.featureId, { byPerson: true, forId: rec.id })
@@ -3543,7 +3581,7 @@ export class CrewSession {
               items.findIndex((i) => i.id === id),
               1,
             )
-            await this.dropRecord(id)
+            await this.dropRecord(id, false)
           }
         }
         if (!items.length) continue
@@ -3566,7 +3604,7 @@ export class CrewSession {
                 if (answer.state === 'sent') out.taken++
                 else out.waiting++
               } else if ('refused' in answer) {
-                await this.dropRecord(rec.id)
+                await this.dropRecord(rec.id, false)
                 // The crew app's own words (a refusal of the join's, cleaned in bridge.ts), and for "full" the way out.
                 const appWords = answer.refused.message
                 const words = answer.refused.code === 'full' ? `${appWords} ${FULL_WAY_OUT_MARKS}` : appWords
@@ -3589,13 +3627,13 @@ export class CrewSession {
               if (!wasRefused(problem)) out.notConfirmed++
               else if (problem === 'crew-changed') {
                 // As for a batch (below): nothing taken, nothing more sent, nothing tried again by itself.
-                await this.dropRecord(rec.id)
+                await this.dropRecord(rec.id, false)
                 this.autoTried.delete(f.id)
                 this.changeSeq++
                 movedAway = true
                 if (run.person || !run.auto) why ??= run.auto ? KEPT_MOVED : ANOTHER_DEPLOYMENT
               } else {
-                await this.dropRecord(rec.id)
+                await this.dropRecord(rec.id, false)
                 const message = (err as Error).message
                 refusedNow(f, problem === 'full' ? `${message} ${FULL_WAY_OUT_MARKS}` : message, problem)
               }
@@ -3608,7 +3646,7 @@ export class CrewSession {
             // nothing is tried again by itself; a kind kept shared reads as ended for that deployment, as on any change, and
             // these go once the page is on it again (not counted as tried).
             for (const { rec, f } of recs.values()) {
-              await this.dropRecord(rec.id)
+              await this.dropRecord(rec.id, false)
               this.autoTried.delete(f.id)
             }
             this.changeSeq++
@@ -3617,7 +3655,7 @@ export class CrewSession {
           } else if (wasRefused(problem)) {
             // The whole call refused: none of it was taken.
             for (const { rec, f } of recs.values()) {
-              await this.dropRecord(rec.id)
+              await this.dropRecord(rec.id, false)
               refusedNow(f, (err as Error).message, problem)
             }
           } else out.notConfirmed += recs.size
