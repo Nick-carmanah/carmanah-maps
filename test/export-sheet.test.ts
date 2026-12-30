@@ -231,6 +231,38 @@ describe('rows that won’t be in a CSV or a GPX say so', () => {
     expect([note('Division A'), note('Fire edge'), note('Water')]).toEqual(['not in a CSV', 'not in a CSV', null])
   })
 
+  it('a plain parent over a form, nothing else ticked: “sent only along with features” in KML and KMZ only', () => {
+    const { form } = more()
+    const parent = newLayer('Division A', { order: 3 })
+    const under = { ...form, parentId: parent.id }
+    open([parent, under], [], [parent.id, under.id])
+    for (const [format, both] of [
+      ['KMZ', 'sent only along with features'],
+      ['KML', 'sent only along with features'],
+      ['CSV', 'not in a CSV'],
+      ['GPX', 'not in a GPX'],
+    ]) {
+      pick(format)
+      expect([note('Division A'), note('Plot survey')], format).toEqual([both, both])
+    }
+  })
+
+  it('GPX: a pin’s own field, or a value in one of Avenza’s photo fields, is a field left out too', () => {
+    const { pins, features } = more()
+    const pin = features.find((f) => f.layerId === pins.id)!
+    for (const attributes of [[{ k: 'Litres', v: '900' }], [{ k: 'Device Type', v: 'Phone' }]]) {
+      open([pins], [{ ...pin, attributes }], [pins.id])
+      pick('GPX')
+      expect(note('Water'), attributes[0].k).toBe('fields not in a GPX')
+      pick('CSV')
+      expect(note('Water'), attributes[0].k).toBeNull()
+    }
+    // A field with no value: nothing is left out.
+    open([pins], [{ ...pin, attributes: [{ k: 'Litres', v: '' }] }], [pins.id])
+    pick('GPX')
+    expect(note('Water')).toBeNull()
+  })
+
   it('a row not ticked says nothing, whatever the format', () => {
     const { layers, features, pins } = more()
     open(layers, features, [pins.id])

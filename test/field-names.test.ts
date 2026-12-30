@@ -431,6 +431,132 @@ describe('a pin’s fields, typed in by hand', () => {
     expect(pin.now.feature.attributes!.map((a) => a.k)).toEqual(['Crew', 'Hose m'])
   })
 
+  it('a name with a space before or after it is still the name another field has', () => {
+    // A phone's keyboard adds a space after a word it suggests.
+    const layer = newLayer('Plot survey', { schema: [{ name: 'Crew', type: 'string' }] })
+    for (const text of ['Crew ', ' Crew', ' Crew  ']) {
+      const pin = openPin(layer, [{ k: 'Crew', v: 'Alpha' }])
+      const { name, value } = pin.addField()
+      focus(name)
+      type(name, text)
+      expect(alertText(), JSON.stringify(text)).toBe('This pin already has a field called “Crew”. Pick another name.')
+      focus(value)
+      type(value, 'Bravo')
+      blur(value)
+      expect(pin.now.feature.attributes, JSON.stringify(text)).toEqual([
+        { k: 'Crew', v: 'Alpha' },
+        { k: '', v: 'Bravo' },
+      ])
+      act(() => root.render(createElement('div')))
+    }
+  })
+
+  it('✕ leaves no box with the focus, so nothing typed next lands in the field that moved up', () => {
+    for (const browser of ['chrome', 'safari'] as const) {
+      for (const removed of [0, 1]) {
+        const pin = openPin(newLayer('Plot survey'), [
+          { k: 'Crew', v: 'Avery' },
+          { k: 'Hose m', v: '30' },
+          { k: 'Pump', v: 'Mk3' },
+        ])
+        const label = `${browser}, ✕ on row ${removed}`
+        // Typing in Hose m's value, then ✕ on Crew (above it) or on Hose m itself.
+        const hoseValue = pin.handRows()[1].querySelectorAll('input')[1]
+        focus(hoseValue)
+        tap(pin.handRows()[removed].querySelector('button')!, browser)
+        expect(host.contains(document.activeElement), label).toBe(false)
+        const left = removed === 0 ? ['Hose m', 'Pump'] : ['Crew', 'Pump']
+        expect(pin.now.feature.attributes!.map((a) => a.k), label).toEqual(left)
+        act(() => root.render(createElement('div')))
+      }
+    }
+  })
+
+  it('after ✕ on the row being typed in, the field that moved up is checked against its own name', () => {
+    for (const browser of ['chrome', 'safari'] as const) {
+      const pin = openPin(newLayer('Plot survey'), [
+        { k: 'Crew', v: 'Avery' },
+        { k: 'Hose m', v: '30' },
+        { k: 'Ladder', v: 'Mk3' },
+      ])
+      focus(pin.handRows()[0].querySelectorAll('input')[0])
+      tap(pin.handRows()[0].querySelector('button')!, browser)
+      // The person taps the box that now says Hose m, and types a name it can't take.
+      const [name] = pin.handRows()[0].querySelectorAll('input')
+      expect(name.value, browser).toBe('Hose m')
+      focus(name)
+      type(name, 'Description')
+      blur(name)
+      expect(name.value, browser).toBe('Hose m')
+      expect(pin.now.feature.attributes, browser).toEqual([
+        { k: 'Hose m', v: '30' },
+        { k: 'Ladder', v: 'Mk3' },
+      ])
+      act(() => root.render(createElement('div')))
+    }
+  })
+
+  it('after ✕, the field that moved up stays in its row while a name passes one of the layer’s fields', () => {
+    for (const browser of ['chrome', 'safari'] as const) {
+      const layer = newLayer('Plot survey', { schema: [{ name: 'Pump', type: 'string' }] })
+      const pin = openPin(layer, [
+        { k: 'Crew', v: 'Avery' },
+        { k: 'Hose m', v: '30' },
+        { k: 'Ladder', v: 'Mk3' },
+      ])
+      focus(pin.handRows()[0].querySelectorAll('input')[0])
+      tap(pin.handRows()[0].querySelector('button')!, browser)
+      const [name] = pin.handRows()[0].querySelectorAll('input')
+      focus(name)
+      for (const text of ['P', 'Pump', 'Pump hours']) type(name, text)
+      expect(name.isConnected, browser).toBe(true)
+      blur(name)
+      expect(pin.now.feature.attributes, browser).toEqual([
+        { k: 'Pump hours', v: '30' },
+        { k: 'Ladder', v: 'Mk3' },
+      ])
+      act(() => root.render(createElement('div')))
+    }
+  })
+
+  it('a refused name’s sentence goes with its row, also once its box was left', () => {
+    for (const browser of ['chrome', 'safari'] as const) {
+      const pin = openPin(newLayer('Plot survey'), [{ k: 'Crew', v: 'Avery' }])
+      const { name } = pin.addField()
+      focus(name)
+      type(name, 'Description')
+      blur(name)
+      expect(alertText(), browser).toBe(fieldNameProblem('Description'))
+      tap(pin.handRows()[1].querySelector('button')!, browser)
+      expect(alertText(), browser).toBeNull()
+      expect(pin.now.feature.attributes, browser).toEqual([{ k: 'Crew', v: 'Avery' }])
+      act(() => root.render(createElement('div')))
+    }
+  })
+
+  it('removing another row keeps the sentence about the name that was refused', () => {
+    for (const browser of ['chrome', 'safari'] as const) {
+      for (const leftFirst of [false, true]) {
+        const label = `${browser}${leftFirst ? ', box left first' : ', while typing'}`
+        const pin = openPin(newLayer('Plot survey'), [{ k: 'Crew', v: 'Avery' }])
+        const { name, value } = pin.addField()
+        focus(value)
+        type(value, 'Kept')
+        focus(name)
+        type(name, 'pdfmaps_photos')
+        if (leftFirst) blur(name)
+        // ✕ on Crew, above: the nameless value still says why it has no name.
+        tap(pin.handRows()[0].querySelector('button')!, browser)
+        expect(alertText(), label).toBe(fieldNameProblem('pdfmaps_photos'))
+        expect(pin.now.feature.attributes, label).toEqual([{ k: '', v: 'Kept' }])
+        // Removing the row it was about clears it.
+        tap(pin.handRows()[0].querySelector('button')!, browser)
+        expect(alertText(), label).toBeNull()
+        act(() => root.render(createElement('div')))
+      }
+    }
+  })
+
   it('removing a row clears what was said about its name', () => {
     for (const browser of ['chrome', 'safari'] as const) {
       const pin = openPin(newLayer('Plot survey'))

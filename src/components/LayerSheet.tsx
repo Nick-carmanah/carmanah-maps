@@ -172,7 +172,13 @@ export default function LayerSheet({
                   ))}
                 </select>
                 <button
-                  onClick={() => {
+                  onClick={(e) => {
+                    // Rows are kept by position: whatever has the focus here (this
+                    // button, after a tap in Chrome) would stand for the next field.
+                    const focused = document.activeElement
+                    if (focused instanceof HTMLElement && e.currentTarget.closest('.attr-section')?.contains(focused)) {
+                      focused.blur()
+                    }
                     setRefused(null)
                     update({ schema: layer.schema.filter((_, j) => j !== i) })
                   }}

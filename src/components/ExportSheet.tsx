@@ -74,18 +74,24 @@ export default function ExportSheet({
     if (!goingIds.has(layer.id)) return 'empty, not sent'
     const own = going.features.filter((f) => f.layerId === layer.id)
     const fields = layer.schema.some((f) => isFormField(f.name))
+    // Nothing of its own: a parent, in the file only through what its sublayers put there.
+    const within = subtreeIds(going.layers, layer.id)
+    const below = going.features.filter((f) => within.has(f.layerId))
     if (format === 'csv') {
       // Placemarks only, and a layer's fields are columns only with its own placemarks.
       const pins = own.filter((f) => f.kind === 'pin').length
       if (!pins && (own.length || fields)) return 'not in a CSV'
       if (pins < own.length) return 'lines and areas not in a CSV'
+      if (!own.length && !below.some((f) => f.kind === 'pin')) return 'not in a CSV'
     }
-    if (format === 'gpx' && fields) {
-      // Every feature, no fields.
-      return own.length ? 'fields not in a GPX' : 'not in a GPX'
+    if (format === 'gpx') {
+      // Every feature, but no fields: not the layer's, not a pin's own, not Avenza's.
+      const values = own.some((f) => (f.attributes ?? []).some((a) => a.k.trim() !== '' && a.v !== ''))
+      if (fields || values) return own.length ? 'fields not in a GPX' : 'not in a GPX'
+      if (!below.length) return 'not in a GPX'
     }
-    // Only forms (fields, no features yet) ticked: no file has a feature to go with them.
-    if (!going.features.length) return 'sent only along with features'
+    // Only forms (fields, no features yet) ticked: a KML or KMZ has no feature to take them with.
+    if ((format === 'kml' || format === 'kmz') && !going.features.length) return 'sent only along with features'
     return null
   }
 

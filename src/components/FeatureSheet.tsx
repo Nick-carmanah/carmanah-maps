@@ -233,9 +233,9 @@ function FeatureEditForm({
   const nameAtFocus = useRef('')
   /** A name in a field's box that the pin doesn't take, and why. */
   const [draft, setDraft] = useState<{ i: number; text: string; problem: string } | null>(null)
-  /** Why the last name typed wasn't taken, once its box was left. */
-  const [refused, setRefused] = useState<string | null>(null)
-  const nameProblem = draft?.problem ?? refused
+  /** Why the last name typed wasn't taken, once its box was left, and the row it was typed in. */
+  const [refused, setRefused] = useState<{ i: number; problem: string } | null>(null)
+  const nameProblem = draft?.problem ?? refused?.problem ?? null
   /**
    * Why field `i` can't be given `name`, or null. The name it had when its box
    * was entered is always fine (a field keeps the name it has). Not one of
@@ -246,8 +246,11 @@ function FeatureEditForm({
     if (name === nameAtFocus.current) return null
     const reserved = fieldNameProblem(name)
     if (reserved) return reserved
-    if (name !== '' && attributes.some((a, j) => j !== i && a.k === name)) {
-      return `This pin already has a field called “${name}”. Pick another name.`
+    // Compared without spaces around: a phone's keyboard adds one after a word
+    // it suggests, and a CSV's reader takes "Crew " and "Crew" as one column.
+    const trimmed = name.trim()
+    if (trimmed !== '' && attributes.some((a, j) => j !== i && a.k.trim() === trimmed)) {
+      return `This pin already has a field called “${trimmed}”. Pick another name.`
     }
     return null
   }
@@ -493,7 +496,7 @@ function FeatureEditForm({
                 }}
                 onBlur={() => {
                   if (draft?.i !== i) return
-                  setRefused(draft.problem)
+                  setRefused({ i, problem: draft.problem })
                   setDraft(null)
                 }}
               />
@@ -507,10 +510,18 @@ function FeatureEditForm({
                 // the tap takes the focus out of the row, a row named like one
                 // of the layer's fields moves into it, and the tap lands on nothing.
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
+                onClick={(e) => {
+                  // Out of the box being typed in, now that the tap has landed:
+                  // rows are kept by position, so a box left focused would show
+                  // the next field after the removal and type into that one.
+                  const focused = document.activeElement
+                  if (focused instanceof HTMLElement && e.currentTarget.closest('.attr-section')?.contains(focused)) {
+                    focused.blur()
+                  }
                   setTypingIn(null)
                   setDraft(null)
-                  setRefused(null)
+                  // What was said about this row's name goes with it; another row's stays (and moves up with it).
+                  setRefused((r) => (!r || r.i === i ? null : r.i > i ? { ...r, i: r.i - 1 } : r))
                   update({ attributes: attributes.filter((_, j) => j !== i) })
                 }}
                 aria-label={`Remove the field ${a.k}`}

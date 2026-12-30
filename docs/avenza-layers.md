@@ -32,8 +32,10 @@ case: in a KML or KMZ file these hold the pin's notes and photos, and readers
 (Avenza, this app) take a value under either name as just that, so it would
 arrive as the notes of a pin with none, or not at all (`fieldNameProblem`).
 Nor can a pin's own field take a name another of its fields has, or a layer
-field another field of the layer's: two values under one name don't both
-survive a file. The layer sheet and a pin's "+ Add field" row say why while
+field another field of the layer's, spaces before or after a name not
+counting (a phone's keyboard adds one after a word it suggests, and a CSV's
+reader takes "Crew " and "Crew" as one column): two values under one name
+don't both survive a file. The layer sheet and a pin's "+ Add field" row say why while
 the name is typed, and the name typed is never stored: when its box is left
 it shows the name the field had when the box was entered (blank for a new
 one), and a value already typed stays.
@@ -279,13 +281,20 @@ features it counts, and its fields; its sublayers' rows speak for theirs)
 won't all be in the file the Share button makes:
 
 - CSV (placemarks only, and a layer's fields are columns only beside its own
-  placemarks): "not in a CSV" when none of it goes (lines, areas or a form,
-  also a parent whose only placemarks are in its sublayers), "lines and areas
-  not in a CSV" when only its placemarks go.
-- GPX (every feature, no fields): "fields not in a GPX" for a layer with
-  fields and features, "not in a GPX" for a form.
-- KML, KMZ: a form ticked with no features anywhere says "sent only along
-  with features".
+  placemarks): "not in a CSV" when none of its own goes (lines, areas, a
+  form), and on a layer with nothing of its own when no placemark beneath it
+  goes either; "lines and areas not in a CSV" when only its placemarks go. A
+  layer with nothing of its own over sublayers with placemarks says nothing:
+  its name is in their Layer column.
+- GPX (every feature, no fields of any kind): "fields not in a GPX" for a
+  layer with features and fields, its own or its pins' (a pin's "+ Add
+  field" values, Avenza's photo fields when they hold a value), "not in a
+  GPX" for a form, and on a layer with nothing of its own when nothing
+  beneath it goes either.
+- KML, KMZ: with only forms ticked and no features anywhere, every ticked
+  row says "sent only along with features" (a form goes in a KML or KMZ only
+  beside a feature; a CSV or GPX never takes one, so there the rows say
+  "not in a CSV" / "not in a GPX").
 
 Send by QR, on the same sheet, is always KML or KMZ.
 
