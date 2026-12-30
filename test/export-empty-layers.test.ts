@@ -179,6 +179,27 @@ describe('exports leave out layers that hold nothing', () => {
     expect(rows[0]).toContain('Hazards / Danger trees')
   })
 
+  it('CSV round trip: the placemark comes back in its layer, with its value', async () => {
+    const { input } = crewData()
+    const file = await buildExport(input, everything(input, 'csv'))
+    const back = await parseImportedFile(new File([file.content], file.filename, { type: file.mime }))
+    expect(paths(back)).toEqual(['Hazards', 'Hazards / Danger trees'])
+    expect(back.features.map((f) => [f.name, f.symbol, f.attributes])).toEqual([
+      ['Danger tree 1', 'hazard', [{ k: 'DBH cm', v: '45' }]],
+    ])
+    expect(back.layers.find((l) => l.name === 'Danger trees')!.schema.map((s) => s.name)).toEqual(['DBH cm'])
+  })
+
+  it('GPX round trip: the same placemark and line come back', async () => {
+    const { input } = crewData()
+    const file = await buildExport(input, everything(input, 'gpx'))
+    const back = await parseImportedFile(new File([file.content], file.filename, { type: file.mime }))
+    expect(back.features.map((f) => [f.kind, f.name]).sort()).toEqual([
+      ['line', 'Fire edge north'],
+      ['pin', 'Danger tree 1'],
+    ])
+  })
+
   it('a sublayer ticked without its parent goes at the top; an empty parent of a full sublayer goes with it', () => {
     const { input, hazards, trees, spots } = crewData()
     const alone = exportSelection(input, [trees.id, spots.id])
