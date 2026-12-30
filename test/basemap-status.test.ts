@@ -301,6 +301,20 @@ describe('"no map" is said only once every streets tile in view has answered', (
     expect(status.cover).toBe('drawn')
   })
 
+  it('slow is not missing: one tile failed at once and the others arriving 5 s later never bring the note, and the map is drawn', async () => {
+    const here = map.own()
+    map.held = { openmaptiles: [] }
+    map.loading = { openmaptiles: [...here] }
+    const [first, ...rest] = here
+    await act(() => map.fail(first))
+    await wait(5000)
+    expect(status.cover).toBe('loading')
+    for (const t of rest) await act(() => map.load(t))
+    await wait(200)
+    expect(status.cover).toBe('drawn')
+    expect(covers).not.toContain('blank')
+  })
+
   it('moving to a view still on its way takes the note back until its tiles answer', async () => {
     await failHere()
     // A new place: MapLibre lets go of the failed tiles and asks for those of where it is, as it next draws.
