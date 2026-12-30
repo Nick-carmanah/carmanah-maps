@@ -66,10 +66,11 @@ request's error body (those can echo the key's id).
 Free-account limits: 4 connections at 20 MB/s each, 2,000 requests a minute,
 and 12 TB a month ([quotas](https://documentation.dataspace.copernicus.eu/Quotas.html)).
 The build stays within them (`lib/range-reader.ts`): 4 connections at most,
-and a busy answer (HTTP 429 or 5xx), a dropped connection or an answer cut
-short is waited out and tried again, longer each time (up to two minutes,
-or as long as the server's `Retry-After` asks), about eight minutes in all
-before it gives up. Each retry is a `retry` line in the log. A refused file
+and a busy answer (HTTP 429, 408 or 5xx), a dropped connection or an
+answer cut short is waited out and tried again, 10 times. Each wait doubles
+from one second up to two minutes, or is what the server's `Retry-After`
+asks (in seconds or as a date), cut to two minutes: about eight minutes in
+all before a request gives up, twenty at most. Each retry is a `retry` line in the log. A refused file
 (403, 404) stops the build at once with the file, the HTTP status, the S3
 error code and what to check: for a 403, that the two keys are a pair and
 not past their end date, or that the Mac's clock is right. After a stop,

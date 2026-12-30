@@ -6,10 +6,12 @@
 // - each request signed as it is sent, after its turn comes, when the file
 //   needs it (s3-sign.ts): a header signature is good for minutes, a build
 //   runs for hours;
-// - waiting and retrying through what an hours-long run meets: HTTP 429 and
-//   5xx (with Retry-After when the server gives one), a dropped connection,
-//   an answer cut short. About eight minutes of waiting in all before one
-//   request gives up; `--resume` carries on from there;
+// - waiting and retrying through what an hours-long run meets: HTTP 429,
+//   408 and 5xx, a dropped connection, an answer cut short. Each wait
+//   doubles from a second up to two minutes, or is what the server's
+//   Retry-After asks (seconds or a date), cut to two minutes: about eight
+//   minutes of waiting in all before one request gives up, twenty at most;
+//   `--resume` carries on from there;
 // - and a refused file (403, 404…) stops it at once, saying which file, the
 //   HTTP status, the S3 error code and what to check.
 //
@@ -43,6 +45,20 @@ export interface ReaderOptions {
   /** For the build's log: each retry, in a line. */
   log?: (line: string) => void
   fetch?: typeof fetch
+}
+
+/**
+ * How long a Retry-After header asks to wait, in milliseconds: its seconds,
+ * or the time until its HTTP date. Null when there is none (or it is blank,
+ * or neither): then the reader's own doubling wait applies.
+ */
+export function retryAfterMs(header: string | null, now = Date.now()): number | null {
+  const value = header?.trim()
+  if (!value) return null
+  if (/^\d+$/.test(value)) return Number(value) * 1000
+  // An HTTP date has a day's and a month's name; Date.parse would take "-5" as a year.
+  const when = /[A-Za-z]{3}/.test(value) ? Date.parse(value) : NaN
+  return Number.isFinite(when) ? Math.max(0, when - now) : null
 }
 
 /** A file the server refused: not retried. The message says what to check. */
@@ -126,15 +142,16 @@ export function rangeReader(o: ReaderOptions): RangeRead {
       let why: string
       let after: number | null = null
       await acquire()
+      let signing = true
       try {
         // Signed now, once its turn has come: never a signature made minutes earlier.
         const auth = o.sign?.(url, new Date()) ?? null
+        signing = false
         const res = await send(url, { headers: { ...headers, ...(auth ?? {}) }, signal })
         if (res.status === 429 || res.status === 408 || res.status >= 500) {
           await res.arrayBuffer().catch(() => {})
           why = `HTTP ${res.status}`
-          const ra = Number(res.headers.get('retry-after'))
-          after = Number.isFinite(ra) && ra >= 0 ? ra * 1000 : null
+          after = retryAfterMs(res.headers.get('retry-after'))
         } else if (!res.ok) {
           // Only the S3 code is taken from the body; the body itself goes nowhere.
           const code = s3ErrorCode(await res.text().catch(() => ''))
@@ -147,7 +164,8 @@ export function rangeReader(o: ReaderOptions): RangeRead {
           why = `the answer was cut short (${data.byteLength} of ${length} bytes)`
         }
       } catch (err) {
-        if (err instanceof FileRefused) throw err
+        // A refusal, or an address that can't be signed (asking again won't change it).
+        if (err instanceof FileRefused || signing) throw err
         if (signal?.aborted) throw err
         if (notSent(err)) {
           throw new Error(

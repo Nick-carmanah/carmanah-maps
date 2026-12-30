@@ -130,6 +130,26 @@ describe('S3 requests signed in their headers (Copernicus refuses presigned addr
     expect(parseS3Url('s3://eodata/a/b.tif')).toEqual({ bucket: 'eodata', key: 'a/b.tif' })
   })
 
+  it('a key with a space, a + and a non-ASCII letter: written as S3 signs it, and signed as curl --aws-sigv4 signs it', () => {
+    const url = cdseBandUrl('s3://eodata/Global Mosaics/a+b/été.tif')
+    expect(url).toBe('https://eodata.dataspace.copernicus.eu/eodata/Global%20Mosaics/a%2Bb/%C3%A9t%C3%A9.tif')
+    // curl 8.7.1 (macOS), --aws-sigv4 "aws:amz:default:s3", the same keys, X-Amz-Date 20261230T000000Z, this address:
+    // Signature=da7fd11a…dec8. (Given the address with a bare + instead, curl signs the + as it is: 19c913bf…, which a
+    // server reading + as S3 does wouldn't match; so the address is written with %2B and a bare + is refused.)
+    const h = signS3Request({ url, region: 'default', credentials: EXAMPLE, date: new Date('2026-12-30T00:00:00Z') })
+    expect(h.authorization).toBe(
+      'AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261230/default/s3/aws4_request,SignedHeaders=host;x-amz-content-sha256;x-amz-date,' +
+        'Signature=da7fd11ac4a660953c6a15b74853c3f9bd7e9a07b3dd0b9deecd0b39491bdec8',
+    )
+    for (const raw of ['/eodata/a+b.tif', '/eodata/%c3%a9t%c3%a9.tif', '/eodata/50%.tif', '/eodata/x!.tif']) {
+      expect(() => signS3Request({ url: `https://eodata.dataspace.copernicus.eu${raw}`, region: 'default', credentials: EXAMPLE, date: new Date() }), raw).toThrow(
+        /percent-encoded as S3 signs it/,
+      )
+    }
+    // A %, ? or # in a key is part of the name, written encoded: not an escape, a query or a fragment.
+    expect(cdseBandUrl('s3://eodata/a%b?c#d.tif')).toBe('https://eodata.dataspace.copernicus.eu/eodata/a%25b%3Fc%23d.tif')
+  })
+
   it('names quarters', () => {
     expect(quarterOf('2026-07-01T00:00:00Z')).toBe('2026-Q3')
     expect(quarterStart('2026-Q3')).toBe('2026-07-01T00:00:00Z')

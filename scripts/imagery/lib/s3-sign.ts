@@ -76,10 +76,24 @@ function amzDate(d: Date): { stamp: string; day: string } {
  * The headers that sign one request: x-amz-date, x-amz-content-sha256 and
  * authorization. Send them with the request, as they are, within a few
  * minutes of `date`.
+ *
+ * The address's path must be written as it is signed: every byte outside
+ * A–Z a–z 0–9 - . _ ~ / percent-encoded, in capitals (cdseBandUrl writes it
+ * so). Sent any other way (a bare `+`, say), the server could read the path
+ * differently from the signature, so such an address is refused here.
  */
 export function signS3Request(o: SignOptions): Record<string, string> {
   const url = new URL(o.url)
   if (url.search) throw new Error('signS3Request signs an address without a query')
+  let canonicalUri: string | null
+  try {
+    canonicalUri = uriEncode(decodeURIComponent(url.pathname), true)
+  } catch {
+    canonicalUri = null
+  }
+  if (canonicalUri !== url.pathname) {
+    throw new Error('signS3Request signs an address whose path is percent-encoded as S3 signs it (every byte outside A-Z a-z 0-9 - . _ ~ /, in capitals): this one isn\'t')
+  }
   const { stamp, day } = amzDate(o.date)
   const scope = `${day}/${o.region}/s3/aws4_request`
   const signed: Record<string, string> = { host: url.host, 'x-amz-content-sha256': EMPTY_SHA256, 'x-amz-date': stamp }
@@ -88,7 +102,7 @@ export function signS3Request(o: SignOptions): Record<string, string> {
   const signedHeaders = names.join(';')
   const canonicalRequest = [
     o.method ?? 'GET',
-    uriEncode(decodeURIComponent(url.pathname), true),
+    canonicalUri,
     '',
     names.map((n) => `${n}:${signed[n]}\n`).join(''),
     signedHeaders,

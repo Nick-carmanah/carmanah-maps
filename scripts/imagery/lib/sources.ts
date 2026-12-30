@@ -10,7 +10,7 @@
 //          account. Used to test the pipeline; not cloud-free mosaics.
 
 import { bboxTouchesArea, type Area } from './area.ts'
-import { parseS3Url, s3Signer, type S3Credentials, type Signer } from './s3-sign.ts'
+import { parseS3Url, s3Signer, uriEncode, type S3Credentials, type Signer } from './s3-sign.ts'
 import type { SourceSpec } from './types.ts'
 
 export const CDSE_STAC = 'https://stac.dataspace.copernicus.eu/v1'
@@ -19,10 +19,15 @@ export const CDSE_S3_ENDPOINT = 'https://eodata.dataspace.copernicus.eu'
 /** The region Copernicus's S3 endpoint signs with. */
 export const CDSE_S3_REGION = 'default'
 
-/** A mosaic band's address on Copernicus's S3 endpoint, path-style and unsigned: s3://eodata/<key> → https://eodata.dataspace.copernicus.eu/eodata/<key>. */
+/**
+ * A mosaic band's address on Copernicus's S3 endpoint, path-style and
+ * unsigned: s3://eodata/<key> → https://eodata.dataspace.copernicus.eu/eodata/<key>,
+ * the key percent-encoded byte for byte as S3 signs it, so what is sent is
+ * what is signed (a space, a +, any non-ASCII letter, a %, ? or #).
+ */
 export function cdseBandUrl(s3Url: string): string {
   const { bucket, key } = parseS3Url(s3Url)
-  return `${CDSE_S3_ENDPOINT}/${bucket}/${key}`
+  return `${CDSE_S3_ENDPOINT}/${uriEncode(bucket, false)}/${uriEncode(key, true)}`
 }
 
 /** Signs each request to Copernicus's S3 endpoint as it is sent; leaves any other address alone. */

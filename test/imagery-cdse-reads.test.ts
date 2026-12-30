@@ -14,9 +14,10 @@ import { existsSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { FileRefused, rangeReader, type ReaderOptions } from '../scripts/imagery/lib/range-reader.ts'
-import { credentialsFrom, s3Signer, type S3Credentials, type Signer } from '../scripts/imagery/lib/s3-sign.ts'
+import { inspect } from 'node:util'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { FileRefused, rangeReader, retryAfterMs, type ReaderOptions } from '../scripts/imagery/lib/range-reader.ts'
+import { credentialsFrom, s3Signer, uriEncode, type S3Credentials, type Signer } from '../scripts/imagery/lib/s3-sign.ts'
 
 const KEYS: S3Credentials = { accessKeyId: 'MADEUPKEYID00000', secretAccessKey: 'made-up/secret+not-a-real-one000' }
 /** A band file: 4096 bytes, each its offset mod 251. */
@@ -26,6 +27,12 @@ const FILE = Uint8Array.from({ length: 4096 }, (_, i) => i % 251)
 
 const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
 const hmac = (key: Buffer | string, s: string) => createHmac('sha256', key).update(s, 'utf8').digest()
+/** The path as S3 signs it: decoded (a + is a +), then every byte outside A-Z a-z 0-9 - . _ ~ / percent-encoded once. */
+const s3Path = (sent: string) =>
+  decodeURIComponent(sent)
+    .split('/')
+    .map((part) => encodeURIComponent(part).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`))
+    .join('/')
 
 /** Why S3 would refuse this request (its error code), or null when the signature is good. */
 function refusedBecause(req: IncomingMessage, secret: string, keyId: string): string | null {
@@ -46,7 +53,7 @@ function refusedBecause(req: IncomingMessage, secret: string, keyId: string): st
   if (stamp.slice(0, 8) !== day) return 'SignatureDoesNotMatch'
   const canonical = [
     req.method,
-    url.pathname,
+    s3Path(url.pathname),
     '',
     names.map((n) => `${n}:${String(req.headers[n] ?? '').trim()}\n`).join(''),
     signedHeaders,
@@ -105,6 +112,10 @@ function standIn(files: Map<string, Uint8Array>, opts: { signed: boolean }) {
     const [, , behaviour] = url.pathname.split('/')
     if (behaviour === 'busy' && n <= 2) return s3Error(res, req, 503, 'SlowDown')
     if (behaviour === 'down') return s3Error(res, req, 503, 'ServiceUnavailable')
+    // A 503 asking for a wait: in seconds, as a date a minute ahead, or blank.
+    if (behaviour === 'asks-seconds' && n === 1) return void res.writeHead(503, { 'Retry-After': '30' }).end()
+    if (behaviour === 'asks-date' && n === 1) return void res.writeHead(503, { 'Retry-After': new Date(Date.now() + 60_000).toUTCString() }).end()
+    if (behaviour === 'blank' && n === 1) return void res.writeHead(503, { 'Retry-After': ' ' }).end()
     if (behaviour === 'throttled' && n === 1) {
       res.writeHead(429, { 'Retry-After': '0' }).end()
       return
@@ -173,6 +184,29 @@ function reader(o: Partial<ReaderOptions> & { keys?: S3Credentials } = {}) {
 
 const band = (behaviour: string) => `${S3}/eodata/${behaviour}/Global-Mosaics/Sentinel-2/S2MSI_L3__MCQ/2026/07/01/X/B04.tif`
 
+/** Everything the console is given meanwhile, as Node would print it. */
+let said: string[] = []
+beforeEach(() => {
+  said = []
+  for (const m of ['log', 'info', 'warn', 'error', 'debug'] as const) {
+    vi.spyOn(console, m).mockImplementation((...args: unknown[]) => void said.push(args.map((a) => (typeof a === 'string' ? a : inspect(a, { depth: 10 }))).join(' ')))
+  }
+})
+afterEach(() => void vi.restoreAllMocks())
+
+/**
+ * Everything an error could show: its message, its stack, and all of it as
+ * Node prints an uncaught error (util.inspect: its fields and its causes, to
+ * any depth), with the log and the console.
+ */
+const shown = (err: unknown, log: string[]) =>
+  [String((err as Error).message), String((err as Error).stack), inspect(err, { depth: 10, showHidden: true }), JSON.stringify(err), ...log, ...said].join('\n')
+const NEVER = (keys: S3Credentials) => [keys.accessKeyId, keys.secretAccessKey, 'Signature=', 'SignatureProvided', 'AWS4-HMAC', 'Credential=', '<Error>', 'AWSAccessKeyId', 'x-amz-']
+
+/** Within `ms`, or not at all (a connection slot never given back would hang). */
+const within = <T>(ms: number, p: Promise<T>) =>
+  Promise.race([p, new Promise<never>((_, no) => setTimeout(() => no(new Error(`still waiting after ${ms} ms`)), ms))])
+
 describe('a Copernicus band file is read with each request signed in its headers', () => {
   it('a range comes back as the stand-in S3 checks it; nothing is in the address', async () => {
     const { read } = reader()
@@ -191,25 +225,45 @@ describe('a Copernicus band file is read with each request signed in its headers
     expect((err as FileRefused).code).toBe('InvalidAccessKeyId')
   })
 
-  it('each request is signed when its turn comes, and again for each retry', async () => {
-    const signedAt: number[] = []
+  it('each request is signed with the time it is sent, when its turn comes, and again with a new time for each retry', async () => {
+    /** Each signature: the time it was made, and the date it was made with. */
+    const signed: { at: number; date: number }[] = []
     const answeredAt: number[] = []
     const sign = s3Signer({ origin: S3, region: 'default', credentials: KEYS })
     const { read } = reader({
       maxConcurrent: 1,
+      baseDelayMs: 100,
       sign: (url, date) => {
-        signedAt.push(Date.now())
+        signed.push({ at: Date.now(), date: date.getTime() })
         return sign(url, date)
       },
     })
-    // Two reads, one connection: the second waits for the first (the server takes 60 ms), and is signed after it.
+    const askedAt = Date.now()
+    // Two reads, one connection: the second waits for the first (the server takes 60 ms), and is signed after it, with that time.
     await Promise.all([1, 2].map((i) => read(band('slow'), { Range: `bytes=${i}-${i + 9}` }).then(() => answeredAt.push(Date.now()))))
-    expect(signedAt).toHaveLength(2)
-    expect(signedAt[1]).toBeGreaterThanOrEqual(answeredAt[0] - 5)
-    // A request retried is signed again: three tries, three signatures.
-    signedAt.length = 0
+    expect(signed).toHaveLength(2)
+    for (const s of signed) expect(Math.abs(s.date - s.at)).toBeLessThan(20)
+    expect(signed[1].date).toBeGreaterThanOrEqual(answeredAt[0] - 5)
+    expect(signed[1].date - askedAt).toBeGreaterThanOrEqual(55)
+    // A request retried is signed again, each time with the time of that try: 100 ms, then 200 ms later.
+    signed.length = 0
     await read(band('busy'), { Range: 'bytes=0-9' })
-    expect(signedAt).toHaveLength(3)
+    expect(signed).toHaveLength(3)
+    for (const s of signed) expect(Math.abs(s.date - s.at)).toBeLessThan(20)
+    expect(signed[1].date - signed[0].date).toBeGreaterThanOrEqual(95)
+    expect(signed[2].date - signed[1].date).toBeGreaterThanOrEqual(195)
+  })
+
+  it('a key with a space, a + and a non-ASCII letter: sent written as it is signed, and the stand-in (reading it as S3 does) takes it', async () => {
+    const { read } = reader()
+    const url = `${S3}/eodata/ok/${uriEncode('Global Mosaics/a+b/été.tif', true)}`
+    const r = await read(url, { Range: 'bytes=0-9' })
+    expect(r.status).toBe(206)
+    expect(s3.seen.at(-1)?.path).toBe('/eodata/ok/Global%20Mosaics/a%2Bb/%C3%A9t%C3%A9.tif')
+    // Written any other way (a bare +): not signed, not sent, not retried.
+    const before = s3.seen.length
+    await expect(read(`${S3}/eodata/ok/a+b.tif`, { Range: 'bytes=0-9' })).rejects.toThrow(/percent-encoded as S3 signs it/)
+    expect(s3.seen.length).toBe(before)
   })
 
   it('a file at any other address is read unsigned: no Authorization, no x-amz- header', async () => {
@@ -217,6 +271,19 @@ describe('a Copernicus band file is read with each request signed in its headers
     const r = await read(`${PUBLIC}/sentinel-cogs/10/U/EA/B04.tif`, { Range: 'bytes=0-9' })
     expect(r.status).toBe(206)
     expect(pub.seen).toEqual([{ path: '/sentinel-cogs/10/U/EA/B04.tif', authorization: false, amz: false, query: '' }])
+  })
+
+  it('a connection slot is given back after a refusal, after giving up, and after an address it won’t sign', async () => {
+    const { read } = reader({ maxConcurrent: 1, retries: 0 })
+    for (const [what, url] of [
+      ['refused', band('missing')],
+      ['gave up', band('down')],
+      ['not signed', `${S3}/eodata/ok/a+b.tif`],
+    ]) {
+      await expect(within(2000, read(url, { Range: 'bytes=0-9' })), what).rejects.toThrow(/was refused|couldn't be read|percent-encoded/)
+      // With one connection, the next read only starts if that one gave its slot back.
+      expect((await within(2000, read(band('ok'), { Range: 'bytes=0-9' }))).status, what).toBe(206)
+    }
   })
 
   it('at most maxConcurrent requests at once, across files', async () => {
@@ -244,20 +311,53 @@ describe('a long run waits out what goes wrong for a while, and gives up plainly
     expect(log.some((l) => /\/drop\/.*(the connection failed|cut short)/.test(l))).toBe(true)
   })
 
-  it('still failing after the retries: says which file, what happened, how many times, and to --resume', async () => {
-    const { read } = reader({ retries: 2 })
-    await expect(read(band('down'), { Range: 'bytes=0-9' })).rejects.toThrow(
+  it('a busy answer with no Retry-After (or a blank one) waits, doubling; with one, its seconds or its date, cut to the longest wait', async () => {
+    const { read, log } = reader({ baseDelayMs: 100, maxDelayMs: 400 })
+    const waits = (behaviour: string) => log.filter((l) => l.includes(`/${behaviour}/`)).map((l) => /again in ([\d.]+) s/.exec(l)?.[1])
+    let t = Date.now()
+    await read(band('busy'), { Range: 'bytes=0-9' })
+    expect(Date.now() - t).toBeGreaterThanOrEqual(290)
+    expect(waits('busy')).toEqual(['0.1', '0.2'])
+    for (const [behaviour, wait] of [['blank', '0.1'], ['asks-seconds', '0.4'], ['asks-date', '0.4'], ['throttled', '0']]) {
+      t = Date.now()
+      await read(band(behaviour), { Range: 'bytes=0-9' })
+      expect(waits(behaviour), behaviour).toEqual([wait])
+      expect(Date.now() - t, behaviour).toBeGreaterThanOrEqual(Number(wait) * 1000 - 10)
+    }
+  })
+
+  it('with the build’s own waits: a plain 503 is waited a second before it is asked again, not hammered', async () => {
+    const read = rangeReader({ maxConcurrent: 1, sign: s3Signer({ origin: S3, region: 'default', credentials: KEYS }), retries: 1 })
+    const t = Date.now()
+    await expect(read(band('down'), { Range: 'bytes=0-9' })).rejects.toThrow(/HTTP 503, 2 times/)
+    expect(Date.now() - t).toBeGreaterThanOrEqual(990)
+    expect(s3.tries.get(new URL(band('down')).pathname)).toBe(2)
+  })
+
+  it('Retry-After read as seconds or an HTTP date; missing, blank or anything else is none', () => {
+    const now = Date.parse('2026-12-30T12:00:00Z')
+    expect(retryAfterMs(null, now)).toBeNull()
+    for (const v of ['', ' ', 'soon', '-5', '1.5', '0x10']) expect(retryAfterMs(v, now), JSON.stringify(v)).toBeNull()
+    expect(retryAfterMs('0', now)).toBe(0)
+    expect(retryAfterMs(' 30 ', now)).toBe(30_000)
+    expect(retryAfterMs('Wed, 30 Dec 2026 12:01:30 GMT', now)).toBe(90_000)
+    expect(retryAfterMs('Wed, 30 Dec 2026 11:59:00 GMT', now)).toBe(0)
+  })
+
+  it('still failing after the retries: says which file, what happened, how many times, and to --resume; shows no key or signature', async () => {
+    const { read, log } = reader({ retries: 2 })
+    const err = await read(band('down'), { Range: 'bytes=0-9' }).catch((e: unknown) => e)
+    expect((err as Error).message).toMatch(
       /^127\.0\.0\.1:\d+\/eodata\/down\/Global-Mosaics\/Sentinel-2\/S2MSI_L3__MCQ\/2026\/07\/01\/X\/B04\.tif couldn't be read: HTTP 503, 3 times\. Run again with --resume to carry on from the tiles already made\.$/,
     )
     expect(s3.tries.get(new URL(band('down')).pathname)).toBe(3)
+    const all = shown(err, log)
+    for (const secret of NEVER(KEYS)) expect(all, secret).not.toContain(secret)
+    expect(all).not.toMatch(/[0-9a-f]{64}/)
   })
 })
 
 describe('a refused file stops the build at once, says what to check, and never shows a key, a signature or the error body', () => {
-  /** Everything a refusal could show: its message, its stack, its fields, and the log. */
-  const shown = (err: unknown, log: string[]) => [String((err as Error).message), String((err as Error).stack), JSON.stringify(err), ...log].join('\n')
-  const NEVER = (keys: S3Credentials) => [keys.accessKeyId, keys.secretAccessKey, 'Signature=', 'SignatureProvided', 'AWS4-HMAC', 'Credential=', '<Error>', 'AWSAccessKeyId', 'x-amz-']
-
   const cases: [string, Partial<ReaderOptions> & { keys?: S3Credentials }, string, number, string, RegExp][] = [
     ['a key id Copernicus doesn’t know', { keys: { ...KEYS, accessKeyId: 'WRONGKEYID99999' } }, 'ok', 403, 'InvalidAccessKeyId', /Check the keys: CDSE_S3_ACCESS_KEY and CDSE_S3_SECRET_KEY must be a pair made together at https:\/\/eodata-s3keysmanager\.dataspace\.copernicus\.eu and not past the end date/],
     ['the wrong secret', { keys: { ...KEYS, secretAccessKey: 'another/made-up+secret' } }, 'ok', 403, 'SignatureDoesNotMatch', /Check the keys/],
@@ -315,8 +415,8 @@ describe('keys that would make a header Node refuses: refused first, and Node’
     const { read, log } = reader({ keys: { ...KEYS, accessKeyId: 'LEAKYKEYID\nX' } })
     const err = (await read(band('ok'), { Range: 'bytes=0-9' }).catch((e: unknown) => e)) as Error
     expect(err.message).toMatch(/^127\.0\.0\.1:\d+\/eodata\/ok\/.*\/B04\.tif: the request couldn't be made \(TypeError, detail not shown, as it could repeat the request's headers\)\. Check that CDSE_S3_ACCESS_KEY and CDSE_S3_SECRET_KEY hold nothing but the keys\.$/)
-    const all = [err.message, String(err.stack), ...log].join('\n')
-    for (const secret of ['LEAKYKEYID', 'Credential', 'AWS4-HMAC', 'invalid header value']) expect(all, secret).not.toContain(secret)
+    const all = shown(err, log)
+    for (const secret of ['LEAKYKEYID', 'Credential', 'AWS4-HMAC', 'invalid header value', 'Signature=']) expect(all, secret).not.toContain(secret)
     // Not retried, and nothing reached the server.
     expect(log).toEqual([])
     expect(s3.seen).toEqual([])
