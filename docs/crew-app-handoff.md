@@ -454,11 +454,12 @@ and `keepAwake()` again whenever the page comes back into view while one
 still holds. It sends each call once the one before has answered or run
 out of time. A call that hasn't answered within 5 seconds of being asked
 counts as refused. If `keepAwake()` refuses, the page holds the screen with
-the web's Screen Wake Lock instead, quietly. A `keepAwake()` that answers
-after its time ran out, with nothing holding any more, is followed by
-`allowSleep()`. A plugin without both calls isn't used, nor one that can't
-be found without an error. With no plugin, the page uses the web's lock, as
-before.
+the web's Screen Wake Lock instead, quietly. An answer that comes after its
+time ran out is put right: a late `keepAwake()` with nothing holding any
+more is followed by `allowSleep()`, and a late `allowSleep()` while
+something holds is followed by `keepAwake()`. A plugin without both calls
+isn't used, nor one whose lookup fails. With no plugin, the page uses the
+web's lock, as before.
 
 All plugin lookups go through `src/lib/storage/capacitor.ts`. It tries a
 plugin already in `Capacitor.Plugins`, then `registerPlugin`, then the native

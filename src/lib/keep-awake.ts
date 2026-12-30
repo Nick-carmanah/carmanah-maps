@@ -14,7 +14,8 @@
  * starts, `allowSleep()` when the last one ends, and `keepAwake()` again
  * whenever the page comes back into view while one still holds (the app lets
  * the screen sleep when the map page is left). Calls go one at a time, each
- * after the one before has answered. Whenever `keepAwake()` refuses, throws
+ * after the one before has answered or run out of time (a late answer is
+ * put right: see callApp). Whenever `keepAwake()` refuses, throws
  * or has not answered within APP_CALL_LIMIT_MS, every holder falls back to
  * its own web lock, quietly: recording, navigation and a transfer never see
  * an error from here. Anything that goes wrong finding the plugin means the
@@ -42,9 +43,11 @@ export const APP_CALL_LIMIT_MS = 5000
 
 /**
  * One call to the app, sent once the one before has answered or run out of
- * time: true if it answered without an error in time. A keepAwake() that
- * answers only after its time ran out, with nothing holding any more, is
- * followed by an allowSleep(), so the screen is let go.
+ * time: true if it answered without an error in time. An answer after the
+ * time ran out may have been carried out after calls sent later, so it is
+ * put right: a late keepAwake() with nothing holding any more is followed
+ * by an allowSleep(), and a late allowSleep() while something holds by a
+ * keepAwake().
  */
 function callApp(plugin: KeepAwakePlugin, method: 'keepAwake' | 'allowSleep'): Promise<boolean> {
   const sent = calls.then(() => plugin[method]())
@@ -59,6 +62,7 @@ function callApp(plugin: KeepAwakePlugin, method: 'keepAwake' | 'allowSleep'): P
         clearTimeout(limit)
         resolve(true)
         if (late && method === 'keepAwake' && !holders.size) void callApp(plugin, 'allowSleep')
+        if (late && method === 'allowSleep' && holders.size) askApp(plugin)
       },
       () => {
         clearTimeout(limit)

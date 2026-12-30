@@ -570,7 +570,7 @@ describe('a call the app does not answer in time', () => {
     await recording.set(false)
   })
 
-  it('an allowSleep() that answers late starts nothing more', async () => {
+  it('an allowSleep() that answers late, with nothing holding, starts nothing more', async () => {
     const late = unanswered('allowSleep')
     const qr = await awake()
     await qr.set(true)
@@ -619,6 +619,49 @@ describe('a call the app does not answer in time', () => {
     expect(web.requests).toBe(0)
     await recording.set(false)
     expect(asked).toEqual(['keepAwake', 'keepAwake', 'allowSleep'])
+  })
+
+  it('an allowSleep() carried out after a keepAwake() sent later: the app is asked again to hold the screen', async () => {
+    const late = unanswered('allowSleep')
+    // At 0 s the QR screen opens and closes; its allowSleep() is not answered.
+    const qr = await awake()
+    await qr.set(true)
+    await qr.set(false)
+    // At 4 s recording starts; its keepAwake() waits behind that call.
+    await wait(APP_CALL_LIMIT_MS - 1000)
+    const recording = await awake()
+    await recording.set(true)
+    expect(plugin.keepAwake).toHaveBeenCalledTimes(1)
+    // At 5 s the allowSleep() runs out: the keepAwake() goes, and answers at once.
+    await wait(1000)
+    expect(asked).toEqual(['keepAwake', 'keepAwake'])
+    // At 5.5 s the old allowSleep() is carried out after all.
+    await wait(500)
+    late[0].ok()
+    await settle()
+    // The last call the app carried out holds the screen, and the web is never asked.
+    expect(asked).toEqual(['keepAwake', 'keepAwake', 'allowSleep', 'keepAwake'])
+    expect(web.requests).toBe(0)
+    await recording.set(false)
+    expect(asked).toEqual(['keepAwake', 'keepAwake', 'allowSleep', 'keepAwake', 'allowSleep'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('an allowSleep() answered slowly but in time: the waiting keepAwake() goes after it, once', async () => {
+    const slow = unanswered('allowSleep')
+    const qr = await awake()
+    await qr.set(true)
+    await qr.set(false)
+    await wait(2000)
+    const recording = await awake()
+    await recording.set(true)
+    await wait(APP_CALL_LIMIT_MS - 2000 - 1)
+    slow[0].ok()
+    await settle()
+    expect(asked).toEqual(['keepAwake', 'allowSleep', 'keepAwake'])
+    expect(plugin.keepAwake).toHaveBeenCalledTimes(2)
+    await recording.set(false)
+    expect(asked).toEqual(['keepAwake', 'allowSleep', 'keepAwake', 'allowSleep'])
   })
 
   it('a call waiting behind an unanswered one still answers its holder within the limit', async () => {
