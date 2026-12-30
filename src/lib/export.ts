@@ -628,7 +628,8 @@ export async function shareNatively(file: File): Promise<'shared' | 'cancelled' 
 }
 
 /** Share via the OS share sheet when available (AirDrop to Avenza on
- * iPhone), otherwise download. In the store app: its own share sheet. */
+ * iPhone), otherwise download. In the store app: its own share sheet.
+ * Closing the share sheet is a cancel: nothing is downloaded. */
 export async function shareOrDownload(
   filename: string,
   mime: string,
@@ -641,8 +642,10 @@ export async function shareOrDownload(
     try {
       await navigator.share({ files: [file], title: filename })
       return 'shared'
-    } catch {
-      // fall through to download (user cancelled or share failed)
+    } catch (err) {
+      if (isCancel(err)) return 'cancelled'
+      // Any other failure downloads instead: NotAllowedError when the tap's
+      // permission lapsed while the file was made (photos in a KMZ), say.
     }
   }
   const url = URL.createObjectURL(file)
