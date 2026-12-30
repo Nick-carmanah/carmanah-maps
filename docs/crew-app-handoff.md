@@ -1757,7 +1757,11 @@ none of them:
   back for it changing nothing and saying why, and deleting a pin asking
   for each of its shares apart; an old danger tree's own row held back by
   a newer tree beside it, here and from another deployment; `gone` before
-  the deployment is known keeping the note; a Try again of a mark sending what its
+  the deployment is known keeping the note; a link to a note of another
+  deployment, or one naming none, never exempting a tree; a note naming no
+  deployment let go only as a version of the same share; a list carrying
+  a note as waiting, or not whole, letting nothing go; a Try again noting
+  the type it sent; a Try again of a mark sending what its
   first try sent (its Feature and `madeAt`, whatever the pin is now) and
   answered as the same item, re-pointed `replaces` too (item 3); with a
   stand-in that answers a `remove` of a swapped-out version as item 6
@@ -2251,8 +2255,11 @@ page.
 
    **`remove(id)` on any version of a mark** takes off whichever version is
    live and cancels the queued ones after it; a queued newer version is
-   cancelled, never sent. So Stop is one call on the newest version: on
-   `removed` every version is off, on `waiting` every one is on its way off.
+   cancelled, never sent. So Stop is one call on the newest version: asked
+   of a version (live, or queued and not refused), `removed` means every
+   version is off and `waiting` that every one is on its way off; asked of
+   an entry `waiting()` shows as refused, `removed` means only that entry is
+   cleared (next).
    **`remove(id)` acts by what the id is at that moment**: on an entry
    `waiting()` shows as refused it only clears that entry and answers
    `removed`, never taking anything off the crew's map or cancelling
@@ -2286,13 +2293,16 @@ page.
    it by id, unless a newer danger tree holds it back (next). However the
    page's notes link versions, no Stop, row or deletion asks `remove(id)`
    for a mark's note (a danger tree's too) older than a danger tree of the
-   same pin outside that note's own share, that the page holds a note of,
+   same pin outside that note's own share (a link counts only between notes
+   naming the same deployment, or both none), that the page holds a note of,
    stored or not yet (on its way, or not confirmed) and not already on its
    way off, on the same deployment or one it can't tell apart (a `remove`
    on any version takes off whichever is live): that Stop does nothing and
    says why, and that the newer tree's own Stop comes first; only a tree's
    own Stop takes that tree off. The page lets go of such a note once a
-   fresh, whole list from the server for its deployment doesn't carry it.
+   fresh, whole list from the server for its deployment doesn't carry it at
+   all; a note naming no deployment, only as a version of the same share as
+   the stored version that replaced it, by that version's deployment.
    The one other `remove(id)` the page asks for a mark's version is to
    clear an entry `waiting()` showed refused (asked again after a reopen if
    no answer came): by the terms above it only clears that entry, since a

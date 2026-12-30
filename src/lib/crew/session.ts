@@ -2268,7 +2268,9 @@ export class CrewSession {
         // note's). Until then, a Stop of it never reaches the crew's tree (newerTreeBeside).
         const pin = this.pinNotes(rec.featureId)
         const share = new Set((sharesOf(pin, pin).find((g) => g.some((r) => r.id === rec.id)) ?? [rec]).map((r) => r.id))
-        const gone = (old: ShareRecord) => old.state === 'sent' && this.carriedNow(old.id, old.crewKey ?? rec.crewKey) === false
+        // A note naming no deployment is judged by the stored version's only when it is a version of the same share.
+        const gone = (old: ShareRecord) =>
+          old.state === 'sent' && (!!old.crewKey || share.has(old.id)) && this.carriedNow(old.id, old.crewKey ?? rec.crewKey) === false
         for (const old of this.snap.records) {
           if (old.id === rec.id || old.featureId !== rec.featureId || !recordIsMark(old) || old.sharedAt >= rec.sharedAt) continue
           // (The share is of this deployment's notes, pinNotes, and a note of another deployment is passed over below.)
@@ -2588,7 +2590,8 @@ export class CrewSession {
     const rec: ShareRecord = {
       id,
       featureId: feature.id,
-      ...(mark ? { kind: 'mark' as const, symbol: markSymbol(feature) } : {}),
+      // The type it was sent as (a Try again sends its first try's, whatever the pin is now).
+      ...(mark ? { kind: 'mark' as const, symbol: markSymbol(asSent) } : {}),
       sharedAt: again?.sharedAt ?? Math.max(this.now(), before + 1),
       state: 'sending',
       fingerprint: again?.fingerprint ?? this.fingerprintOf(feature),
@@ -3812,16 +3815,17 @@ export class CrewSession {
   }
 
   /**
-   * A danger tree of the same pin newer than this note and outside its own share (by `replaces`): in any state but refused
-   * or already on its way off (stored, or on its way, or not confirmed: the crew app may have it), on the same deployment or
-   * one not known to be another (either note naming none). Then a remove() of this note could take that tree off.
+   * A danger tree of the same pin newer than this note and outside its own share (by `replaces`, both notes naming the same
+   * deployment, or both none: a link to a note of another deployment, or one naming none, isn't taken as proof): in any state
+   * but refused or already on its way off (stored, or on its way, or not confirmed: the crew app may have it), on the same
+   * deployment or one not known to be another (either note naming none). Then a remove() of this note could take that tree off.
    */
   private newerTreeBeside(note: ShareRecord): boolean {
     const pin = this.snap.records.filter((r) => r.featureId === note.featureId && recordIsMark(r))
     const share = new Set((sharesOf(pin, pin).find((g) => g.some((r) => r.id === note.id)) ?? [note]).map((r) => r.id))
     return pin.some(
       (r) =>
-        !share.has(r.id) &&
+        !(share.has(r.id) && r.crewKey === note.crewKey) &&
         isStayingType(r.symbol) &&
         !r.refused &&
         r.state !== 'removing' &&

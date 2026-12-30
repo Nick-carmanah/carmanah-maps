@@ -1191,3 +1191,147 @@ describe('review of ecaca7f, blocker 1 and 2: the same rules from a row on anoth
     expect(page.store.records.get(note.id)).toMatchObject({ state: 'sent' })
   })
 })
+
+// ---- the review of 7f3477b ----
+
+/** Hotspot V1 shared on A, retyped: T3 (replacing V1) stored on A; the crew app now on B; the page reopened on B with `notes`. */
+async function treeOnAPageOnB(notes: (v1: ShareRecord, t3: ShareRecord) => ShareRecord[]) {
+  const { made, h, v1, t3 } = await hotspotThenTree()
+  made.crew.stop()
+  made.standin.state.crewKey = B
+  const page = made.reopen(notes(v1, t3), [{ ...h, symbol: 'hotspot' }])
+  await page.crew.start()
+  await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS + 1_000)
+  expect(page.crew.deployment).toBe(B)
+  return { made, page, h, v1, t3 }
+}
+
+/** A note as kept before writes named their deployment. */
+const noKeyOf = (r: ShareRecord): ShareRecord => {
+  const { crewKey: _k, ...rest } = r
+  void _k
+  return rest
+}
+
+describe('review of 7f3477b, blocker: a link to a note of another deployment, or one naming none, never exempts the tree', () => {
+  it('R1: V1’s note names no deployment, T3’s names A, the pin Hotspot again, on B: the sheet’s Stop sends nothing, and T3 stays', async () => {
+    const { made, page, h, v1, t3 } = await treeOnAPageOnB((v1, t3) => [noKeyOf(v1), { ...t3 }])
+    expect(await page.crew.stopMark(h.id, { byPerson: true, forId: v1.id })).toMatchObject({ ok: false, code: 'tree-stays' })
+    expect(made.removed).not.toContain(v1.id)
+    expect(crewHas(made, t3.id)).toBe(true)
+  })
+
+  it('R3: the same notes, the pin deleted: V1 isn’t asked, T3 stays, and the words say V1’s share is held back by the tree', async () => {
+    const { made, page, h, v1, t3 } = await treeOnAPageOnB((v1, t3) => [noKeyOf(v1), { ...t3 }])
+    page.crew.setFeatures([], [])
+    const out = await page.crew.deleted([h.id])
+    expect(made.removed).not.toContain(v1.id)
+    expect(crewHas(made, t3.id)).toBe(true)
+    expect(out).toMatchObject({ stopped: 0, heldByTree: 1 })
+    expect(deletedMarkWords(out)).not.toContain('stopped sharing it')
+    expect(deletedMarkWords(out)).toContain('take the tree off first')
+  })
+
+  it('R2: T3’s note names no deployment, V1’s names A, on B: deleting the pin doesn’t ask V1, and T3 stays', async () => {
+    const { made, page, h, v1, t3 } = await treeOnAPageOnB((v1, t3) => [{ ...v1 }, noKeyOf(t3)])
+    page.crew.setFeatures([], [])
+    const out = await page.crew.deleted([h.id])
+    expect(made.removed).not.toContain(v1.id)
+    expect(crewHas(made, t3.id)).toBe(true)
+    expect(deletedMarkWords(out) ?? '').not.toContain('stopped sharing it')
+  })
+})
+
+describe('review of 7f3477b, 1: a note naming no deployment is let go only as a version of the same share', () => {
+  it('a separate tree’s note naming none, live on A; on B the pin shared as a hotspot, then moved: B’s list keeps the tree’s note, and deleting the pin says the tree stays', async () => {
+    const tree = pin('t1', 'danger-tree')
+    const made = await started(setup(), [tree])
+    expect((await made.crew.share(tree, undefined, undefined, A)).ok).toBe(true)
+    const t = notesOf(made, tree.id)[0]
+    made.crew.stop()
+    made.standin.state.crewKey = B
+    let h: UserFeature = { ...tree, symbol: 'hotspot' }
+    const page = made.reopen([noKeyOf(t)], [h])
+    await page.crew.start()
+    await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS + 1_000)
+    expect(page.crew.deployment).toBe(B)
+    expect((await page.crew.share(h)).ok).toBe(true)
+    h = moved(h, 0.002)
+    page.crew.setFeatures([h], [])
+    await vi.advanceTimersByTimeAsync(3 * STATUS_EVERY_MS)
+    expect([...page.store.records.values()].some((r) => r.crewKey === B && r.replaces && r.state === 'sent')).toBe(true)
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS + 5_000)
+    page.crew.askList()
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS + 5_000)
+    expect(page.store.records.has(t.id)).toBe(true)
+    page.crew.setFeatures([], [])
+    const out = await page.crew.deleted([h.id])
+    expect(out).toMatchObject({ stayed: 1 })
+    expect(deletedMarkWords(out)).toContain('danger-tree mark stays')
+    expect(crewHas(made, t.id)).toBe(true)
+  })
+})
+
+describe('review of 7f3477b, 2: a Try again notes the type it sent', () => {
+  it('a tree’s share whose answer was lost, the pin then retyped Hotspot: the Try again sends the tree and notes it as one; deleting the pin leaves it with the crew', async () => {
+    const tree = pin('t1', 'danger-tree')
+    const made = await started(setup(), [tree])
+    const passOn = made.raw.share
+    let lose = true
+    made.raw.share = (item: unknown) => {
+      const answer = passOn(item) as Promise<unknown>
+      if (!lose) return answer
+      answer.catch(() => {})
+      return never()
+    }
+    const first = made.crew.share(tree, undefined, undefined, A)
+    await vi.advanceTimersByTimeAsync(11_000)
+    expect(await first).toMatchObject({ ok: true, state: 'sending' })
+    const note = notesOf(made, tree.id)[0]
+    const retyped: UserFeature = { ...tree, symbol: 'hotspot' }
+    made.crew.setFeatures([retyped], [])
+    lose = false
+    expect(await made.crew.share(retyped, made.store.records.get(note.id))).toMatchObject({ ok: true, state: 'sent' })
+    expect(made.store.records.get(note.id)).toMatchObject({ symbol: 'danger-tree', state: 'sent' })
+    made.crew.setFeatures([], [])
+    await made.crew.deleted([tree.id])
+    expect(made.removed).not.toContain(note.id)
+    expect(crewHas(made, note.id)).toBe(true)
+  })
+})
+
+describe('review of 7f3477b, 3: only a fresh, whole list that doesn’t carry a note at all lets it go', () => {
+  async function t1BesideT3(change: (items: Record<string, unknown>[], t1: ShareRecord, t3: ShareRecord) => Record<string, unknown>[]) {
+    const { made, t, t1, t3 } = await treeMoved()
+    made.crew.stop()
+    const list = made.raw.list
+    // Without `replaces` in the list (that is proof of its own that T1 was swapped out): only whether it is carried decides.
+    const plain = (items: Record<string, unknown>[]) => items.map(({ replaces: _r, ...i }) => (void _r, i))
+    made.raw.list = (ask?: unknown) =>
+      (list(ask) as Promise<{ items: Record<string, unknown>[] }>).then((l) => ({ ...l, items: change(plain(l.items), t1, t3) }))
+    const page = made.reopen([{ ...t1 }, { ...t3, replaces: MISSING }], [t])
+    await page.crew.start()
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS + 5_000)
+    page.crew.askList()
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS + 5_000)
+    return { page, t1 }
+  }
+
+  it('the list carries T1 as waiting: carried, so its note stays', async () => {
+    const { page, t1 } = await t1BesideT3((items, t1, t3) => {
+      const t3Entry = items.find((i) => i.id === t3.id)
+      return t3Entry ? [...items, { ...t3Entry, id: t1.id, state: 'waiting' }] : items
+    })
+    expect(page.store.records.has(t1.id)).toBe(true)
+  })
+
+  it('a list with an item it couldn’t read (not whole): T1’s note stays', async () => {
+    const { page, t1 } = await t1BesideT3((items) => [...items, { id: 42, kind: 'mark' }])
+    expect(page.store.records.has(t1.id)).toBe(true)
+  })
+
+  it('(the same, whole and without T1: T1’s note goes)', async () => {
+    const { page, t1 } = await t1BesideT3((items) => items)
+    expect(page.store.records.has(t1.id)).toBe(false)
+  })
+})
