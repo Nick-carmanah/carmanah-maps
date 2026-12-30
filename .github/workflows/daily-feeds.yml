@@ -44,8 +44,26 @@ jobs:
           cache: npm
       # No install scripts: nothing the job uses needs them.
       - run: npm ci --ignore-scripts
+      # rclone at a pinned version, the one the Mac uses (docs/hosting-r2.md
+      # §4), from rclone's own GitHub release, checked against the SHA-256 in
+      # rclone's signed SHA256SUMS (GitHub's asset digest says the same).
+      # Not Ubuntu's: its rclone is 1.60.1, which follows every upload with a
+      # HEAD naming the version id R2 hands back. R2 answers that HEAD
+      # "501 NotImplemented", so every upload logged a failed first try and a
+      # retry that found the file already there. rclone 1.61.0 stopped doing
+      # that ("Ignore versionIDs from uploads unless using --s3-versions").
+      # A mismatched download stops the job here, before any secret is used.
       - name: Install rclone
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone
+        env:
+          RCLONE_VERSION: v1.76.1
+          RCLONE_SHA256: 76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31
+        run: |
+          zip="$RUNNER_TEMP/rclone.zip"
+          curl -fsSL --retry 3 -o "$zip" "https://github.com/rclone/rclone/releases/download/$RCLONE_VERSION/rclone-$RCLONE_VERSION-linux-amd64.zip"
+          echo "$RCLONE_SHA256  $zip" | sha256sum --check --strict -
+          unzip -q -j "$zip" "rclone-$RCLONE_VERSION-linux-amd64/rclone" -d "$RUNNER_TEMP/rclone-bin"
+          sudo install -m 0755 "$RUNNER_TEMP/rclone-bin/rclone" /usr/local/bin/rclone
+          rclone version
       # The secrets reach rclone only, as its own environment variables. The
       # job never prints them, and prints no URL or fetched text unescaped.
       - name: Fetch, check and upload
