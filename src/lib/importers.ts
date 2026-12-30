@@ -270,8 +270,15 @@ export function parseCsvText(text: string, ctx: Ctx): ImportResult {
     : []
   const kindI = oldFormat ? findCol(headers, ['kind']) : -1
   const oldAttrI = oldFormat ? findCol(headers, [OLD_ATTRS]) : -1
+  // A column with no header keeps its values, under "Column 5" (its place),
+  // or "Column 5 (2)" if a column is really headed "Column 5".
+  const unnamed = (i: number) => {
+    let name = `Column ${i + 1}`
+    for (let n = 2; headers.includes(name); n++) name = `Column ${i + 1} (${n})`
+    return name
+  }
   const attrCols = headers
-    .map((h, i) => ({ h: h.replace(/ \(attribute\)$/, ''), i }))
+    .map((h, i) => ({ h: h.replace(/ \(attribute\)$/, '') || unnamed(i), i }))
     .filter(({ i }) => !used.has(i) && !kindCols.includes(i) && i !== oldAttrI)
   // A column name more than once (headers are trimmed, so "Crew" and "Crew "
   // too; this app writes a column per value when a pin has a name twice):

@@ -259,18 +259,22 @@ export function featuresToKml(input: ExportInput, opts: ExportOptions, assets: K
     const desc = f.notes || photos.length
       ? `<description>${cdata([notesHtml, imgs].filter(Boolean).join('<br/>'))}</description>`
       : ''
-    const inSchema = new Set(schema.map((s) => s.name))
     const attrs = (f.attributes ?? []).filter((a) => a.k && a.v !== '')
+    // A layer field's first value goes in its <SchemaData>; any other value
+    // under that name (a pin can hold a name twice) goes as a <Data> of its
+    // own, so it isn't left behind.
+    const first = new Map<string, { k: string; v: string }>()
+    for (const s of schema) {
+      const a = attrs.find((x) => x.k === s.name)
+      if (a) first.set(s.name, a)
+    }
     const data = attrs
-      .filter((a) => !inSchema.has(a.k))
+      .filter((a) => first.get(a.k) !== a)
       .map((a) => `<Data name="${esc(a.k)}"><value>${esc(a.v)}</value></Data>`)
     const simple = [
       ...(f.notes ? [`<SimpleData name="${NOTES_FIELD}">${esc(f.notes)}</SimpleData>`] : []),
       ...(imgs ? [`<SimpleData name="${PHOTOS_FIELD}">${cdata(imgs)}</SimpleData>`] : []),
-      ...schema
-        .map((s) => attrs.find((a) => a.k === s.name))
-        .filter((a): a is { k: string; v: string } => !!a)
-        .map((a) => `<SimpleData name="${esc(a.k)}">${esc(a.v)}</SimpleData>`),
+      ...[...first.values()].map((a) => `<SimpleData name="${esc(a.k)}">${esc(a.v)}</SimpleData>`),
     ]
     const ext =
       data.length || simple.length
