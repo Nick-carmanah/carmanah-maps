@@ -190,3 +190,18 @@ describe('My Maps while a track is recording', () => {
     expect(row()).toBeNull()
   })
 })
+
+describe('the Mark sheet’s types', () => {
+  it('show one scroll bar, the sheet’s own: the phone’s is hidden there', async () => {
+    const { readFileSync } = await import('node:fs')
+    const css = readFileSync('src/components/toolbar.css', 'utf8')
+    const rule = (selector: string) => {
+      const at = css.indexOf(`\n${selector} {`)
+      return at < 0 ? '' : css.slice(at, css.indexOf('}', at))
+    }
+    expect(rule('.mark-body')).toMatch(/scrollbar-width:\s*none/)
+    expect(rule('.mark-body::-webkit-scrollbar')).toMatch(/display:\s*none/)
+    // The sheet's own bar is still drawn.
+    expect(rule('.mark-scrollbar')).toMatch(/position:\s*absolute/)
+  })
+})

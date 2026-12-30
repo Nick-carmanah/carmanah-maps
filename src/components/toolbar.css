@@ -379,6 +379,13 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
   overscroll-behavior: contain;
   /* Up and down only: a finger that drifts sideways still scrolls the types. */
   touch-action: pan-y;
+  /* The sheet draws its own bar (.mark-scrollbar): the phone's, shown while
+     the types move, would be a second one right beside it. */
+  scrollbar-width: none;
+}
+
+.mark-body::-webkit-scrollbar {
+  display: none;
 }
 
 .mark-body > *,
