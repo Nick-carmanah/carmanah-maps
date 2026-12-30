@@ -10,6 +10,7 @@ import {
   SEARCH_PIXELS,
   SEARCH_SIDE,
   browserName,
+  inAppName,
   cameraErrorMessage,
   cameraPlace,
   centreRect,
@@ -237,17 +238,47 @@ describe('camera errors', () => {
       })
     })
 
-    it('Safari on an iPhone or iPad: Website Settings, then Safari’s own switch, said for iOS 15 and 18', () => {
+    it('Safari on an iPhone or iPad: Website Settings, then Safari’s own switch, said for iOS 15 and 18, as Safari’s', () => {
       each({ phone: 'iphone', browser: 'Safari' }, (said) => {
         expect(said).toBe(
-          `Camera access is off for this site. Tap the button beside the web address, then Website Settings, then Camera: Allow. If it is allowed there, open the iPhone’s ${SAFARI}, and choose Ask or Allow. Then try again.`,
+          `Camera access is off for this site. These are Safari’s steps (another browser has its own): tap the button beside the web address, then Website Settings, then Camera: Allow. If it is allowed there, open the iPhone’s ${SAFARI}, and choose Ask or Allow. Then try again.`,
         )
       })
       each({ phone: 'ipad', browser: 'Safari' }, (said) => expect(said).toMatch(/open the iPad’s Settings, then Safari/))
     })
 
-    it('Chrome, Firefox or Edge on an iPhone: never Safari’s steps; its own name, and its own switch in Settings', () => {
-      for (const browser of ['Chrome', 'Firefox', 'Edge']) {
+    it('a browser on an iPhone not told apart: what to look for, never Safari’s steps', () => {
+      each({ phone: 'iphone', browser: null }, (said) => {
+        expect(said).not.toMatch(/Safari|Website Settings/)
+        expect(said).toBe(
+          'Camera access is off for this site. Look for this site’s settings by the web address in the browser and allow the camera. If it is allowed there, open the iPhone’s Settings, then the browser (on iOS 18 and later: Apps, then the browser), then Camera, and turn it on. Then try again.',
+        )
+      })
+    })
+
+    it('inside another app’s own view (no web address, often): the way out to a browser, or that app’s switch', () => {
+      each({ phone: 'iphone', inApp: 'Facebook' }, (said) => {
+        expect(said).toBe(
+          'Camera access is off for this page. It is open inside Facebook, not a browser: look for a way to open it in a browser (often in a menu, as Open in browser). Or allow the camera for Facebook in the iPhone’s Settings (on iOS 18 and later: under Apps). Then try again.',
+        )
+      })
+      each({ phone: 'android', inApp: '' }, (said) => {
+        expect(said).toBe(
+          'Camera access is off for this page. It is open inside another app, not a browser: look for a way to open it in a browser (often in a menu, as Open in browser). Or allow the camera for that app in the phone’s Settings, under Apps. Then try again.',
+        )
+      })
+      for (const phone of ['iphone', 'ipad', 'android'] as const) {
+        for (const inApp of ['Instagram', 'the Google app', '']) {
+          each({ phone, inApp }, (said) => expect(said, `${phone} ${inApp}`).not.toMatch(/web address|Website Settings|Safari’s|Permissions, then Camera/))
+        }
+      }
+      // Not on a computer (no app views told apart there), nor before the crew app’s or a home-screen app’s own words.
+      each({ phone: null, inApp: '' }, (said) => expect(said).toMatch(/^Camera access is off for this site\. Click the button/))
+      each({ embedded: true, phone: 'android', inApp: '' }, (said) => expect(said).toMatch(/then Apps, then Carmanah, then Permissions/))
+    })
+
+    it('Chrome, Firefox, Edge, DuckDuckGo, Opera or Brave on an iPhone: never Safari’s steps; its own name, and its own switch in Settings', () => {
+      for (const browser of ['Chrome', 'Firefox', 'Edge', 'DuckDuckGo', 'Opera', 'Brave']) {
         each({ phone: 'iphone', browser }, (said) => {
           expect(said, browser).not.toMatch(/Safari|Website Settings/)
           expect(said, browser).toContain(`Look for this site’s settings by the web address in ${browser} and allow the camera.`)
@@ -261,7 +292,7 @@ describe('camera errors', () => {
         expect(said).toMatch(/^Camera access is off for this site\. Tap the button to the left of the web address, then Permissions, then Camera: Allow\./)
         expect(said).toContain('allow the camera for Chrome itself in the phone’s Settings, under Apps')
       })
-      for (const browser of ['Samsung Internet', 'Firefox', 'Edge']) {
+      for (const browser of ['Samsung Internet', 'Firefox', 'Edge', 'DuckDuckGo', 'Brave']) {
         each({ phone: 'android', browser }, (said) => {
           expect(said, browser).toMatch(new RegExp(`^Camera access is off for this site\\. Look for this site’s settings by the web address in ${browser}`))
           expect(said, browser).not.toMatch(/Permissions, then Camera/)
@@ -319,6 +350,18 @@ describe('camera errors', () => {
       iphoneEdge: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 EdgiOS/138.0.3351.65 Mobile/15E148 Safari/605.1.15',
       iphoneInApp: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
       ipadAsMac: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15',
+      // Others in the forms they send (the app versions are made up).
+      iphoneDuckDuckGo: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 DuckDuckGo/7 Safari/605.1.15',
+      iphoneOpera: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1 OPT/5.4.0',
+      iphoneGoogle: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) GSA/380.0.0 Mobile/15E148 Safari/604.1',
+      iphoneFacebook: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/500.0.0.0.0;FBDV/iPhone15,2;FBMD/iPhone;FBSN/iOS;FBSV/18.5;FBLC/en_US]',
+      iphoneMessenger: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/MessengerForiOS;FBAV/500.0.0.0.0;FBDV/iPhone15,2]',
+      iphoneInstagram: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 380.0.0.0.0 (iPhone15,2; iOS 18_5; en_US; en; scale=3.00)',
+      androidDuckDuckGo: 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/138.0.0.0 Mobile DuckDuckGo/5 Safari/537.36',
+      androidOpera: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Mobile Safari/537.36 OPR/90.0.0.0',
+      androidFacebook: 'Mozilla/5.0 (Linux; Android 15; Pixel 9 Build/BP1A.250505.005; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/138.0.7204.63 Mobile Safari/537.36 [FB_IAB/FB4A;FBAV/500.0.0.0.0;]',
+      androidInstagram: 'Mozilla/5.0 (Linux; Android 15; Pixel 9 Build/BP1A.250505.005; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/138.0.7204.63 Mobile Safari/537.36 Instagram 380.0.0.0.0 Android (35/15; 420dpi)',
+      androidGoogle: 'Mozilla/5.0 (Linux; Android 15; Pixel 9 Build/BP1A.250505.005; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/138.0.7204.63 Mobile Safari/537.36 GSA/16.0.0.0.arm64',
     }
 
     it('tells the browsers apart by the names they give', () => {
@@ -326,25 +369,59 @@ describe('camera errors', () => {
       expect(browserName(UA.iphoneChrome, 'iphone')).toBe('Chrome')
       expect(browserName(UA.iphoneFirefox, 'iphone')).toBe('Firefox')
       expect(browserName(UA.iphoneEdge, 'iphone')).toBe('Edge')
+      expect(browserName(UA.iphoneDuckDuckGo, 'iphone')).toBe('DuckDuckGo')
+      expect(browserName(UA.iphoneOpera, 'iphone')).toBe('Opera')
       expect(browserName(UA.iphoneInApp, 'iphone')).toBeNull()
       expect(browserName(UA.ipadAsMac, 'ipad')).toBe('Safari')
       expect(browserName(UA.android, 'android')).toBe('Chrome')
       expect(browserName(UA.samsung, 'android')).toBe('Samsung Internet')
       expect(browserName(UA.androidFirefox, 'android')).toBe('Firefox')
       expect(browserName(UA.androidEdge, 'android')).toBe('Edge')
+      expect(browserName(UA.androidDuckDuckGo, 'android')).toBe('DuckDuckGo')
       expect(browserName(UA.androidWebView, 'android')).toBeNull()
+      // Brave sends Safari's (or Chrome's) user agent, and says its name to the page instead.
+      expect(browserName(UA.iphone, 'iphone', true)).toBe('Brave')
+      expect(browserName(UA.android, 'android', true)).toBe('Brave')
+      // Only Safari's own looks like Safari, and only Chrome's own like Chrome: apps' views and other browsers add to it.
+      for (const ua of [UA.iphoneGoogle, UA.iphoneFacebook, UA.iphoneMessenger, UA.iphoneInstagram]) expect(browserName(ua, 'iphone'), ua).toBeNull()
+      for (const ua of [UA.androidOpera, UA.androidFacebook, UA.androidInstagram, UA.androidGoogle]) expect(browserName(ua, 'android'), ua).toBeNull()
+    })
+
+    it('tells an app’s own view from a browser, by the app’s name where it gives one', () => {
+      expect(inAppName(UA.iphoneFacebook, 'iphone')).toBe('Facebook')
+      expect(inAppName(UA.iphoneMessenger, 'iphone')).toBe('Messenger')
+      expect(inAppName(UA.iphoneInstagram, 'iphone')).toBe('Instagram')
+      expect(inAppName(UA.iphoneGoogle, 'iphone')).toBe('the Google app')
+      expect(inAppName(UA.iphoneInApp, 'iphone')).toBe('')
+      expect(inAppName(UA.androidFacebook, 'android')).toBe('Facebook')
+      expect(inAppName(UA.androidInstagram, 'android')).toBe('Instagram')
+      expect(inAppName(UA.androidGoogle, 'android')).toBe('the Google app')
+      expect(inAppName(UA.androidWebView, 'android')).toBe('')
+      // A browser, even one not told apart, is not an app's view.
+      for (const [ua, phone] of [[UA.iphone, 'iphone'], [UA.iphoneOpera, 'iphone'], [UA.ipadAsMac, 'ipad'], [UA.android, 'android'], [UA.androidOpera, 'android']] as const) {
+        expect(inAppName(ua, phone), ua).toBeNull()
+      }
+      expect(inAppName(UA.iphoneInApp, null)).toBeNull()
     })
 
     it('reads the place from the page: the phone (an iPad that says it is a Mac, too), the browser, and the home screen', () => {
       try {
         vi.stubGlobal('navigator', { userAgent: UA.android, maxTouchPoints: 5 })
         vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(display-mode: standalone)' }))
-        expect(cameraPlace()).toEqual({ embedded: false, standalone: true, phone: 'android', browser: 'Chrome' })
+        expect(cameraPlace()).toEqual({ embedded: false, standalone: true, phone: 'android', browser: 'Chrome', inApp: null })
         vi.stubGlobal('matchMedia', () => ({ matches: false }))
-        expect(cameraPlace()).toEqual({ embedded: false, standalone: false, phone: 'android', browser: 'Chrome' })
+        expect(cameraPlace()).toEqual({ embedded: false, standalone: false, phone: 'android', browser: 'Chrome', inApp: null })
+        // Brave: Chrome's user agent, its own name to the page.
+        vi.stubGlobal('navigator', { userAgent: UA.android, maxTouchPoints: 5, brave: {} })
+        expect(cameraPlace().browser).toBe('Brave')
+        expect(cameraErrorMessage({ name: 'NotAllowedError' })).not.toMatch(/Chrome|Permissions, then Camera/)
+        // Inside Instagram: the app, not a browser.
+        vi.stubGlobal('navigator', { userAgent: UA.androidInstagram, maxTouchPoints: 5 })
+        expect(cameraPlace()).toEqual({ embedded: false, standalone: false, phone: 'android', browser: null, inApp: 'Instagram' })
+        expect(cameraErrorMessage({ name: 'NotAllowedError' })).toMatch(/^Camera access is off for this page\. It is open inside Instagram, not a browser/)
         // iOS before display-mode was reported: navigator.standalone.
         vi.stubGlobal('navigator', { userAgent: UA.iphone, maxTouchPoints: 5, standalone: true })
-        expect(cameraPlace()).toEqual({ embedded: false, standalone: true, phone: 'iphone', browser: 'Safari' })
+        expect(cameraPlace()).toEqual({ embedded: false, standalone: true, phone: 'iphone', browser: 'Safari', inApp: null })
         expect(cameraErrorMessage({ name: 'NotAllowedError' })).toMatch(/^Camera access is off\. In the iPhone’s Settings, look for Safari/)
         vi.stubGlobal('navigator', { userAgent: UA.iphoneChrome, maxTouchPoints: 5 })
         expect(cameraErrorMessage({ name: 'NotAllowedError' })).toMatch(/in Chrome and allow the camera.*then Chrome \(on iOS 18 and later: Apps, then Chrome\), then Camera/)
@@ -364,7 +441,7 @@ describe('camera errors', () => {
       try {
         vi.stubGlobal('navigator', { userAgent: UA.androidWebView, maxTouchPoints: 5 })
         const crew = await import('../src/lib/qr/scan')
-        expect(crew.cameraPlace()).toEqual({ embedded: true, standalone: false, phone: 'android', browser: null })
+        expect(crew.cameraPlace()).toEqual({ embedded: true, standalone: false, phone: 'android', browser: null, inApp: '' })
         expect(crew.cameraErrorMessage({ name: 'NotAllowedError' })).toMatch(/then Apps, then Carmanah, then Permissions/)
       } finally {
         vi.doUnmock('../src/lib/embedded')
