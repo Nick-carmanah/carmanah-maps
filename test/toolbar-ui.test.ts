@@ -187,12 +187,14 @@ describe('a sheet over the bar', () => {
   const sunlightAt = theme.indexOf("\n:root[data-theme='sunlight'] {")
   const looks = { dark: theme.slice(theme.indexOf('\n:root,\n.scanner-overlay,'), sunlightAt), sunlight: theme.slice(sunlightAt) }
   const themed = (look: keyof typeof looks, name: string) => looks[look].match(new RegExp(`\\n  ${name}: ([^;]+);`))?.[1]
-  const SHEETS = '.app :is(.tool-sheet, .feature-sheet, .layer-panel, .offline-sheet)'
+  const SHEETS = '.app .tool-sheet, .app .feature-sheet, .app .layer-panel, .app .offline-sheet'
   /** The solid part's gradient in `block`: which way it runs, how far it is solid, where it has thinned to nothing. */
   const solid = (block: string) => {
-    const at = block.indexOf(`${SHEETS} {`)
+    // The selector list one line per sheet in the file: read as one line.
+    const joined = block.replace(/,\n\s*/g, ', ')
+    const at = joined.indexOf(`${SHEETS} {`)
     expect(at, SHEETS).toBeGreaterThan(-1)
-    const rule = block.slice(at, block.indexOf('}', at)).replace(/\s+/g, ' ')
+    const rule = joined.slice(at, joined.indexOf('}', at)).replace(/\s+/g, ' ')
     const m = rule.match(
       /background-image: linear-gradient\( to (top|right), var\(--bg\) calc\((\d+)px \+ env\(safe-area-inset-(bottom|left)\)\), var\(--bg-thin\) calc\((\d+)px \+ env\(safe-area-inset-(bottom|left)\)\) \);/,
     )

@@ -303,12 +303,14 @@ html, body, #root {
   border-radius: 6px;
 }
 
-.layer-panel input[type='checkbox']:is(:checked, :indeterminate)::before {
+.layer-panel input[type='checkbox']:checked::before,
+.layer-panel input[type='checkbox']:indeterminate::before {
   background: var(--selected-fill);
   border-color: var(--selected-fill-line);
 }
 
-.layer-panel input[type='checkbox']:is(:checked, :indeterminate)::after {
+.layer-panel input[type='checkbox']:checked::after,
+.layer-panel input[type='checkbox']:indeterminate::after {
   content: '';
   grid-area: 1 / 1;
   align-self: center;
