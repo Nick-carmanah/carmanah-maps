@@ -75,7 +75,7 @@ import {
 import { changeItem, hasCondition, memoryChangeStore, type ChangeNote, type ChangeStore, type Condition } from './condition'
 import type { ShareRecord, ShareState, ShareStore } from './shares'
 import { crewStyles, type CrewStyle } from './styles'
-import { CHANGE_GONE, NOTHING_TO_REPLACE } from './words'
+import { CHANGE_GONE, NOTHING_TO_REPLACE, treeKeptLine } from './words'
 import { isImportedIcon, symbolLabel } from '../symbol-set'
 
 /** list() at most this often. */
@@ -120,6 +120,9 @@ export const ANOTHER_DEPLOYMENT = 'the crew app now names another deployment tha
 /** A Stop of a mark's note older than a stored danger tree of the same pin: refused here, so the tree can't be taken off. */
 const TREE_STAYS =
   'Not stopped: a newer danger tree of this mark is with the crew (or on its way there), and stopping this could take that tree off too. If you mean to take the tree off, use that tree’s own Stop first; then this can be stopped.'
+
+/** A Stop of another type's version of a mark whose share holds a danger tree's version below it: that version was never asked. */
+const TREE_KEPT = (withCrew: boolean) => `This isn’t shared any more. ${treeKeptLine(withCrew)}`
 
 /** A row with no note here whose Stop was answered gone: nothing was taken off, and the list is read again. */
 const STALE_ROW = 'Nothing was taken off: this row is no longer what the crew has. The crew’s list is read again.'
@@ -2855,6 +2858,12 @@ export class CrewSession {
     /** Shares not stopped because a danger tree of the pin is with the crew (newerTreeBeside), and shares not stopped otherwise. */
     held?: number
     others?: number
+    /**
+     * Shares whose danger tree's version was left as it is, below a Stop of another type's version (never asked): its note
+     * saying the crew has it (`kept`), or on its way there or not confirmed (`keptPending`). Only when there are any.
+     */
+    kept?: number
+    keptPending?: number
   }> {
     const listed = () =>
       this.snap.records
@@ -2881,6 +2890,8 @@ export class CrewSession {
     }
     const versions = () => listed().filter((r) => chosen.has(r.id))
     const all = versions()
+    // The note its button showed: a danger tree's (that tree's own Stop), or not.
+    const shown = opts.forId ? all.find((r) => r.id === opts.forId) : undefined
     if (!all.length) {
       // Nothing of it on the deployment shown: never "stopped".
       const elsewhere = this.snap.records.some((r) => r.featureId === featureId && recordIsMark(r) && !r.refused)
@@ -2927,9 +2938,32 @@ export class CrewSession {
       const walks =
         isStayingType(share[0].symbol) ||
         (this.key !== undefined && share.every((r) => r.crewKey === this.key) && !share.some((r) => isStayingType(r.symbol)))
+      // A danger tree with the crew comes off only by a Stop through a danger tree's version of its own (§16.9 item 6). A
+      // Stop of another type's version (the share's newest isn't a tree's, and its button didn't show the tree) never asks a
+      // tree's version below it, however the versions above it answered: asked, it would be the live one, asked through
+      // itself, and the tree would come off by the Stop of something else. The tree's note (and anything older) is left as it
+      // is, and the tree is said to stay.
+      const ownTree = isStayingType(share[0].symbol) || (!!shown && isStayingType(shown.symbol) && share.some((r) => r.id === shown.id))
+      const tree = ownTree ? undefined : share.find((r) => isStayingType(r.symbol))
+      const aboveTree = (o: ShareRecord) => !tree || o.sharedAt > tree.sharedAt
+      // A version above the tree's known stored (before this Stop) took its place, by the page's own notes: the tree isn't
+      // said to be with the crew, nor counted as staying (it may be, if another phone stored one since: "may").
+      const treeReplaced = !!tree && share.some((o) => aboveTree(o) && o.state === 'sent')
+      const treeWithCrew = () => !treeReplaced && this.snap.records.find((x) => x.id === tree?.id)?.state === 'sent'
+      const keep = () => {
+        const now = tree && this.snap.records.find((x) => x.id === tree.id)
+        if (!now || treeReplaced) return
+        if (now.state === 'sent') out.kept = (out.kept ?? 0) + 1
+        else if (isLive(now)) out.keptPending = (out.keptPending ?? 0) + 1
+      }
+      let treeReached = false
       for (const r of share) {
         if (this.stopped) break
         if (!this.snap.records.some((x) => x.id === r.id)) continue
+        if (tree && !aboveTree(r)) {
+          treeReached = true
+          break
+        }
         // Only "not there" is taken from before the Stop (a note changed after the crew's list isn't one it shows); whether
         // a tree holds it back is worked out as each version is reached, as before (a tree taken off meanwhile holds nothing).
         const one = await this.stopOne(r.id, holds.get(r.id) === 'not-there' ? { hold: 'not-there' } : {})
@@ -2946,9 +2980,12 @@ export class CrewSession {
           break
         }
         if (one.ok) {
-          // On its way off with signal, and every version with it.
-          for (const other of ofShare()) if (other.id !== r.id && other.state !== 'removing') await this.putRecord({ ...other, state: 'removing' }).catch(() => {})
-          out.waiting += share.length
+          // On its way off with signal, and every version with it; never a danger tree's below a Stop of another type's version,
+          // which that Stop doesn't take off (decided when it goes: `gone`, nothing off).
+          for (const other of ofShare())
+            if (other.id !== r.id && other.state !== 'removing' && aboveTree(other)) await this.putRecord({ ...other, state: 'removing' }).catch(() => {})
+          out.waiting += tree ? share.filter(aboveTree).length : share.length
+          if (tree) keep()
           shareFailed = null
           break
         }
@@ -2957,9 +2994,15 @@ export class CrewSession {
       out.removed += removed
       if (shareFailed) {
         failed ??= shareFailed
-        out.notConfirmed += share.length - removed
+        out.notConfirmed += (treeReached ? share.filter(aboveTree).length : share.length) - removed
         if (!shareFailed.ok && shareFailed.code === 'tree-stays') out.held! += 1
         else out.others! += 1
+        if (treeReached) keep()
+      } else if (treeReached) {
+        // Every version above the tree's answered `gone`: none of them is shared. The tree's stays, said as its note says (the
+        // crew's list is asked again after each call, stopOne, so the tree's own row shows).
+        failed ??= { ok: false, code: 'tree-kept', message: TREE_KEPT(treeWithCrew()) }
+        keep()
       }
     }
     if (failed) {
@@ -3831,6 +3874,9 @@ export class CrewSession {
     stayed: number
     stayedPending?: number
     heldByTree?: number
+    /** Danger trees of these marks left with the crew below the version stopped (never asked), as their notes say. */
+    treesKept?: number
+    treesKeptPending?: number
     unsaved?: boolean
     elsewhere: number
   }> {
@@ -3854,7 +3900,16 @@ export class CrewSession {
     const said = { ...(unsaved ? { unsaved: true } : {}), elsewhere }
     if (isMarkKind(kind)) {
       // Per mark, by its newest version handed over: a danger tree stays (switching its kind off stops new ones only); the rest stop, every version.
-      const out: { stopped: number; waiting: number; notConfirmed: number; stayed: number; stayedPending: number; heldByTree?: number } = {
+      const out: {
+        stopped: number
+        waiting: number
+        notConfirmed: number
+        stayed: number
+        stayedPending: number
+        heldByTree?: number
+        treesKept?: number
+        treesKeptPending?: number
+      } = {
         stopped: 0,
         waiting: 0,
         notConfirmed: 0,
@@ -3868,7 +3923,9 @@ export class CrewSession {
           continue
         }
         if (isStayingType(kindSymbol(kind))) continue
-        await this.countStop(featureId, out)
+        const trees = await this.countStop(featureId, out)
+        if (trees.kept) out.treesKept = (out.treesKept ?? 0) + trees.kept
+        if (trees.pending) out.treesKeptPending = (out.treesKeptPending ?? 0) + trees.pending
       }
       return { ...out, ...said }
     }
@@ -3986,7 +4043,10 @@ export class CrewSession {
         this.countStays(featureId, out)
         continue
       }
-      await this.countStop(featureId, out)
+      // Its danger tree below the version stopped (older notes) stays with the crew too, and is said so.
+      const trees = await this.countStop(featureId, out)
+      out.stayed += trees.kept
+      out.stayedPending += trees.pending
       // A danger tree's share beside the one stopped stays with the crew, and is said so.
       const here = mine.filter((r) => r.featureId === featureId && this.onThisDeployment(r))
       for (const g of sharesOf(here, this.pinNotes(featureId)))
@@ -4028,6 +4088,15 @@ export class CrewSession {
       for (const g of shares.filter((x) => !isStayingType(x[0].symbol))) {
         let heldHere = false
         for (const r of g) {
+          // Never a danger tree's version below it (older notes), as here (stopMark): it stays, and is said so, unless a
+          // version above it known stored took its place.
+          if (isStayingType(r.symbol)) {
+            if (!g.some((o) => o.sharedAt > r.sharedAt && o.state === 'sent')) {
+              if (r.state === 'sent') out.stayed++
+              else if (isLive(r)) out.stayedPending++
+            }
+            break
+          }
           const each = await this.stopSharing(r.id)
           if (!each.ok && each.code === 'tree-stays') heldHere = true
           else if (!each.ok) one = each
@@ -4069,12 +4138,18 @@ export class CrewSession {
       }
   }
 
-  /** Stop every version of this mark here (one call), counted once for the mark. */
-  private async countStop(featureId: string, out: { stopped: number; waiting: number; notConfirmed: number; heldByTree?: number }): Promise<void> {
+  /**
+   * Stop every version of this mark here (one call), counted once for the mark. What it gives back: its danger tree left with
+   * the crew below the version stopped (stopMark: never asked), as its note says (`kept`), or perhaps on its way (`pending`).
+   */
+  private async countStop(
+    featureId: string,
+    out: { stopped: number; waiting: number; notConfirmed: number; heldByTree?: number },
+  ): Promise<{ kept: number; pending: number }> {
     const versions = this.snap.records.filter((r) => r.featureId === featureId && recordIsMark(r) && !r.refused && this.onThisDeployment(r))
     if (versions.length && versions.every((r) => r.state === 'removing')) {
       out.waiting++
-      return
+      return { kept: 0, pending: 0 }
     }
     const one = await this.stopMark(featureId, { byPerson: false })
     // A share held back because the pin's danger tree is with the crew (only the tree's own Stop takes it off): said apart.
@@ -4082,6 +4157,7 @@ export class CrewSession {
     if (!one.ok && (one.others ?? 1) > 0) out.notConfirmed++
     else if (one.waiting) out.waiting++
     else if (one.ok || one.removed) out.stopped++
+    return { kept: one.kept ?? 0, pending: one.keptPending ?? 0 }
   }
 
 

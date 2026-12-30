@@ -342,6 +342,22 @@ export function heldByTreeWords(held: number, where: string): string {
   return ` ${held === 1 ? 'An older share isn’t' : `${held} older shares aren’t`} stopped: ${held === 1 ? 'a newer danger tree of its mark is' : 'newer danger trees of their marks are'} with the crew (or on the way there), and stopping ${it} could take the tree off too. To stop ${it}, take the tree off first with its own Stop, then stop ${it}: ${where}.`
 }
 
+/**
+ * A danger tree of a mark left with the crew by a Stop of another type's version of that mark (§16.9 item 6: a tree comes
+ * off only by a Stop through its own version): as far as its note says, with the crew, or perhaps on its way there.
+ */
+export function treeKeptLine(withCrew: boolean): string {
+  return `A danger tree of this mark ${withCrew ? 'is still with the crew' : 'may still be with the crew, or on its way there'}: only that tree’s own Stop takes it off.`
+}
+
+/** The same for a kind's Stop: how many of those marks keep a danger tree with the crew (or perhaps on its way there). */
+export function treesKeptWords(kept: number, pending: number, where: string): string {
+  let words = ''
+  if (kept) words += ` ${kept === 1 ? 'A danger tree of one of them is' : `Danger trees of ${kept} of them are`} still with the crew.`
+  if (pending) words += ` ${pending === 1 ? 'A danger tree of one of them may still be' : `Danger trees of ${pending} of them may still be`} with the crew, or on ${pending === 1 ? 'its' : 'their'} way there.`
+  return words ? `${words} Only a tree’s own Stop takes it off: ${where}.` : ''
+}
+
 /** What deleting shared marks came to, said only as far as it is known; null when none was shared. */
 export function deletedMarkWords(out: {
   stopped: number
@@ -376,10 +392,21 @@ export const DELETE_STOPS_MARK = 'Deleting it stops sharing it with the crew too
 
 /** What stopping a kind came to. */
 export function stoppedKindWords(
-  out: { stopped: number; waiting: number; notConfirmed: number; stayed?: number; stayedPending?: number; heldByTree?: number },
+  out: {
+    stopped: number
+    waiting: number
+    notConfirmed: number
+    stayed?: number
+    stayedPending?: number
+    heldByTree?: number
+    treesKept?: number
+    treesKeptPending?: number
+  },
   many = 'these',
 ): string {
-  const held = heldByTreeWords(out.heldByTree ?? 0, 'Layers → Crew → Shared by you')
+  const held =
+    heldByTreeWords(out.heldByTree ?? 0, 'Layers → Crew → Shared by you') +
+    treesKeptWords(out.treesKept ?? 0, out.treesKeptPending ?? 0, 'Layers → Crew → Shared by you')
   if (!held) return stoppedKindWordsOf(out, many)
   // Nothing else to say: the held shares alone.
   if (!(out.stopped + out.waiting + out.notConfirmed + (out.stayed ?? 0) + (out.stayedPending ?? 0))) return `New ${many} won’t be shared.${held}`

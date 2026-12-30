@@ -1854,7 +1854,9 @@ none of them:
   version noted as stored; "not there" only for a note noted as stored,
   and never from a cut list; outside the clean case, a table of chains
   whose calls, outcomes and words are the version before's, taken case by
-  case from it; a retyped danger tree never sent as a version naming the
+  case from it, but where the version before asked the tree's version
+  below a hotspot's and took the tree off: there only the hotspot's is
+  asked, and the tree stays, said so; a retyped danger tree never sent as a version naming the
   tree, by `shareChanged` too, nor a version naming a separate share's
   tree (the pin a hotspot or a tree), while everywhere else the version
   named is the one before; a row tapped just after its note was let go
@@ -1880,8 +1882,12 @@ none of them:
   signal), also with the deployment not known yet and T1's answer lost,
   and a refused newer version not read yet; deleting the pin or the tree
   kind's Stop on that road asking nothing; a hotspot version held over a
-  tree (older notes), stopped with no signal: never said taken off, the
-  tree's note kept; a version let go as stopped keeping the ones on either
+  tree (older notes), stopped from its sheet with and without signal, and
+  by the hotspots kind's Stop: the tree's version never asked, the tree
+  and its note staying as they were and said so, never as taken off,
+  while the tree's own row still takes it off; a version above the tree
+  noted as stored answering `gone`: the tree not asked, said only perhaps
+  to be with the crew, and not counted as staying; a version let go as stopped keeping the ones on either
   side one share.
 - `test/crew-trees-stay.test.ts` (jsdom, §16.9 items 6 and 10): a danger
   tree given another type here and shared again stays with the crew when
@@ -2442,10 +2448,18 @@ page.
 
    **Stopping or deleting a pin never takes off a danger tree the crew has
    unless the person asked for the tree itself.** This holds for every note
-   the page makes today. With a note of an older shape (a danger tree
+   the page makes today, and for notes of an older shape (a danger tree
    retyped and sent as a new version of the same mark, which the page no
-   longer sends, and a test pins that), other paths can still take the tree
-   off; they are listed for a later change. When a danger tree has
+   longer sends, and a test pins that): a Stop of a version of another type
+   (its sheet, its row, deleting the pin, a kind's Stop; on the deployment
+   shown or another) never asks a danger tree's version below it in its
+   share, whatever the versions above it answered (`gone`, or nothing). The
+   tree's note is left as it is (never marked as being stopped), and the
+   page says the tree is still with the crew, as its note says, or that it
+   may be (when it isn't noted as stored, or a version above it noted as
+   stored took its place: then it isn't counted as staying either). A Stop
+   whose button showed the tree's own note is that tree's own Stop: it asks
+   the share's versions down to the tree's. When a danger tree has
    been given another type here and then shared again (as a new share: the
    crew's tree stays), the pin has two shares. Two notes of a pin are one
    share when one replaces the other, directly or through others (a mark
@@ -2455,7 +2469,8 @@ page.
    share. A Stop acts on the share
    its button showed (its sheet, or its row in "Shared by you"): all its
    versions, as for any mark (coming off together, the next older asked on
-   `gone`, none of it going again by itself), never a separate share of the
+   `gone`, but never a tree's version below a Stop of another type's, as
+   above, none of it going again by itself), never a separate share of the
    same pin; a sheet's Stop whose share isn't among the pin's notes here
    any more does nothing and says so (one on another deployment, that it
    can only be stopped there), while a row in "Shared by you" for a note on

@@ -32,6 +32,7 @@ import {
   shareStateWord,
   shortWhen,
   WHAT_IS_SENT,
+  treeKeptLine,
 } from '../lib/crew/words'
 import { kindLabel, kindOf, kindSymbol, kindWords, markKind } from '../lib/crew/kinds'
 import { isStayingType } from '../lib/crew/mark-item'
@@ -121,12 +122,15 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
       // Every version of this mark on this deployment (a move with no signal can leave two), and nothing of it goes again by
       // itself; of what this button showed (the crew's tree for the tree's note, else the pin's share).
       const all = await session.stopMark(feature.id, { byPerson: true, forId: id })
-      if (!all.ok) {
+      // A danger tree of this mark below what was stopped (older notes) stays with the crew: said so, not as a fault.
+      const tree = all.kept ? ` ${treeKeptLine(true)}` : all.keptPending ? ` ${treeKeptLine(false)}` : ''
+      if (!all.ok && all.code === 'tree-kept') say(all.message ?? treeKeptLine(true), false)
+      else if (!all.ok) {
         // The crew app's own words for a refusal of the join's (cleaned in bridge.ts), else ours.
         const appWords = all.code === 'no-answer' ? undefined : all.message
         say(appWords ?? 'The crew app didn’t answer, so stopping isn’t confirmed: the crew may still have it. Stop again.', true)
       }
-      else if (all.waiting) say('Stopping: the crew app does it when it has signal.', false)
+      else if (all.waiting) say(`Stopping: the crew app does it when it has signal.${tree}`, false)
       // Another share of this pin still shared (a first one not confirmed, the tree beside it): only this one is said stopped.
       else if (!stays && session.sharedBeside(feature.id, id)) say('Stopped sharing.', false)
       else say(stays ? 'Taken off for the crew. It stays on your map.' : 'Stopped sharing. The crew no longer gets this mark.', false)
