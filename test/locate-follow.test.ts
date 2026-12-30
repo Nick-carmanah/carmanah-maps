@@ -52,7 +52,25 @@ class StandInWorker {
 
 // What jsdom lacks and MapLibre asks for.
 vi.stubGlobal('ResizeObserverEntry', class {})
-vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+/** Every ResizeObserver made (MapLibre's own, map-size.ts's), in order: a test answers them by hand. */
+let resizeObservers: { callback: ResizeObserverCallback; target?: Element; off: boolean }[] = []
+vi.stubGlobal(
+  'ResizeObserver',
+  class {
+    me: (typeof resizeObservers)[number]
+    constructor(callback: ResizeObserverCallback) {
+      this.me = { callback, off: false }
+      resizeObservers.push(this.me)
+    }
+    observe(target: Element) {
+      this.me.target = target
+    }
+    unobserve() {}
+    disconnect() {
+      this.me.off = true
+    }
+  },
+)
 vi.stubGlobal('Worker', StandInWorker)
 vi.stubGlobal('ImageData', class { constructor(public data: unknown, public width = 0, public height = 0) {} })
 vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }))
@@ -96,6 +114,7 @@ const east = (m: number) => m / (111_320 * Math.cos((START.lat * Math.PI) / 180)
 
 let maplibregl: typeof import('maplibre-gl')
 let watchLocate: typeof import('../src/map/locate').watchLocate
+let keepMapFilled: typeof import('../src/map/map-size').keepMapFilled
 let stopFollowing: typeof import('../src/map/locate').stopFollowing
 
 beforeAll(async () => {
@@ -106,6 +125,7 @@ beforeAll(async () => {
   } as never
   maplibregl = (await import('maplibre-gl')).default
   ;({ watchLocate, stopFollowing } = await import('../src/map/locate'))
+  ;({ keepMapFilled } = await import('../src/map/map-size'))
 })
 
 afterAll(() => {
@@ -120,6 +140,7 @@ beforeEach(() => {
   asked = []
   cancelled = []
   loads.clear()
+  resizeObservers = []
 })
 
 /** A phone-sized map as MapView makes it, its Locate control as MapView makes it, and a GPS the test drives. */
@@ -133,8 +154,9 @@ async function setup() {
     },
   })
   const container = document.createElement('div')
-  Object.defineProperty(container, 'clientWidth', { value: 390 })
-  Object.defineProperty(container, 'clientHeight', { value: 700 })
+  const box = { width: 390, height: 700 }
+  Object.defineProperty(container, 'clientWidth', { get: () => box.width })
+  Object.defineProperty(container, 'clientHeight', { get: () => box.height })
   document.body.append(container)
   const map = new maplibregl.Map({
     container,
@@ -158,6 +180,8 @@ async function setup() {
   const t = {
     map,
     control,
+    /** The map's box: change it, then answer the observers. */
+    box,
     state: () => states.at(-1),
     /** A position from the phone. */
     fix: ({ lng, lat, accuracy = 5 }: Fix) =>
@@ -480,6 +504,70 @@ describe('Showing something the person asked for', () => {
     await t.locate()
     t.map.zoomIn()
     await t.wait(SECOND)
+    expect(t.state()).toBe('following')
+    const next = { lng: START.lng, lat: START.lat + north(30) }
+    t.fix(next)
+    await t.wait(SECOND)
+    expect(t.off(next)).toBeLessThan(0.5)
+  })
+})
+
+/**
+ * The map fills its box (src/map/map-size.ts), on the installed MapLibre's
+ * own map. Seen in the app added to an Android home screen: the box grew
+ * (Chrome's address bar gone) after the map was made and before MapLibre's
+ * observer first answered, MapLibre throws that answer away, and the canvas
+ * stayed 665 px tall in a 721 px box: the crosshair 28 px from the map's
+ * own middle, where Mark puts a pin.
+ */
+describe('The map fills its box', () => {
+  /** The observers on the map's box answer, in the order they were made, with one entry each. */
+  const answer = (map: MlMap) => {
+    const entries = [new (globalThis as unknown as { ResizeObserverEntry: new () => ResizeObserverEntry }).ResizeObserverEntry()]
+    for (const o of resizeObservers) if (!o.off && o.target === map.getContainer()) o.callback(entries, {} as ResizeObserver)
+  }
+  const canvasHeight = (map: MlMap) => parseFloat(map.getCanvas().style.height)
+
+  it('MapLibre alone: a box that grows before its observer first answers is never caught up', async () => {
+    const t = await setup()
+    t.box.height = 756
+    answer(t.map)
+    await t.wait(SECOND)
+    expect(canvasHeight(t.map)).toBe(700)
+    expect(t.map.transform.height).toBe(700)
+  })
+
+  it('with keepMapFilled: the canvas and the map’s middle follow the box at once', async () => {
+    const t = await setup()
+    keepMapFilled(t.map)
+    t.box.height = 756
+    answer(t.map)
+    expect(canvasHeight(t.map)).toBe(756)
+    expect(t.map.transform.height).toBe(756)
+    // The middle of the box is the map's middle: where the crosshair is is where the readout and Mark are.
+    const middle = t.map.unproject([t.box.width / 2, t.box.height / 2])
+    expect(middle.distanceTo(t.map.getCenter())).toBeLessThan(0.01)
+  })
+
+  it('later changes: MapLibre resizes, keepMapFilled finds nothing left to do (one resize, not two)', async () => {
+    const t = await setup()
+    keepMapFilled(t.map)
+    answer(t.map) // the first answers: MapLibre's thrown away, ours finds the sizes equal
+    const resize = vi.spyOn(t.map, 'resize')
+    t.box.height = 640
+    answer(t.map)
+    expect(resize).toHaveBeenCalledTimes(1)
+    expect(canvasHeight(t.map)).toBe(640)
+  })
+
+  it('Locate keeps following through the resize', async () => {
+    const t = await setup()
+    keepMapFilled(t.map)
+    await t.locate()
+    expect(t.state()).toBe('following')
+    t.box.height = 756
+    answer(t.map)
+    expect(canvasHeight(t.map)).toBe(756)
     expect(t.state()).toBe('following')
     const next = { lng: START.lng, lat: START.lat + north(30) }
     t.fix(next)

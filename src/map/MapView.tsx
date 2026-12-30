@@ -61,6 +61,7 @@ import { useBackLayer } from '../hooks/useBackLayer'
 import { searchPlaces } from '../lib/place-search'
 import { fixFromPosition, noteFix, retryPosition } from '../lib/position'
 import { LOCATION_HELP_LAYER, locateCanTurnOn, stopFollowing, watchLocate, type LocateState } from './locate'
+import { keepMapFilled } from './map-size'
 import { formatMB } from '../lib/packs/format'
 
 /** Where a small area comes from when there's no hosted pack for it. */
@@ -433,6 +434,8 @@ export default function MapView({
       attributionControl: false,
     })
     mapRef.current = map
+    // The canvas fills the map's box from the first moment (map-size.ts): the crosshair is its middle.
+    const stopFilling = keepMapFilled(map)
     onMapReadyRef.current?.(map)
     // Dev console access (harmless in prod, handy for debugging in the field too)
     ;(window as unknown as Record<string, unknown>).__map = map
@@ -620,6 +623,7 @@ export default function MapView({
       for (const control of [credits, scale, compass, geolocate]) control.onRemove()
       geolocateRef.current = null
       stopKeepingPlace()
+      stopFilling()
       map.remove()
       mapRef.current = null
       scaleRef.current = null
