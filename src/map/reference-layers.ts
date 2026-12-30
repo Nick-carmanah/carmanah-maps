@@ -1,6 +1,7 @@
 import type { GeoJSONSource, LayerSpecification, Map as MlMap } from 'maplibre-gl'
 import type { FeatureCollection } from 'geojson'
 import { displaySymbol } from '../lib/avenza-icons'
+import { mapLabel } from '../lib/features'
 import type { ReferenceFeature } from '../lib/reference-layers'
 import { PIN_LABEL_OFFSET } from './symbol-images'
 
@@ -85,7 +86,7 @@ export function referenceGeoJSON(features: ReferenceFeature[]): FeatureCollectio
       type: 'Feature',
       // The index's symbol if it gave one, else the file's own: Avenza's
       // first-aid icon draws as our medical symbol (avenza-icons.ts).
-      properties: { id: f.id, name: f.name, symbol: displaySymbol(f) ?? '', color: f.color },
+      properties: { id: f.id, name: mapLabel(f.name), symbol: displaySymbol(f) ?? '', color: f.color },
       geometry: { type: 'Point', coordinates: f.coordinates },
     })),
   }

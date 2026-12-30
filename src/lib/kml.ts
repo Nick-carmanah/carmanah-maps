@@ -104,8 +104,112 @@ export function decodeXml(bytes: Uint8Array): string {
 /** The KML reader's "this isn't KML" (importers.ts tells it from other errors). */
 export const NOT_KML = 'Not a valid KML file'
 
+/**
+ * The file's text with its prolog made plain (no XML declaration, no
+ * document type, no byte-order mark), or null when the page won't read it.
+ *
+ * A document type can only stand in the prolog, before the first element.
+ * This walks the prolog the way an XML parser does (processing
+ * instructions, comments, white space), so a decoy in a comment or an
+ * instruction can't stand in for the real one, and the parser is handed
+ * exactly what was walked:
+ *  - a document type with an internal part (`[…]`, where entities,
+ *    attribute lists, elements and notations are declared) is refused: KML
+ *    and GPX need none, and its declarations would act inside the parser,
+ *    after any check of the text. A plain one is dropped; a second one is
+ *    refused;
+ *  - the XML declaration is dropped: the text is already decoded, so the
+ *    encoding it names could only mislead a parser into reading the rest
+ *    again some other way;
+ *  - a byte-order mark (U+FEFF) is dropped wherever it stands in the
+ *    prolog: some parsers skip one there and go on, others stop. Here
+ *    `<?xml …?>` + U+FEFF + `<!DOCTYPE … [ … ]>` is refused, not passed on;
+ *  - anything else that isn't white space, an instruction, a comment or the
+ *    first element's `<` and name is refused: the walk never hands on what
+ *    it didn't read, and stops only where the first element starts.
+ * After the first element is the file's content, where `<!DOCTYPE` or
+ * `<!ENTITY` can only be text (in a comment or CDATA) or an error the
+ * parser refuses itself. One pass, so a crafted prolog can't hold the page.
+ */
+export function withoutDocumentType(text: string): string | null {
+  const n = text.length
+  const kept: string[] = []
+  let i = 0
+  let started = false
+  let seen = false
+  while (i < n) {
+    const c = text[i]
+    if (c === '\ufeff') {
+      i++
+    } else if (c === ' ' || c === '\t' || c === '\n' || c === '\r') {
+      kept.push(c)
+      started = true
+      i++
+    } else if (text.startsWith('<?', i)) {
+      const end = text.indexOf('?>', i + 2)
+      if (end < 0) return null
+      const declaration = /^<\?xml[\s?]/i.test(text.slice(i, i + 6))
+      // The declaration only ever stands first; anywhere else it is an error.
+      if (declaration && started) return null
+      if (!declaration) kept.push(text.slice(i, end + 2))
+      started = true
+      i = end + 2
+    } else if (text.startsWith('<!--', i)) {
+      const end = text.indexOf('-->', i + 4)
+      if (end < 0) return null
+      kept.push(text.slice(i, end + 3))
+      started = true
+      i = end + 3
+    } else if (text.startsWith('<!DOCTYPE', i)) {
+      if (seen) return null
+      seen = true
+      started = true
+      // To its end, past quoted names (which may hold ">" or "["); an internal part is refused.
+      let j = i + 9
+      for (;;) {
+        if (j >= n) return null
+        const d = text[j]
+        if (d === '[') return null
+        if (d === '>') break
+        if (d === '"' || d === "'") {
+          const close = text.indexOf(d, j + 1)
+          if (close < 0) return null
+          j = close + 1
+        } else j++
+      }
+      i = j + 1
+    } else if (c === '<' && isNameStart(text[i + 1])) {
+      kept.push(text.slice(i))
+      return kept.join('')
+    } else {
+      return null
+    }
+  }
+  return null
+}
+
+/** Can an XML name start with this character (ASCII letters, "_", ":", and the letters past U+00BF)? */
+function isNameStart(c: string | undefined): boolean {
+  if (!c) return false
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '_' || c === ':' || c.charCodeAt(0) >= 0xc0
+}
+
+/**
+ * A KML or GPX file's text as an XML document, read by our code only. The
+ * document is inert (nothing in it runs or loads), but it takes the page's
+ * Content-Security-Policy, and two things in a file could still act on it:
+ *  - an element named `base` in the HTML namespace (under any prefix) would
+ *    set the document's base address, which the policy checks: every
+ *    element named `base` is read under another name (KML and GPX have none);
+ *  - a document type with an internal part can declare entities and
+ *    attribute lists that act inside the parser: refused, wherever in the
+ *    prolog it stands (withoutDocumentType).
+ */
 export function parseXml(text: string, what: string): Document {
-  const dom = new DOMParser().parseFromString(text, 'application/xml')
+  const plain = withoutDocumentType(text)
+  if (plain === null) throw new Error(`Not a valid ${what} file`)
+  const safe = plain.replace(/<(\/?)((?:[^\s<>/!?:"'=]+:)?)base(?=[\s/>])/g, '<$1$2carmanah-not-base')
+  const dom = new DOMParser().parseFromString(safe, 'application/xml')
   if (dom.getElementsByTagName('parsererror').length) throw new Error(`Not a valid ${what} file`)
   return dom
 }
@@ -267,33 +371,16 @@ const GEOMETRY_NAMES = new Set(['Point', 'LineString', 'LinearRing', 'Polygon', 
 
 // ---------- Descriptions and photos ----------
 
-/** Plain text from an HTML-ish KML description. */
-export function htmlToText(html: string): string {
-  if (!/[<&]/.test(html)) return html.trim()
-  const marked = html
-    .replace(/<img\b[^>]*>/gi, '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|tr|li|h\d)>/gi, '\n')
-  let text: string
-  try {
-    text = new DOMParser().parseFromString(marked, 'text/html').body.textContent ?? ''
-  } catch {
-    text = marked.replace(/<[^>]+>/g, '')
-  }
-  return text
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
-}
+// Descriptions as text, and the pictures they name: src/lib/html-text.ts.
+export { decodeHtmlEntities, htmlToText } from './html-text'
+import { htmlPictures, htmlToText } from './html-text'
 
 const IMAGE_EXT = /\.(jpe?g|png|gif|webp|heic|heif|bmp|tiff?)$/i
 
 /** <img src="…"> targets, plus bare image file names (some writers list them as text). */
 function imageRefs(html: string): string[] {
-  const out: string[] = []
-  for (const m of html.matchAll(/<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi)) out.push(m[1])
-  for (const tok of html.replace(/<[^>]+>/g, ' ').split(/\s+/)) if (IMAGE_EXT.test(tok)) out.push(tok)
-  return out
+  const { sources, words } = htmlPictures(html)
+  return [...sources, ...words.filter((word) => IMAGE_EXT.test(word))]
 }
 
 const MIME: Record<string, string> = {

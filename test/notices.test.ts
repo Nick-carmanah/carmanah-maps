@@ -281,6 +281,18 @@ describe('the website build', () => {
         .map((l) => l.trim().replace(/ (\d[^ ]*|\(compiled into [^)]+\))?: .*$/, '').replace(/ \d\S*$/, '')),
     )
 
+  it('has the same Content-Security-Policy as the crew app build, but for links from any https website', async () => {
+    const { contentSecurityPolicy, hostSettings, inlineScriptSources, policyOf } = await import('../build/csp')
+    const { pageHosts } = await import('../src/lib/hosts')
+    const html = readFileSync(join(out, 'index.html'), 'utf8')
+    const hosts = pageHosts(await hostSettings('production', ROOT), { embedded: false })
+    expect(policyOf(html)).toBe(contentSecurityPolicy({ hosts, inlineScripts: inlineScriptSources(html) }))
+    expect(policyOf(html)).toContain(' https:;')
+    // Above every script, the service worker's registration included.
+    expect(html.indexOf('http-equiv="Content-Security-Policy"')).toBeLessThan(html.indexOf('<script'))
+    expect(html).toMatch(/<script id="vite-plugin-pwa:register-sw" src="[^"]+registerSW\.js"><\/script>/)
+  })
+
   it('starts the page with the old-browser check, as the crew app build does', () => {
     // src/lib/browser-check.ts; the rest of it is in test/browser-check.test.ts and test/embedded-build.test.ts.
     expect(readFileSync(join(out, 'index.html'), 'utf8')).toContain(`<script>${browserCheckScript(ROOT)}</script>`)
