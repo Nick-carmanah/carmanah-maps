@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { heardFromLately, netFailure, type NetFailure } from '../lib/net'
-import { BasemapWatch, movedEnough, tileInView, viewTiles, type MapCover, type Tile } from '../lib/no-map'
+import { BasemapWatch, movedEnough, tileAt, tileInView, viewTiles, type MapCover, type Tile } from '../lib/no-map'
 import { TILEJSON_URL } from '../lib/packs/protocol'
 import { prefetchTile } from '../lib/tile-prefetch'
 
@@ -87,8 +87,15 @@ const RETRY_MAX_TILES = 12
 const RETRY_AT_ONCE = 4
 /** Times one tile is asked for again on its own (Try again and signal back always ask). */
 const RETRY_ROUNDS = 5
+/**
+ * A tile still on its way after this long doesn't hold the note back. Tiles
+ * from the network fail at the app's own limit (8 s without an answer), but
+ * a read from a saved area waits on the phone's storage with none, and one
+ * that never ends would otherwise keep "No map" from ever being said.
+ */
+const STUCK_MS = 20_000
 
-type TileEvent = { sourceId?: string; tile?: { tileID?: { canonical?: Tile } }; error?: unknown }
+type TileEvent = { sourceId?: string; sourceDataType?: string; tile?: { tileID?: { canonical?: Tile } }; error?: unknown }
 /** A tile as MapLibre holds it: its state, the server's tile (`canonical`), and the zoom it is drawn for (`overscaledZ`). */
 type HeldTile = { state?: string; tileID?: { canonical?: Tile; overscaledZ?: number } }
 type TileManagerLike = { getRenderableIds?(): string[]; getIds?(): string[]; getTileByID?(id: string): HeldTile | undefined }
@@ -138,9 +145,6 @@ const hostOf = (url: string) => {
   }
 }
 
-/** A tile MapLibre holds in one of these has had its answer: loaded, holding data it can draw (being loaded again), or failed. */
-const ANSWERED = new Set(['loaded', 'reloading', 'expired', 'errored'])
-
 /**
  * Every tile MapLibre holds for a source, in any state (it holds only what
  * the view needs), by the server's tile (`z/x/y`, which several of its tiles
@@ -159,27 +163,67 @@ function heldTiles(map: unknown, source: string): Map<string, { tile: Tile; fail
   return held
 }
 
+/** One of the view's own streets tiles, as MapLibre holds it. */
+export interface OwnTile {
+  tile: Tile
+  /** MapLibre's id for it without the wrap: the zoom it is drawn for, then the server's tile. */
+  key: string
+  /** Still on its way ('loading'). */
+  waiting: boolean
+  /** No map from it: failed, or in a state that holds no data and isn't on its way (one MapLibre may add or rename later included). */
+  failed: boolean
+}
+
+/** States in which a tile holds data MapLibre can draw (being loaded again included). */
+const HOLDS_DATA = new Set(['loaded', 'reloading', 'expired'])
+
+/** The tile drawn one zoom less in a tile's place, as MapLibre's `OverscaledTileID.scaledTo` (past the server's last zoom, the same server tile). */
+function parentOf(oz: number, t: Tile): [number, Tile] {
+  return oz > t.z ? [oz - 1, t] : [t.z - 1, { z: t.z - 1, x: t.x >> 1, y: t.y >> 1 }]
+}
+
 /**
- * The streets tiles MapLibre holds to draw the view at its zoom, by the
- * server's tile (`z/x/y`): for each, whether it has had its answer (every
- * copy of it has). Only those drawn for the zoom on screen (`overscaledZ`;
- * past zoom 14 the server's zoom-14 tile is drawn for the zoom on screen):
- * not the coarser ones MapLibre draws in place of failed ones (past zoom 14,
- * one of those is the same server tile drawn for a zoom less), nor finer ones
- * kept from before a zoom out. Null where it can't say.
+ * The view's own streets tiles, as MapLibre holds them: each tile it holds
+ * that isn't drawn in place of another it holds (not an ancestor of one: the
+ * coarser tile drawn while a tile is on its way or has failed). They can be at
+ * several zooms: in 3D (terrain, or tilted past 60°) MapLibre picks a zoom for
+ * each tile by its distance, and zoomed out it keeps the finer tiles already
+ * drawn until the new ones come. Only 'loading' is on its way, so a state
+ * MapLibre may add or rename later can't keep "No map" from being said. Null
+ * where it can't say.
  */
-function ownTiles(map: unknown, zoom: number): Map<string, boolean> | null {
+function ownTiles(map: unknown): OwnTile[] | null {
   const tiles = tilesOf(map, BASEMAP, 'getIds')
   if (!tiles) return null
-  const drawnFor = Math.max(0, Math.floor(zoom))
-  const own = new Map<string, boolean>()
+  const own = new Map<string, OwnTile>()
+  const drawnInPlace = new Set<string>()
   for (const t of tiles) {
     const c = canonicalOf(t)
-    if (!c || (t.tileID?.overscaledZ ?? drawnFor) !== drawnFor) continue
-    const k = tileKey(c)
-    own.set(k, own.get(k) !== false && ANSWERED.has(t.state ?? ''))
+    if (!c) continue
+    const oz = t.tileID?.overscaledZ ?? c.z
+    const key = `${oz}/${tileKey(c)}`
+    const was = own.get(key)
+    own.set(key, {
+      tile: c,
+      key,
+      waiting: !!was?.waiting || t.state === 'loading',
+      failed: !!was?.failed || (t.state !== 'loading' && !HOLDS_DATA.has(t.state ?? '')),
+    })
+    for (let [z, p] = parentOf(oz, c); z >= 0 && p.z >= 0; [z, p] = parentOf(z, p)) {
+      const k = `${z}/${tileKey(p)}`
+      if (drawnInPlace.has(k)) break
+      drawnInPlace.add(k)
+    }
   }
-  return own
+  return [...own.values()].filter((t) => !drawnInPlace.has(t.key))
+}
+
+/** The own tile under a point, if MapLibre holds one (own tiles don't overlap). */
+function ownTileAt(own: OwnTile[], lng: number, lat: number): OwnTile | undefined {
+  return own.find((t) => {
+    const [x, y] = tileAt(lng, lat, t.tile.z)
+    return x === t.tile.x && y === t.tile.y
+  })
 }
 
 /** The failed tiles MapLibre holds for a source (it holds only what the view needs), or null where it can't say. */
@@ -217,8 +261,8 @@ export function useBasemapStatus(): BasemapStatus {
   const watchRef = useRef(new BasemapWatch())
   const coverStore = useRef<CoverStore | null>(null)
   coverStore.current ??= new CoverStore()
-  const { subscribe, get, set: setCover } = coverStore.current
-  const cover = useSyncExternalStore(subscribe, get)
+  const { subscribe, get: getCover, set: setCover } = coverStore.current
+  const cover = useSyncExternalStore(subscribe, getCover)
   const [look, setLook] = useState<{ center: [number, number]; zoom: number }>({ center: [-123.37, 48.43], zoom: 6 })
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine !== false)
   const [down, setDown] = useState(false)
@@ -259,87 +303,118 @@ export function useBasemapStatus(): BasemapStatus {
       setLook((prev) => (movedEnough(prev, next) ? next : prev))
     }
     /**
-     * Has MapLibre drawn since the map last moved? It takes up the tiles of
-     * a new view as it draws, so between `moveend` and its next frame its
-     * list is still of the view before (a move without animation, such as
-     * Locate following, closing Go to, or any move with Reduce Motion, ends
-     * a whole frame before it).
+     * Has MapLibre drawn since the map last moved (or its style or the
+     * streets map's description changed)? It takes up the tiles of a new
+     * view as it draws, so between `moveend` and its next frame its list is
+     * still of the view before (a move without animation, such as Locate
+     * following, closing Go to, or any move with Reduce Motion, ends a whole
+     * frame before it).
      */
     let drawnSinceMove = true
+    /** When each own tile on its way was first seen so, by its key. */
+    const waitingSince = new Map<string, number>()
+    let stuckTimer: ReturnType<typeof setTimeout> | undefined
     /**
-     * Has every tile of the view, at its own zoom, had its answer, as MapLibre
-     * holds them: loaded (or holding data it can draw), or failed? One it has
-     * let go of and is asking for again hasn't, whatever happened to it
-     * before. The coarser tiles MapLibre asks for to draw in place of failed
-     * ones don't count: it asks for those at each move, one zoom at a time,
-     * each with its own wait.
+     * Has every own tile (see ownTiles) had its answer, as MapLibre holds
+     * them: loaded (or holding data it can draw), or failed? One it has let
+     * go of and is asking for again hasn't, whatever happened to it before.
+     * One on its way for 20 s or more (STUCK_MS) no longer holds the note
+     * back.
      *
-     * The box around the view can take in tiles MapLibre never asks for (the
-     * corners of a turned or tilted view, ground past the server's edge):
-     * once it has drawn the view, those it doesn't hold don't count. Before
-     * that (`current` false: a move has just ended) a tile it doesn't hold
-     * may be one it is about to ask for: 'later' when some of the view's
-     * tiles are held and have all answered (decide once it has drawn), false
-     * when none are (a new place). Null where MapLibre can't say: its list
-     * can't be read, or, once it has drawn, holds none of the view's tiles.
+     * Once MapLibre has drawn the view (`current`), it holds only what that
+     * view needs: every own tile counts, at whatever zoom. Before that, right
+     * after a move, its list is still of the view before: false if one of its
+     * own tiles in view is on its way, else 'later' (decide once it has
+     * drawn; until then the screen still shows the view before). 'none': it
+     * has drawn and holds no streets tiles (streets hidden, or the map not
+     * started). Null where its list can't be read.
      */
-    const viewAnswered = (view: ReturnType<typeof viewNow>, current: boolean): boolean | 'later' | null => {
-      const own = ownTiles(map, map.getZoom())
+    const viewAnswered = (view: ReturnType<typeof viewNow>, own: OwnTile[] | null, current: boolean): boolean | 'later' | 'none' | null => {
       if (!own) return null
-      let held = 0
-      for (const [x, y] of view.tiles) {
-        const answered = own.get(`${view.z}/${x}/${y}`)
-        if (answered === false) return false
-        if (answered) held++
+      const now = performance.now()
+      if (current) {
+        const waiting = new Set(own.filter((t) => t.waiting).map((t) => t.key))
+        for (const k of [...waitingSince.keys()]) if (!waiting.has(k)) waitingSince.delete(k)
+        for (const k of waiting) if (!waitingSince.has(k)) waitingSince.set(k, now)
       }
-      if (held === view.tiles.length) return true
-      if (!current) return held ? 'later' : false
-      return held ? true : null
+      const counted = current ? own : own.filter((t) => tileInView(t.tile, view))
+      const onTheirWay = counted
+        .filter((t) => t.waiting)
+        .map((t) => waitingSince.get(t.key) ?? now)
+        .filter((since) => now - since < STUCK_MS)
+      // Look again once the first of them has waited too long: nothing else may happen meanwhile.
+      clearTimeout(stuckTimer)
+      timers.delete(stuckTimer!)
+      if (onTheirWay.length) {
+        stuckTimer = later(settle, Math.min(...onTheirWay) + STUCK_MS - now)
+        return false
+      }
+      if (!current) return 'later'
+      return own.length ? true : 'none'
     }
     /**
      * Has every streets tile in view answered? MapLibre's list of what it
-     * holds decides; only where that can't say, its own word that every tile
-     * it holds has answered (`isSourceLoaded`, which after any tile fails
-     * says so until it next asks for a tile, others still on their way or
-     * not). `drawing`: MapLibre has just drawn the view a move ended on, and
-     * its own word was already taken at the move: left as it was.
+     * holds decides; only where that can't be read (or holds no streets
+     * tiles), its own word that every tile it holds has answered
+     * (`isSourceLoaded`, which after any tile fails says so until it next
+     * asks for a tile, others still on their way or not). `drawing`: MapLibre
+     * has just drawn the view a move ended on, and where its list can't be
+     * read, its own word was already taken at the move: left as it was.
      */
-    const answered = (view: ReturnType<typeof viewNow>, drawing = false): boolean | 'later' => {
+    const answered = (view: ReturnType<typeof viewNow>, own: OwnTile[] | null, drawing = false): boolean | 'later' => {
       if (watch.isDown()) return true
-      const own = viewAnswered(view, drawnSinceMove)
-      if (own !== null) return own
+      const ok = viewAnswered(view, own, drawnSinceMove)
+      if (ok === 'none') return settled()
+      if (ok !== null) return ok
       return drawing ? 'later' : settled()
     }
+    /** Is the base map drawn in the view: what is drawn, and the own tiles that failed, at any zoom. */
+    const coverOf = (view: ReturnType<typeof viewNow>, own: OwnTile[] | null) =>
+      watch.cover(view, drawnTiles(map), own && own.filter((t) => t.failed).map((t) => t.tile))
     /** After tiles answered: "no map" once every one in view has. */
     const settle = () => {
       const view = viewNow()
-      const now = watch.cover(view, drawnTiles(map))
+      const own = ownTiles(map)
+      const now = coverOf(view, own)
       lookNow()
       if (now === 'drawn') setCover('drawn')
-      else if (answered(view) === true) setCover(now)
+      else if (answered(view, own) === true) setCover(now)
       setDown(watch.isDown())
       setWhy(watch.why())
     }
     /** After a move, and again once MapLibre has drawn where it ended: what was said was about another view. */
     const settleMoved = (drawing = false) => {
       const view = viewNow()
-      const now = watch.cover(view, drawnTiles(map))
+      const own = ownTiles(map)
+      const now = coverOf(view, own)
       lookNow()
       if (now === 'drawn') return setCover('drawn')
-      const ok = answered(view, drawing)
+      // "No map" stays through a move while the ground at the view's centre is
+      // a tile that failed: Locate following moves the map at every fix, and a
+      // tile asked for at the edges (new ground, or in 3D far ground at
+      // another zoom) doesn't make "no map here" untrue.
+      const c = map.getCenter()
+      if (getCover() === 'blank' && now === 'blank' && own && ownTileAt(own, c.lng, c.lat)?.failed) return
+      const ok = answered(view, own, drawing)
       if (ok !== 'later') setCover(ok ? now : 'loading')
     }
-    /** MapLibre has drawn the view a move ended on: look again. */
+    /** MapLibre has drawn: look again. */
     const onRender = () => {
       map.off('render', onRender)
       drawnSinceMove = true
       settleMoved(true)
     }
-    const onMoveEnd = () => {
+    /** MapLibre will take up other tiles as it next draws: look again then. */
+    const lookAgainOnceDrawn = () => {
       if (drawnSinceMove) map.on('render', onRender)
       drawnSinceMove = false
+    }
+    const onMoveEnd = () => {
+      lookAgainOnceDrawn()
       settleMoved()
     }
+    /** The style changed (streets shown again after satellite, say): it asks for the tiles it now needs as it draws. */
+    const onStyleData = () => lookAgainOnceDrawn()
     let settleTimer: ReturnType<typeof setTimeout> | undefined
     const settleSoon = () => {
       clearTimeout(settleTimer)
@@ -558,6 +633,16 @@ export function useBasemapStatus(): BasemapStatus {
       if (source) map.triggerRepaint()
     }
     const onData = (e: TileEvent) => {
+      // The streets map's description came after it failed to start: it has
+      // started, and asks for the view's tiles as it next draws.
+      if (e.sourceId === BASEMAP && e.sourceDataType === 'metadata' && watch.isDown()) {
+        watch.sourceStarted()
+        setDown(false)
+        tryDone()
+        lookAgainOnceDrawn()
+        settleMoved()
+        return
+      }
       const tile = at(e)
       if (!tile) return
       tries.delete(`${e.sourceId}/${tileKey(tile)}`)
@@ -585,6 +670,7 @@ export function useBasemapStatus(): BasemapStatus {
     map.on('sourcedata', onData)
     map.on('idle', onIdle)
     map.on('moveend', onMoveEnd)
+    map.on('styledata', onStyleData)
     window.addEventListener('online', onOnline)
     window.addEventListener('offline', onOffline)
     return () => {
@@ -592,6 +678,7 @@ export function useBasemapStatus(): BasemapStatus {
       map.off('sourcedata', onData)
       map.off('idle', onIdle)
       map.off('moveend', onMoveEnd)
+      map.off('styledata', onStyleData)
       map.off('render', onRender)
       window.removeEventListener('online', onOnline)
       window.removeEventListener('offline', onOffline)
