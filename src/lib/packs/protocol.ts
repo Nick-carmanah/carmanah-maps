@@ -129,17 +129,29 @@ export async function savedTileJson(deps: ProtocolDeps = defaultDeps()): Promise
  * a tile it holds as failed, so a late read would never be drawn. Each read
  * counts from when the map asked for the tile, so the wait for the list of
  * saved areas (`registry.load()`) is part of it, and ends when the read does
- * or when the map lets the tile go.
+ * (with the tile, with nothing, or with an error) or when the map lets the
+ * tile go.
  */
 export class SavedReads {
-  private reads = new Set<{ since: number }>()
+  private reads = new Set<{ since: number; listing: boolean }>()
   private listeners = new Set<() => void>()
 
-  /** A read starts now; returns how to say it has ended (once). */
-  start(): () => void {
-    const read = { since: performance.now() }
+  /**
+   * A read starts now; returns how to say it has ended (once). `list`: the
+   * list of saved areas isn't read yet, and the read waits for it first
+   * (until this settles): until then nobody can know whether a saved area
+   * covers the tile at all.
+   */
+  start(list?: Promise<unknown>): () => void {
+    const read = { since: performance.now(), listing: !!list }
     this.reads.add(read)
     this.notify()
+    const listed = () => {
+      if (!read.listing) return
+      read.listing = false
+      if (this.reads.has(read)) this.notify()
+    }
+    list?.then(listed, listed)
     let ended = false
     return () => {
       if (ended) return
@@ -147,6 +159,12 @@ export class SavedReads {
       this.reads.delete(read)
       this.notify()
     }
+  }
+
+  /** Is a read under way still waiting for the list of saved areas? */
+  listing(): boolean {
+    for (const r of this.reads) if (r.listing) return true
+    return false
   }
 
   /** How many reads are under way. */
@@ -192,8 +210,10 @@ export async function handlePackRequest(
   if (!own || own.source !== source || own.z !== +z || own.x !== +x || own.y !== +y) {
     throw new Error(`bad pack tile fallback: ${fallback}`)
   }
-  // However long it takes: a late saved tile is drawn when it comes (see SavedReads).
-  const ended = source === 'basemap' ? (deps.reads ?? savedReads).start() : () => {}
+  // However long it takes: a late saved tile is drawn when it comes (see
+  // SavedReads), the list of saved areas read first if it isn't yet.
+  const reads = deps.reads ?? savedReads
+  const ended = source === 'basemap' ? reads.start(deps.registry.ready ? undefined : deps.registry.load()) : () => {}
   abort.signal.addEventListener('abort', ended, { once: true })
   let data: ArrayBuffer | null
   try {

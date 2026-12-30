@@ -228,8 +228,16 @@ export interface NoticeInput {
   saved: SavedArea[]
   why: NetFailure | null
   /** A read from the saved areas on the phone has been under way a while (hooks/useBasemapStatus.ts). */
-  opening?: boolean
+  opening?: StillOpening
 }
+
+/**
+ * A read of the streets map from the saved areas on the phone under way a
+ * while: 'list' while it waits for the list of saved areas (nobody can know
+ * yet whether one covers the place), 'map' once it is reading a saved area's
+ * map. Null: none.
+ */
+export type StillOpening = 'list' | 'map' | null
 
 export type MapNotice =
   | {
@@ -240,7 +248,8 @@ export type MapNotice =
       nearest: { area: SavedArea; metres: number } | null
     }
   | { kind: 'zoom-in'; title: string; text: string; area: SavedArea }
-  | { kind: 'opening'; title: string; text: string }
+  /** `short`: the title, when the note has room for one line only. */
+  | { kind: 'opening'; title: string; text: string; short: string }
 
 const inside = ([lng, lat]: [number, number], [w, s, e, n]: SavedArea['bbox']) =>
   lng >= w && lng <= e && lat >= s && lat <= n
@@ -281,12 +290,22 @@ function reason(why: NetFailure | null): string {
 /** What the map should say about its base map, or null for nothing. */
 export function mapNotice(input: NoticeInput): MapNotice | null {
   if (input.basemap !== 'streets' || input.importedCovers || input.cover === 'drawn') return null
+  // The list of saved areas not read yet: whether one covers this place can't be known, so nothing is promised.
+  if (input.opening === 'list') {
+    return {
+      kind: 'opening',
+      title: 'Still looking through the saved maps',
+      text: "The phone is slow to read its saved maps, so it can't say yet whether one covers this place. If one does, it will show here.",
+      short: 'Still looking through saved maps.',
+    }
+  }
   // Saved, but slow to read: not "no map", and nothing to save. It shows when it opens.
   if (input.opening) {
     return {
       kind: 'opening',
       title: 'The saved map is still opening',
       text: 'The phone is slow to read its saved maps. The map will show here as soon as they open.',
+      short: 'Saved map still opening.',
     }
   }
   if (input.cover !== 'blank') return null

@@ -38,7 +38,7 @@ export function NoMapCard({
   // Short: one action, the first that applies.
   const showGo = notice.kind === 'no-map' && !!notice.nearest && (!short || !onRetry)
   const showRetry = !!onRetry && notice.kind !== 'opening' && (!short || notice.kind !== 'zoom-in')
-  const shortTitle = notice.kind === 'zoom-in' ? 'Zoom in for the map.' : notice.kind === 'opening' ? 'Saved map still opening.' : 'No map here.'
+  const shortTitle = notice.kind === 'zoom-in' ? 'Zoom in for the map.' : notice.kind === 'opening' ? notice.short : 'No map here.'
   return (
     <div className={`map-dock map-notice${short ? ' short' : ''}`} role="status" data-notice={notice.kind}>
       <p className="map-notice-text">
