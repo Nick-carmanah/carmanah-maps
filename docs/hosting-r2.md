@@ -115,8 +115,11 @@ crew needs it; nobody has to build a pack first. Ready-made packs under
 }
 ```
 
-URLs are relative to the catalog. The pack builder writes and updates this
-file; see [Pack builder](#6-publishing-packs).
+URLs are relative to the catalog. Nobody edits it by hand, except to
+repair it ([§6](#6-publishing-packs), "To put it right"): the pack
+publish writes and updates it ([§6](#6-publishing-packs)), and the
+satellite imagery publish adds and takes out `sources.imagery` entries
+([§6.1](#61-publishing-satellite-imagery)).
 
 ---
 
@@ -397,7 +400,8 @@ between would be lost when your copy goes up.
 
 - Publish named one entry or list: download the file, put that part right,
   upload it with `node scripts/packs/upload.ts <file> catalog.json`, then
-  publish again.
+  publish again. (This repair, and putting back a copy below, are the only
+  times `catalog.json` is changed by hand.)
 - It should list nothing yet: delete it and publish again.
 - **catalog.json is missing** (it was there, and now isn't): put the last
   copy back if you have one (one you downloaded for a repair, say), with
@@ -405,22 +409,64 @@ between would be lost when your copy goes up.
   If there is no copy, publish the base map and terrain (`--area`) and then
   every pack (`--pack`) again from the builder's output, one after another,
   never two at once. The first of them starts the new catalog and each one
-  after adds to it; their files are already up and are skipped. Satellite
-  imagery has to be listed again its own way
-  ([scripts/imagery/README.md](../scripts/imagery/README.md), "Publish").
+  after adds to it; their files are already up and are skipped. Then list
+  satellite imagery again (§6.1):
+  `node scripts/imagery/publish.ts <its .pmtiles> --publish` skips the file
+  and adds the entry its build wrote.
 - It listed maps but can't be read at all: delete it, then publish the base
   map, terrain and each pack again from the builder's output (`--area`,
   `--pack`). Their files are already up and are skipped, and the new
-  catalog lists them. Satellite imagery (`sources.imagery`) isn't published
-  that way: add its entry back by hand, taken from `sources.imagery` in the
-  satellite build's `samples/bucket/catalog.json` (or from the broken file,
-  if that part can still be read), as
-  [scripts/imagery/README.md](../scripts/imagery/README.md) "Publish" says.
+  catalog lists them. Then list satellite imagery again, after them, with
+  `node scripts/imagery/publish.ts <its .pmtiles> --publish` (§6.1): it
+  stops on a catalog without the base map and terrain, so it can't go
+  first.
 
 Refresh rhythm: the vector archive monthly in fire season (OSM edits to
 roads and trails show up), terrain never. Keep the previous vector archive
 for a month after a new one, so phones mid-download can finish, then delete
 it (**R2 → carmanah-maps → Objects**, select, **Delete**; deleting is free).
+
+### 6.1 Publishing satellite imagery
+
+Satellite imagery is built on the Mac by `scripts/imagery/` and published
+with its own command, which reads, changes and writes `catalog.json` with
+the pack publish's own code. Without `--publish` it is a dry run that
+changes nothing and shows the file it would upload and the
+`sources.imagery` entry before and after:
+
+```bash
+node scripts/imagery/publish.ts samples/bucket/imagery/s2-quarterly/bc/2026-q3.pmtiles
+```
+
+```bash
+node scripts/imagery/publish.ts samples/bucket/imagery/s2-quarterly/bc/2026-q3.pmtiles --publish
+```
+
+It checks the file and the entry the build wrote for it, uploads the file,
+checks the bucket has it at its size, reads `catalog.json` again (and stops
+if anything changed it since the first read), then changes only that
+entry, in place of the one for the same area and product (every one, should
+there be more than one: the dry run shows each). A bucket with no
+`catalog.json`, one that can't be read whole, or one that doesn't list the
+base map and terrain stops it before anything is uploaded: imagery is never
+put into a new catalog. The build's `samples/bucket/catalog.json` is never
+uploaded. `--remove imagery/<product>/<area>/<period>.pmtiles` takes an
+entry back out the same way (a dry run first; `--publish` to do it). R2,
+through rclone, can't write a file only if it is unchanged, so a write in
+the second or two between the last read and the write isn't seen: run one
+publish at a time.
+
+Then check it from outside (§5):
+
+```bash
+npm run packs:check -- https://pub-XXXX.r2.dev/ --key imagery/s2-quarterly/bc/2026-q3.pmtiles
+```
+
+With `--key`, the check also checks that `catalog.json` lists the file at
+the size the bucket serves: for an `imagery/…` key, a file it doesn't list
+(or no `catalog.json` at all) fails. Every step, what each prints, and what
+to do when it stops: [scripts/imagery/README.md](../scripts/imagery/README.md),
+"Publish".
 
 ---
 

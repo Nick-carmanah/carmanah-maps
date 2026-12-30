@@ -78,7 +78,7 @@ export function listFolder(dir: string): BucketFile[] {
 }
 
 /** Size of an object in the bucket, or null if its folder's listing shows there isn't one. Throws if the folder can't be listed. */
-function remoteSize(key: string): number | null {
+export function remoteSize(key: string): number | null {
   const slash = key.lastIndexOf('/')
   const name = key.slice(slash + 1)
   return listFolder(slash < 0 ? '' : key.slice(0, slash)).find((o) => o.name === name)?.size ?? null
@@ -120,7 +120,7 @@ export function uploadOne(file: string, key: string): 'uploaded' | 'skipped' {
     true,
   )
   const there = remoteSize(key)
-  if (there !== size) throw new Error(`${key}: the bucket has ${there} bytes, expected ${size}`)
+  if (there !== size) throw new Error(`${key}: the bucket has ${there === null ? 'no such file' : `${there} bytes`}, expected ${size}`)
   return 'uploaded'
 }
 
