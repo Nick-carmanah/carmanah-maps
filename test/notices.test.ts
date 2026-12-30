@@ -31,6 +31,7 @@ import { browserCheckScript } from '../build/browser-check'
 import { SHARING_MARKS, STANDIN_MARKS } from '../build/crew-share-dev'
 import { NOTICES_FILE as APP_NOTICES_FILE } from '../src/components/AboutSettings'
 import { WEBSITE_WORKER_PACKAGES } from '../vite.config'
+import { selectorsTheFloorLacks } from './helpers/css-floor'
 
 const ROOT = resolve(import.meta.dirname, '..')
 
@@ -309,6 +310,14 @@ describe('the website build', () => {
     // Not the loader alone: none of the sharing code (the session, the sheets) is in it either.
     for (const mark of SHARING_MARKS) expect(everything, mark).not.toContain(mark)
     for (const mark of STANDIN_MARKS) expect(everything, mark).not.toContain(mark)
+  })
+
+  // Chrome 87 and iOS 15.0 drop a whole rule over one selector they can't read
+  // (test/helpers/css-floor.ts); the crew app's build is checked the same way.
+  it('has no selector Chrome 87 or iOS 15.0 can’t read, in any style sheet it ships', () => {
+    const sheets = walk(out).filter((f) => f.endsWith('.css'))
+    expect(sheets.length).toBeGreaterThan(0)
+    expect(sheets.flatMap((f) => selectorsTheFloorLacks(readFileSync(join(out, f), 'utf8')).map((x) => `${f}: ${x}`))).toEqual([])
   })
 
   it('has the notices file next to index.html, and the service worker keeps it offline', () => {
