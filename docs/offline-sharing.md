@@ -193,14 +193,15 @@ screen on:
   If the camera can't start, the scanner says so in words ("Camera access is
   off…", "The camera is busy in another app…") instead of showing a black
   screen.
-- **Screen staying on.** Both screens ask the phone to stay awake during a
-  transfer. That works in Safari (iOS 16.4 and later), in Chrome on
-  Android and, since iOS 18.4, in a home-screen web app, but it is not
-  dependable inside an app's web view. [34] The crew app should hold the
-  screen awake itself while the Send by QR screen is open. Until then, a
-  transfer longer than the phone's auto-lock time can be cut off; the
-  receiver keeps what it has while its scanner stays open, so waking the
-  sender carries on from there.
+- **Screen staying on.** Both screens hold the screen on during a
+  transfer. Where the crew app offers its keep-awake plugin
+  ([crew-app-handoff.md §6](crew-app-handoff.md#6-native-plugins)), the
+  app holds it. Without it, as before, the page asks the phone itself: that
+  works in Safari (iOS 16.4 and later), in Chrome on Android and, since
+  iOS 18.4, in a home-screen web app, but it is not dependable inside an
+  app's web view. [34] There, a transfer longer than the phone's auto-lock
+  time can be cut off; the receiver keeps what it has while its scanner
+  stays open, so waking the sender carries on from there.
 
 ### Still to test on two real phones
 
@@ -417,8 +418,10 @@ be passing a hotspot's name and password, and a QR code already does that.
    - Android: start a local-only hotspot and hand its name and password to
      the map page (which shows them as a QR code).
    - iPhone: join that network from the app (one system prompt).
-   - Both: keep the screen awake during a transfer (the web version of this
-     is unreliable inside app web views), and for option B the file server.
+   - Both: keep the screen awake during a transfer (the keep-awake plugin,
+     [crew-app-handoff.md §6](crew-app-handoff.md#6-native-plugins); the web
+     version of this is unreliable inside app web views), and for option B
+     the file server.
    - Register the app to open PDF and KMZ files, so "Open in Carmanah" shows
      up when a file arrives by AirDrop, Quick Share or the browser.
 5. **Leave Bluetooth and Wi-Fi Aware alone** for now.

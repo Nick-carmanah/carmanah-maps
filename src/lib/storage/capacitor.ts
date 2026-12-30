@@ -1,8 +1,9 @@
 /**
  * The bits of Capacitor the map page uses, reached through `window.Capacitor`
  * (rebuild plan §0: the crew app injects `/capacitor.js`; this bundle has no
- * Capacitor npm packages). Only what the storage layer and sharing
- * (src/lib/export.ts) need is typed here.
+ * Capacitor npm packages). Only what the storage layer, sharing
+ * (src/lib/export.ts) and holding the screen on (src/lib/keep-awake.ts) need
+ * is typed here.
  *
  * A plugin may be reachable three ways, depending on what the host page
  * loaded: already registered (`Capacitor.Plugins.<Name>`), registrable
@@ -38,6 +39,12 @@ export interface SharePlugin {
   share(o: { title?: string; text?: string; files?: string[] }): Promise<unknown>
 }
 
+/** The crew app's own plugin for holding the screen on (docs/crew-app-handoff.md §6). */
+export interface KeepAwakePlugin {
+  keepAwake(): Promise<unknown>
+  allowSleep(): Promise<unknown>
+}
+
 export interface CapacitorGlobal {
   isNativePlatform?(): boolean
   getPlatform?(): string
@@ -45,7 +52,8 @@ export interface CapacitorGlobal {
   Plugins?: Record<string, unknown>
   registerPlugin?(name: string): unknown
   nativePromise?(plugin: string, method: string, options?: unknown): Promise<unknown>
-  PluginHeaders?: { name: string }[]
+  /** The app's native plugins, each with the calls it has. */
+  PluginHeaders?: { name: string; methods?: { name: string }[] }[]
 }
 
 const FS_METHODS = ['writeFile', 'appendFile', 'readFile', 'stat', 'deleteFile', 'rmdir', 'rename', 'getUri', 'readdir'] as const
@@ -88,6 +96,20 @@ export function filesystemPlugin(cap: CapacitorGlobal): FilesystemPlugin | null 
 /** The Share plugin, or null if this app wasn't built with it. */
 export function sharePlugin(cap: CapacitorGlobal): SharePlugin | null {
   return pluginByName<SharePlugin>(cap, 'Share', ['share'])
+}
+
+const KEEP_AWAKE_METHODS = ['keepAwake', 'allowSleep'] as const
+
+/** The crew app's keep-awake plugin, or null unless it has both calls. A
+ * registered plugin answers any name with a function, so the app's own list
+ * of the plugin's calls is asked first, where it has one. */
+export function keepAwakePlugin(cap: CapacitorGlobal): KeepAwakePlugin | null {
+  const methods = cap.PluginHeaders?.find((h) => h.name === 'CarmanahKeepAwake')?.methods
+  if (methods && !KEEP_AWAKE_METHODS.every((m) => methods.some((h) => h.name === m))) return null
+  const plugin = pluginByName<Record<string, unknown>>(cap, 'CarmanahKeepAwake', KEEP_AWAKE_METHODS)
+  return plugin && KEEP_AWAKE_METHODS.every((m) => typeof plugin[m] === 'function')
+    ? (plugin as unknown as KeepAwakePlugin)
+    : null
 }
 
 /** Not-found errors from the plugin (iOS/Android code OS-PLUG-FILE-0008, or the message). */
