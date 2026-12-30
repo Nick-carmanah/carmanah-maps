@@ -318,6 +318,8 @@ differ by platform (`src/lib/import-accept.ts`, `test/import-accept.test.ts`):
 - Not yet verified on a real iPhone, or inside the Capacitor app on either
   platform.
 
+![Android 16 emulator, Chrome 133: before, "Allow Chrome to take pictures and record video?" before the picker; after, straight to Downloads with every file pickable](phone-ui/android-picker-and-mark-scrollbar.jpg)
+
 Since any file can now be picked, the importer goes by content (see
 "Reading"). Receiving a file from another app (share sheet, AirDrop, "Open
 in") is separate work.
