@@ -264,7 +264,9 @@ The pack tools upload with a key that can only touch this one bucket.
 3. **Token name:** `carmanah-maps upload (Nick's Mac)`.
 4. **Permissions:** **Object Read & Write**.
 5. **Specify bucket(s):** **Apply to specific buckets only** → `carmanah-maps`.
-6. **TTL:** pick an end date (a year is reasonable; set a reminder).
+6. **TTL:** **Forever**, or a year with a reminder set. A key that never
+   lapses has to be deleted by hand if it leaks (§7); a year's key stops
+   uploads from this Mac the day it lapses.
 7. **Create Account API Token**.
 8. The next page shows an **Access Key ID**, a **Secret Access Key** and the
    **S3 endpoint** `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`. The secret
@@ -549,7 +551,9 @@ A key of its own, so it can be cancelled without touching the Mac's.
 3. **Token name:** `carmanah-maps daily fire data (GitHub)`.
 4. **Permissions:** **Object Read & Write**.
 5. **Specify bucket(s):** **Apply to specific buckets only** → `carmanah-maps`.
-6. **TTL:** a year (set a reminder).
+6. **TTL:** **Forever**, or a year with a reminder set. A key that never
+   lapses has to be deleted by hand if it leaks (§9.7); a year's key stops
+   the daily fire data the day it lapses.
 7. **Create Account API Token**. Keep the page open: it shows the **Access
    Key ID**, the **Secret Access Key** (once only) and the **S3 endpoint**.
 

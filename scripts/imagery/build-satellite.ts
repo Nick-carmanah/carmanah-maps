@@ -20,10 +20,10 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
 import sharp from 'sharp'
 import { areaFromBbox, areaFromRings, countTiles, tileTouchesArea, type Area } from './lib/area.ts'
-import { addImageryEntry, COPERNICUS_LICENCE, imageryKey, periodWithRevision, type Catalog } from './lib/catalog.ts'
+import { outputKey, readBuildArgs } from './lib/build-args.ts'
+import { addImageryEntry, COPERNICUS_LICENCE, type Catalog } from './lib/catalog.ts'
 import { PmTileType, PmCompression } from '../../src/lib/pmtiles-writer.ts'
 import { SpoolWriter } from './lib/pmtiles-out.ts'
 import { BlockCache, limitFetch, openSource, type OpenSource } from './lib/raster.ts'
@@ -36,34 +36,12 @@ import { children, tileBounds, TILE_SIZE, type TileId } from './lib/tiles.ts'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = resolve(HERE, '../..')
 
-const { values: args } = parseArgs({
-  options: {
-    source: { type: 'string', default: 'cdse' },
-    area: { type: 'string', default: 'bc' },
-    bbox: { type: 'string' },
-    name: { type: 'string' },
-    quarter: { type: 'string', default: 'latest' },
-    'fill-quarters': { type: 'string', default: '1' },
-    dates: { type: 'string', default: '2026-07-01T00:00:00Z/2026-09-30T23:59:59Z' },
-    'max-cloud': { type: 'string', default: '5' },
-    'max-zoom': { type: 'string', default: '13' },
-    format: { type: 'string', default: 'webp' },
-    quality: { type: 'string', default: '80' },
-    out: { type: 'string', default: join(REPO, 'samples/bucket') },
-    concurrency: { type: 'string' },
-    'cache-mb': { type: 'string', default: '1500' },
-    resume: { type: 'boolean', default: false },
-    estimate: { type: 'boolean', default: false },
-    'tile-kb': { type: 'string', default: '10' },
-    revision: { type: 'string' },
-  },
-})
+// Defaults, and a --revision that isn't one stopping here: lib/build-args.ts.
+const args = readBuildArgs(process.argv.slice(2), REPO)
 
 const maxZoom = Number(args['max-zoom'])
 const format = args.format === 'jpeg' ? 'jpeg' : 'webp'
 const quality = Number(args.quality)
-// A --revision that isn't one stops here, before anything is read.
-periodWithRevision('', args.revision)
 
 function loadArea(): Area {
   if (args.bbox) {
@@ -182,17 +160,14 @@ async function build(area: Area): Promise<void> {
     return p
   }
 
-  // Bucket key (docs/hosting-r2.md): imagery/<product>/<area>/<period>.pmtiles.
-  // Immutable once uploaded: a new quarter is a new key, and so is a second
-  // build of the same quarter (--revision 2: 2026-q3-r2).
-  const product = args.source === 'cdse' ? 's2-quarterly' : 's2-l2a'
-  const period = periodWithRevision(
-    args.source === 'cdse'
-      ? label.slice(-7).toLowerCase() // 2026-q3
-      : specs.map((s) => s.date).sort().at(-1)!, // newest scene, 2026-09-18
-    args.revision,
-  )
-  const key = imageryKey(product, area.name, period)
+  // Its bucket key: imagery/<product>/<area>/<period>.pmtiles (lib/build-args.ts).
+  const { product, period, key } = outputKey({
+    source: args.source,
+    area: area.name,
+    quarter: label.slice(-7), // 2026-Q3
+    sceneDates: specs.map((s) => s.date), // newest scene, 2026-09-18
+    revision: args.revision,
+  })
   const outPath = resolve(args.out!, key)
   mkdirSync(dirname(outPath), { recursive: true })
   const spool = new SpoolWriter(outPath, args.resume!)

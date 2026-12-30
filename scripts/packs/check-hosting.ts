@@ -46,7 +46,8 @@ export function keyProblem(key: string): string | null {
   if (/^[a-z][a-z0-9+.-]*:/i.test(key)) return 'it is an address; give the file as the bucket names it, e.g. imagery/s2-quarterly/bc/2026-q3.pmtiles'
   if (/^\.{0,2}\//.test(key)) return 'it starts with / or ./; give the file as the bucket names it, e.g. imagery/s2-quarterly/bc/2026-q3.pmtiles'
   if (key.split('/').some((part) => part === '' || part === '.' || part === '..')) return 'it has an empty, . or .. part'
-  if (/[\s?#\\]/.test(key)) return 'it has a space, ?, # or \\ in it'
+  // %: an escaped letter (%69magery/… is imagery/…) would fetch the file and match nothing in catalog.json.
+  if (/[\s?#\\%]/.test(key)) return 'it has a space, ?, #, % or \\ in it'
   return null
 }
 

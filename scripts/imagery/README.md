@@ -241,6 +241,12 @@ and changes nothing.
      **Variables**), which the deploy passes to its build, as it does
      `VITE_PACKS_URL` ([docs/hosting-r2.md](../../docs/hosting-r2.md) §8).
      The next deploy uses it. Unset or empty: Esri, online only.
+     **After the deploy, open the site and choose Satellite** on a good
+     connection, at the area the file covers. Imagery should show. If it
+     says "Satellite needs signal" instead, the address is wrong (`http://`
+     instead of `https://`, the wrong host, or a host the bucket's CORS
+     doesn't allow): the app doesn't fall back to Esri then. Put it right
+     and deploy again.
    - **Crew app:**
      `VITE_SATELLITE_PMTILES_URL=https://… npm run build:embedded`
      ([docs/crew-app-handoff.md](../../docs/crew-app-handoff.md) §1).
@@ -287,7 +293,10 @@ wasn't. If it stopped while writing it or reading it back, it may or may
 not have been written. Either way, **look at the dry run** (the same
 command without `--publish`) before anything else:
 
-- its "before" shows this build's entry: the publish is done;
+- it ends `catalog.json already lists it so: it is not changed.`: the
+  publish is done. ("before" showing this build's name and period isn't
+  enough: another build of the same period has the same name, and other
+  bytes.)
 - it shows none, or the entry your first dry run showed there: run the
   same command again. The file is skipped, and the entry goes in;
 - it shows an entry for **another build** that your first dry run didn't
@@ -311,14 +320,21 @@ lists that file, and it says which:
 - **Not listed:** either a broken or unfinished upload, or an earlier
   build whose entry a newer one replaced, kept on purpose (app builds made
   while it was listed have its address built in). Delete it (**R2 →
-  carmanah-maps → Objects**) and run the command again **only** if it was
-  never published and no app build in use points at it
-  (`VITE_SATELLITE_PMTILES_URL`). Otherwise leave it, and build this one
-  again with `--revision`, as above.
+  carmanah-maps → Objects**; with `--to`, from that folder) and run the
+  command again **only** if it was never published and no app build in use
+  points at it (`VITE_SATELLITE_PMTILES_URL`). Otherwise leave it, and
+  build this one again with `--revision`, as above.
 
-If the file there is one this run uploaded and it came out broken, it says
-so: delete it and run again, or, if `catalog.json` already listed that
-name, take the entry out first and publish under a `--revision`.
+Only a dry run says this. When a publish's own upload stops, or leaves
+another size at the name, it says to run the dry run and to delete
+nothing on its word: the file there may be another publish's, listed or
+about to be (two builds of one period published at overlapping times, say).
+The dry run reads what is there now.
+
+A name `catalog.json` lists for another build, whose file is gone, isn't
+used again either: the publish refuses it and names the `--revision` to
+build instead. The build takes `--revision 2` to `99`; past that, it says
+there is none left.
 
 **`samples/bucket/catalog.json` is never uploaded**, by this tool under any
 flag, or by hand. It lists this build and not the base map, terrain or
@@ -355,8 +371,11 @@ out.
 The removal leaves no entry for that area and product. To list the
 previous quarter again, publish its build: its entry must be in the
 `catalog.json` beside it, and a new build replaces the one for the same
-area and product there. So before building a new quarter, keep a copy of
-`samples/bucket/catalog.json`.
+area and product there. So before building a new quarter, or a
+`--revision` of one (it replaces the first build's entry there too), keep a
+copy of `samples/bucket/catalog.json`.
 
-Each quarter is a new, immutable file. Keep the previous one for a month,
-then delete it.
+Each quarter (and each revision) is a new, immutable file. Keep the
+previous one while any app build in use points at it
+(`VITE_SATELLITE_PMTILES_URL`, built into each crew app release), and
+never put another file under its name. Delete it only once none does.

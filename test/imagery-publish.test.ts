@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, relative } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkBuild, planImagery, planRemoval, publishImagery, removeImagery } from '../scripts/imagery/publish.ts'
+import { outputKey, readBuildArgs } from '../scripts/imagery/lib/build-args.ts'
 import { addImageryEntry, COPERNICUS_LICENCE, imageryKey, periodWithRevision, type Catalog, type ImageryEntry } from '../scripts/imagery/lib/catalog.ts'
 import { SpoolWriter } from '../scripts/imagery/lib/pmtiles-out.ts'
 import { checkHosting, keyProblem } from '../scripts/packs/check-hosting.ts'
@@ -37,7 +38,7 @@ const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** What a publish that stopped once its file was up says to do next. */
 const PUBLISH_NEXT =
-  /Look at the dry run \(the same command without --publish\) before anything else\. If its "before" shows this build's entry, the publish is done\. If it shows none, or the entry your first dry run showed there, run the same command again: the file is skipped, and the entry goes in\. If it shows an entry for another build that your first dry run didn't show, another publish wrote catalog\.json meanwhile: don't run this again until you have decided which build should be listed, since a run would replace that entry\.$/
+  /Look at the dry run \(the same command without --publish\) before anything else\. If it ends "catalog\.json already lists it so: it is not changed\.", the publish is done \(its "before" is this build's entry, bytes and all, not only its name\)\. If it shows none, or the entry your first dry run showed there, run the same command again: the file is skipped, and the entry goes in\. If it shows an entry for another build that your first dry run didn't show, another publish wrote catalog\.json meanwhile: don't run this again until you have decided which build should be listed, since a run would replace that entry\.$/
 /** What a removal whose write or read-back went wrong says to do next. */
 const REMOVE_NEXT =
   /Run the same --remove command again: if it says there is nothing to take out, the entry is gone and nothing more is needed; otherwise it takes it out\.$/
@@ -464,7 +465,8 @@ describe('refusals: nothing is uploaded, and catalog.json stays as it was', () =
       new RegExp(
         `^${esc(KEY)} is in .* at 28 bytes, not this file's \\d+, and a file there is never replaced\\. catalog\\.json doesn't list it\\. ` +
           `It is either a broken or unfinished upload, or an earlier build whose entry a newer one replaced, kept on purpose \\(app builds made while it was listed have its address built in\\)\\. ` +
-          `Only if it was never published and no app build in use points at it \\(VITE_SATELLITE_PMTILES_URL\\), delete it \\(R2 → carmanah-maps → Objects\\) and run this again\\. ` +
+          // With --to, the folder the run used, never the real bucket.
+          `Only if it was never published and no app build in use points at it \\(VITE_SATELLITE_PMTILES_URL\\), delete ${esc(join(b, KEY))} and run this again\\. ` +
           `Otherwise leave it, and ${REVISE} Nothing was published\\.$`,
         'm',
       ),
@@ -484,8 +486,58 @@ describe('refusals: nothing is uploaded, and catalog.json stays as it was', () =
       ),
     )
     const r = cli([made({ out: 'listed' }).file, '--to', b])
-    expect(r.stderr).not.toMatch(/broken or unfinished upload|delete it \(R2/)
+    expect(r.stderr).not.toMatch(/broken or unfinished upload|Delete it|delete it \(|delete \/|R2 →/)
   }, CLI_RUNS_TIMEOUT)
+
+  it('a name catalog.json lists for another build, its file gone, isn’t used again; the same build’s own entry may have its file put back', async () => {
+    const m = made()
+    const build = await checkBuild(m.file)
+    // Listed for another build (other bytes), no file there.
+    let b = bucket(live([{ ...m.entry, bytes: 999 }, YUKON]))
+    const before = snapshot(b)
+    expect(() => planImagery(localTarget(b), build)).toThrow(
+      new RegExp(
+        `^catalog\\.json in .* lists ${esc(KEY)} for another build, but no file is at that name\\. A listed name may have been served before \\(phones and caches keep a file there as unchanging for a year\\), ` +
+          `so this build doesn't go up under it: build it again with --revision 2 .*which names it imagery/s2-quarterly/bc/2026-q3-r2\\.pmtiles, and publish that: its entry takes the place of this one's\\. Nothing was published\\.$`,
+      ),
+    )
+    expect(snapshot(b)).toEqual(before)
+    // Listed for this very build (its entry, bytes and all), the file gone: it goes back up.
+    rmSync(b, { recursive: true })
+    b = bucket(live([{ ...m.entry }, YUKON]))
+    publishImagery(localTarget(b), build)
+    expect(readFileSync(join(b, KEY)).equals(readFileSync(m.file))).toBe(true)
+    expect(catalogOf(b).sources.imagery).toEqual([m.entry, YUKON])
+  })
+
+  it('past --revision 99 there is none left, and it says so', async () => {
+    const m = made({ period: '2026-q3-r99' })
+    const build = await checkBuild(m.file)
+    expect(build.key).toBe('imagery/s2-quarterly/bc/2026-q3-r99.pmtiles')
+    const b = bucket(live([{ ...m.entry, bytes: 28 }, YUKON]))
+    mkdirSync(join(b, 'imagery/s2-quarterly/bc'), { recursive: true })
+    writeFileSync(join(b, m.entry.url), 'an earlier, different upload')
+    expect(() => planImagery(localTarget(b), build)).toThrow(
+      /there is no --revision left for this period \(the build takes 2 to 99\), so it can't go up under a new name\. Nothing was published\.$/,
+    )
+  })
+
+  it('the build’s own arguments: --revision names its file -rN; a wrong one stops before anything is read', () => {
+    for (const source of ['cdse', 'aws-l2a']) {
+      const args = readBuildArgs(['--source', source, '--revision', '2'], '/repo')
+      expect(args.revision).toBe('2')
+      expect(args.out).toBe(join('/repo', 'samples/bucket'))
+      const named = outputKey({ source: args.source, area: 'bc', quarter: '2026-Q3', sceneDates: ['2026-09-01', '2026-09-18', '2026-08-30'], revision: args.revision })
+      expect(named.key, source).toBe(source === 'cdse' ? 'imagery/s2-quarterly/bc/2026-q3-r2.pmtiles' : 'imagery/s2-l2a/bc/2026-09-18-r2.pmtiles')
+    }
+    expect(outputKey({ source: 'cdse', area: 'bc', quarter: '2026-Q3', revision: readBuildArgs([], '/repo').revision }).key).toBe(KEY)
+    for (const bad of ['1', '100', 'x', '']) expect(() => readBuildArgs(['--revision', bad], '/repo'), bad).toThrow(/--revision is a whole number from 2 to 99/)
+    // build-satellite.ts takes its arguments and its file's name from these two, --revision passed on: nothing else names the file.
+    const build = readFileSync(join(ROOT, 'scripts/imagery/build-satellite.ts'), 'utf8')
+    expect(build).toMatch(/const args = readBuildArgs\(process\.argv\.slice\(2\), REPO\)/)
+    expect(build).toMatch(/outputKey\(\{[^}]*\brevision: args\.revision\b[^}]*\}\)/)
+    expect(build).not.toMatch(/\bparseArgs\(|\bimageryKey\(|\bperiodWithRevision\(/)
+  })
 
   it('a second build of a period (--revision 2): publishes under its own name, takes the live entry’s place, and leaves the live file', async () => {
     expect(periodWithRevision('2026-q3')).toBe('2026-q3')
@@ -517,46 +569,74 @@ describe('refusals after the upload: catalog.json stays as it was', () => {
   /** The bucket folder, with its upload changed. */
   const withPut = (b: string, put: Target['put']): Target => ({ ...localTarget(b), put })
 
-  it('the upload is missing, or the wrong size, once done: listed or not, never advice that reuses a listed name', async () => {
+  /** What a publish says once its own upload stopped or left another size: look first, delete nothing on its word. */
+  const LOOK_FIRST = `Run the dry run \\(the same command without --publish\\) before anything else: it reads what is at ${esc(KEY)} now and says whether it may be deleted\\. Delete nothing on the strength of this message: another publish may have put a file there\\.`
+
+  it('the upload is missing, or the wrong size, once done: never "delete it"; the dry run says what may be deleted', async () => {
     const m = made()
     const build = await checkBuild(m.file)
     const short = (file: string, key: string) => {
       mkdirSync(dirname(join(dir, 'bucket', key)), { recursive: true })
       writeFileSync(join(dir, 'bucket', key), readFileSync(file).subarray(0, -1))
     }
-    const head = `${esc(KEY)} is in .* at ${build.bytes - 1} bytes, not this file's ${build.bytes}, and a file there is never replaced\\. `
-    const unlisted = `This run put it there, and catalog\\.json doesn't list it: a broken upload, never published\\. Delete it \\(R2 → carmanah-maps → Objects\\), then run this again\\.`
-    const listed =
-      `This run put it there, yet catalog\\.json lists that name, though nothing was at it before this run: phones now read this broken file\\. ` +
-      `Take the entry out first \\(node scripts/imagery/publish\\.ts --remove ${esc(KEY)} --publish\\), then delete the file \\(R2 → carmanah-maps → Objects\\)\\. ` +
-      `A listed name may have been served before, so don't reuse it: build it again with --revision 2 .*, and publish that: its entry takes the place of this one's\\.`
+    const otherSize = `After the upload, ${esc(KEY)} is in .* at ${build.bytes - 1} bytes, not this file's ${build.bytes}\\. catalog\\.json was not changed\\. ${LOOK_FIRST}`
     // Listed with its file absent: an entry left behind (the file deleted by hand, say).
     const listedAbsent = live([{ ...m.entry }, YUKON])
     const cases: [string, unknown, Target['put'], RegExp][] = [
       ['missing', live(), () => {}, new RegExp(`^${esc(KEY)} isn't in .* after the upload\\. catalog\\.json was not changed\\. Run it again\\.$`)],
-      ['short, not listed', live(), short, new RegExp(`^After the upload: ${head}${unlisted} catalog\\.json was not changed\\.$`)],
-      ['short, listed, its file absent', listedAbsent, short, new RegExp(`^After the upload: ${head}${listed} catalog\\.json was not changed\\.$`)],
+      ['short, not listed', live(), short, new RegExp(`^${otherSize}$`)],
+      ['short, listed, its file absent', listedAbsent, short, new RegExp(`^${otherSize}$`)],
       // The upload itself stops on the short file, as upload.ts does after it uploads.
-      ['short and stopped, not listed', live(), (file, key) => {
+      ['short and stopped', live(), (file, key) => {
         short(file, key)
         throw new Error(`${key}: the bucket has ${build.bytes - 1} bytes, expected ${build.bytes}`)
-      }, new RegExp(`^Uploading ${esc(KEY)} stopped: ${esc(KEY)}: the bucket has ${build.bytes - 1} bytes, expected ${build.bytes}\\. catalog\\.json was not changed\\. ${head}${unlisted}$`)],
-      ['short and stopped, listed, its file absent', listedAbsent, (file, key) => {
-        short(file, key)
+      }, new RegExp(`^Uploading ${esc(KEY)} stopped: ${esc(KEY)}: the bucket has ${build.bytes - 1} bytes, expected ${build.bytes}\\. catalog\\.json was not changed\\. ${LOOK_FIRST}$`)],
+      ['nothing and stopped', listedAbsent, () => {
         throw new Error('rclone copyto failed')
-      }, new RegExp(`^Uploading ${esc(KEY)} stopped: rclone copyto failed\\. catalog\\.json was not changed\\. ${head}${listed}$`)],
-      ['nothing and stopped', live(), () => {
-        throw new Error('rclone copyto failed')
-      }, new RegExp(`^Uploading ${esc(KEY)} stopped: rclone copyto failed\\. catalog\\.json was not changed\\. Run it again\\.$`)],
+      }, new RegExp(`^Uploading ${esc(KEY)} stopped: rclone copyto failed\\. catalog\\.json was not changed\\. ${LOOK_FIRST}$`)],
     ]
     for (const [what, catalog, put, why] of cases) {
       rmSync(join(dir, 'bucket'), { recursive: true, force: true })
       const b = bucket(catalog)
       const before = readFileSync(join(b, 'catalog.json'))
-      expect(() => publishImagery(withPut(b, put), build), what).toThrow(why)
+      const said = errorOf(() => publishImagery(withPut(b, put), build))
+      expect(said, what).toMatch(why)
+      expect(said, what).not.toMatch(/Delete it|delete it \(|broken upload, never published|--remove/)
       expect(readFileSync(join(b, 'catalog.json')).equals(before), what).toBe(true)
     }
   })
+
+  it('two builds of one period published at overlapping times: the other is listed while this one uploads; this one never says to delete the live file', async () => {
+    // B: this publish. A: another build of the same period, published from another window while B uploads.
+    const mine = made({ out: 'mine' })
+    const theirs = made({ out: 'theirs', credit: `${CREDIT} (another build of the same quarter)` })
+    expect(theirs.entry.bytes).not.toBe(mine.entry.bytes)
+    const build = await checkBuild(mine.file)
+    for (const how of ['refused', 'answered with theirs'] as const) {
+      rmSync(join(dir, 'bucket'), { recursive: true, force: true })
+      const b = bucket(live())
+      const plan = planImagery(localTarget(b), build)
+      expect(plan.there).toBeNull()
+      // During B's upload, A's file lands and A's publish lists it.
+      const overlap = withPut(b, (file, key) => {
+        mkdirSync(dirname(join(b, key)), { recursive: true })
+        writeFileSync(join(b, key), readFileSync(theirs.file))
+        writeFileSync(join(b, 'catalog.json'), asWritten(live([YUKON, theirs.entry])))
+        // Then B's upload: refused, as upload.ts refuses a name holding another size; or "done", leaving A's file there.
+        if (how === 'refused') localTarget(b).put(file, key)
+      })
+      const said = errorOf(() => publishImagery(overlap, build, plan))
+      expect(said, how).toMatch(new RegExp(`${LOOK_FIRST}$`))
+      expect(said, how).not.toMatch(/Delete it|delete it|broken upload|never published/)
+      // A is untouched, and listed.
+      expect(readFileSync(join(b, KEY)).equals(readFileSync(theirs.file)), how).toBe(true)
+      expect(catalogOf(b).sources.imagery, how).toEqual([YUKON, theirs.entry])
+      // The dry run reads what is there now: live, leave it.
+      const dry = cli([mine.file, '--to', b])
+      expect(dry.status, how).toBe(1)
+      expect(dry.stderr, how).toContain('catalog.json lists that file: it is live. Leave it as it is: don\'t delete it')
+    }
+  }, CLI_RUNS_TIMEOUT)
 
   it('catalog.json changed while the file was uploading (another publish): it stops; run again, it finishes and keeps that change', async () => {
     const m = made()
@@ -1008,7 +1088,9 @@ describe('check it from outside: scripts/packs/check-hosting.ts on what was publ
       [`http://127.0.0.1:8787/${KEY}`, /it is an address/],
       ['imagery//bc/2026-q3.pmtiles', /an empty, \. or \.\. part/],
       ['imagery/../catalog.json', /an empty, \. or \.\. part/],
-      [`${KEY}?x=1`, /a space, \?, # or \\ in it/],
+      [`${KEY}?x=1`, /a space, \?, #, % or \\ in it/],
+      [`%69magery/s2-quarterly/bc/2026-q3.pmtiles`, /a space, \?, #, % or \\ in it/],
+      [`imagery/s2-quarterly/bc/2026%2Dq3.pmtiles`, /%/],
     ]
     for (const [key, why] of wrong) expect(keyProblem(key), JSON.stringify(key)).toMatch(why)
 
