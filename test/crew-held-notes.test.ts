@@ -2387,3 +2387,70 @@ describe('#89: item 9 on a direct store', () => {
     expect(list.find((i) => i.id === v3.id)?.replaces).toBe(v1.id)
   })
 })
+
+describe('#89: the newest version of a tree’s share, on its way, keeps its note on every tap', () => {
+  it('three taps, T1 never answering: T2’s note is held each time, nothing is said stopped; with signal T2 goes, and a fourth tap takes it off', async () => {
+    const { made, t, t1, t2 } = await movedTreeQueued()
+    made.removeAs.set(t1.id, never)
+    for (const tap of [1, 2, 3]) {
+      const stopping = made.crew.stopMark(t.id, { byPerson: true, forId: t2.id })
+      await vi.advanceTimersByTimeAsync(11_000)
+      expect(await stopping, `tap ${tap}`).toMatchObject({ ok: false })
+      expect(made.store.records.has(t2.id), `tap ${tap}`).toBe(true)
+      expect(made.standin.state.queue.some((q) => q.id === t2.id && !q.refused)).toBe(true)
+    }
+    made.removeAs.delete(t1.id)
+    made.standin.setMode('signal')
+    made.standin.sendWaiting()
+    expect(crewHas(made, t2.id)).toBe(true)
+    expect(await made.crew.stopMark(t.id, { byPerson: true, forId: t2.id })).toMatchObject({ ok: true })
+    expect(crewHas(made, t1.id) || crewHas(made, t2.id)).toBe(false)
+  })
+
+  it('two taps, T1 not confirmed and refused: T2’s note is held both times', async () => {
+    const { made, t, t1, t2 } = await movedTreeQueued()
+    made.crew.stop()
+    const page = made.reopen([{ ...t1, state: 'sending' }, { ...t2 }], [t])
+    await page.crew.start()
+    await vi.advanceTimersByTimeAsync(5_000)
+    made.removeAs.set(t1.id, () => Promise.reject({ code: 'unavailable', message: 'Stand-in: not now.' }))
+    for (const tap of [1, 2]) {
+      expect(await page.crew.stopMark(t.id, { byPerson: true, forId: t2.id }), `tap ${tap}`).toMatchObject({ ok: false })
+      expect(page.store.records.has(t2.id), `tap ${tap}`).toBe(true)
+    }
+    expect(made.standin.state.queue.some((q) => q.id === t2.id && !q.refused)).toBe(true)
+  })
+
+  it('a lone danger tree whose share got no answer (it never arrived), answered gone: its note kept, and the words say it may still be on its way', async () => {
+    const tree = pin('t1', 'danger-tree')
+    const made = await started(setup(), [tree])
+    made.raw.share = () => never()
+    const first = made.crew.share(tree, undefined, undefined, A)
+    await vi.advanceTimersByTimeAsync(11_000)
+    expect(await first).toMatchObject({ ok: true, state: 'sending' })
+    const t = notesOf(made, tree.id)[0]
+    expect(await made.crew.stopMark(tree.id, { byPerson: true, forId: t.id })).toMatchObject({
+      ok: false,
+      message: 'Stopping isn’t confirmed: this danger tree may still be on its way to the crew. Stop again in a moment.',
+    })
+    expect(made.store.records.get(t.id)).toMatchObject({ state: 'stopping' })
+  })
+
+  it('stored-first only while the newest isn’t stored: T2 stored and noted so, T1’s note still beside it: one ask, of T2, as before', async () => {
+    const { made, t, t1, t2 } = await movedTreeQueued()
+    made.standin.setMode('signal')
+    made.standin.sendWaiting()
+    expect(crewHas(made, t2.id)).toBe(true)
+    made.crew.stop()
+    // No waiting() or list() answer yet: T1's note is still beside T2's.
+    made.raw.waiting = () => never()
+    made.raw.list = () => never()
+    const page = made.reopen([{ ...t1 }, { ...t2, state: 'sent' }], [t])
+    await page.crew.start()
+    await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS + 1_000)
+    expect(page.store.records.has(t1.id)).toBe(true)
+    const before = made.removed.length
+    expect(await page.crew.stopMark(t.id, { byPerson: true, forId: t2.id })).toMatchObject({ ok: true })
+    expect(made.removed.slice(before)).toEqual([t2.id])
+  })
+})

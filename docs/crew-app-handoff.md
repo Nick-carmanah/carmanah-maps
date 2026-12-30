@@ -1873,8 +1873,10 @@ none of them:
   taken off, letting go of nothing held, and asking the list again, at its
   pace, so the tree's own row shows; a tree's own Stop with its new
   version still queued asking the stored version first (refused, not
-  answered, or answering), and a tree's version on its way answered
-  `gone` keeping its note; the stand-in deciding a queued remove when it
+  answered, or answering; not when the newest is stored), and the newest
+  version of a tree's share on its way answered `gone` keeping its note on
+  every tap (three taps unanswered, two refused, a lone tree that never
+  arrived); the stand-in deciding a queued remove when it
   goes, and naming the version actually replaced on a direct store too.
 - `test/crew-trees-stay.test.ts` (jsdom, §16.9 items 6 and 10): a danger
   tree given another type here and shared again stays with the crew when
@@ -2378,13 +2380,15 @@ page.
    tree version below it (a moved tree whose new version is still queued),
    asks that stored version first: on `removed` every version is off, the
    queued one cancelled with it; not answered, or refused, nothing else is
-   asked and every note stays. A tree's version not known stored that is
-   answered `gone` keeps its note, as being stopped, and the Stop isn't said
-   done. When a row the page holds no note for (a row that is no longer the
+   asked and every note stays. The newest version of a tree's share, when it
+   isn't known stored (on its way, not confirmed, or being stopped) and is
+   answered `gone`, keeps its note, as being stopped, on every tap, and the
+   Stop isn't said done (only a mark's newest version can still be queued:
+   a newer queued version takes an older one's place). When a row the page holds no note for (a row that is no longer the
    live version) is answered `gone`, the page says nothing was taken off,
    lets go of nothing it holds, and asks the list again, so that the live
-   version's own row shows. A `remove(id)` held in the crew app's queue is
-   decided by these terms when it goes. So Stop is one call on the newest version: asked
+   version's own row shows. Proposed, for the crew app's side to confirm: a
+   `remove(id)` held in its queue is decided by these terms when it goes. So Stop is one call on the newest version: asked
    of a version (live, or queued and not refused), `removed` means every
    version is off and `waiting` that every one is on its way off; asked of
    an entry `waiting()` shows as refused, `removed` means only that entry is
@@ -2407,7 +2411,7 @@ page.
    `appWaiting`.
    Asked of another version of the same mark, it answers `removed` or
    `gone`, and there (a mark on the deployment shown) `gone` counts as done,
-   but for a tree's version on its way (above);
+   but for the newest version of a tree's share not known stored (above);
    everywhere else `gone` is proof only for the deployment shown, as in
    §16.4, and before the crew app has said which deployment is shown it
    proves nothing: the note stays.

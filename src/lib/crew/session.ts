@@ -122,7 +122,7 @@ const TREE_STAYS =
   'Not stopped: a newer danger tree of this mark is with the crew (or on its way there), and stopping this could take that tree off too. If you mean to take the tree off, use that tree’s own Stop first; then this can be stopped.'
 
 /** A tree's version on its way answered gone (item 6: it isn't the live one): not said stopped, its note kept. */
-const TREE_ON_ITS_WAY = 'Stopping isn’t confirmed: a newer version of this danger tree may still be on its way to the crew. Stop again in a moment.'
+const TREE_ON_ITS_WAY = 'Stopping isn’t confirmed: this danger tree may still be on its way to the crew. Stop again in a moment.'
 
 /** A row with no note here whose Stop was answered gone: nothing was taken off, and the list is read again. */
 const STALE_ROW = 'Nothing was taken off: this row is no longer what the crew has. The crew’s list is read again.'
@@ -2729,7 +2729,7 @@ export class CrewSession {
     return out.ok ? { ok: true, removed: out.removed } : out
   }
 
-  private async stopOne(id: string, opts: { byPerson?: boolean; hold?: TreeHold; treeShare?: boolean } = {}): Promise<StopOne> {
+  private async stopOne(id: string, opts: { byPerson?: boolean; hold?: TreeHold; treeNewest?: boolean } = {}): Promise<StopOne> {
     // A second tap while the first is on its way sends nothing: one remove(), one answer.
     if (this.stoppingNow.has(id)) return { ok: false, code: 'busy', message: 'Stopping is already on its way.' }
     const found = this.snap.records.find((r) => r.id === id)
@@ -2784,9 +2784,11 @@ export class CrewSession {
               'The crew app can’t find it from this deployment. It may still be shared on the one it was made on: stop it from there.',
           }
         }
-        // A version of a tree's share not known stored (on its way, or not confirmed): by item 6 `gone` may say only that it
-        // isn't the live version while it is still queued. Its note stays, as being stopped, and the Stop isn't said done.
-        if (rec && opts.treeShare && (rec.state === 'waiting' || rec.state === 'sending')) {
+        // The newest version of a tree's share, not known stored (on its way, not confirmed, or being stopped): by item 6
+        // `gone` may say only that it isn't the live version while it is still queued (only a mark's newest version can be:
+        // a newer queued version takes an older one's place). Its note stays, as being stopped, on every tap, and the Stop
+        // isn't said done. An older version answering gone isn't queued: done, as before.
+        if (rec && opts.treeNewest && rec.state !== 'sent') {
           await this.putRecord(asNow('stopping')).catch(() => {})
           return { ok: false, code: 'gone', message: TREE_ON_ITS_WAY }
         }
@@ -2930,7 +2932,7 @@ export class CrewSession {
         if (!this.snap.records.some((x) => x.id === r.id)) continue
         // Only "not there" is taken from before the Stop (a note changed after the crew's list isn't one it shows); whether
         // a tree holds it back is worked out as each version is reached, as before (a tree taken off meanwhile holds nothing).
-        const one = await this.stopOne(r.id, { ...(holds.get(r.id) === 'not-there' ? { hold: 'not-there' as const } : {}), treeShare })
+        const one = await this.stopOne(r.id, { ...(holds.get(r.id) === 'not-there' ? { hold: 'not-there' as const } : {}), treeNewest: treeShare && r === share[0] })
         if (one.ok && one.removed && (one.gone || (walks && r.state !== 'sent' && share.some((o) => o.sharedAt < r.sharedAt)))) {
           // Not there: this one is done; the next older is asked.
           removed++
