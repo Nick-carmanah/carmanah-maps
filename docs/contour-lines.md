@@ -225,6 +225,9 @@ the same 20 with it on.
 button's terrain: every line on screen at a multiple of 20 m (the smallest
 gap between two heights on screen: 20 m), the row "A line every 20 m, a
 heavier one every 100 m. None on the far ground, where they would crowd."
+At rest there (the 3D button pressed, nothing happening), the map drew 0
+frames in 10 s with the layer off and 0 with it on, and made no tile of
+lines: the lines and the 3D crosshair's watcher don't set each other off.
 
 **Old phones: CPU slowed 6x.** The same 13 s of panning and zooming between
 zoom 12.2 and 14.5 over mountains, tiles from the service worker's cache, 7
