@@ -52,9 +52,12 @@ beside the finger on the screen though the ridge hides it, so only what the
 finger is on opens. The same where there is too much round the finger to
 measure: the work for one tap is counted, and every corner of every line
 the map finds round the finger counts, however far off the rest of the line
-runs, so a few dozen long tracks walked from one camp are enough. Past a
-set amount the tap opens what is right under the finger, or a heat mark
-beside it, as before lines had a reach. A double tap to zoom beside a line opens it on the
+runs, so a few dozen long tracks walked from one camp are enough, and two
+dozen that spent long at one camp can be. Each feature in your list counts
+too, on a tap beside a line of yours, so a list of more than about 120,000
+features (of any kind) gives the reach up beside lines. Past a set amount
+the tap opens what is right under the finger, or a heat mark beside it, as
+before lines had a reach. A double tap to zoom beside a line opens it on the
 first tap, as a double tap right on a pin or line always has. The whole rule
 is at the top of `src/map/tap-target.ts`.
 

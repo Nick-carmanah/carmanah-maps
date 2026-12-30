@@ -295,12 +295,15 @@ export function aheadOf(middle: { lng: number; lat: number }, bearing: number): 
  *  - each corner the map works out from its tiles (a crew-mate's track, a
  *    pin, a heat mark, one of the person's lines it has no shape for),
  *    DECODE_WORK, counted piece by piece as each is worked out;
- *  - each corner of one of the person's own lines or outlines, SHAPE_WORK
- *    (its shape made on the first tap after a change; counted on every tap,
- *    so the answer never depends on what was made before), and each of the
- *    person's features looked up by id, INDEX_WORK;
+ *  - each corner of one of the person's own lines or outlines, SHAPE_WORK,
+ *    and each part of it (a line's stretch between gaps, an area's hole),
+ *    SHAPE_PART_WORK: its shape made on the first tap after a change, so
+ *    counted from the feature before it is made, and on every tap, so the
+ *    answer never depends on what was made before; each of the person's
+ *    features looked up by id, INDEX_WORK, once a tap;
  *  - each corner of a line or outline looked at, 1 (a few comparisons, to see
- *    whether it reaches the ground round the finger);
+ *    whether it reaches the ground round the finger), and each part of one
+ *    measured, PART_WORK (setting it up);
  *  - each piece cut to that ground, CUT_WORK;
  *  - each place put on the screen, PLACE_WORK (the camera's depth there, then
  *    the map's projection).
@@ -308,31 +311,43 @@ export function aheadOf(middle: { lng: number; lat: number }, bearing: number): 
  * Each weight is the most it was measured at, normal or slowed, in corners
  * looked at: a place 34 to 71, a corner worked out from tiles 14 to 42, a
  * piece cut 9 to 20 (and the ends it leaves), a feature looked up by id 6
- * to 16, a corner made into a shape 0.1 to 0.3, setting a hit up 22 to 26.
+ * to 16, a corner made into a shape 0.1 to 0.3, a part made into a shape 10
+ * to 27, a part measured 4 to 10, setting a hit up 22 to 26.
  *
  * Past REACH_WORK the search stops and the tap gives up its reach altogether
  * (nearTap, tap-near.ts): it opens what main opens, what is right under the
  * finger or a heat mark beside it. Nothing found so far is used, since the
  * nearest so far may not be the nearest. By then, in the scenes measured
  * (tap-near.ts), what is counted has taken 18 to 40 ms with the CPU 6×
- * slower. What the count can't stop is the map's own search for what is
- * round the finger, done before anything can be counted, so no time is
- * promised for the whole tap: 400 crew-mates' tracks of 5,000 corners beside
- * the finger took 378 ms there, 352 of them that search (main's tap: 2 ms).
+ * slower, and up to 65 ms in the review's: a crew piece is worked out from
+ * the tiles before its corners can be counted, so one piece may run past
+ * the bound before it trips. What the count can't stop is the map's own
+ * search for what is round the finger, done before anything can be counted,
+ * so no time is promised for the whole tap: 400 crew-mates' tracks of 5,000
+ * corners beside the finger took 378 ms there, 352 of them that search
+ * (main's tap: 2 ms).
  *
  * Where the reach is given up: every corner of every line the map finds round
  * the finger counts, however far off the rest of it runs, so with long tracks
- * a few dozen are enough. 30 day tracks of 28,800 fixes each, walked from
- * one camp beside the finger, at zoom 14, used 78% of it (about 38 such
- * tracks give the reach up); 30 loops of 600 fixes, 8 to 40 m round a camp,
- * at zoom 17, used 20%. Heat marks beside the finger are measured outside
- * the count, one place each (a square, its four sides), as main put each on
- * the screen too.
+ * a few dozen are enough, and two dozen can be. Own day tracks of 28,800
+ * fixes each, walked from one camp beside the finger, at zoom 14, give it up
+ * at about 40 of them (39 in one layout measured, 44 in the review's);
+ * tracks that spent a long time at one camp (600 fixes within 25 m of it),
+ * the finger at the camp, at zoom 17, at about 25 of the person's own or 21
+ * to 24 crew-mates' (the review's figures). And each feature
+ * in the person's list counts INDEX_WORK on every tap that finds one of their
+ * lines, so a list of about 125,000 features of any kind gives the reach up
+ * beside lines and areas' edges (100,000 use 80% of it).
+ *
+ * Heat marks beside the finger are measured outside the count, one place
+ * each (a square, its four sides), as main put each on the screen too.
  */
 export const REACH_WORK = 2_000_000
 export const HIT_WORK = 25
 export const DECODE_WORK = 45
 export const SHAPE_WORK = 0.5
+export const SHAPE_PART_WORK = 27
+export const PART_WORK = 10
 export const INDEX_WORK = 16
 export const CUT_WORK = 30
 export const PLACE_WORK = 75
@@ -354,10 +369,15 @@ export function spend(work: Work, n: number): void {
   if ((work.left -= n) < 0) throw new ReachTooCostly()
 }
 
-/** How many corners a geometry has (its points, and the corners of its lines and rings). */
+/** How many corners a geometry has (its points, and the corners of its lines and rings), and how many lines and rings. */
 export function cornerCount(geometry: Geometry): number {
   let n = 0
   for (const part of partsOf(geometry)) n += part.kind === 'place' ? 1 : part.path.length
+  return n
+}
+export function partCount(geometry: Geometry): number {
+  let n = 0
+  for (const part of partsOf(geometry)) if (part.kind === 'path') n++
   return n
 }
 
@@ -441,7 +461,7 @@ export function outlineNear(shape: Geometry, near: GroundBox, work: Work = { lef
   for (const part of partsOf(shape)) {
     if (part.kind !== 'path') continue
     const n = part.path.length
-    spend(work, n)
+    spend(work, PART_WORK + n)
     // Sides next to each other that both reach into the box go as one run, so the corner they share is put on the
     // screen once.
     let run: Position[] | null = null
@@ -530,8 +550,8 @@ function pxToPlace(m: Measure, position: Position): number {
  */
 function pxToPath(m: Measure, positions: readonly Position[], ring: boolean): number {
   const n = positions.length
+  spend(m.work, PART_WORK + n)
   if (!n) return Infinity
-  spend(m.work, n)
   const placed = new Map<Position, Px | null>()
   const place = (p: Position) => {
     if (!placed.has(p)) placed.set(p, put(m, p))
