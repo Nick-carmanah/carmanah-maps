@@ -688,7 +688,14 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
         const live = chain === undefined ? undefined : state.items.find((i) => i.kind === 'mark' && i.id !== q.id && state.chains[i.id] === chain)
         state.items = [...state.items.filter((i) => i.id !== q.id && i !== live), { ...q.item, ...(live ? { replaces: live.id } : {}) }]
       }
-      if (q.action === 'remove') state.items = state.items.filter((i) => i.id !== q.id && !(state.chains[q.id] !== undefined && state.chains[i.id] === state.chains[q.id]))
+      if (q.action === 'remove') {
+        // Decided when it goes (§16.9 item 6): a type that stays, live by then as another version of the mark, isn't taken
+        // off by it; it goes from the queue with nothing taken off.
+        const chain = state.chains[q.id]
+        const live = chain === undefined ? undefined : state.items.find((i) => i.kind === 'mark' && state.chains[i.id] === chain)
+        if (live && live.id !== q.id && STANDIN_STAYING.includes(typeOf(live))) continue
+        state.items = state.items.filter((i) => i.id !== q.id && !(chain !== undefined && state.chains[i.id] === chain))
+      }
     }
     // What was refused stays until remove(id), and what is for another deployment until it is held; the rest has gone.
     state.queue = state.queue.filter((q) => q.refused || elsewhere(q))

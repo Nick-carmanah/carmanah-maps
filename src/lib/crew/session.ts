@@ -121,6 +121,9 @@ export const ANOTHER_DEPLOYMENT = 'the crew app now names another deployment tha
 const TREE_STAYS =
   'Not stopped: a newer danger tree of this mark is with the crew (or on its way there), and stopping this could take that tree off too. If you mean to take the tree off, use that tree’s own Stop first; then this can be stopped.'
 
+/** A tree's version on its way answered gone (item 6: it isn't the live one): not said stopped, its note kept. */
+const TREE_ON_ITS_WAY = 'Stopping isn’t confirmed: a newer version of this danger tree may still be on its way to the crew. Stop again in a moment.'
+
 /** A row with no note here whose Stop was answered gone: nothing was taken off, and the list is read again. */
 const STALE_ROW = 'Nothing was taken off: this row is no longer what the crew has. The crew’s list is read again.'
 
@@ -2726,7 +2729,7 @@ export class CrewSession {
     return out.ok ? { ok: true, removed: out.removed } : out
   }
 
-  private async stopOne(id: string, opts: { byPerson?: boolean; hold?: TreeHold } = {}): Promise<StopOne> {
+  private async stopOne(id: string, opts: { byPerson?: boolean; hold?: TreeHold; treeShare?: boolean } = {}): Promise<StopOne> {
     // A second tap while the first is on its way sends nothing: one remove(), one answer.
     if (this.stoppingNow.has(id)) return { ok: false, code: 'busy', message: 'Stopping is already on its way.' }
     const found = this.snap.records.find((r) => r.id === id)
@@ -2780,6 +2783,12 @@ export class CrewSession {
             message:
               'The crew app can’t find it from this deployment. It may still be shared on the one it was made on: stop it from there.',
           }
+        }
+        // A version of a tree's share not known stored (on its way, or not confirmed): by item 6 `gone` may say only that it
+        // isn't the live version while it is still queued. Its note stays, as being stopped, and the Stop isn't said done.
+        if (rec && opts.treeShare && (rec.state === 'waiting' || rec.state === 'sending')) {
+          await this.putRecord(asNow('stopping')).catch(() => {})
+          return { ok: false, code: 'gone', message: TREE_ON_ITS_WAY }
         }
         // A row this page holds no note for (one of the list's): `gone` says only that this id isn't the live version of its
         // mark (one of a type that stays is live in its place, §16.9 item 6), or isn't shared at all. Nothing was taken off,
@@ -2908,12 +2917,20 @@ export class CrewSession {
         this.key !== undefined &&
         share.every((r) => r.crewKey === this.key) &&
         (!share.some((r) => isStayingType(r.symbol)) || isStayingType(share[0].symbol))
-      for (const r of share) {
+      // A tree's own Stop (the share's newest version is a danger tree) whose newest version isn't known stored (on its way,
+      // or not confirmed), with a stored tree version below it (a moved tree whose new version is still queued): by item 6 a
+      // tree comes off only by its own version's remove, so the stored one is asked first. On `removed` every version is off,
+      // the queued one cancelled with it; not answered, or refused, nothing else is asked, and every note stays.
+      const treeShare = isStayingType(share[0].symbol)
+      const storedTree =
+        treeShare && share[0].state !== 'sent' ? share.find((r) => r !== share[0] && r.state === 'sent' && isStayingType(r.symbol)) : undefined
+      const order = storedTree ? [storedTree, ...share.filter((r) => r !== storedTree)] : share
+      for (const r of order) {
         if (this.stopped) break
         if (!this.snap.records.some((x) => x.id === r.id)) continue
         // Only "not there" is taken from before the Stop (a note changed after the crew's list isn't one it shows); whether
         // a tree holds it back is worked out as each version is reached, as before (a tree taken off meanwhile holds nothing).
-        const one = await this.stopOne(r.id, holds.get(r.id) === 'not-there' ? { hold: 'not-there' } : {})
+        const one = await this.stopOne(r.id, { ...(holds.get(r.id) === 'not-there' ? { hold: 'not-there' as const } : {}), treeShare })
         if (one.ok && one.removed && (one.gone || (walks && r.state !== 'sent' && share.some((o) => o.sharedAt < r.sharedAt)))) {
           // Not there: this one is done; the next older is asked.
           removed++
@@ -2934,6 +2951,7 @@ export class CrewSession {
           break
         }
         shareFailed ??= one
+        if (r === storedTree) break
       }
       out.removed += removed
       if (shareFailed) {
