@@ -2362,7 +2362,11 @@ page.
    proves nothing: the note stays.
 
    **Stopping or deleting a pin never takes off a danger tree the crew has
-   unless the person asked for the tree itself.** When a danger tree has
+   unless the person asked for the tree itself.** This holds for every note
+   the page makes today. With a note of an older shape (a danger tree
+   retyped and sent as a new version of the same mark, which the page no
+   longer sends, and a test pins that), two paths can still take the tree
+   off; they are listed for a later change. When a danger tree has
    been given another type here and then shared again (as a new share: the
    crew's tree stays), the pin has two shares. Two notes of a pin are one
    share when one replaces the other, directly or through others (a mark
