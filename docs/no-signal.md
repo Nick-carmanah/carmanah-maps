@@ -141,10 +141,14 @@ this is: the commit it was built from and that commit's date, e.g.
   holding data, or failed; only one still `loading` holds the note back,
   so a state MapLibre may add or rename later can't keep the note from
   being said. A tile it let go of and asks for again hasn't answered,
-  whatever happened to it before. A tile on its way for 20 s no longer
-  holds the note back: network tiles fail at the 8 s limit, but a read
-  from a saved area waits on the phone's storage with none. "No map" means
-  an own tile in view has failed (at any zoom) and nothing is drawn.
+  whatever happened to it before. Once another of the view's tiles has
+  failed, a tile on its way for 20 s (counted from when it was asked for
+  this time) no longer holds the note back: network tiles fail at the 8 s
+  limit, but a read from a saved area waits on the phone's storage with
+  none. "No map" means an own tile in view has failed (at any zoom) and
+  nothing is drawn: a tile drawn for one zoom stays a map when the same
+  server tile, asked for another, fails (past zoom 14, the one for 14
+  under the one for 15).
   MapLibre takes up a new view's tiles as it next draws, a frame after a
   move without animation has ended (Locate following, closing Go to after
   a preview, any move with Reduce Motion), so its list at `moveend` is
@@ -374,9 +378,16 @@ are those for the tiles in view.
 - Through a move the note stays while the ground at the centre has
   failed, even if new ground at the edges is still on its way and then
   comes (it is drawn, and that takes the note back).
-- A tile on its way for 20 s stops holding the note back, so on a server
-  that answers some tiles slowly and keeps the 8 s limit from running out,
-  the note can show while one of them is still coming.
+- Once another of the view's tiles has failed, a tile on its way for 20 s
+  stops holding the note back, so on a server that answers some tiles
+  slowly and keeps the 8 s limit from running out, the note can show while
+  one of them is still coming. With every tile on its way and none
+  failed, nothing is said however long it takes: that waits for a time
+  limit on saved-area reads.
+- In fast 3D travel these waits can follow one another, as each move asks
+  for new ground: in the review of this change, the longest stretch with
+  no note and nothing drawn was 18 to 21 s at 25 m/s, 30 to 40 s at
+  60 m/s, and up to 94 s when tiles took 12 to 19 s to fail.
 - Right after a move the note about the view before stays until MapLibre
   draws the new view: a frame, or, with the page in the background, until
   it is shown again.

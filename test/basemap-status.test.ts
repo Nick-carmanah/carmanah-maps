@@ -56,7 +56,8 @@ class FakeMap implements StatusMap {
   emit(type: string, e: object = {}) {
     // MapLibre's tile manager hears its source's tile errors before the map passes them on.
     const ev = e as { sourceId?: string; tile?: unknown }
-    if (type === 'error' && ev.sourceId === 'openmaptiles' && ev.tile) this.sourceErrored = true
+    // (Its `_sourceErrored = this._source.loaded()`: false when the description itself failed, or is still loading.)
+    if (type === 'error' && ev.sourceId === 'openmaptiles') this.sourceErrored = !!ev.tile && this.sourceReady
     for (const fn of [...(this.listeners.get(type) ?? [])]) fn(e as never)
   }
   /** How many tiles wide the view is, at its own zoom. */
@@ -72,8 +73,11 @@ class FakeMap implements StatusMap {
   getZoom() {
     return this.zoom
   }
+  /** The streets map's description (TileJSON) is loaded: MapLibre's `_source.loaded()`. */
+  sourceReady = true
   isSourceLoaded() {
     if (this.sourceErrored) return true
+    if (!this.sourceReady) return false
     if (!this.held) return this.sourceLoaded
     return !this.loading.openmaptiles?.length && !this.expired.openmaptiles?.length
   }
@@ -138,7 +142,8 @@ class FakeMap implements StatusMap {
         ...(source === 'openmaptiles' && held ? this.other : []).map((o) => id(o.state)(o.tile)),
       ]
       return {
-        getRenderableIds: () => ids.filter((i) => i.startsWith('loaded|')),
+        // As MapLibre: a tile being loaded again ('expired') counts as having data, even one that failed and has none.
+        getRenderableIds: () => ids.filter((i) => i.startsWith('loaded|') || i.startsWith('expired|')),
         getIds: held ? () => ids : undefined,
         getTileByID: (i: string) => {
           const [state, at] = i.split('|')
@@ -610,6 +615,112 @@ describe('"no map" is said only once every streets tile in view has answered', (
     expect(status.cover).toBe('blank')
   })
 
+  it('a tile asked for again after the map went away and came back starts its 20 s afresh: no note while it and others are still coming', async () => {
+    // A place whose map is drawn.
+    const home = { ...map.center }
+    map.held = { openmaptiles: [] }
+    map.drawn = map.own()
+    await fire('idle')
+    expect(status.cover).toBe('drawn')
+    // Off to A on a weak signal: its tiles on their way.
+    const away = { lng: -120, lat: 54.1 }
+    await jump({ center: away }, () => {
+      map.drawn = []
+      map.loading.openmaptiles = map.own()
+    })
+    await draw()
+    expect(status.cover).toBe('loading')
+    await wait(2000)
+    // Given up on: back home, drawn again from what MapLibre kept.
+    await jump({ center: home }, () => {
+      map.loading.openmaptiles = []
+      map.drawn = map.own()
+    })
+    await draw()
+    expect(status.cover).toBe('drawn')
+    await wait(30_000)
+    // A again: the same tiles asked for afresh; one fails at once, the others are still coming.
+    await jump({ center: away }, () => {
+      map.drawn = []
+      map.loading.openmaptiles = map.own()
+    })
+    await draw()
+    const said = coversFrom()
+    const [first] = map.loading.openmaptiles
+    await act(() => map.fail(first))
+    await wait(6000)
+    expect(status.cover).toBe('loading')
+    expect(said()).not.toContain('blank')
+  })
+
+  it('past zoom 14, the tile drawn for zoom 14 stays a map when the same server tile, asked for zoom 15, fails', async () => {
+    map.zoom = 14.3
+    const own = map.own().map((t) => ({ ...t, oz: 14 }))
+    expect(own[0].z).toBe(14)
+    map.held = { openmaptiles: [] }
+    map.drawn = [...own]
+    await fire('idle')
+    expect(status.cover).toBe('drawn')
+    // Signal lost; zoomed in a step: MapLibre asks for those server tiles drawn for 15, and keeps those for 14 on screen meanwhile.
+    await jump({ zoom: 15.3 }, () => (map.loading.openmaptiles = map.own().map((t) => ({ ...t, oz: 15 }))))
+    await draw()
+    for (const t of [...map.loading.openmaptiles]) await act(() => map.fail(t))
+    await wait(200)
+    expect(status.cover).toBe('drawn')
+  })
+
+  it('right after a move, what MapLibre holds is of the view before: from a drawn place back to where tiles failed, no note until it has drawn there, then none while they load', async () => {
+    const here = await failHere()
+    const home = { ...map.center }
+    // Off to B, whose map is drawn.
+    await jump({ center: { lng: -120, lat: 54.1 } }, () => {
+      map.held!.openmaptiles = []
+      map.drawn = map.own()
+    })
+    await draw()
+    expect(status.cover).toBe('drawn')
+    // Back to A at once: until MapLibre draws, it still holds B's tiles, all answered.
+    const said = coversFrom()
+    await jump({ center: home }, () => {
+      map.drawn = []
+      map.loading.openmaptiles = [...here]
+    })
+    await draw()
+    expect(status.cover).toBe('loading')
+    expect(said()).not.toContain('blank')
+  })
+
+  it('holding no streets tiles, MapLibre’s own word decides: no note while it says tiles are still to come (its description being loaded again)', async () => {
+    await failHere()
+    // Its description is loaded again ('dataloading', which ends sourceErrored), and it lets go of its tiles.
+    map.sourceReady = false
+    map.sourceErrored = false
+    await jump({ center: { lng: map.center.lng + 0.00002, lat: map.center.lat } }, () => (map.held!.openmaptiles = []))
+    await draw()
+    expect(map.isSourceLoaded()).toBe(false)
+    expect(status.cover).toBe('loading')
+  })
+
+  it('started again after going down where tiles had failed: no note once MapLibre draws, while it asks for them again', async () => {
+    const here = await failHere()
+    // Its description fails (no tile): down.
+    map.sourceReady = false
+    await fire('error', { sourceId: 'openmaptiles', error: noAnswer })
+    await wait(200)
+    expect(status.down).toBe(true)
+    await act(() => status.retry())
+    expect(map.setUrl).toHaveBeenCalledTimes(1)
+    // Its description comes; MapLibre asks for the view's tiles again as it next draws.
+    map.sourceReady = true
+    map.next = () => {
+      map.held!.openmaptiles = []
+      map.loading.openmaptiles = [...here]
+    }
+    await fire('sourcedata', { sourceId: 'openmaptiles', sourceDataType: 'metadata' })
+    await draw()
+    expect(status.cover).toBe('loading')
+  })
+
   describe('in 3D (terrain, or tilted past 60°), the view’s own tiles are at several zooms', () => {
     /**
      * The view's own tiles as MapLibre picks them by distance: the ground at
@@ -625,14 +736,14 @@ describe('"no map" is said only once every streets tile in view has answered', (
       return { centre, near, far, all: [centre, ...near, far] }
     }
 
-    it('one failed among others on their way: no note until every one has answered', async () => {
-      const { near, all } = tiles3D()
+    it('all failed but the far ground, at another zoom, still on its way: no note until it has answered', async () => {
+      const { centre, near, far, all } = tiles3D()
       map.held = { openmaptiles: [] }
       map.loading = { openmaptiles: [...all] }
-      await act(() => map.fail(near[0]))
+      for (const t of [centre, ...near]) await act(() => map.fail(t))
       await wait(200)
       expect(status.cover).toBe('loading')
-      for (const t of all.filter((t) => t !== near[0])) await act(() => map.fail(t))
+      await act(() => map.fail(far))
       await wait(200)
       expect(status.cover).toBe('blank')
     })
