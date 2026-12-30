@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { UserFeature } from '../lib/features'
 import { layerTree, subtreeIds, type Layer } from '../lib/layers'
-import type { ExportFormat, ExportOptions } from '../lib/export'
+import { exportSelection, type ExportFormat, type ExportOptions } from '../lib/export'
 import { qrSendFormatFor } from '../lib/qr/send'
 
 interface ExportSheetProps {
@@ -57,11 +57,11 @@ export default function ExportSheet({
       }
       return next
     })
-  const roots = tree.filter(({ layer }) => !layer.parentId || !chosen.has(layer.parentId))
-  const docName =
-    roots.filter(({ layer }) => chosen.has(layer.id)).length === 1
-      ? roots.find(({ layer }) => chosen.has(layer.id))!.layer.name
-      : 'Carmanah Maps export'
+  // What the file will hold: an empty layer ticked along goes nowhere, so it
+  // neither names the file nor turns a KML into a KMZ for Send by QR.
+  const going = exportSelection({ layers, features }, chosen)
+  const roots = going.tree.filter(({ depth }) => depth === 0)
+  const docName = roots.length === 1 ? roots[0].layer.name : 'Carmanah Maps export'
 
   return (
     <div className="feature-sheet export-sheet">
@@ -164,7 +164,7 @@ export default function ExportSheet({
               onClick={() =>
                 onSendByQr({
                   // KML is the small one; KMZ only when an imported icon has to travel as a picture.
-                  format: qrSendFormatFor([...layers.filter((l) => chosen.has(l.id)).map((l) => l.style), ...picked]),
+                  format: qrSendFormatFor([...going.layers.map((l) => l.style), ...picked]),
                   layerIds: [...chosen],
                   includePhotos: false,
                   tracksAsLines,

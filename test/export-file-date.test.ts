@@ -4,11 +4,31 @@
  * 29 December was named …-2026-12-30.kmz, the date in UTC.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildExport, localDay, type ExportOptions } from '../src/lib/export'
+import { buildExport, localDay, type ExportInput, type ExportOptions } from '../src/lib/export'
+import { newLayer } from '../src/lib/layers'
+
+// One pin: an export with nothing in it makes no file at all.
+const LAYER = newLayer('Placemarks')
+const INPUT: ExportInput = {
+  layers: [LAYER],
+  features: [
+    {
+      id: 'pin-1',
+      kind: 'pin',
+      name: 'Pump site',
+      notes: '',
+      color: '#e11d1d',
+      coordinates: [-121.3, 51.2],
+      layerId: LAYER.id,
+      createdAt: Date.parse('2026-12-29T17:00:00Z'),
+      updatedAt: Date.parse('2026-12-29T17:00:00Z'),
+    },
+  ],
+}
 
 const OPTS: ExportOptions = {
   format: 'csv',
-  layerIds: [],
+  layerIds: [LAYER.id],
   includePhotos: false,
   tracksAsLines: false,
   docName: 'Carmanah Maps export',
@@ -33,7 +53,7 @@ describe('export file names', () => {
     expect(evening.getDate(), 'the test runs in BC time').toBe(29)
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(evening)
-    const file = await buildExport({ layers: [], features: [] }, OPTS)
+    const file = await buildExport(INPUT, OPTS)
     expect(file.filename).toBe('carmanah-maps-export-2026-12-29.csv')
   })
 
@@ -43,7 +63,7 @@ describe('export file names', () => {
     expect(morning.getDate(), 'the test runs in Tokyo time').toBe(30)
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(morning)
-    const file = await buildExport({ layers: [], features: [] }, { ...OPTS, format: 'gpx' })
+    const file = await buildExport(INPUT, { ...OPTS, format: 'gpx' })
     expect(file.filename).toBe('carmanah-maps-export-2026-12-30.gpx')
   })
 

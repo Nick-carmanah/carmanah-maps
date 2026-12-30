@@ -93,7 +93,7 @@ function sendThroughPictures(name: string, mime: string, bytes: Uint8Array, maxV
 
 describe('send by QR, end to end', () => {
   it('a 5 KB layer file: export → codes → pictures (30 % lost, shuffled) → the same file → import', async () => {
-    const input = fieldModel(2)
+    const input = fieldModel(3)
     const exported = await exportBytes(input, 'kml')
     expect(exported.bytes.length).toBeGreaterThan(4500)
     expect(exported.bytes.length).toBeLessThan(5500)
@@ -109,8 +109,11 @@ describe('send by QR, end to end', () => {
     expect(read).toBeLessThanOrEqual(plan.count + 10)
 
     const imported = await parseImportedFile(file)
-    expect(imported.features.map((f) => f.name)).toEqual(input.features.map((f) => f.name))
-    expect(imported.layers.map((l) => l.name)).toEqual(['Division A', 'Hazards', 'Tracks'])
+    // (In layer order: the danger tree is in a sublayer, written after its parent's own.)
+    expect(imported.features.map((f) => f.name).sort()).toEqual(input.features.map((f) => f.name).sort())
+    // Tracks has nothing in it at this size: an empty layer stays on the phone it was on.
+    expect(input.layers.map((l) => l.name)).toEqual(['Division A', 'Hazards', 'Tracks'])
+    expect(imported.layers.map((l) => l.name)).toEqual(['Division A', 'Hazards'])
     const pump = imported.features.find((f) => f.name === 'Pump site 1')!
     expect(pump.attributes).toEqual([
       { k: 'Status', v: 'OK' },
@@ -176,7 +179,7 @@ describe('send by QR, end to end', () => {
   })
 
   it('at the default settings: a 5 KB file is five codes, a 30 KB file under twenty', async () => {
-    const small = await exportBytes(fieldModel(2), 'kml')
+    const small = await exportBytes(fieldModel(3), 'kml')
     const large = await exportBytes(fieldModel(30, 110), 'kml')
     const plan = (bytes: Uint8Array, name: string) => planTransfer(packFile(name, '', bytes).length, DEFAULT_VERSION)
     const a = plan(small.bytes, small.filename)
