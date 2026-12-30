@@ -112,13 +112,21 @@ export const NOT_KML = 'Not a valid KML file'
  *    set the document's base address, which the policy checks: every
  *    element named `base` is read under another name (KML and GPX have none);
  *  - a document type can declare entities that expand into markup after any
- *    check of the text: a file that declares one is refused, and a document
- *    type is dropped (KML and GPX need none).
+ *    check of the text: a file that declares one, or whose document type
+ *    has an internal part (`[…]`), is refused, and a plain document type is
+ *    dropped (KML and GPX need none).
  */
 export function parseXml(text: string, what: string): Document {
   if (/<!ENTITY/i.test(text)) throw new Error(`Not a valid ${what} file`)
+  // Read by position, never by a pattern that could look back: a crafted
+  // document type must not hold the page.
+  const doctype = text.indexOf('<!DOCTYPE')
+  if (doctype >= 0) {
+    const end = text.indexOf('>', doctype)
+    if (end < 0 || text.slice(doctype, end).includes('[')) throw new Error(`Not a valid ${what} file`)
+    text = text.slice(0, doctype) + text.slice(end + 1)
+  }
   const safe = text
-    .replace(/<!DOCTYPE\b(?:[^[>]|\[[\s\S]*?\])*>/g, '')
     .replace(/<(\/?)((?:[^\s<>/!?:"'=]+:)?)base(?=[\s/>])/g, '<$1$2carmanah-not-base')
   const dom = new DOMParser().parseFromString(safe, 'application/xml')
   if (dom.getElementsByTagName('parsererror').length) throw new Error(`Not a valid ${what} file`)
@@ -282,70 +290,16 @@ const GEOMETRY_NAMES = new Set(['Point', 'LineString', 'LinearRing', 'Polygon', 
 
 // ---------- Descriptions and photos ----------
 
-/**
- * Plain text from an HTML-ish description (KML, GPX, GeoJSON). The HTML is
- * never parsed into a document, not even an inert one: such a document takes
- * the page's Content-Security-Policy, and a `<base>` or a style in a file
- * would be checked against it. Tags are taken out by their shape, line
- * breaks kept, and character references decoded here. The result is only
- * ever shown as text.
- */
-export function htmlToText(html: string): string {
-  if (!/[<&]/.test(html)) return html.trim()
-  const text = decodeHtmlEntities(
-    html
-      // What a browser never shows as text, contents and all.
-      .replace(/<(script|style|template|title|textarea|iframe|noscript|noembed|noframes|xmp|object|svg|math)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
-      .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
-      .replace(/<br\b[^>]*>/gi, '\n')
-      .replace(/<\/(p|div|tr|li|h\d)\s*>/gi, '\n')
-      // Any other tag, quoted attribute values and all; a lone "<" stays text.
-      .replace(/<\/?[a-z][^>"']*(?:(?:"[^"]*"|'[^']*')[^>"']*)*>/gi, '')
-      .replace(/<![^>]*>/g, ''),
-  )
-  return text
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
-}
-
-/** HTML's names for U+00A0 to U+00FF, in order. */
-const LATIN1_NAMES =
-  'nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest ' +
-  'Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig ' +
-  'agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml'
-
-const NAMED_ENTITIES = new Map<string, number>([
-  ['amp', 38], ['lt', 60], ['gt', 62], ['quot', 34], ['apos', 39],
-  ['ensp', 0x2002], ['emsp', 0x2003], ['thinsp', 0x2009], ['ndash', 0x2013], ['mdash', 0x2014],
-  ['lsquo', 0x2018], ['rsquo', 0x2019], ['ldquo', 0x201c], ['rdquo', 0x201d], ['bull', 0x2022],
-  ['hellip', 0x2026], ['prime', 0x2032], ['Prime', 0x2033], ['euro', 0x20ac], ['trade', 0x2122],
-  ...LATIN1_NAMES.split(' ').map((name, i): [string, number] => [name, 0xa0 + i]),
-])
-
-/** `&amp;`, `&#233;`, `&#xE9;` and the names above, decoded; anything else left as written. */
-export function decodeHtmlEntities(text: string): string {
-  if (!text.includes('&')) return text
-  return text.replace(/&(#[xX][0-9a-fA-F]{1,6}|#\d{1,7}|[a-zA-Z][a-zA-Z0-9]{1,31});/g, (all, ref: string) => {
-    if (ref[0] !== '#') {
-      const code = NAMED_ENTITIES.get(ref)
-      return code === undefined ? all : String.fromCodePoint(code)
-    }
-    const code = ref[1] === 'x' || ref[1] === 'X' ? parseInt(ref.slice(2), 16) : parseInt(ref.slice(1), 10)
-    // As a browser does: nothing, a surrogate or past Unicode is the replacement character.
-    if (!code || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return '\ufffd'
-    return String.fromCodePoint(code)
-  })
-}
+// Descriptions as text, and the pictures they name: src/lib/html-text.ts.
+export { decodeHtmlEntities, htmlToText } from './html-text'
+import { htmlPictures, htmlToText } from './html-text'
 
 const IMAGE_EXT = /\.(jpe?g|png|gif|webp|heic|heif|bmp|tiff?)$/i
 
 /** <img src="…"> targets, plus bare image file names (some writers list them as text). */
 function imageRefs(html: string): string[] {
-  const out: string[] = []
-  for (const m of html.matchAll(/<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi)) out.push(m[1])
-  for (const tok of html.replace(/<[^>]+>/g, ' ').split(/\s+/)) if (IMAGE_EXT.test(tok)) out.push(tok)
-  return out
+  const { sources, words } = htmlPictures(html)
+  return [...sources, ...words.filter((word) => IMAGE_EXT.test(word))]
 }
 
 const MIME: Record<string, string> = {

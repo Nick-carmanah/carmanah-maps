@@ -25,7 +25,8 @@ import { parseCoordinate } from './coords'
 import { isPdfBytes, PDF_HEADER_WINDOW } from './pdf-sniff'
 import { isOwnCsvHeader, isOwnGpxCreator, symbolFromText, symbolKeyFromName } from './symbols'
 import { ANSWER_WAIT_MS, fetchWithin, netFailure } from './net'
-import { linkMayFetch } from './page-hosts'
+import { builtHosts, linkMayFetch } from './page-hosts'
+import type { PageHost } from './hosts'
 
 type Ctx = { fileName: string; url?: string }
 
@@ -498,6 +499,7 @@ export function linkSlow(url: string): string {
 export async function fetchFileFromUrl(url: string, opts: { onSlow?: () => void } = {}): Promise<File> {
   const refused = linkRefusal(url)
   if (refused) throw new Error(refused)
+  url = new URL(url.trim()).href
   let response: Response
   try {
     response = await fetchWithin(url, {}, { ms: LINK_WAIT_MS, strict: true, slowMs: ANSWER_WAIT_MS, onSlow: opts.onSlow })
@@ -527,26 +529,30 @@ export async function fetchFileFromUrl(url: string, opts: { onSlow?: () => void 
  * Why the page won't download from this link at all, before asking anything
  * of the network; null when it may. A link comes from a QR code, a `?kml=`
  * address or someone's typing, so it can be anything: only a whole https
- * address (plain http could be changed on its way), and only from a host
- * this build's list lets links use (src/lib/hosts.ts: in the crew app, its
- * own map hosts; on the website, any https website). Never `javascript:`,
- * `data:`, `blob:`, `file:` or an address relative to the page.
+ * address (plain http could be changed on its way), written plainly (no user
+ * name, no backslash, no spaces or control characters inside it, no encoded
+ * slash in its path), and only from a host this build's list lets links use
+ * (src/lib/hosts.ts: in the crew app, its own map hosts; on the website, any
+ * https website). Never `javascript:`, `data:`, `blob:`, `file:` or an
+ * address relative to the page.
  */
-export function linkRefusal(url: string): string | null {
+export function linkRefusal(url: string, hosts: readonly PageHost[] = builtHosts()): string | null {
+  const notALink = "That isn't a web link: a map can only be downloaded from an address that starts with https://."
+  const written = url.trim()
+  // What a browser would quietly drop or turn round (tabs, line breaks, a backslash) is not taken at all.
+  if (/[\u0000-\u0020\u007f\\]/.test(written)) return notALink
   let u: URL
   try {
-    u = new URL(url)
+    u = new URL(written)
   } catch {
-    return "That isn't a web link: a map can only be downloaded from an address that starts with https://."
+    return notALink
   }
   if (u.protocol === 'http:') {
     return "That link isn't secure (it starts with http://, not https://), so the app won't download from it. Ask for an https link, or save the file and use Import."
   }
-  if (u.protocol !== 'https:') {
-    return "That isn't a web link: a map can only be downloaded from an address that starts with https://."
-  }
-  if (!linkMayFetch(url)) {
-    return `The crew app doesn't download maps from ${hostName(url)}. Open the link in your phone's browser, save the file, then use Import.`
+  if (u.protocol !== 'https:' || u.username || u.password || /%(2f|5c)/i.test(u.pathname)) return notALink
+  if (!linkMayFetch(u.href, hosts)) {
+    return `The crew app doesn't download maps from ${hostName(u.href)}. Open the link in your phone's browser, save the file, then use Import.`
   }
   return null
 }

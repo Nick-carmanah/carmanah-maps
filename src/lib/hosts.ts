@@ -137,7 +137,7 @@ export function pageHosts(settings: HostSettings, { embedded = false }: { embedd
   }
   if (!embedded) {
     // The website: a link or QR code may point at a map file on any website
-    // that lets apps download it. It shares its address with nothing private.
+    // that lets apps download it.
     add({ source: 'https:', for: 'Links and QR codes (website only): a map file from any https website', from: 'website', links: true })
   } else {
     for (const link of listOf(settings.CARMANAH_MAPS_LINK_HOSTS)) {

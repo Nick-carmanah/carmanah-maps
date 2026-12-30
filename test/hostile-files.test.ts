@@ -33,6 +33,7 @@ import { fetchFileFromUrl, linkRefusal, parseImportedFile } from '../src/lib/imp
 import { decodeHtmlEntities, htmlToText } from '../src/lib/kml'
 import type { ImportResult } from '../src/lib/layers'
 import { pageHosts, listAllows } from '../src/lib/hosts'
+import { linkMayFetch } from '../src/lib/page-hosts'
 import { packFile, unpackFile } from '../src/lib/qr/transfer'
 import { firePopupNode, liveFirePopupContent } from '../src/map/fire-popup'
 import { ATTACKER, BIDI, craftedFiles, hostileKml, hostileMarkup, NAME, PWNED, type CraftedFile } from './fixtures/hostile-files'
@@ -272,6 +273,58 @@ describe('a description written in HTML', () => {
   })
 })
 
+describe('a file made to be slow to read', () => {
+  /** Run `work` and say how long it took, in ms. */
+  const timed = async (work: () => unknown) => {
+    const start = performance.now()
+    await work()
+    return performance.now() - start
+  }
+
+  it('a document type full of bracket pairs is refused at once', async () => {
+    const { parseXml } = await import('../src/lib/kml')
+    for (const pairs of [24, 28, 60, 5000]) {
+      const kml = `<!DOCTYPE k ${'[]'.repeat(pairs)}[ ><kml/>`
+      expect(await timed(() => expect(() => parseXml(kml, 'KML')).toThrow('Not a valid KML file')), `${pairs} pairs`).toBeLessThan(200)
+    }
+    const file = new File([`<?xml version="1.0"?><!DOCTYPE kml ${'[]'.repeat(60)}[ ><kml xmlns="http://www.opengis.net/kml/2.2"/>`], 'slow.kml')
+    expect(await timed(() => parseImportedFile(file).catch(() => null))).toBeLessThan(1000)
+  })
+
+  it('descriptions of half-written tags, quotes, comments and spaces are read in a time that grows with their length only', async () => {
+    const shapes = [
+      '<a "'.repeat(40_000),
+      '<a'.repeat(40_000),
+      '<a b="'.repeat(40_000),
+      "<a b='x".repeat(40_000),
+      '<img src="'.repeat(40_000),
+      '<img src=x '.repeat(40_000),
+      '<script>'.repeat(40_000),
+      '<style>x</styl'.repeat(20_000),
+      '<!--'.repeat(40_000),
+      '<!'.repeat(80_000),
+      '</'.repeat(80_000),
+      '</a'.repeat(60_000),
+      '&#'.repeat(80_000),
+      '&amp'.repeat(40_000),
+      `${' '.repeat(200_000)}x`,
+      `${'\t \t'.repeat(60_000)}\n`,
+      '<br>'.repeat(40_000),
+    ]
+    for (const html of shapes) {
+      expect(await timed(() => htmlToText(html)), JSON.stringify(html.slice(0, 12))).toBeLessThan(500)
+    }
+    // Through the whole KML reader too, where the description is also searched for pictures.
+    for (const html of shapes.slice(0, 6)) {
+      const kml = `<kml xmlns="http://www.opengis.net/kml/2.2"><Placemark><name>x</name><description>${cdataOf(html)}</description><Point><coordinates>-123.37,48.43</coordinates></Point></Placemark></kml>`
+      expect(await timed(() => parseImportedFile(new File([kml], 'slow.kml'))), JSON.stringify(html.slice(0, 12))).toBeLessThan(2000)
+    }
+  })
+})
+
+/** Text as a CDATA section. */
+const cdataOf = (s: string) => `<![CDATA[${s.replace(/]]>/g, ']]]]><![CDATA[>')}]]>`
+
 describe('the XML of a KML or GPX file', () => {
   it('never sets a base address and never expands an entity into markup', async () => {
     const { parseXml } = await import('../src/lib/kml')
@@ -348,12 +401,73 @@ describe('links the page downloads a map from', () => {
       'file:///etc/passwd',
       `http://${ATTACKER}/map.kml`,
       '/maps/index.html',
-      '../crew/secret.json',
+      '../other/file.json',
       'precache-manifest.json',
     ]) {
       expect(linkRefusal(url), url).not.toBeNull()
     }
     expect(linkRefusal('https://example.test/fire/K61067.kmz')).toBeNull()
+  })
+
+  // The crew app's build: links only from its bucket and one folder it adds.
+  const crew = pageHosts({ VITE_PACKS_URL: 'https://bucket.example.test/', CARMANAH_MAPS_LINK_HOSTS: 'https://qr.example.test/fires/' }, { embedded: true })
+
+  it('in the crew app, downloads from its bucket and the folder it adds, written plainly', () => {
+    for (const url of [
+      'https://bucket.example.test/fires/K10001.kmz',
+      'https://qr.example.test/fires/K10001.kml',
+      'https://QR.Example.TEST/fires/K10001.kml',
+      '  https://qr.example.test/fires/K10001.kml\n',
+      'https://qr.example.test/fires/sub/K10001.kml?v=2#top',
+    ]) {
+      expect(linkRefusal(url, crew), url).toBeNull()
+    }
+  })
+
+  it('in the crew app, refuses every other address however it is written, before asking anything', () => {
+    for (const url of [
+      'https://elsewhere.example.test/fires/K10001.kml',
+      // A user name that names the allowed host, or sits in front of it.
+      'https://qr.example.test@elsewhere.example.test/fires/x.kml',
+      'https://elsewhere.example.test@qr.example.test/fires/x.kml',
+      'https://user:pass@qr.example.test/fires/x.kml',
+      // Backslashes, which a browser reads as slashes.
+      'https:\\\\elsewhere.example.test\\fires\\x.kml',
+      'https://qr.example.test\\@elsewhere.example.test/fires/x.kml',
+      'https:/\\elsewhere.example.test/x.kml',
+      // Tabs and line breaks inside, which a browser drops.
+      'https://qr.exa\tmple.test/fires/x.kml',
+      'https://qr.example.test/fi\nres/x.kml',
+      'https://elsewhere\r.example.test/fires/x.kml',
+      // A trailing dot, another port, no scheme.
+      'https://qr.example.test./fires/x.kml',
+      'https://qr.example.test:8443/fires/x.kml',
+      '//elsewhere.example.test/fires/x.kml',
+      // Out of the folder, plainly or encoded.
+      'https://qr.example.test/fires/../other.kml',
+      'https://qr.example.test/fires/%2e%2e/other.kml',
+      'https://qr.example.test/fires/%2E%2E/other.kml',
+      'https://qr.example.test/fires/..%2fother.kml',
+      'https://qr.example.test/fires/..%2Fother.kml',
+      'https://qr.example.test/fires/..%5cother.kml',
+      'https://qr.example.test/firesx/other.kml',
+      'https://qr.example.test/other.kml',
+      // A look-alike letter (Cyrillic a), and hosts that only start or end the same.
+      'https://qr.ex\u0430mple.test/fires/x.kml',
+      'https://qr.example.test.elsewhere.example/fires/x.kml',
+      'https://evilqr.example.test/fires/x.kml',
+      'https://qr.example.testx/fires/x.kml',
+      'https://bucket.example.test.attacker.invalid/x.kml',
+      'http://qr.example.test/fires/x.kml',
+      'ftp://qr.example.test/fires/x.kml',
+    ]) {
+      expect(linkRefusal(url, crew), JSON.stringify(url)).not.toBeNull()
+    }
+    expect(linkMayFetch('https://elsewhere.example.test/x.kml', crew)).toBe(false)
+    expect(linkMayFetch('https://qr.example.test/fires/x.kml', crew)).toBe(true)
+    // Hosts that are on the list but not for links: the map tiles.
+    expect(linkMayFetch('https://tiles.openfreemap.org/planet', crew)).toBe(false)
+    expect(linkRefusal('https://tiles.openfreemap.org/planet', crew)).not.toBeNull()
   })
 
   it('a refused link is never asked for', async () => {

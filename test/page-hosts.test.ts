@@ -7,6 +7,9 @@
  * the list nor among the addresses the page never fetches (credit links,
  * XML namespaces, what the daily job alone fetches). A new `fetch('https://…')`
  * to a host that isn't on the list fails here before it fails on a phone.
+ * It reads addresses written out whole: one put together from pieces at run
+ * time (a host in one string, its path in another) isn't seen here, and is
+ * refused by the page's policy instead (scripts/policy-run finds that).
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
@@ -97,6 +100,50 @@ describe('every address written in src/', () => {
     expect(found.filter((f) => f.url.includes('elevation-tiles-prod')).every((f) => f.url.startsWith(TERRAIN_TILES))).toBe(true)
     // The phone never fetches NASA FIRMS itself: only the daily job does.
     expect(heatSource.phoneFetch).toBe(false)
+  })
+})
+
+describe('what turns text into markup, in src/', () => {
+  /** Every place in src/ that writes markup from a string, as file: what. */
+  const sinks = sources().flatMap((path) => {
+    const file = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true, path.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+    const out: string[] = []
+    const visit = (node: ts.Node) => {
+      const name = ts.isPropertyAccessExpression(node) ? node.name.text : ts.isJsxAttribute(node) ? node.name.getText(file) : ts.isIdentifier(node) && ts.isPropertyAssignment(node.parent) && node.parent.name === node ? node.text : ''
+      if (/^(setHTML|innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|srcdoc|dangerouslySetInnerHTML|write|writeln|parseFromString)$/.test(name)) {
+        if (name === 'write' || name === 'writeln') {
+          if (ts.isPropertyAccessExpression(node) && node.expression.getText(file) === 'document') out.push(`${relative(ROOT, path)}: document.${name}`)
+        } else if (name === 'parseFromString') {
+          const call = node.parent
+          const kind = ts.isCallExpression(call) ? call.arguments[1]?.getText(file) : ''
+          out.push(`${relative(ROOT, path)}: parseFromString ${kind}`)
+        } else out.push(`${relative(ROOT, path)}: ${name}`)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(file)
+    return out
+  })
+
+  it('is only these, each writing the app\u2019s own constants (or reading XML), never text from a file', () => {
+    expect(sinks.sort()).toEqual(
+      [
+        // A plain pin in a colour checked against #hex, and a field symbol drawn from the symbol set's own constants.
+        'src/components/SymbolIcon.tsx: dangerouslySetInnerHTML',
+        'src/components/SymbolIcon.tsx: dangerouslySetInnerHTML',
+        // The compass needle and its north mark: fixed SVG.
+        'src/map/compass-control.ts: innerHTML',
+        'src/map/compass-control.ts: innerHTML',
+        // KML and GPX read as XML (parseXml), never as HTML.
+        "src/lib/kml.ts: parseFromString 'application/xml'",
+      ].sort(),
+    )
+  })
+
+  it('has no MapLibre popup made from a string: a live fire\u2019s is built from text nodes', () => {
+    expect(sinks.filter((s) => s.endsWith('setHTML'))).toEqual([])
+    const mapView = readFileSync(join(ROOT, 'src/map/MapView.tsx'), 'utf8')
+    expect(mapView).toContain('.setDOMContent(firePopupNode(liveFirePopupContent(')
   })
 })
 
@@ -195,7 +242,7 @@ describe('the policy', () => {
     expect(directives.get('object-src')).toEqual(["'none'"])
     expect(directives.get('base-uri')).toEqual(["'self'"])
     expect(directives.get('style-src')).toEqual(["'self'"])
-    expect(directives.get('connect-src')).toEqual(["'self'", ...hosts.map((h) => h.source)])
+    expect(directives.get('connect-src')).toEqual(["'self'", 'blob:', ...hosts.map((h) => h.source)])
   })
 
   it('goes first in <head>, after <meta charset> and above every script, with the hash of each inline script', () => {

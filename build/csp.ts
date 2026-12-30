@@ -9,12 +9,13 @@
  *  - scripts: the page's own files ('self', which covers the crew app's
  *    /capacitor.js and /crew-share.js on the same address) and the inline
  *    scripts in <head> by their sha256, read from the finished page. No
- *    'unsafe-inline', no 'unsafe-eval', no WebAssembly;
+ *    'unsafe-inline', no 'unsafe-eval', no WebAssembly on the page;
  *  - styles: the page's own stylesheets only. Styles set from code (CSSOM)
  *    are not inline styles; nothing writes `style="…"` markup;
  *  - images: own files, and data: and blob: (map icons, photos, imported
  *    pictures, pages of a PDF, all made on the phone);
- *  - connect-src: own files and the list in src/lib/hosts.ts, nothing else;
+ *  - connect-src: own files, blob: addresses (made by the page itself, as
+ *    when another app hands over a file), and the list in src/lib/hosts.ts;
  *  - workers: own files (the PDF reader) and blob: (MapLibre makes its map
  *    workers from its own code in memory). child-src says the same for
  *    Safari before 15.5, which reads workers from it;
@@ -54,7 +55,8 @@ export function policyDirectives({ hosts, inlineScripts }: PolicyInput): [string
     ['style-src', ["'self'"]],
     ['img-src', ["'self'", 'data:', 'blob:']],
     ['font-src', ["'self'"]],
-    ['connect-src', ["'self'", ...hosts.map((h) => h.source)]],
+    // blob: is the page's own memory (a file handed over by another app may come as one: src/lib/receive-files.ts).
+    ['connect-src', ["'self'", 'blob:', ...hosts.map((h) => h.source)]],
     ['worker-src', ["'self'", 'blob:']],
     ['child-src', ["'self'", 'blob:']],
     ['frame-src', ["'none'"]],

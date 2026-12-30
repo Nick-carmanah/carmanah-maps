@@ -73,7 +73,11 @@ export async function launch({ port = 9300 + (process.pid % 600) } = {}): Promis
       await sleep(150)
     }
   }
-  if (!version) throw new Error('Chrome did not start')
+  if (!version) {
+    chrome.kill('SIGKILL')
+    rmSync(profile, { recursive: true, force: true })
+    throw new Error('Chrome did not start')
+  }
   const ws = new WebSocket(version.webSocketDebuggerUrl)
   await new Promise((resolve, reject) => {
     ws.onopen = resolve
@@ -116,9 +120,10 @@ export async function launch({ port = 9300 + (process.pid % 600) } = {}): Promis
       return page
     },
     async close() {
-      await send('Browser.close').catch(() => {})
+      await Promise.race([send('Browser.close').catch(() => {}), sleep(3000)])
       chrome.kill()
       await sleep(300)
+      if (chrome.exitCode === null && chrome.signalCode === null) chrome.kill('SIGKILL')
       rmSync(profile, { recursive: true, force: true })
     },
   }

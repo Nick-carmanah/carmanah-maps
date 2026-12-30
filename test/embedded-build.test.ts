@@ -163,7 +163,7 @@ describe('the page\u2019s Content-Security-Policy (build/csp.ts)', () => {
     expect(manifest.contentSecurityPolicy).not.toMatch(/unsafe-|wasm|blob:[^;]*;\s*style|\*/)
     expect(manifest.contentSecurityPolicy).toContain("object-src 'none'")
     expect(manifest.contentSecurityPolicy).toContain("base-uri 'self'")
-    expect(manifest.contentSecurityPolicy).toContain(`connect-src 'self' ${manifest.hosts.map((h) => h.source).join(' ')};`)
+    expect(manifest.contentSecurityPolicy).toContain(`connect-src 'self' blob: ${manifest.hosts.map((h) => h.source).join(' ')};`)
   })
 
   it('has no inline style in index.html (the policy would refuse it; the run in scripts/policy-run checks the rest)', () => {

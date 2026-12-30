@@ -410,7 +410,7 @@ export default function MapView({
   useEffect(() => {
     if (!containerRef.current) return
     // Offline packs first, then the network (src/lib/packs/protocol.ts).
-    fillInMapWorkers(maplibregl)
+    fillInMapWorkers(maplibregl, (m) => onNotifyRef.current(m, true))
     registerPackProtocol(maplibregl)
     // Every other outside tile, within the app's time limit (src/lib/outside-tiles.ts).
     registerNetProtocol(maplibregl)

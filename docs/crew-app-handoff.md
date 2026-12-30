@@ -121,8 +121,12 @@ code as the public website. Outside scripts: none. The page loads only its own
 files, `/capacitor.js`, and, when your hand-off says `"crewShare": 1`, your
 own `/crew-share.js` (§16). At run time it fetches map tiles, terrain, satellite
 imagery and live fire data from public map services, as the website does:
-exactly the hosts in the manifest's `hosts` (§3), and nothing else, because
-its policy (§7 item 9) refuses the rest.
+the hosts in the manifest's `hosts` (§3). The page's policy (§7 item 9)
+refuses any other address for the page and its map workers. Two limits of
+any such policy: the PDF reader's worker is a file of its own, which the
+page's tag doesn't govern (it reads only the file it is handed and fetches
+nothing), and where a listed host redirects a request, browsers check only
+the host of the new address, not the folder.
 Never cache satellite tiles (`server.arcgisonline.com`) in the crew app's
 service worker: Esri's terms don't allow keeping them offline outside Esri
 software. Without signal the page shows streets instead.
@@ -181,9 +185,9 @@ its `path`.
   `src/lib/hosts.ts`, the same one the policy's `connect-src` is made from.
 - `contentSecurityPolicy`: the page's policy, exactly as written in its
   `<meta>` tag (§7 item 9). A server that sends headers may send the same
-  policy as a `Content-Security-Policy` header too; it adds nothing the tag
-  doesn't already do, apart from `frame-ancestors`, which only a header can
-  carry.
+  policy as a `Content-Security-Policy` header too. A header can also carry
+  what a tag can't: `frame-ancestors`, `sandbox`, and where to send reports
+  (`report-uri`, `report-to`). Neither limits where the page navigates.
 - The manifest has no timestamps. The same source gives the same manifest.
 
 The generator script can be this small (CommonJS, like the crew app's
@@ -501,20 +505,20 @@ the compass button or on Go/Start. To check in the store app:
    (`build/csp.ts`) into `index.html` as
    `<meta http-equiv="Content-Security-Policy">`, the first tag in `<head>`
    after `<meta charset>` and above every script, `/capacitor.js`
-   included. Inside the store app no response header can carry a policy,
-   so the tag is what holds; please don't rewrite it (item 2: its bytes
-   are in the manifest). It allows:
+   included. The policy is the page's own, in its own file; please don't
+   rewrite it (item 2: its bytes are in the manifest). It allows:
    - scripts from the page's own address only (`'self'`, which covers
      `/capacitor.js` and `/crew-share.js`: they are the only scripts the
      page loads from outside `/maps/`, and a test of the build keeps it
      so, §16.7), and the two inline scripts in `<head>` by their sha256
      (`inlineScripts`). No `'unsafe-inline'`, no `'unsafe-eval'`, no
-     WebAssembly, no `blob:` scripts;
+     WebAssembly on the page, no `blob:` scripts;
    - styles from the page's own stylesheets only: no inline styles;
    - images from its own files, `data:` and `blob:` (map icons, photos and
      pictures from imported files, pages of a PDF: all made on the phone);
-   - `connect-src`: its own address and the manifest's `hosts` (§3), and
-     nothing else;
+   - `connect-src`: its own address, `blob:` addresses (made by the page
+     itself, as when another app hands over a file, §11), and the
+     manifest's `hosts` (§3);
    - workers from its own files (the PDF reader) and `blob:` (MapLibre
      starts its map workers from its own code in memory); `child-src` says
      the same for Safari before 15.5. The map workers take the page's
@@ -2657,14 +2661,24 @@ a feed says, it reaches the page as text and nothing else:
 - **Addresses** in a file (an icon's link, a network link, a ground
   overlay, a link in a description or an attribute) are never fetched and
   never made into a link. The only links the page makes from data are
-  `tel:` links built from the digits of a phone number.
+  `tel:` links built from the digits of a phone number, and the map
+  credits: those come from the app itself, from OpenFreeMap's tile list
+  and from our own satellite file, never from an imported file, and
+  MapLibre's own sanitiser keeps only `http`, `https` and `mailto` links
+  in them.
 - **A link, a fire's QR code or a `?kml=` link** downloads a map file only
   from a whole https address on a host the build's list allows for links
-  (§1, `CARMANAH_MAPS_LINK_HOSTS`); `javascript:`, `data:`, `blob:`,
-  `file:`, plain `http:` and addresses on the page's own address are
+  (§1, `CARMANAH_MAPS_LINK_HOSTS`), written plainly: `javascript:`,
+  `data:`, `blob:`, `file:`, plain `http:`, a user name, a backslash,
+  spaces or control characters inside it, an encoded slash in its path,
+  and addresses relative to the page are
   refused before anything is asked.
-- **The XML of a KML or GPX file** may not declare entities, and nothing in
-  it can set the parsed document's address.
+- **The XML of a KML or GPX file** may not declare entities or carry an
+  internal document type, and nothing in it can set the parsed document's
+  address.
+- **Turning a description into text, and the checks made before a file's
+  XML is parsed,** take time in step with its length, whatever it holds:
+  half-written tags or a crafted document type can't hold the page.
 
 What holds it, in the repo: `test/hostile-files.test.ts` imports crafted
 files (script tags, event-handler attributes, `javascript:` and `data:`
@@ -2675,4 +2689,5 @@ layer sheet and the icons, and fails if anything of them becomes an
 element, an event handler, an address, a style, a fetch or a script. The
 same files go through both built pages in headless Chrome in
 `npm run policy:run` (§7 item 9), with the page's policy on and its
-violations counted.
+violations counted; there the whole page is checked after each import,
+messages, My Maps and the map credits included.

@@ -367,6 +367,27 @@ async function runBuild(browser: Browser, kind: 'embedded' | 'website', dir: str
     return kind === 'embedded' ? 'downloaded from the link host; the other website never asked' : 'downloaded from the link host'
   })
 
+  await step(steps, 'a file handed over by another app: by a blob: address and as bytes', async () => {
+    await toMap(page)
+    const results = await page.eval(
+      async (kml: string) => {
+        const api = (window as any).carmanahMaps
+        if (!api?.importFiles) throw new Error('window.carmanahMaps.importFiles is missing')
+        const byAddress = await api.importFiles([{ url: URL.createObjectURL(new Blob([kml], { type: 'application/vnd.google-earth.kml+xml' })), name: 'Handed over by address.kml' }])
+        const byBytes = await api.importFiles([{ bytes: new TextEncoder().encode(kml), name: 'Handed over as bytes.kml' }])
+        return { byAddress, byBytes }
+      },
+      hostileKml('handed-over'),
+    )
+    for (const [how, r] of Object.entries(results) as [string, { accepted: string[]; rejected: { reason: string }[] }][]) {
+      if (r.accepted.length !== 1) throw new Error(`${how}: ${JSON.stringify(r.rejected)}`)
+    }
+    await sleep(1500)
+    const made = await page.eval(MADE_FROM_FILES)
+    if (made.length) throw new Error(made.join('; '))
+    return 'both imported'
+  })
+
   await step(steps, 'send this area as a map (a GeoPDF made on the phone)', async () => {
     await toMap(page)
     await page.click('[data-ctl=bar-more]')
@@ -446,6 +467,23 @@ async function runBuild(browser: Browser, kind: 'embedded' | 'website', dir: str
 
 const out = mkdtempSync(join(tmpdir(), 'carmanah-policy-builds-'))
 let browser: Browser | undefined
+// However the run ends (Ctrl-C, a kill, an error thrown where no try can catch
+// it), Chrome is closed and the temporary folders go with it.
+let cleaning: Promise<void> | null = null
+const cleanUp = () =>
+  (cleaning ??= (async () => {
+    await browser?.close().catch(() => {})
+    rmSync(out, { recursive: true, force: true })
+  })())
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+  process.once(signal, () => void cleanUp().finally(() => process.exit(130)))
+}
+for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
+  process.once(event, (err: unknown) => {
+    console.error(err)
+    void cleanUp().finally(() => process.exit(1))
+  })
+}
 try {
   for (const kind of which as ('embedded' | 'website')[]) {
     console.log(`Building ${kind}…`)
@@ -454,8 +492,7 @@ try {
   browser = await launch()
   for (const kind of which as ('embedded' | 'website')[]) await runBuild(browser, kind, join(out, kind))
 } finally {
-  await browser?.close()
-  rmSync(out, { recursive: true, force: true })
+  await cleanUp()
 }
 
 let failed = false
