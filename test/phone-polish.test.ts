@@ -171,8 +171,8 @@ describe('the "not saved" note on the map', () => {
     expect(wordsSpill(null)).toBe(false)
   })
 
-  it('keeps off the coordinate bar, the map’s buttons, the recording banner and the navigation panel', () => {
-    for (const what of ['.coord-bar', '.map-rail.right > *', '.track-chip', '.nav-panel']) expect(NOTE_KEEPS_OFF).toContain(what)
+  it('keeps off the coordinate bar, the map’s buttons, the recording banner, the navigation panel and the search sheet', () => {
+    for (const what of ['.coord-bar', '.map-rail.right > *', '.track-chip', '.nav-panel', '.coord-sheet']) expect(NOTE_KEEPS_OFF).toContain(what)
   })
 
   it('a waiting note is unseen: phone-ui.css hides it', async () => {
@@ -183,7 +183,7 @@ describe('the "not saved" note on the map', () => {
     expect(css.slice(at, css.indexOf('}', at))).toMatch(/visibility:\s*hidden/)
   })
 
-  it('on the page: waits while something lifts it near the crosshair or lies over it, says so, and comes back when it goes', async () => {
+  it('on the page: waits while something lifts it near the crosshair or lies over it (moved or not), says so, and comes back when it goes', async () => {
     const boxes = new Map<string, ScreenBox>()
     const real = Element.prototype.getBoundingClientRect
     Element.prototype.getBoundingClientRect = function (this: Element) {
@@ -236,6 +236,44 @@ describe('the "not saved" note on the map', () => {
       await act(async () => void (await new Promise((r) => setTimeout(r, 20))))
       expect(slot().classList.contains('waits')).toBe(false)
 
+      const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))))
+      const top = document.documentElement
+      // The banner up and clear of it; then the navigation panel above grows (a line
+      // for a weak fix) and the banner moves down over the note without changing size
+      // (NavPanel.tsx moves it by a variable on the root). Nothing changed size and
+      // nothing came or went, yet it waits at once.
+      host.querySelector('.app')!.appendChild(banner)
+      boxes.set('track-chip', box(8, 213, 248, 300))
+      await settle()
+      expect(slot().classList.contains('waits')).toBe(false)
+      boxes.set('track-chip', box(8, 300, 248, 387))
+      await act(async () => top.style.setProperty('--nav-panel-bottom', '306px'))
+      expect(slot().classList.contains('waits')).toBe(true)
+      expect(waits.at(-1)).toBe(true)
+      // The panel shrinks again: the banner back up, the note back.
+      boxes.set('track-chip', box(8, 213, 248, 300))
+      await act(async () => top.style.setProperty('--nav-panel-bottom', '219px'))
+      expect(slot().classList.contains('waits')).toBe(false)
+      banner.remove()
+      boxes.delete('track-chip')
+      await settle()
+
+      // "Go to a position" opens above it, clear; the keyboard goes down and the
+      // sheet moves over it (src/lib/keyboard-fit.ts: the root's class): it waits.
+      const sheet = host.querySelector('.app')!.appendChild(document.createElement('div'))
+      sheet.className = 'coord-sheet'
+      top.classList.add('keyboard-open')
+      boxes.set('coord-sheet', box(0, 0, 375, 300))
+      await settle()
+      expect(slot().classList.contains('waits')).toBe(false)
+      boxes.set('coord-sheet', box(0, 61, 375, 430))
+      await act(async () => void top.classList.remove('keyboard-open'))
+      expect(slot().classList.contains('waits')).toBe(true)
+      sheet.remove()
+      boxes.delete('coord-sheet')
+      await settle()
+      expect(slot().classList.contains('waits')).toBe(false)
+
       // A word too wide for its box: it waits.
       const text = stage.querySelector('.map-hint-text')!
       Object.defineProperty(text, 'scrollWidth', { value: 130, configurable: true })
@@ -247,6 +285,8 @@ describe('the "not saved" note on the map', () => {
       expect(waits.at(-1)).toBe(false)
     } finally {
       Element.prototype.getBoundingClientRect = real
+      document.documentElement.style.removeProperty('--nav-panel-bottom')
+      document.documentElement.classList.remove('keyboard-open')
       vi.unstubAllGlobals()
       vi.stubGlobal('ResizeObserver', Watcher)
     }

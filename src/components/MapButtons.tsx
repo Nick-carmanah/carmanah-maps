@@ -77,9 +77,9 @@ function MapButton({
  * column (landscape, a tool open below) it wraps into two; nothing ever
  * overlaps (phone-ui.css). A quiet note (`note`, the "not saved" line) lies
  * over the scale bar, beside the buttons, so coming or going it moves none of
- * them; it waits while it would come near the crosshair or its words don't
- * fit (src/lib/map-note.ts). The tools themselves are on the bar under the
- * map (ToolBar.tsx).
+ * them; it waits while it would come near the crosshair, lie over or under
+ * something else on the map, or its words don't fit (src/lib/map-note.ts).
+ * The tools themselves are on the bar under the map (ToolBar.tsx).
  */
 export default function MapButtons({
   map,
@@ -131,9 +131,9 @@ export default function MapButtons({
   // the crosshair, its words and buttons inside it, over or under nothing
   // else on the map), else it waits in its place, unseen. Checked whenever
   // the map, its column, the credits and scale under it, the note, or what
-  // it keeps off change size, and when one of those comes or goes. The class
-  // is set here, not through React, so the note is never drawn in a frame
-  // where it doesn't fit.
+  // it keeps off change size; when one of those comes or goes; and when one
+  // moves without changing size (below). The class is set here, not through
+  // React, so the note is never drawn in a frame where it doesn't fit.
   const leftRef = useRef<HTMLDivElement>(null)
   const noteRef = useRef<HTMLDivElement>(null)
   const onWaitsRef = useRef(onNoteWaits)
@@ -184,10 +184,18 @@ export default function MapButtons({
       })
     })
     changed.observe(page, { childList: true, subtree: true })
+    // Something on the map moved without changing size: the recording banner
+    // hangs under the navigation panel by a variable on the root
+    // (--nav-panel-bottom, NavPanel.tsx), and the search sheet follows the
+    // keyboard by others (--visible-top, and the root's keyboard classes,
+    // src/lib/keyboard-fit.ts). Check at once, before the next frame is drawn.
+    const moved = new MutationObserver(() => check())
+    moved.observe(left.ownerDocument.documentElement, { attributes: true, attributeFilter: ['style', 'class'] })
     watch()
     check()
     return () => {
       changed.disconnect()
+      moved.disconnect()
       watcher.disconnect()
       cancelAnimationFrame(frame)
       if (waits) onWaitsRef.current?.(false)

@@ -5,7 +5,8 @@
  * what is under it can lift it (a list docked under the map shortens the map,
  * the map credits open above the scale bar, a phone on its side has little
  * height), and other things lie on the map too (the coordinate bar, the
- * recording banner, the navigation panel, the map's buttons). It shows only
+ * recording banner, the navigation panel, the search sheet, the map's
+ * buttons), some of which move without changing size. It shows only
  * where all of it is on the map and can be used: clear of the crosshair, the
  * mark everything is placed by; its words and buttons whole inside it; and
  * over or under nothing else on the map. Otherwise it waits, and a mark on
@@ -33,7 +34,7 @@ export interface NotePlace {
   map: ScreenBox
   /** The note's words and buttons: each wholly inside the note. */
   parts: ScreenBox[]
-  /** Everything else on the map it must not lie over or under (coordinate bar, buttons, banner, navigation panel). */
+  /** Everything else on the map it must not lie over or under (coordinate bar, buttons, banner, navigation panel, search sheet). */
   others: ScreenBox[]
   /** A word wider than its box. */
   wordsSpill: boolean
@@ -67,6 +68,7 @@ export function wordsSpill(text: { scrollWidth: number; clientWidth: number } | 
 /**
  * What else lies on the map, that the note must keep off: the coordinate
  * bar, the map's right-hand buttons, the recording banner, the navigation
- * panel. (The top bar and a docked list are outside the map's box.)
+ * panel, and "Go to a position" (the search sheet, which opens down over the
+ * map from the top). (The top bar and a docked list are outside the map's box.)
  */
-export const NOTE_KEEPS_OFF = '.coord-bar, .map-rail.right > *, .track-chip, .nav-panel'
+export const NOTE_KEEPS_OFF = '.coord-bar, .map-rail.right > *, .track-chip, .nav-panel, .coord-sheet'

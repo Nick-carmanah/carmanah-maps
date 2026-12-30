@@ -43,11 +43,15 @@ phone upright) its words take a row of their own above its two buttons. It
 shows only where all of it is on the map and can be used: 8 px or more from
 the crosshair, its words and buttons whole inside it, and over or under
 nothing else on the map (the coordinate bar, the map's buttons, the
-recording banner, the navigation panel). Otherwise it waits, unseen in its
-place, and shows again when there is room (`src/lib/map-note.ts`): with a
-list docked under the map (Plan a route, Project a point), the map credits
-open, a short map (a phone on its side under about 320 px tall), or the
-recording banner or navigation over it on a phone on its side. While it
+recording banner, the navigation panel, Go to a position). Otherwise it
+waits, unseen in its place, and shows again when there is room
+(`src/lib/map-note.ts`): with a list docked under the map (Plan a route,
+Project a point), the map credits open, a short map (a phone on its side
+under about 320 px tall), the recording banner or navigation over it, or
+Go to a position open over it. It is checked again whenever one of these
+changes size, comes or goes, or moves without changing size (the recording
+banner moves down when the navigation panel above it grows a line, as for a
+weak fix; Go to a position follows the keyboard). While it
 waits, a yellow dot on More says the view isn't saved (in the button's
 name for a screen reader, and under Offline maps inside); ✕ on the note
 puts both away. While a list is docked the bar is away, and its dot with
