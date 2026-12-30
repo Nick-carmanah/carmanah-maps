@@ -16,6 +16,8 @@ import {
   DEFAULT_LAYER_COLOR,
   ImportBuilder,
   normalizeToSchema,
+  NOTES_FIELD,
+  PHOTOS_FIELD,
   type AttrField,
   type ImportResult,
   type Layer,
@@ -36,9 +38,8 @@ export const AVENZA_NS = 'http://www.avenza.com'
  * to hold any namespaced XML; other apps ignore it. */
 export const CARMANAH_NS = 'https://carmanahwildfire.com/ns/maps/1'
 
-/** Avenza's built-in schema fields: the placemark's notes and its photos. */
-export const NOTES_FIELD = 'Description'
-export const PHOTOS_FIELD = 'pdfmaps_photos'
+// Avenza's built-in schema fields (layers.ts, with the rule for what makes a form).
+export { NOTES_FIELD, PHOTOS_FIELD }
 /** Older Avenza versions also list photo names here (";"-separated, no extension). */
 const PHOTO_NAME_FIELD = 'Photo Name'
 
