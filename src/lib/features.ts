@@ -135,6 +135,21 @@ export function featureGeometry(f: UserFeature): Feature['geometry'] {
   }
 }
 
+/**
+ * The most of a name the map draws as a label. A name from a file can be any
+ * length; a label of tens of thousands of characters breaks MapLibre's label
+ * layout (a crafted 50,000-character name stopped "Send this area as a map"
+ * for good), and nobody reads a label that long. The whole name stays in the
+ * lists and the pin sheet.
+ */
+export const MAP_LABEL_MAX = 120
+
+export function mapLabel(name: string): string {
+  if (name.length <= MAP_LABEL_MAX) return name
+  const chars = Array.from(name)
+  return chars.length <= MAP_LABEL_MAX ? name : `${chars.slice(0, MAP_LABEL_MAX - 1).join('')}…`
+}
+
 export function featuresToGeoJSON(features: UserFeature[]): FeatureCollection {
   return {
     type: 'FeatureCollection',
@@ -143,7 +158,7 @@ export function featuresToGeoJSON(features: UserFeature[]): FeatureCollection {
       properties: {
         id: f.id,
         kind: f.kind,
-        name: f.name,
+        name: mapLabel(f.name),
         notes: f.notes,
         color: f.color,
         symbol: displaySymbol(f) ?? '',

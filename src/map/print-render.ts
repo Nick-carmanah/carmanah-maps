@@ -12,6 +12,7 @@ import { mapTransformRequest, registerNetProtocol } from '../lib/outside-tiles'
 import { fetchWithin, netFailure, type NetFailure } from '../lib/net'
 import { packRegistry } from '../lib/packs/registry'
 import {
+  mapLabel,
   DEFAULT_FILL_OPACITY,
   DEFAULT_LINE_WIDTH,
   type UserFeature,
@@ -84,7 +85,7 @@ export function printableLayers(state: {
         type: 'Feature',
         properties: {
           id: feature.id,
-          name: feature.name,
+          name: mapLabel(feature.name),
           color: style.color,
           width: style.width,
           fill: style.fill,

@@ -8,6 +8,8 @@ import { referencePacks } from './build/reference'
 import { themeBoot } from './build/theme-boot'
 import { buildInfoPlugin } from './build/build-info'
 import { crewShareDev, crewStandinGuard } from './build/crew-share-dev'
+import { contentPolicy } from './build/csp'
+import { oldSafariWorkers } from './build/old-safari-workers'
 
 /** Tile hosts the service worker keeps (cache-first) for offline use. */
 export const TILE_CACHE_PATTERN =
@@ -76,6 +78,8 @@ export default defineConfig(({ mode }) => {
       themeBoot(),
       // A plain message on a browser too old for the app: build/browser-check.ts.
       browserCheck(),
+      // What iOS 15.0 to 15.3 lacks, as a file for MapLibre's workers: build/old-safari-workers.ts.
+      oldSafariWorkers(),
       // Which build this is, shown in Profile and settings: build/build-info.ts.
       buildInfoPlugin(),
       // "Share with crew" on the dev server: a stand-in at /crew-share.js. Never in a build (the guard).
@@ -86,6 +90,8 @@ export default defineConfig(({ mode }) => {
       // not ship (the sample pack; in the website build, private local packs).
       referencePacks(),
       notices.plugin(),
+      // The page's Content-Security-Policy, written into index.html last of all: build/csp.ts.
+      contentPolicy({ embedded: mode === EMBEDDED_MODE }),
       mode === EMBEDDED_MODE ? embeddedBuild() : VitePWA({
         registerType: 'autoUpdate',
         manifest: {

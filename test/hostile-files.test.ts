@@ -1,0 +1,365 @@
+// @vitest-environment jsdom
+/**
+ * Text from files is shown only as text. Crafted files (test/fixtures/
+ * hostile-files.ts: script tags, event-handler attributes, `javascript:` and
+ * `data:` links, an SVG with a script, styles, frames, very long text,
+ * control and right-to-left override characters) go through the real import
+ * code of every importer, then through what the page draws them with: the
+ * layer list, the pin's read view and edit sheet, the layer sheet, and the
+ * icons. Nothing in the page may be made from them: no element, no event
+ * handler, no link or picture address, no style; nothing runs and nothing
+ * is fetched. The same files go through the built page in headless Chrome
+ * in scripts/policy-run/run.ts.
+ *
+ * Also here: BC Wildfire Service's words in a live fire's popup, a file sent
+ * by QR, the links the page downloads from, and exports, which must carry
+ * the text out as the same text.
+ */
+import 'fake-indexeddb/auto'
+import { act, createElement, type ReactElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import FeatureReadView from '../src/components/FeatureReadView'
+import FeatureSheet from '../src/components/FeatureSheet'
+import LayerSheet from '../src/components/LayerSheet'
+import LayerTree from '../src/components/LayerTree'
+import SymbolIcon from '../src/components/SymbolIcon'
+import { featuresToGpx, featuresToKml } from '../src/lib/export'
+import { featuresToGeoJSON, MAP_LABEL_MAX, mapLabel } from '../src/lib/features'
+import { fetchFires, parseFires } from '../src/lib/feeds/fires'
+import { phoneGetJson } from '../src/lib/feeds/client'
+import { readGeoPdfInfo, parseGeoPdfRegions } from '../src/lib/geopdf'
+import { fetchFileFromUrl, linkRefusal, parseImportedFile } from '../src/lib/importers'
+import { decodeHtmlEntities, htmlToText } from '../src/lib/kml'
+import type { ImportResult } from '../src/lib/layers'
+import { pageHosts, listAllows } from '../src/lib/hosts'
+import { packFile, unpackFile } from '../src/lib/qr/transfer'
+import { firePopupNode, liveFirePopupContent } from '../src/map/fire-popup'
+import { ATTACKER, BIDI, craftedFiles, hostileKml, hostileMarkup, NAME, PWNED, type CraftedFile } from './fixtures/hostile-files'
+import { fakeBcws } from './helpers/fake-bcws'
+
+;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
+
+/** Elements no file may ever add to the page. */
+const NEVER = 'script, iframe, frame, object, embed, base, style, link, meta, form, foreignObject, image, use, animate, set'
+
+/**
+ * Everything in `root` that could only be there because text from a file was
+ * taken as markup or as an address. Empty when nothing was.
+ */
+function madeFromFiles(root: Element): string[] {
+  const out: string[] = []
+  if ((window as unknown as Record<string, unknown>)[PWNED]) out.push(`a script from a file ran: ${String((window as unknown as Record<string, unknown>)[PWNED])}`)
+  for (const el of root.querySelectorAll(NEVER)) out.push(`<${el.localName}> element`)
+  for (const el of [root, ...root.querySelectorAll('*')]) {
+    for (const name of el.getAttributeNames()) {
+      const value = el.getAttribute(name) ?? ''
+      if (/^on/i.test(name)) out.push(`${name} handler on <${el.localName}>`)
+      if (/^(href|src|xlink:href|action|formaction|data|srcdoc|poster|background|ping)$/i.test(name)) {
+        const ok =
+          (el.localName === 'a' && /^(tel:\+?[\d]+$|\/$)/.test(value)) ||
+          (el.localName === 'img' && /^(blob:|\/?nwcg\/[\w-]+\.png$)/.test(value))
+        if (!ok) out.push(`${name}="${value.slice(0, 60)}" on <${el.localName}>`)
+      }
+      if (name === 'style' && /url\(|expression|attacker|javascript/i.test(value)) out.push(`style="${value.slice(0, 60)}" on <${el.localName}>`)
+      if (value.includes(ATTACKER) && !/^(title|aria-label|value|placeholder)$/.test(name)) out.push(`${ATTACKER} in ${name} on <${el.localName}>`)
+    }
+  }
+  return out
+}
+
+let root: Root
+let container: HTMLDivElement
+const fetched: string[] = []
+
+beforeAll(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  let n = 0
+  URL.createObjectURL = () => `blob:http://localhost/${++n}`
+  URL.revokeObjectURL = () => {}
+  // Anything a file makes the page fetch would land here.
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    fetched.push(String(input))
+    return new Response('', { status: 404 })
+  }))
+})
+afterAll(() => vi.unstubAllGlobals())
+afterEach(() => {
+  act(() => root?.unmount())
+  container?.remove()
+})
+
+async function show(element: ReactElement): Promise<HTMLDivElement> {
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+  await act(async () => root.render(element))
+  return container
+}
+
+const noop = () => {}
+
+/** Draw an import the ways the page does, and check each. */
+async function drawEverything(result: ImportResult): Promise<string> {
+  const seen: string[] = []
+  const check = (where: string, el: Element) => {
+    expect(madeFromFiles(el), where).toEqual([])
+    seen.push(el.textContent ?? '')
+  }
+  const photos = (featureId: string) => result.photos.filter((p) => p.featureId === featureId).map((p, i) => ({ id: String(i), url: URL.createObjectURL(p.blob) }))
+
+  check(
+    'the layer list',
+    await show(
+      createElement(LayerTree, {
+        layers: result.layers,
+        features: result.features,
+        hiddenLayerIds: new Set<string>(),
+        onToggleLayer: noop,
+        onEditLayer: noop,
+        onShareLayer: noop,
+        onFocusLayer: noop,
+        onEditFeature: noop,
+        onFocusFeature: noop,
+        onNewLayer: noop,
+        onExport: noop,
+      }),
+    ),
+  )
+  act(() => root.unmount())
+  container.remove()
+
+  for (const layer of result.layers) {
+    check(
+      `the layer sheet of ${layer.name.slice(0, 40)}`,
+      await show(
+        createElement(LayerSheet, {
+          layer,
+          layers: result.layers,
+          featureCount: result.features.filter((f) => f.layerId === layer.id).length,
+          onChange: noop,
+          onRenameField: noop,
+          onDelete: noop,
+          onClose: noop,
+        }),
+      ),
+    )
+    act(() => root.unmount())
+    container.remove()
+  }
+
+  for (const feature of result.features) {
+    const layer = result.layers.find((l) => l.id === feature.layerId)
+    check(`the read view of ${feature.name.slice(0, 40)}`, await show(createElement(FeatureReadView, { feature, layer, photos: photos(feature.id), onClose: noop })))
+    act(() => root.unmount())
+    container.remove()
+    check(
+      `the edit sheet of ${feature.name.slice(0, 40)}`,
+      await show(
+        createElement(FeatureSheet, {
+          feature,
+          layers: result.layers,
+          photos: photos(feature.id),
+          onClose: noop,
+          startInEdit: true,
+          onEnsureLayer: () => feature.layerId,
+          onChange: noop,
+          onDelete: noop,
+          onAddPhotos: noop,
+          onDeletePhoto: noop,
+        }),
+      ),
+    )
+    act(() => root.unmount())
+    container.remove()
+    check(`the icon of ${feature.name.slice(0, 40)}`, await show(createElement(SymbolIcon, { symbol: feature.symbol, color: feature.color, title: feature.name })))
+    act(() => root.unmount())
+    container.remove()
+  }
+  return seen.join('\n')
+}
+
+let files: CraftedFile[]
+beforeAll(async () => {
+  files = await craftedFiles()
+})
+
+describe('the check itself', () => {
+  it('sees each thing a crafted file tries to add, once it is put into the page as markup', async () => {
+    const el = await show(createElement('div', { dangerouslySetInnerHTML: { __html: hostileMarkup('control') } }))
+    const found = madeFromFiles(el).join('\n')
+    for (const what of ['<script> element', 'onerror handler', 'onload handler', 'href="javascript:', '<iframe> element', '<style> element', 'style="background:url', '<object> element', '<base> element', '<meta> element', 'ontoggle handler']) {
+      expect(found).toContain(what)
+    }
+  })
+})
+
+describe('every importer, with a crafted file', () => {
+  for (const kind of ['kml', 'kmz', 'gpx', 'geojson', 'csv', 'shapefile'] as const) {
+    it(`${kind}: its names, notes, attributes, colours, icons and links are drawn as text, and nothing of it runs or is fetched`, async () => {
+      const file = files.find((f) => f.kind === kind)!
+      fetched.length = 0
+      const result = await parseImportedFile(new File([file.bytes], file.name))
+      expect(result.features.length, 'something was imported').toBeGreaterThan(0)
+      const text = await drawEverything(result)
+      // Shown, as the very characters the file holds.
+      expect(text).toContain(NAME)
+      if (kind !== 'shapefile') expect(text).toContain(`<script>window.${PWNED}='${kind}-name'</script>`)
+      // Only what the page fetches anyway (a pin's height, from the terrain
+      // tiles): from the hosts on the list, never an address from the file.
+      expect(fetched.filter((u) => !listAllows(pageHosts({}, { embedded: true }), u) || u.includes(ATTACKER)), 'fetched from a file').toEqual([])
+      expect((window as unknown as Record<string, unknown>)[PWNED]).toBeUndefined()
+      // Colours from the file are colours or nothing: never a url(), never more CSS.
+      for (const f of result.features) {
+        if (f.color !== undefined) expect(f.color).toMatch(/^#[0-9a-f]{6}([0-9a-f]{2})?$/i)
+        if (f.fill !== undefined) expect(f.fill).toMatch(/^#[0-9a-f]{6}([0-9a-f]{2})?$/i)
+      }
+      for (const l of result.layers) if (l.style?.color !== undefined) expect(l.style.color).toMatch(/^#[0-9a-f]{6}$/i)
+      // Pictures from the file are pictures: never a page, never an SVG to put into the page.
+      for (const p of result.photos) expect(p.blob.type).toMatch(/^(image\/(png|jpeg|gif|webp|heic)|application\/octet-stream)?$/)
+      for (const i of result.icons) expect(i.blob.type).not.toMatch(/svg|html|xml|javascript/)
+    })
+  }
+
+  it('kmz: an SVG icon inside the file is kept only as bytes that are never markup, and the link icons are never fetched', async () => {
+    const file = files.find((f) => f.kind === 'kmz')!
+    const result = await parseImportedFile(new File([file.bytes], file.name))
+    const icons = await Promise.all(result.icons.map(async (i) => ({ type: i.blob.type, text: await i.blob.text() })))
+    expect(icons.some((i) => i.text.includes('<svg'))).toBe(true)
+    for (const i of icons) expect(i.type).toBe('application/octet-stream')
+    const hrefs = result.features.map((f) => f.iconHref).filter(Boolean)
+    // Kept to write back out (Google Earth reads them); never fetched, never a link.
+    expect(hrefs.join(' ')).toContain(`https://${ATTACKER}/icon.png`)
+  })
+
+  it('geopdf: the importer reads its place on the ground and nothing of its title, keywords, scripts or links', async () => {
+    const file = files.find((f) => f.kind === 'geopdf')!
+    const regions = await parseGeoPdfRegions(file.bytes)
+    expect(regions.length).toBe(1)
+    const info = await readGeoPdfInfo(file.bytes)
+    const said = JSON.stringify({ regions, info })
+    expect(said).not.toContain(PWNED)
+    expect(said).not.toContain(ATTACKER)
+    expect(said).not.toContain('<')
+  })
+
+  it('a long name or one full of right-to-left overrides stays whole as text', async () => {
+    const result = await parseImportedFile(new File([files.find((f) => f.kind === 'kml')!.bytes], 'plain.kml'))
+    const text = await drawEverything(result)
+    expect(text).toContain(BIDI)
+    expect(text).toContain('Long name Long name Long name')
+  })
+
+  it('a very long name is drawn on the map as a short label, and kept whole everywhere else', async () => {
+    const result = await parseImportedFile(new File([files.find((f) => f.kind === 'kml')!.bytes], 'plain.kml'))
+    const long = result.features.find((f) => f.name.startsWith('Long name'))!
+    expect(long.name.length).toBeGreaterThan(10_000)
+    const label = featuresToGeoJSON([long]).features[0].properties!.name as string
+    expect(Array.from(label).length).toBe(MAP_LABEL_MAX)
+    expect(label.endsWith('…')).toBe(true)
+    expect(mapLabel('Short name')).toBe('Short name')
+  })
+})
+
+describe('a description written in HTML', () => {
+  it('becomes plain text without ever being parsed into a document', () => {
+    const parse = vi.spyOn(DOMParser.prototype, 'parseFromString')
+    const text = htmlToText(`<p>Water &amp; road&nbsp;access</p><base href="https://${ATTACKER}/"><style>p{}</style><script>x()</script><a title="a>b" href="javascript:x()">Gate</a> 3 &lt; 4 &#233;t&#xE9; &bogus; &#0;`)
+    expect(text).toBe(`Water & road\u00a0access\nGate 3 < 4 été &bogus; \ufffd`)
+    expect(parse).not.toHaveBeenCalled()
+    parse.mockRestore()
+    expect(decodeHtmlEntities('&Eacute;&deg;&euro;&#x1F525;')).toBe('É°€🔥')
+  })
+})
+
+describe('the XML of a KML or GPX file', () => {
+  it('never sets a base address and never expands an entity into markup', async () => {
+    const { parseXml } = await import('../src/lib/kml')
+    const dom = parseXml(
+      `<kml xmlns="http://www.opengis.net/kml/2.2"><x:base xmlns:x="http://www.w3.org/1999/xhtml" href="https://${ATTACKER}/"/><base href="https://${ATTACKER}/"></base><Document/></kml>`,
+      'KML',
+    )
+    expect(dom.getElementsByTagNameNS('http://www.w3.org/1999/xhtml', 'base').length).toBe(0)
+    expect(dom.getElementsByTagName('base').length).toBe(0)
+    expect(() => parseXml(`<!DOCTYPE kml [<!ENTITY e "&#60;x:base xmlns:x='http://www.w3.org/1999/xhtml' href='https://${ATTACKER}/'/>">]><kml>&e;</kml>`, 'KML')).toThrow('Not a valid KML file')
+    expect(parseXml('<!DOCTYPE kml><kml xmlns="http://www.opengis.net/kml/2.2"><Document/></kml>', 'KML').documentElement.localName).toBe('kml')
+  })
+})
+
+describe('the same text going out again', () => {
+  it('KML and GPX exports carry every name and note out as the same text, and read back the same', async () => {
+    const result = await parseImportedFile(new File([hostileKml('round-trip')], 'round-trip.kml'))
+    const input = { layers: result.layers, features: result.features }
+    const opts = (format: 'kml' | 'gpx') => ({ format, layerIds: result.layers.map((l) => l.id), includePhotos: false, tracksAsLines: false, docName: result.name })
+    const kml = featuresToKml(input, opts('kml'))
+    const back = await parseImportedFile(new File([kml], 'back.kml'))
+    const names = (r: { features: { name: string }[] }) => r.features.map((f) => f.name).sort()
+    expect(names(back)).toEqual(names(result))
+    const notes = (r: { features: { notes: string }[] }) => r.features.map((f) => f.notes).sort()
+    expect(notes(back)).toEqual(notes(result))
+    const gpx = featuresToGpx(input, opts('gpx'))
+    const fromGpx = await parseImportedFile(new File([gpx], 'back.gpx'))
+    for (const f of result.features.filter((f) => f.kind === 'pin')) expect(fromGpx.features.map((g) => g.name)).toContain(f.name)
+  })
+})
+
+describe('a file sent by QR', () => {
+  it('arrives with its name as text and goes through the same importer', async () => {
+    const kml = new TextEncoder().encode(hostileKml('qr'))
+    const name = `${NAME} <img src=x onerror="window.${PWNED}='qr-file-name'">${BIDI}.kml`
+    const got = unpackFile(packFile(name, 'application/vnd.google-earth.kml+xml', kml))
+    const result = await parseImportedFile(new File([got.bytes], got.name, { type: got.mime }))
+    await drawEverything(result)
+  })
+})
+
+describe("BC Wildfire Service's words in a live fire's popup", () => {
+  it('are text in the popup, with no inline style, however they are written', async () => {
+    const bcws = fakeBcws([
+      {
+        number: 'K10001',
+        name: `${hostileMarkup('fire-name')} ${BIDI}`,
+        lon: -123.37,
+        lat: 48.42,
+        extra: { FIRE_CAUSE: hostileMarkup('fire-cause'), GEOGRAPHIC_DESCRIPTION: `${hostileMarkup('fire-place')}${'x'.repeat(2000)}`, FIRE_STATUS: '<b>Out of Control</b>' },
+      },
+    ])
+    const data = parseFires(await fetchFires(phoneGetJson('BC Wildfire Service', bcws.fetch as typeof fetch, 1 << 24)), 0)
+    const point = data.points.features[0]
+    const node = firePopupNode(liveFirePopupContent(point.properties as Record<string, unknown>))
+    container = document.createElement('div')
+    container.append(node)
+    document.body.append(container)
+    expect(madeFromFiles(container)).toEqual([])
+    expect(node.querySelector('[style]')).toBeNull()
+    expect(node.textContent).toContain(`<script>window.${PWNED}='fire-name'</script>`)
+    expect(node.textContent).toContain('<b>Out of Control</b>')
+  })
+})
+
+describe('links the page downloads a map from', () => {
+  it('only a whole https address: never javascript:, data:, blob:, file:, plain http or a path on the page itself', () => {
+    for (const url of [
+      `javascript:window.${PWNED}=1`,
+      'JaVaScRiPt:alert(1)',
+      ` javascript:alert(1)`,
+      'data:application/vnd.google-earth.kml+xml,<kml/>',
+      'blob:https://example.test/0e0c',
+      'file:///etc/passwd',
+      `http://${ATTACKER}/map.kml`,
+      '/maps/index.html',
+      '../crew/secret.json',
+      'precache-manifest.json',
+    ]) {
+      expect(linkRefusal(url), url).not.toBeNull()
+    }
+    expect(linkRefusal('https://example.test/fire/K61067.kmz')).toBeNull()
+  })
+
+  it('a refused link is never asked for', async () => {
+    fetched.length = 0
+    await expect(fetchFileFromUrl(`data:text/plain,<script>window.${PWNED}=1</script>`)).rejects.toThrow("That isn't a web link")
+    await expect(fetchFileFromUrl('/maps/precache-manifest.json')).rejects.toThrow("That isn't a web link")
+    expect(fetched).toEqual([])
+  })
+})

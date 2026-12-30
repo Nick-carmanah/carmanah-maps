@@ -25,6 +25,7 @@ import { parseCoordinate } from './coords'
 import { isPdfBytes, PDF_HEADER_WINDOW } from './pdf-sniff'
 import { isOwnCsvHeader, isOwnGpxCreator, symbolFromText, symbolKeyFromName } from './symbols'
 import { ANSWER_WAIT_MS, fetchWithin, netFailure } from './net'
+import { linkMayFetch } from './page-hosts'
 
 type Ctx = { fileName: string; url?: string }
 
@@ -60,10 +61,14 @@ const num = (v: unknown): number | undefined => {
   return Number.isFinite(n) ? n : undefined
 }
 
+/** The furthest a JavaScript date reaches either side of 1970, in ms. */
+const DATE_LIMIT_MS = 8.64e15
+
+/** A time from a file, in ms; undefined when it isn't one a date can hold (exports write every time out as a date). */
 const toMs = (v: unknown): number | undefined => {
   if (typeof v !== 'string' && typeof v !== 'number') return undefined
   const t = typeof v === 'number' ? v : Date.parse(v)
-  return Number.isFinite(t) ? t : undefined
+  return Number.isFinite(t) && Math.abs(t) <= DATE_LIMIT_MS ? t : undefined
 }
 
 /** Add GeoJSON features to a layer, keeping attributes, simplestyle styles,
@@ -479,6 +484,8 @@ export function linkSlow(url: string): string {
  * person hears something, and it gives up at LINK_WAIT_MS.
  */
 export async function fetchFileFromUrl(url: string, opts: { onSlow?: () => void } = {}): Promise<File> {
+  const refused = linkRefusal(url)
+  if (refused) throw new Error(refused)
   let response: Response
   try {
     response = await fetchWithin(url, {}, { ms: LINK_WAIT_MS, strict: true, slowMs: ANSWER_WAIT_MS, onSlow: opts.onSlow })
@@ -502,6 +509,34 @@ export async function fetchFileFromUrl(url: string, opts: { onSlow?: () => void 
     )
   }
   return new File([blob], fileName, { type: blob.type })
+}
+
+/**
+ * Why the page won't download from this link at all, before asking anything
+ * of the network; null when it may. A link comes from a QR code, a `?kml=`
+ * address or someone's typing, so it can be anything: only a whole https
+ * address (plain http could be changed on its way), and only from a host this build's list lets
+ * links use (src/lib/hosts.ts: in the crew app, its own map hosts; on the
+ * website, any https website). Never `javascript:`, `data:`, `blob:`,
+ * `file:` or an address relative to the page.
+ */
+export function linkRefusal(url: string): string | null {
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return "That isn't a web link: a map can only be downloaded from an address that starts with https://."
+  }
+  if (u.protocol === 'http:') {
+    return "That link isn't secure (it starts with http://, not https://), so the app won't download from it. Ask for an https link, or save the file and use Import."
+  }
+  if (u.protocol !== 'https:') {
+    return "That isn't a web link: a map can only be downloaded from an address that starts with https://."
+  }
+  if (!linkMayFetch(url)) {
+    return `The crew app doesn't download maps from ${hostName(url)}. Open the link in your phone's browser, save the file, then use Import.`
+  }
+  return null
 }
 
 /** Why a link couldn't be downloaded, in words that say what to do next. */

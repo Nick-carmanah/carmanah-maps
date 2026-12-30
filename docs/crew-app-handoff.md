@@ -28,6 +28,24 @@ Without it, satellite is Esri World Imagery, online only
 (`src/map/satellite-source.ts`, `scripts/imagery/README.md`). Use the same
 URL as the website's `.github/workflows/deploy.yml`.
 
+**Hosts the page may talk to.** The page's Content-Security-Policy (§7
+item 9) lets it fetch only from its own address and the hosts on one list
+in code (`src/lib/hosts.ts`), which the build completes from the settings
+above and `VITE_PACKS_URL` (§8). Two more settings are for this build only:
+
+- `CARMANAH_MAPS_LINK_HOSTS`: websites a link, a fire's QR code or a
+  `?kml=` link may download a map file from, besides the map bucket, as
+  https addresses separated by commas (a folder covers what is under it).
+  Unset: links download only from the bucket; any other website gets "The
+  crew app doesn't download maps from …: open the link in your phone's
+  browser, save the file, then use Import", and is never asked. `https:`
+  alone allows any https website, and with it lets the page talk to any.
+- `CARMANAH_MAPS_CREW_HOSTS`: if your `/crew-share.js` (§16) calls a server
+  itself from inside the map page, that server's https address. Unset: the
+  page's policy refuses such calls.
+
+A setting that isn't an https address stops the build with its name.
+
 **Which build.** More → Profile and settings ends with the version, the
 short commit and that commit's date, so support can tell which one a phone
 has (`build/build-info.ts`). The commit is this repo's, from git, even when
@@ -48,6 +66,7 @@ The output is `dist-embedded/`. It differs from the website build
 | Service worker | Its own (`sw.js`, workbox) | **None.** Nothing is registered and no worker file is written. |
 | Web app manifest, `registerSW.js`, home-screen icons, demo KML | Yes | No |
 | First script in `index.html` | — | `<script src="/capacitor.js"></script>` |
+| Content-Security-Policy, as `<meta>` in `index.html` (§7 item 9) | Yes; links may download from any https website | Yes; links only from its list |
 | `precache-manifest.json` | — | Yes, listing every other file |
 | `remove-person.js` (§5) | — | Yes |
 | `open-source-notices.txt` (§13) | Yes | Yes |
@@ -66,6 +85,9 @@ Everything else is the same app, from the same source.
   icon server for them;
 - `remove-person.js` and `open-source-notices.txt` are there and listed, and
   the notices name every package the scripts are made from;
+- the policy is the first thing in `<head>`, made from the host list and the
+  inline scripts' hashes, with no `unsafe-inline` or `unsafe-eval`, and the
+  manifest carries the same policy and list;
 - the app's own scripts need nothing newer than Chrome 86 (§14).
 
 ## 2. What goes into `public/maps/`
@@ -83,11 +105,12 @@ otherwise linger.
 | `nwcg/*.png` | Fire-ops symbols for pins | 0.07 MB in 51 files |
 | `reference/` | The built-in layers (medical centres) | 0.08 MB in 6 files |
 | `remove-person.js` | Removes one person's map data, loaded from your own page (§5) | 6 kB |
+| `old-safari-workers.js` | What iOS 15.0 to 15.3 lacks, loaded by the map's workers on such a phone (§7 item 9) | 1 kB |
 | `open-source-notices.txt` | The licences of everything the page ships (§13) | 0.14 MB |
 | `precache-manifest.json` | The list below | |
 
-That's 93 files and 6.8 MB (6,840,979 bytes) in all, as built on
-2026-12-26 with "Share with crew". The largest are the main script (2.0 MB) and the PDF worker
+That's 94 files and 7.0 MB (6,979,153 bytes) in all, as built on
+2026-12-30 with "Share with crew". The largest are the main script (2.0 MB) and the PDF worker
 (1.2 MB). The manifest's `files` and `bytes` are always the exact numbers.
 
 The built-in layers (`reference/`) ship in this build too and are listed in
@@ -97,13 +120,16 @@ Nothing is private. No data, no keys, no crew-only material: it's the same
 code as the public website. Outside scripts: none. The page loads only its own
 files, `/capacitor.js`, and, when your hand-off says `"crewShare": 1`, your
 own `/crew-share.js` (§16). At run time it fetches map tiles, terrain, satellite
-imagery and live fire data from public map services, as the website does.
+imagery and live fire data from public map services, as the website does:
+exactly the hosts in the manifest's `hosts` (§3), and nothing else, because
+its policy (§7 item 9) refuses the rest.
 Never cache satellite tiles (`server.arcgisonline.com`) in the crew app's
 service worker: Esri's terms don't allow keeping them offline outside Esri
 software. Without signal the page shows streets instead.
 
 Names without a hash: `index.html`, `remove-person.js`,
-`open-source-notices.txt`, `basemap/**`, `nwcg/**` and `reference/**`. Their content
+`old-safari-workers.js`, `open-source-notices.txt`, `basemap/**`, `nwcg/**`
+and `reference/**`. Their content
 rarely changes, but when it does the name stays the same. So fetch every file
 past the browser's HTTP cache when you build a new cache
 (`cache: 'reload'`). The manifest's `revision` changes whenever any file does.
@@ -123,6 +149,14 @@ its `path`.
   "revision": "56c1e9b669e4c802",
   "bytes": 6065486,
   "inlineScripts": ["'sha256-…'", "'sha256-…'"],
+  "hosts": [
+    { "source": "https://tiles.openfreemap.org/", "for": "Street map: tile list and map tiles (OpenFreeMap)", "from": "fixed" },
+    { "source": "https://s3.amazonaws.com/elevation-tiles-prod/", "for": "Terrain: hill shading and heights (…)", "from": "fixed" },
+    { "source": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/", "for": "Satellite, online only, …", "from": "fixed" },
+    { "source": "https://services6.arcgis.com/ubm4tcTYICKBpist/", "for": "Live fires: …", "from": "fixed" },
+    { "source": "https://<bucket address>/", "for": "Our map bucket: …", "from": "VITE_PACKS_URL", "links": true }
+  ],
+  "contentSecurityPolicy": "default-src 'none'; script-src 'self' 'sha256-…' 'sha256-…'; … connect-src 'self' https://tiles.openfreemap.org/ …",
   "files": [
     { "url": "/maps/assets/index-CEqlLrPD.js", "path": "assets/index-CEqlLrPD.js", "bytes": 1667660, "sha256": "7177a9ba…" },
     { "url": "/maps/basemap/fonts/Noto%20Sans%20Bold/0-255.pbf", "path": "basemap/fonts/Noto Sans Bold/0-255.pbf", "bytes": 81170, "sha256": "…" },
@@ -135,10 +169,21 @@ its `path`.
   itself, sorted by `path`.
 - `revision` is the first 16 hex digits of a sha256 over every path and hash.
   It's handy in `CACHE_NAME`.
-- `inlineScripts` is only for a Content-Security-Policy (§7 item 9): one
-  `script-src` source for each script written into `index.html` itself
-  (today two: the look, §12, and the old-browser check, §14). Ignore it if
-  the page has no policy.
+- `inlineScripts`: one `script-src` source for each script written into
+  `index.html` itself (today two: the look, §12, and the old-browser check,
+  §14). They are already in the page's policy.
+- `hosts`: every address outside the page's own files that it may fetch
+  from, with what each is for (`for`), and where it came from (`from`:
+  `fixed` in code, or the build setting that gave it). `links: true` marks
+  the ones a link or QR code may download a map file from. A `source` is an
+  origin and folder ending in `/` (that folder and everything under it) or
+  one file's address. It is made at build time from the one list in
+  `src/lib/hosts.ts`, the same one the policy's `connect-src` is made from.
+- `contentSecurityPolicy`: the page's policy, exactly as written in its
+  `<meta>` tag (§7 item 9). A server that sends headers may send the same
+  policy as a `Content-Security-Policy` header too; it adds nothing the tag
+  doesn't already do, apart from `frame-ancestors`, which only a header can
+  carry.
 - The manifest has no timestamps. The same source gives the same manifest.
 
 The generator script can be this small (CommonJS, like the crew app's
@@ -173,8 +218,10 @@ could then keep that page in place of a missing map file.
 2. In the crew app: delete `public/maps/`, copy `dist-embedded/` there, and
    run your test against `precache-manifest.json` (§3). A new `CACHE_NAME`,
    and `MAPS_FILES` from the new manifest.
-3. If you have a Content-Security-Policy, rebuild its `script-src` from the
-   new manifest's `inlineScripts` (§7 item 9).
+3. Nothing to do for the page's Content-Security-Policy: it is in the new
+   `index.html` (§7 item 9). If your server or service worker also sends it
+   as a header for `/maps/`, take it from the new manifest's
+   `contentSecurityPolicy`, never from an older release.
 4. Bring the open-source notices across (§13): your notices page includes
    the new `open-source-notices.txt`.
 5. The website: deploy as usual; the new `CACHE_NAME` fetches the new files.
@@ -447,29 +494,39 @@ the compass button or on Go/Start. To check in the store app:
    less than two minutes old (§6).
 8. Account removal calls `carmanahMapsRemovePerson(ownerId)` from
    `/maps/remove-person.js`, or does its three steps by hand (§5).
-9. If the maps page ever gets a Content-Security-Policy, it must allow
-   `script-src 'self'` (which covers `/capacitor.js` and `/crew-share.js`:
-   they are the only scripts the page loads from outside `/maps/`, and a
-   test of the build keeps it so, §16.7), `worker-src blob:`,
-   `img-src 'self' data: blob:`, and `connect-src` to the app's own scheme
-   plus the map, terrain and fire-data hosts and the offline-map bucket
-   (`VITE_PACKS_URL`'s host). iPhones on iOS 15.0 to 15.3 also need
-   `script-src blob:` (`src/lib/old-safari.ts`); the store app starts at
-   iOS 16.4, so that is for the website on an old iPhone only. The page has
-   two inline scripts, in `<head>`: one picks Dark or Sunlight before
-   anything is drawn (§12), the other shows a message on a browser too old
-   for the map (§14). To let them run, add every entry of `inlineScripts`
-   from `precache-manifest.json` to `script-src`, as it is written there,
-   quotes included (`'sha256-…'`). The build also prints it. It changes whenever
-   that script does, so build the policy from the manifest at each maps
-   release, the same way as `MAPS_FILES` (§3); never paste it in by hand,
-   and never use `'unsafe-inline'`. A policy sent as a response header
-   always works. One written as `<meta http-equiv>` would have to sit in
-   our `index.html` above that script, which it does not today: ask us.
-   If the scripts are blocked nothing breaks on a phone new enough: the page
-   picks the look when its own script starts, and someone who chose
-   Sunlight sees a dark empty page for a moment first. An old web view then
-   shows a blank page instead of the message.
+9. The page carries its own Content-Security-Policy, written by the build
+   (`build/csp.ts`) into `index.html` as
+   `<meta http-equiv="Content-Security-Policy">`, the first tag in `<head>`
+   after `<meta charset>` and above every script, `/capacitor.js`
+   included. Inside the store app no response header can carry a policy,
+   so the tag is what holds; please don't rewrite it (item 2: its bytes
+   are in the manifest). It allows:
+   - scripts from the page's own address only (`'self'`, which covers
+     `/capacitor.js` and `/crew-share.js`: they are the only scripts the
+     page loads from outside `/maps/`, and a test of the build keeps it
+     so, §16.7), and the two inline scripts in `<head>` by their sha256
+     (`inlineScripts`). No `'unsafe-inline'`, no `'unsafe-eval'`, no
+     WebAssembly, no `blob:` scripts;
+   - styles from the page's own stylesheets only: no inline styles;
+   - images from its own files, `data:` and `blob:` (map icons, photos and
+     pictures from imported files, pages of a PDF: all made on the phone);
+   - `connect-src`: its own address and the manifest's `hosts` (§3), and
+     nothing else;
+   - workers from its own files (the PDF reader) and `blob:` (MapLibre
+     starts its map workers from its own code in memory); `child-src` says
+     the same for Safari before 15.5. The map workers take the page's
+     policy, so on iOS 15.0 to 15.3 they load the page's own
+     `old-safari-workers.js`, never a script made in memory;
+   - no plugins (`object-src 'none'`), no frames, no form sending, and
+     `<base>` only to its own address.
+
+   The policy changes whenever the inline scripts or the hosts do, so it is
+   rebuilt at every maps release and comes with the files: nothing to copy
+   by hand. If you also send it as a header, take it from the manifest
+   (§3.1 step 3) and don't add `'unsafe-inline'`, `'unsafe-eval'` or `*`.
+   `npm run policy:run` in this repo runs both builds under their policy in
+   headless Chrome through every main path and fails on any violation
+   (`scripts/policy-run/run.ts`).
 10. Every maps release is a crew release with a new `CACHE_NAME`.
 11. The open-source notices travel with the app (§13): your notices page
     includes `/maps/open-source-notices.txt` as it is at each maps release.
@@ -1340,6 +1397,11 @@ deployment), agreed on 2026-12-29.
   `shareMany(items)`, and `kinds` in `status()`'s answer). It may run timers
   and listen for signal and visibility; it draws nothing and touches only
   its own storage.
+- **Under the page's policy** (§7 item 9): the script runs inside the map
+  page, so anything it fetches from there must be on the page's host list.
+  If it calls your server itself, give that address to the build as
+  `CARMANAH_MAPS_CREW_HOSTS` (§1); calls it hands to native code, or leaves
+  for the crew pages, need nothing. It may not add inline scripts or styles.
 - **Missing, failed, too slow (10 s), another version, or a call missing:**
   no sharing anywhere on the page (no button, no layer, no count), and
   nothing else changes. Arriving after the 10 s changes nothing until the
@@ -2568,3 +2630,46 @@ available, and *An older crew app: tracks only*.
 **Not in this proposal:** photos, any typed text (on a mark or a change),
 drawn lines and areas, plain pins, pins whose picture came in a file, crew
 marks on printed maps or kept as copies (§16.8).
+
+
+## 17. Text from files and data: shown as text only
+
+The page's main job is opening files other people send. Whatever a file or
+a feed says, it reaches the page as text and nothing else:
+
+- **Names, descriptions, notes, attributes and file names** from KML, KMZ,
+  GPX, GeoJSON, CSV, shapefiles and GeoPDFs, files handed over by other
+  apps, files sent by QR, and BC Wildfire Service's fire data are shown as
+  text (React text, MapLibre labels drawn on the map's canvas, the live-fire
+  popup built from text nodes). A KML description written in HTML becomes
+  plain text without being parsed into a document: its tags are taken out
+  by their shape. A map label is cut to 120 characters (`mapLabel` in
+  `src/lib/features.ts`); the lists and the pin sheet keep the whole name.
+- **Colours** from a file are kept only as `#rrggbb`; anything else gives
+  the layer's colour. They reach the page through the style properties of
+  elements, never as CSS text.
+- **Pictures** inside a KMZ (icons and photos) are kept as bytes and shown
+  only as pictures (`<img>` from a `blob:` address, or a decoded bitmap on
+  the map). An SVG among them is never put into the page.
+- **Addresses** in a file (an icon's link, a network link, a ground
+  overlay, a link in a description or an attribute) are never fetched and
+  never made into a link. The only links the page makes from data are
+  `tel:` links built from the digits of a phone number.
+- **A link, a fire's QR code or a `?kml=` link** downloads a map file only
+  from a whole https address on a host the build's list allows for links
+  (§1, `CARMANAH_MAPS_LINK_HOSTS`); `javascript:`, `data:`, `blob:`,
+  `file:`, plain `http:` and addresses on the page's own address are
+  refused before anything is asked.
+- **The XML of a KML or GPX file** may not declare entities, and nothing in
+  it can set the parsed document's address.
+
+What holds it, in the repo: `test/hostile-files.test.ts` imports crafted
+files (script tags, event-handler attributes, `javascript:` and `data:`
+links, an SVG with a script, styles, frames, `<base>`, very long text,
+control and right-to-left override characters) through every importer and
+draws them with the layer list, the pin's read view and edit sheet, the
+layer sheet and the icons, and fails if anything of them becomes an
+element, an event handler, an address, a style, a fetch or a script. The
+same files go through both built pages in headless Chrome in
+`npm run policy:run` (§7 item 9), with the page's policy on and its
+violations counted.
