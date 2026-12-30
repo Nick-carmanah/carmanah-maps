@@ -47,6 +47,7 @@ import { mapTransformRequest, registerNetProtocol } from '../lib/outside-tiles'
 import { netFailure } from '../lib/net'
 import { packRegistry } from '../lib/packs/registry'
 import { mapNotice, unsavedHint, type SavedArea } from '../lib/no-map'
+import { keepMapPlace, readMapPlace } from '../lib/map-view'
 import { useBasemapStatus, useShownAfter, type StatusMap } from '../hooks/useBasemapStatus'
 import { NoMapCard, UnsavedHint } from '../components/MapNotice'
 import { packDownloads, type SmallSources } from '../lib/packs/manager'
@@ -286,9 +287,12 @@ export default function MapView({
     if (openSearchNonce > 0) setSearchOpen(true)
   }, [openSearchNonce])
 
+  // The map opens where this person last had it (lib/map-view.ts); the very first time, on Victoria.
+  const [startPlace] = useState(readMapPlace)
+
   // Coordinate readout, and "Go to a position" behind it. The format is the
   // Coordinates unit setting (DDM default — the BCWS field standard).
-  const [center, setCenter] = useState<Position>([-123.37, 48.43])
+  const [center, setCenter] = useState<Position>(startPlace.center)
   const [searchOpen, setSearchOpen] = useState(false)
 
   const cycleFormat = () => {
@@ -422,8 +426,9 @@ export default function MapView({
       container: containerRef.current,
       style: MAP_STYLE,
       transformRequest: mapTransformRequest,
-      center: [-123.37, 48.43], // Victoria, BC — replaced by geolocation when granted
-      zoom: 6,
+      // Where it was. An import, a ?kml= link or a map reopened at launch moves it from there.
+      center: startPlace.center,
+      zoom: startPlace.zoom,
       maxPitch: 70,
       attributionControl: false,
     })
@@ -528,6 +533,8 @@ export default function MapView({
       updateCenter()
     })
     map.on('moveend', updateCenter)
+    // …and kept, so a reload opens here (once it has settled, and when the page is hidden).
+    const stopKeepingPlace = keepMapPlace(map)
 
     // UTM grid follows the view.
     map.on('moveend', () => updateGrid(map, showGridRef.current))
@@ -612,6 +619,7 @@ export default function MapView({
       creditsWatch.disconnect()
       for (const control of [credits, scale, compass, geolocate]) control.onRemove()
       geolocateRef.current = null
+      stopKeepingPlace()
       map.remove()
       mapRef.current = null
       scaleRef.current = null
