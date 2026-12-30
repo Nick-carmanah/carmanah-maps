@@ -23,7 +23,7 @@ import { markedPin, markTypes, PLAIN_PIN } from './lib/mark'
 import UnitsSettings from './components/UnitsSettings'
 import MyMaps, { CurrentMapSection } from './components/MapsLibrary'
 import { ImportChip, PagePicker } from './components/PagePicker'
-import { buildExport, NothingToExport, shareOrDownload, type ExportOptions } from './lib/export'
+import { buildExport, exportProblem, shareOrDownload, type ExportOptions } from './lib/export'
 import { DEFAULT_LAYERS, featuresToGeoJSON, type UserFeature } from './lib/features'
 import { fetchFileFromUrl, isPdfFile, linkSlow, parseImportedFile, withPdfName } from './lib/importers'
 import { importAccept } from './lib/import-accept'
@@ -1152,8 +1152,7 @@ export default function App() {
           showToast(how === 'shared' ? `Shared ${opts.docName}` : `Downloaded ${file.filename}`)
         }
       } catch (err) {
-        // Nothing to export is said as it is, not as a failure.
-        showToast(err instanceof NothingToExport ? plainError(err) : `Export failed: ${lowerFirst(plainError(err))}`, true)
+        showToast(exportProblem(err), true)
       } finally {
         setExporting(false)
       }
