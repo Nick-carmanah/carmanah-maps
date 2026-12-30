@@ -943,10 +943,21 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
         const chain = state.chains[String(id)]
         if (chain !== undefined && !queued?.refused) {
           const live = state.items.find((i) => i.kind === 'mark' && state.chains[i.id] === chain)
-          // A type that stays comes off only by remove(id) of that very version, by its maker (§16.9 item 6): asked of any
-          // other version of the mark (an older one, or one queued) while it is live, gone; nothing taken off or cancelled.
-          if (live && live.id !== String(id) && STANDIN_STAYING.includes(typeOf(live)))
+          // A type that stays comes off only by remove(id) of that very version, by its maker (§16.9 item 6).
+          if (live && live.id !== String(id) && STANDIN_STAYING.includes(typeOf(live))) {
+            // A share still held on this phone, never sent (§16.4): cancelled there at once, and removed; nothing else is
+            // taken off, and nothing is held for it. Being no part of the mark from then on, a later remove of it is gone.
+            if (queued && !queued.refused) {
+              state.queue = state.queue.filter((q) => q !== queued)
+              const { [String(id)]: _cancelled, ...rest } = state.chains
+              void _cancelled
+              state.chains = rest
+              save()
+              return { id: String(id), state: 'removed' }
+            }
+            // Any other version of the mark (an older one) while the tree is live: gone; nothing taken off or cancelled.
             return refuse('gone', 'Stand-in: that isn’t the live version of the mark.')
+          }
           const ofMark = (q: Queued) => q.action === 'share' && !!q.item && !q.refused && state.chains[q.id] === chain
           const hadQueued = state.queue.some(ofMark)
           if (!live && !hadQueued) return refuse('gone', 'Stand-in: that isn’t shared.')

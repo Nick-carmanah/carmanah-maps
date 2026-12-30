@@ -2924,8 +2924,12 @@ export class CrewSession {
       // tree comes off only by its own version's remove, so the stored one is asked first. On `removed` every version is off,
       // the queued one cancelled with it; not answered, or refused, nothing else is asked, and every note stays.
       const treeShare = isStayingType(share[0].symbol)
+      // (A tree version below whose own Stop wasn't confirmed, `stopping` or `removing`, is asked first too: it may still be
+      // the live one.)
       const storedTree =
-        treeShare && share[0].state !== 'sent' ? share.find((r) => r !== share[0] && r.state === 'sent' && isStayingType(r.symbol)) : undefined
+        treeShare && share[0].state !== 'sent'
+          ? share.find((r) => r !== share[0] && isStayingType(r.symbol) && (r.state === 'sent' || r.state === 'stopping' || r.state === 'removing'))
+          : undefined
       const order = storedTree ? [storedTree, ...share.filter((r) => r !== storedTree)] : share
       for (const r of order) {
         if (this.stopped) break

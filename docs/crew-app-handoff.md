@@ -1876,7 +1876,10 @@ none of them:
   answered, or answering; not when the newest is stored), and the newest
   version of a tree's share on its way answered `gone` keeping its note on
   every tap (three taps unanswered, two refused, a lone tree that never
-  arrived); the stand-in deciding a queued remove when it
+  arrived; that tree version asked first again when its own Stop wasn't
+  confirmed, with the deployment not known yet); a version still held on
+  the phone cancelled at once by its remove, the tree staying, and held
+  calls carried out in the order made; the stand-in deciding a queued remove when it
   goes, and naming the version actually replaced on a direct store too.
 - `test/crew-trees-stay.test.ts` (jsdom, §16.9 items 6 and 10): a danger
   tree given another type here and shared again stays with the crew when
@@ -2372,13 +2375,22 @@ page.
    **`remove(id)` on any version of a mark** takes off whichever version is
    live and cancels the queued ones after it; a queued newer version is
    cancelled, never sent. **But a type that stays comes off only by
-   `remove(id)` asked of that very version, by its maker**: asked of any
-   other version of the mark (an older one, or one queued) while a version
-   of a type that stays is the live one, `remove(id)` answers `gone`, takes
-   nothing off and cancels nothing queued. So a tree's own Stop whose newest
-   version isn't known stored (on its way, or not confirmed), with a stored
-   tree version below it (a moved tree whose new version is still queued),
-   asks that stored version first: on `removed` every version is off, the
+   `remove(id)` asked of that very version, by its maker**: asked of an
+   older version of the mark while a version of a type that stays is the
+   live one, `remove(id)` answers `gone`, takes nothing off and cancels
+   nothing queued; asked of a version still held on that phone, never sent,
+   it cancels that one there at once and answers `removed`, taking nothing
+   else off (as in §16.4: nothing is held for it). A `remove(id)` held with
+   no signal is carried out later as it was asked, by these terms as things
+   stand when it is carried out: held for a version whose place a version
+   of a type that stays has taken by then, it answers `gone` when it goes
+   and takes nothing off. Held calls from one phone are carried out in the
+   order they were made. So a held remove's final answer can differ from
+   the one expected when Stop was tapped (`gone` where `removed` was
+   expected). A tree's own Stop whose newest version isn't known stored (on
+   its way, or not confirmed), with a tree version below it that is stored,
+   or whose own Stop wasn't confirmed (a moved tree whose new version is
+   still queued), asks that one first: on `removed` every version is off, the
    queued one cancelled with it; not answered, or refused, nothing else is
    asked and every note stays. The newest version of a tree's share, when it
    isn't known stored (on its way, not confirmed, or being stopped) and is
@@ -2387,8 +2399,7 @@ page.
    a newer queued version takes an older one's place). When a row the page holds no note for (a row that is no longer the
    live version) is answered `gone`, the page says nothing was taken off,
    lets go of nothing it holds, and asks the list again, so that the live
-   version's own row shows. Proposed, for the crew app's side to confirm: a
-   `remove(id)` held in its queue is decided by these terms when it goes. So Stop is one call on the newest version: asked
+   version's own row shows. So Stop is one call on the newest version: asked
    of a version (live, or queued and not refused), `removed` means every
    version is off and `waiting` that every one is on its way off; asked of
    an entry `waiting()` shows as refused, `removed` means only that entry is
