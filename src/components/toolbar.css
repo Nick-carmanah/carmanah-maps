@@ -159,7 +159,8 @@
 /* The keyboard is up: the app fitted itself to what is left (keyboard-open),
    or there is little left (keyboard-short). */
 .map-container.bar-away .tool-bar,
-html:is(.keyboard-open, .keyboard-short) .tool-bar {
+html.keyboard-open .tool-bar,
+html.keyboard-short .tool-bar {
   display: none;
 }
 
@@ -181,7 +182,10 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
    sheets' own, less the see-through), thinning out above so no edge shows.
    Every sheet that opens from the bottom, whether the bar opened it or not.
    (.app as well: a sheet's own `background` must not undo it.) */
-.app :is(.tool-sheet, .feature-sheet, .layer-panel, .offline-sheet) {
+.app .tool-sheet,
+.app .feature-sheet,
+.app .layer-panel,
+.app .offline-sheet {
   background-image: linear-gradient(
     to top,
     var(--bg) calc(72px + env(safe-area-inset-bottom)),
@@ -196,7 +200,10 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
   }
 
   /* The bar is under a sheet's left edge then, not its foot. */
-  .app :is(.tool-sheet, .feature-sheet, .layer-panel, .offline-sheet) {
+  .app .tool-sheet,
+  .app .feature-sheet,
+  .app .layer-panel,
+  .app .offline-sheet {
     background-image: linear-gradient(
       to right,
       var(--bg) calc(72px + env(safe-area-inset-left)),
@@ -298,7 +305,10 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
     width: calc(132px + env(safe-area-inset-left));
   }
 
-  .app :is(.tool-sheet, .feature-sheet, .layer-panel, .offline-sheet) {
+  .app .tool-sheet,
+  .app .feature-sheet,
+  .app .layer-panel,
+  .app .offline-sheet {
     background-image: linear-gradient(
       to right,
       var(--bg) calc(132px + env(safe-area-inset-left)),
