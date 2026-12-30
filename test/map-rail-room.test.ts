@@ -7,8 +7,9 @@
  * zoom. MapButtons sets the room the columns take on each banner, in the next
  * frame, and only where it costs that banner nothing it holds
  * (src/lib/rail-room.ts): where one would grow taller (a route button off the
- * screen, Stop below its fold) or spill sideways (a figure under End), it
- * keeps its width. The banners' CSS reads it on its side only, and adds the
+ * screen, Stop below its fold), spill sideways (a figure under End), or, one
+ * that already scrolls, leave something lower below its fold (Resume on the
+ * row it doesn't show), it keeps its width. The banners' CSS reads it on its side only, and adds the
  * notch itself. Upright (a second column is short, at the foot of the map:
  * no signal and no saved map puts the "No map saved here" card under it)
  * they keep their width. Boxes are fed in (jsdom lays nothing out); where
@@ -54,14 +55,16 @@ const resized = (...only: Element[]) =>
     fns.forEach((fn) => fn())
   })
 
-const boxes = new WeakMap<Element, { left: number; right: number }>()
+/** Boxes fed in: left and right, and where an element's foot is (as the room puts it: `bottom()`), else 0. */
+const boxes = new WeakMap<Element, { left: number; right: number; bottom?: () => number }>()
 const real = Element.prototype.getBoundingClientRect
 let root: Root
 let host: HTMLElement
 beforeEach(() => {
   Element.prototype.getBoundingClientRect = function (this: Element) {
     const b = boxes.get(this) ?? { left: 0, right: 0 }
-    return { left: b.left, right: b.right, top: 0, bottom: 0, x: b.left, y: 0, width: b.right - b.left, height: 0, toJSON() {} } as DOMRect
+    const bottom = b.bottom?.() ?? 0
+    return { left: b.left, right: b.right, top: 0, bottom, x: b.left, y: 0, width: b.right - b.left, height: bottom, toJSON() {} } as DOMRect
   }
   host = document.body.appendChild(document.createElement('div'))
   host.className = 'map-container'
@@ -153,6 +156,11 @@ describe('the banners at the top of the map keep clear of every column of the ma
     expect(room(chip)).toBe('110px')
     await act(async () => root.unmount())
     expect(room(chip)).toBe('')
+    // Nothing is left watching the page: a resize after it would give the banner the room again.
+    expect(observed.get(document.body)?.size ?? 0).toBe(0)
+    await resized(document.body)
+    await frame()
+    expect(room(chip)).toBe('')
     root = createRoot(host)
   })
 
@@ -185,6 +193,10 @@ describe('the banners at the top of the map keep clear of every column of the ma
     // never gives the room back (no banner snapping wider and narrower as figures change).
     spills = false
     chip.appendChild(document.createTextNode('.'))
+    await frame()
+    expect(room(chip)).toBe('')
+    // Nor do the buttons resizing with their room unchanged (a label's text arriving).
+    await resized(rail, ...rail.children)
     await frame()
     expect(room(chip)).toBe('')
 
@@ -289,6 +301,17 @@ describe('the banners at the top of the map keep clear of every column of the ma
       top.classList.add('keyboard-open')
       await frame()
       expect(room(chip)).toBe('110px')
+      // The navigation panel's foot moves, and with the room the banner would now be taller: weighed
+      // again, it gives the room up.
+      fits = false
+      top.style.setProperty('--nav-panel-bottom', '240px')
+      await frame()
+      expect(room(chip)).toBe('')
+      // And once more, with the look as it was since the keyboard came: not afresh, so it stays given up.
+      fits = true
+      top.style.setProperty('--nav-panel-bottom', '260px')
+      await frame()
+      expect(room(chip)).toBe('')
     } finally {
       for (const name of ['--nav-panel-bottom', '--text-scale']) top.style.removeProperty(name)
       top.removeAttribute('data-theme')
@@ -296,13 +319,62 @@ describe('the banners at the top of the map keep clear of every column of the ma
     }
   })
 
-  it('weighs a banner by its height and its sideways spill, a line cut with "…" left out', () => {
-    expect(roomFits({ height: 120, spill: 0 }, { height: 120, spill: 0 })).toBe(true)
-    expect(roomFits({ height: 120, spill: 0 }, { height: 120.4, spill: 0.4 })).toBe(true)
-    expect(roomFits({ height: 120, spill: 0 }, { height: 148, spill: 0 })).toBe(false)
-    expect(roomFits({ height: 120, spill: 0 }, { height: 120, spill: 18 })).toBe(false)
+  it('the buttons resizing with their room unchanged weigh the banners again, not afresh', async () => {
+    await render()
+    const rail = host.querySelector('.map-rail.right')!
+    layOut(rail, 3)
+    let grows = false
+    const chip = banner('track-chip', { plain: 120, tall: 150, grows: () => grows })
+    await resized()
+    await frame()
+    expect(room(chip)).toBe('110px')
+    // Something the banner's own watchers don't see (its font arriving) and the buttons resize, their
+    // room as it was: weighed again, the banner would be taller with it, so it gives it up.
+    grows = true
+    await resized(rail, ...rail.children)
+    await frame()
+    expect(room(chip)).toBe('')
+  })
+
+  it('a banner that already scrolls takes the room only where nothing in it ends lower below its fold', async () => {
+    await render()
+    const rail = host.querySelector('.map-rail.right')!
+    layOut(rail, 3)
+    // Paused, large text, a short screen: the recording banner's contents are 200 px either way, 120 of them shown.
+    const chip = banner('track-chip', { plain: 200, tall: 200 })
+    chip.style.overflowY = 'auto'
+    Object.defineProperty(chip, 'clientHeight', { value: 120, configurable: true })
+    const resume = chip.appendChild(document.createElement('button'))
+    const stop = chip.appendChild(document.createElement('button'))
+    // Stop is 30 px below the fold either way; Resume on the row the banner shows, until `drops`.
+    let drops = false
+    boxes.set(resume, { left: 0, right: 80, bottom: () => (room(chip) && drops ? 150 : 110) })
+    boxes.set(stop, { left: 0, right: 80, bottom: () => 150 })
+    await resized()
+    await frame()
+    expect(room(chip)).toBe('110px')
+    // What is in it changes, and with the room Resume would drop to the row below the fold, though the
+    // banner is no taller: it gives the room up.
+    drops = true
+    chip.appendChild(document.createTextNode(' '))
+    await frame()
+    expect(room(chip)).toBe('')
+  })
+
+  it('weighs a banner by its height, its sideways spill and how far each part ends below the fold, a line cut with "…" left out', () => {
+    const shape = (height: number, spill: number, under: number[] = [0, 0]) => ({ height, spill, under })
+    expect(roomFits(shape(120, 0), shape(120, 0))).toBe(true)
+    expect(roomFits(shape(120, 0), shape(120.4, 0.4, [0, 0.4]))).toBe(true)
+    expect(roomFits(shape(120, 0), shape(148, 0))).toBe(false)
+    expect(roomFits(shape(120, 0), shape(120, 18))).toBe(false)
     // Spilling no further than it already did without the room is no worse.
-    expect(roomFits({ height: 120, spill: 30 }, { height: 120, spill: 30 })).toBe(true)
+    expect(roomFits(shape(120, 30), shape(120, 30))).toBe(true)
+    // A part that showed whole and now is cut by the fold (Resume, 20 px), or that was 30 px below it and is now 60.
+    expect(roomFits(shape(200, 0, [0, 0]), shape(200, 0, [0, 20]))).toBe(false)
+    expect(roomFits(shape(200, 0, [0, 30]), shape(200, 0, [0, 60]))).toBe(false)
+    // As far below as before, or less, is no worse.
+    expect(roomFits(shape(200, 0, [0, 30]), shape(200, 0, [0, 30]))).toBe(true)
+    expect(roomFits(shape(200, 0, [10, 30]), shape(190, 0, [0, 0]))).toBe(true)
 
     // A place's long name, cut with "…" (navigation.css .nav-target), is left out of the spill.
     const panel = document.body.appendChild(document.createElement('div'))
@@ -318,8 +390,38 @@ describe('the banners at the top of the map keep clear of every column of the ma
       Object.defineProperty(el, 'clientWidth', { value: client })
     }
     Object.defineProperty(panel, 'scrollHeight', { value: 96 })
-    expect(bannerShape(panel)).toEqual({ height: 96, spill: 20 })
+    expect(bannerShape(panel)).toEqual({ height: 96, spill: 20, under: [0, 0] })
     panel.remove()
+
+    // The fold: the foot of what a banner that scrolls shows, from its top (a part scrolled away counted
+    // where it would be at the top), or of the screen, whichever is higher.
+    const chip = document.body.appendChild(document.createElement('div'))
+    chip.style.overflowY = 'auto'
+    const parts = [0, 1, 2].map(() => chip.appendChild(document.createElement('button')))
+    const foot = [110, 140, 175]
+    let scrolled = 0
+    boxes.set(chip, { left: 0, right: 300, bottom: () => 100 })
+    parts.forEach((part, i) => boxes.set(part, { left: 0, right: 80, bottom: () => foot[i] - scrolled }))
+    Object.defineProperty(chip, 'clientTop', { value: 1 })
+    Object.defineProperty(chip, 'clientHeight', { value: 120 })
+    Object.defineProperty(chip, 'scrollTop', { get: () => scrolled })
+    expect(bannerShape(chip).under).toEqual([0, 19, 54])
+    scrolled = 30
+    expect(bannerShape(chip).under).toEqual([0, 19, 54])
+    // A short screen's foot comes first; one that doesn't scroll has only the screen's.
+    const tall = Object.getOwnPropertyDescriptor(window, 'innerHeight')!
+    try {
+      Object.defineProperty(window, 'innerHeight', { value: 112, configurable: true })
+      scrolled = 0
+      expect(bannerShape(chip).under).toEqual([0, 28, 63])
+      chip.style.overflowY = 'visible'
+      expect(bannerShape(chip).under).toEqual([0, 28, 63])
+      Object.defineProperty(window, 'innerHeight', { value: 768, configurable: true })
+      expect(bannerShape(chip).under).toEqual([0, 0, 0])
+    } finally {
+      Object.defineProperty(window, 'innerHeight', tall)
+    }
+    chip.remove()
   })
 
   it('upright, the banners keep their 72 px whatever the columns; on its side they end where the root says, the notch added', () => {

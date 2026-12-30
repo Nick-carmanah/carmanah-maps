@@ -103,8 +103,10 @@ One rule set, written at the top of `src/components/toolbar.css`:
    of that column there, as it always has. On its side too, a banner takes
    the room only where it costs it nothing it holds (`src/lib/rail-room.ts`):
    one that would grow taller with it (a route button pushed off a short
-   screen, Stop below its fold) or spill sideways (a figure under End) keeps
-   its width and lies over the buttons as before. A long place name doesn't
+   screen, Stop below its fold), spill sideways (a figure under End), or
+   leave anything in it ending lower below its fold (a banner that already
+   scrolls can keep its height while Resume drops to the row it doesn't
+   show) keeps its width and lies over the buttons as before. A long place name doesn't
    count: it is cut with "…" either way. The Mark sheet stands down the left too, in the bar's place,
    and the map is the rest. A button there is never smaller than what it
    holds, so no label is cut: with little height (340 px or less: a phone's
