@@ -306,11 +306,12 @@ export default function App() {
     bounds?: LngLatBoundsLike | null
     maxZoom?: number
     instant?: boolean
+    keepFollowing?: boolean
   } | null>(null)
   // My Maps → pick a map → view only that map (Avenza's model).
   const fitMap = useCallback(
-    (bounds: LngLatBoundsLike, maxZoom: number) =>
-      setFocusRequest({ id: '', nonce: Date.now(), bounds, maxZoom, instant: true }),
+    (bounds: LngLatBoundsLike, maxZoom: number, asked = true) =>
+      setFocusRequest({ id: '', nonce: Date.now(), bounds, maxZoom, instant: true, keepFollowing: !asked }),
     [],
   )
   const viewer = useMapViewer(maps, fitMap, (m, e) => showToastRef.current(m, e))
@@ -1099,15 +1100,16 @@ export default function App() {
           { layers: layersRef.current, features: userFeaturesRef.current, photos, symbolPng },
           opts,
         )
-        setExportLayerIds(null)
         if (byQr) {
+          setExportLayerIds(null)
           setQrSendFile(new File([file.content], file.filename, { type: file.mime }))
           return
         }
         const how = await shareOrDownload(file.filename, file.mime, file.content)
-        if (how !== 'cancelled') {
-          showToast(how === 'shared' ? `Shared ${opts.docName}` : `Downloaded ${file.filename}`)
-        }
+        // The share sheet closed unused: Export stays open, to pick again.
+        if (how === 'cancelled') return
+        setExportLayerIds(null)
+        showToast(how === 'shared' ? `Shared ${opts.docName}` : `Downloaded ${file.filename}`)
       } catch (err) {
         showToast(exportProblem(err), true)
       } finally {

@@ -12,9 +12,12 @@
  * Mark use: a mark 42 m off the crosshair at zoom 15.
  *
  * So the page checks for itself, by the container's own size (the same in
- * Chrome, Safari and the crew app's web views): whenever the box changes
- * size, once the map has loaded, and on the first frame. It resizes only
- * when the two differ, never on every frame.
+ * Chrome, Safari and the crew app's web views): at its own observer's first
+ * answer (the one MapLibre's throws away: both come together, both
+ * observers being made with the map), once the map has loaded, and on the
+ * first frame. It resizes only when the two differ. Every later change of
+ * size is MapLibre's own observer's, which answers it already: this one
+ * stops after its first answer, so a keyboard or a turn is not done twice.
  */
 
 export interface Size {
@@ -56,14 +59,18 @@ export function keepMapFilled(map: FillMap): () => void {
   const box = map.getContainer()
   const fill = (entries?: readonly ResizeObserverEntry[]) => {
     if (!mapNeedsResize({ width: box.clientWidth, height: box.clientHeight }, drawnSize(map.getCanvas()))) return
-    // With the observer's entries the move it makes is a resize, and Locate
-    // keeps following through it (MapLibre's GeolocateControl._onMoveStart).
-    map.resize(entries)
+    // Not a move by hand, so Locate keeps following through it: MapLibre's
+    // GeolocateControl._onMoveStart passes a move whose event carries an
+    // observer's entry, or is marked geolocateSource (as its own are).
+    map.resize(entries ?? { geolocateSource: true })
     // Drawn at the new size in this same frame: no blank one between.
     map.redraw()
   }
-  // Unlike MapLibre's, this observer's first answer counts.
-  const observer = new ResizeObserver((entries) => fill(entries))
+  // Unlike MapLibre's, this observer's first answer counts; after it, MapLibre's has every change.
+  const observer = new ResizeObserver((entries) => {
+    observer.disconnect()
+    fill(entries)
+  })
   observer.observe(box)
   const loaded = () => fill()
   map.on('load', loaded)
