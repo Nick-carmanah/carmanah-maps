@@ -97,8 +97,13 @@ One rule set, written at the top of `src/components/toolbar.css`:
    holds, so no label is cut: with little height (340 px or less: a phone's
    browser with its own bars showing) the buttons are the least a thumb
    needs, 44 px, with the picture and label a size smaller, and five fit a
-   rail of 226 px. On a shorter rail than that the buttons stay whole and
-   the rail scrolls.
+   rail of 226 px. Under 300 px (an iPhone's Safari with its bars showing:
+   240 px) the bar is two columns, so all five stay whole without
+   scrolling. The map's own buttons are 44 px there too, two to a column
+   (`phone-ui.css`), and under 300 px the quiet "not saved" line waits for
+   more room: the map is under 190 px tall, and the line would reach the
+   crosshair. Offline maps stays on More.
+   ![Short landscape, before and after](phone-ui/short-landscape-874x240.jpg)
 
 The bar pads itself for the iPhone home indicator and the Android gesture
 bar (`env(safe-area-inset-bottom)`), and on its side for the notch. Its

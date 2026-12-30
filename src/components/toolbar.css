@@ -15,8 +15,8 @@
       against the whole map.
    4. While the keyboard is up the bar is away: the room is for typing.
    5. Phone on its side: the bar stands down the left edge, where a bar along
-      the bottom would take a fifth of the map. The Mark sheet stands there
-      too, in the bar's place. */
+      the bottom would take a fifth of the map (two columns under 300 px
+      tall). The Mark sheet stands there too, in the bar's place. */
 
 /* ---- The bar ---- */
 .tool-bar {
@@ -267,6 +267,33 @@ html:is(.keyboard-open, .keyboard-short) .tool-bar {
   .bar-label {
     font-size: calc(min(12px * var(--text-scale, 1), 13px) / var(--text-scale, 1));
     line-height: 15px;
+  }
+}
+
+/* Under 300 px (an iPhone's Safari with its bars showing: 240 px), the rail
+   under the top bar is shorter than five 44 px buttons and the home bar's
+   margin: two columns, so every button is whole without scrolling. The bar
+   is wider by one column; the banners and the sheets' solid edge follow. */
+@media (max-height: 299px) and (min-width: 560px) {
+  .tool-bar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    gap: 2px;
+    width: calc(132px + env(safe-area-inset-left));
+  }
+
+  .app :is(.tool-sheet, .feature-sheet, .layer-panel, .offline-sheet) {
+    background-image: linear-gradient(
+      to right,
+      var(--bg) calc(132px + env(safe-area-inset-left)),
+      var(--bg-thin) calc(164px + env(safe-area-inset-left))
+    );
+  }
+
+  .map-container:not(.bar-away) .nav-panel,
+  .app .map-container:not(.bar-away) ~ .track-chip {
+    left: calc(140px + env(safe-area-inset-left));
   }
 }
 
