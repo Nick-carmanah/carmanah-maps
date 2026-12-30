@@ -165,6 +165,10 @@ export interface StandinState {
   chains: Record<string, string>
   /** Marks whose every version is no longer shared (stopped, cleared): `replaces` naming one is refused `nothing-to-replace`. */
   stoppedChains: string[]
+  /** Every version of this person's marks ever stored (live now or not). */
+  stored: string[]
+  /** What each version of a mark named when it was taken (`replaces`), by id. */
+  named: Record<string, string>
   /** Each danger tree's changes, by item id: only ever added to. */
   changes: Record<string, StandinChange[]>
   refuseCode: (typeof STANDIN_REFUSALS)[number]
@@ -307,6 +311,8 @@ function defaults(now: number, withMarks: boolean): StandinState {
     markTypes: [...STANDIN_MARK_TYPES],
     chains: {},
     stoppedChains: [],
+    stored: [],
+    named: {},
     changes: {},
     refuseCode: 'full',
     crewKey: 'standin-key-1',
@@ -672,6 +678,24 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
   /** The live (stored) version of a mark, if any. */
   const liveOf = (chain: string | undefined) =>
     chain === undefined ? undefined : state.items.find((i) => i.kind === 'mark' && state.chains[i.id] === chain)
+  /** Stored at some time (live now or not): kept as it is stored, or an item put in place by hand (another phone's). */
+  const wasStored = (id: string) => state.stored.includes(id) || state.items.some((i) => i.id === id)
+  /**
+   * The stored version a version rests on: what it names, or, through versions never stored (held, or refused), what they
+   * name in turn; none when nothing under it was ever stored.
+   */
+  const restsOn = (named: string | undefined): string | undefined => {
+    const seen = new Set<string>()
+    let x = named
+    while (x !== undefined && !seen.has(x) && !wasStored(x)) {
+      seen.add(x)
+      x = state.named[x]
+    }
+    return x !== undefined && wasStored(x) ? x : undefined
+  }
+  const keptStored = (id: string) => {
+    if (!state.stored.includes(id)) state.stored = [...state.stored, id]
+  }
   /** A live danger tree comes off through that very version, or a held tree version newer than it naming it (§16.9 item 6). */
   const treeOff = (live: ServerItem, asked: string, held: { type: string; base?: string } | null) =>
     live.id === asked || (!!held && STANDIN_STAYING.includes(held.type) && held.base === live.id)
@@ -697,6 +721,7 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
         // version it actually took the place of (§16.9 item 9).
         const live = chain === undefined ? undefined : state.items.find((i) => i.kind === 'mark' && i.id !== q.id && state.chains[i.id] === chain)
         state.items = [...state.items.filter((i) => i.id !== q.id && i !== live), { ...q.item, ...(live ? { replaces: live.id } : {}) }]
+        keptStored(q.id)
       }
       if (q.action === 'remove' && q.takeOff) {
         // A mark's: decided when it goes, as things stand then (§16.9 item 6): whichever version is live comes off, but a
@@ -787,6 +812,9 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
     if (inQueue && !here(inQueue)) return refuse('not-valid', 'Stand-in: that id was taken for another deployment.')
     if (inQueue?.refused) return refuse(inQueue.refused.code, inQueue.refused.message)
     if (inQueue) return { id: it.id, state: 'waiting' }
+    // An id whose take-off is held (its Stop asked with no signal): never shared again under it; the take-off stays.
+    if (state.queue.some((q) => q.id === it.id && q.action === 'remove'))
+      return refuse('not-valid', 'Stand-in: that id is being taken off.')
     // A new version may name any earlier version of the mark; when the mark is no longer shared, or never was this person's, nothing is stored.
     const chain = it.kind === 'mark' ? (it.replaces !== undefined ? state.chains[it.replaces] : it.id) : undefined
     if (it.replaces !== undefined && (chain === undefined || state.stoppedChains.includes(chain)))
@@ -819,17 +847,20 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
       deployment: state.crewKey,
     }
     if (chain !== undefined) state.chains = { ...state.chains, [it.id]: chain }
+    if (it.kind === 'mark' && it.replaces !== undefined) state.named = { ...state.named, [it.id]: it.replaces }
     if (sends()) {
       // Stored, and whichever version of the mark was live taken out, together. Its entry names the version it actually
       // took the place of (§16.9 item 9), not necessarily the one named; a version never stored is named by none.
       const live = liveOf(chain)
       state.items = [...state.items.filter((i) => i !== live), { ...shared, ...(live ? { replaces: live.id } : {}) }]
+      if (it.kind === 'mark') keptStored(it.id)
       changed()
       return { id: it.id, state: 'sent' }
     }
+    // The stored version it rests on: what it names (through versions never stored), not whatever is live when it is held.
+    const base = it.kind === 'mark' ? restsOn(it.replaces) : undefined
     // A queued version of the same mark that hasn't started going is skipped: this one takes its place.
     if (chain !== undefined) state.queue = state.queue.filter((q) => !(q.action === 'share' && q.item && !q.refused && state.chains[q.id] === chain))
-    const base = liveOf(chain)?.id
     queue({ id: it.id, kind: it.kind, action: 'share', since: iso(now()), item: shared, ...(it.replaces ? { replaces: it.replaces } : {}), ...(base ? { base } : {}) })
     return { id: it.id, state: 'waiting' }
   }
@@ -949,23 +980,46 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
         // By id alone (§16.9 item 10): an earlier version kept for another deployment is stopped this way too.
         const item = state.items.find((i) => i.id === id)
         const queued = state.queue.find((q) => q.id === id && q.action === 'share')
-        // Any version of a mark, one swapped out too, takes off whichever version is live (§16.9 item 6).
+        // A take-off held under this very id (a Stop asked with no signal): the mark's, though the version itself was cancelled.
+        const heldUnder = state.queue.find((q) => q.id === id && q.action === 'remove' && q.takeOff)
+        // Any version of a mark, one swapped out too, is a Stop of the mark (§16.9 item 6).
         const anyVersion = state.chains[String(id)] !== undefined
-        if (!item && !queued && !anyVersion) return refuse('gone', 'Stand-in: that isn’t shared.')
+        if (!item && !queued && !anyVersion && !heldUnder) return refuse('gone', 'Stand-in: that isn’t shared.')
         // Only its maker takes an item off; a tree's condition is changed, never taken off by others.
         if (item && item.by.key !== state.me.key) return refuse('not-allowed', 'Stand-in: only its maker can take this off.')
-        // A version of a mark: whichever version is live comes off, and every queued version is cancelled, never sent. A
-        // refused entry is no part of the mark (§16.9 item 6): it stays until remove(id) clears it.
-        const chain = state.chains[String(id)]
-        if (chain !== undefined && !queued?.refused) {
+        const cancel = (ids: string[]) => {
+          state.queue = state.queue.filter((q) => !(q.action === 'share' && ids.includes(q.id)))
+          // Never sent: no part of the mark from then on (a later remove of it is gone; a version naming it, nothing to replace).
+          state.chains = Object.fromEntries(Object.entries(state.chains).filter(([k]) => !ids.includes(k)))
+        }
+        // A refused entry is a notice, not a held version (§16.9 item 6): remove(id) clears it at the call and touches nothing
+        // else. It answers gone when it names a version that was stored (through versions never stored), else removed.
+        if (queued?.refused) {
+          cancel([queued.id])
+          save()
+          return queued.item?.kind === 'mark' && restsOn(queued.replaces ?? state.named[queued.id]) !== undefined
+            ? refuse('gone', 'Stand-in: cleared; the version it named stays as it was.')
+            : { id: String(id), state: 'removed' }
+        }
+        const chain = heldUnder?.takeOff?.chain ?? state.chains[String(id)]
+        if (chain !== undefined) {
           // A Stop of the mark, whichever of its versions the id names (§16.9 item 6). Its outcome is told under the id asked.
           const asked = String(id)
           const held = queued ? { type: typeOf(queued.item!), ...(queued.base ? { base: queued.base } : {}) } : null
           const live = liveOf(chain)
-          const cancel = (ids: string[]) => {
-            state.queue = state.queue.filter((q) => !(q.action === 'share' && ids.includes(q.id)))
-            // Never sent: no part of the mark from then on (a later remove of it is gone; a version naming it, nothing to replace).
-            state.chains = Object.fromEntries(Object.entries(state.chains).filter(([k]) => !ids.includes(k)))
+          // The mark's refused entries on this phone are cleared at the call: once the Stop is decided, nothing of it waits.
+          cancel(state.queue.filter((q) => q.action === 'share' && q.refused && state.chains[q.id] === chain).map((q) => q.id))
+          // A take-off of the mark already held: nothing is added. Asked again through the id it was asked under, or through
+          // the live version, waiting; through a version that couldn't itself take the mark off (an older one, or one of
+          // another type than a live danger tree), gone, and the held take-off stands.
+          const heldStop = state.queue.find((q) => q.action === 'remove' && q.takeOff?.chain === chain)
+          if (heldStop?.takeOff) {
+            save()
+            const could =
+              asked === heldStop.takeOff.asked
+                ? !live || !STANDIN_STAYING.includes(typeOf(live)) || treeOff(live, asked, heldStop.takeOff.held)
+                : !!live && live.id === asked
+            return could ? { id: asked, state: 'waiting' } : refuse('gone', 'Stand-in: that isn’t the live version of the mark.')
           }
           // A danger tree with the crew comes off only through that very version, or a held tree version newer than it
           // naming it, by its maker. Through any other version (an older one, or a held one of a type that doesn't stay): that
@@ -997,14 +1051,8 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
           return { id: asked, state: 'waiting' }
         }
         if (queued) {
-          // Never sent: taken off the queue. A refused one is no part of its mark from then on (§16.9 item 6): a later
-          // remove(id) of it, as of anything never stored, answers gone.
+          // Never sent (a track's, a change's): taken off the queue.
           state.queue = state.queue.filter((q) => q !== queued)
-          if (queued.refused && state.chains[String(id)] !== undefined) {
-            const { [String(id)]: _version, ...rest } = state.chains
-            void _version
-            state.chains = rest
-          }
           save()
           return { id: String(id), state: 'removed' }
         }
@@ -1064,6 +1112,8 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
         .map((i) => ({ ...i, deployment: state.crewKey }))
       state.chains = {}
       state.stoppedChains = []
+      state.stored = []
+      state.named = {}
       changed()
     },
     addCrewTrack(label = 'Crew-mate D (stand-in)', positions = 400) {

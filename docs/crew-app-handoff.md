@@ -1847,17 +1847,16 @@ none of them:
   answered as the same item, re-pointed `replaces` too (item 3); an older
   separate hotspot beside a live danger tree held back even with a list
   showing both stored, and a note such a list (asked after the note last
-  changed) doesn't carry let go with nothing asked; in the clean case only
-  (every note of the share naming the deployment shown, and no tree in it
-  or the tree's own Stop), a `removed` from a version not known stored
-  followed by the next older, and the tree's own Stop never held by
-  itself, nor by a tree its own Stop has just taken off; no walk after a
-  version noted as stored; "not there" only for a note noted as stored,
-  and never from a cut list; outside the clean case, a table of chains
-  whose calls, outcomes and words are the version before's, taken case by
-  case from it, but where the version before asked the tree's version
-  below a hotspot's and took the tree off: there only the hotspot's is
-  asked, and the tree stays, said so; a retyped danger tree never sent as a version naming the
+  changed) doesn't carry let go with nothing asked; a `removed` ending the
+  Stop (nothing older asked), and the tree's own Stop never held by
+  itself, nor by a tree its own Stop has just taken off; "not there" only
+  for a note noted as stored, and never from a cut list; a table of chains
+  (a tree below a hotspot's version, older notes) whose calls, outcomes and
+  words are the version before's, taken case by case from it, but where
+  the version before asked the tree's version below a hotspot's and took
+  the tree off (there only the hotspot's is asked, and the tree stays,
+  said so), or said stopped after a refused entry was cleared while V1 was
+  live (there V1 is asked next); a retyped danger tree never sent as a version naming the
   tree, by `shareChanged` too, nor a version naming a separate share's
   tree (the pin a hotspot or a tree), while everywhere else the version
   named is the one before; a row tapped just after its note was let go
@@ -1871,8 +1870,14 @@ none of them:
   `waiting` with no signal, told under the id asked and decided when it
   goes; a danger tree off only through its own live version or a held
   tree version naming it, any other version answered `gone`; a held new
-  mark `removed` at once), `gone` for a refused version once its entry is
-  cleared, a list entry naming the version it actually took the place of
+  mark `removed` at once; a repeat while a take-off is held answering
+  `waiting` and adding nothing, or `gone` through a version that couldn't
+  take the mark off, the held take-off standing; a held tree version
+  resting on what it names, so that another phone's newer tree stays;
+  sharing again under an id whose take-off is held refused), a refused
+  entry cleared at the call and nothing else changed (`gone` when it named
+  a stored version, `removed` when it named nothing), a Stop clearing the
+  mark's refused entries, a list entry naming the version it actually took the place of
   (item 9), held calls carried out in the order made, and the same id sent
   again as item 3 says; a run in which a moved mark comes twice, the new
   version naming one never stored, never held with both; a row with no
@@ -1881,7 +1886,15 @@ none of them:
   shows; a tree moved offline and stopped (one call, `waiting` with no
   signal and every note on its way off until it goes, `removed` with
   signal), also with the deployment not known yet and T1's answer lost,
-  and a refused newer version not read yet; deleting the pin or the tree
+  and a refused newer version not read yet; a tree's own Stop where every
+  id answers `gone` (another phone's newer tree stored, or all already
+  off), from its sheet and its row, alone or with a held newer version,
+  and a second Stop after a held take-off went: never said taken off, the
+  list read again; a hotspot whose newest version was refused, unread,
+  stopped from its sheet, its row, its kind and by deleting the pin before
+  `status()` and `waiting()` answer (never, or late): the refused entry
+  cleared, then V1 asked and taken off, said stopped only then; a second
+  Stop while a take-off is held still on its way; deleting the pin or the tree
   kind's Stop on that road asking nothing; a hotspot version held over a
   tree (older notes), stopped from its sheet with and without signal, and
   by the hotspots kind's Stop: the tree's version never asked, the tree
@@ -2382,70 +2395,78 @@ page.
    (`remove(id)`, as for every item).
 
    **`remove(id)` on any version of a mark** takes off whichever version is
-   live and cancels the queued ones after it; a queued newer version is
-   cancelled, never sent: it is a Stop of the mark, whichever of its
-   versions the id names. `removed` has one meaning: every version of that mark is off,
+   live and cancels the held ones, but a danger tree only as said below: it
+   is a Stop of the mark, whichever of its versions the id names (an entry
+   the script refused is no version: see after this paragraph). `removed`
+   has one meaning, with no exception: every version of that mark is off,
    none held on that phone and none stored; the script never answers
    `removed` while a stored version of the mark may still be live. A Stop
    cancels at the call every version of the mark held on that phone (never
-   to be sent), and asks the take-off of the stored one (the one the held
-   versions rest on; the id's own, if it is stored; for an older version,
-   whichever is live). With signal the answer is that take-off's; with none
-   the take-off is held and the answer is `waiting`, decided when it is
-   carried out, as things stand then: whichever version of the mark is live
-   then comes off (`removed`); one already off answers `gone`. A held version
-   that names nothing (a new mark never sent) is cancelled: `removed` at
-   once. A version on its way when the Stop is asked is followed: the
-   take-off is of it if it was stored, of what it names if not. The outcome
-   is told under the id asked, in `waiting()` and by the change event,
-   never under the stored version's. Held calls from one phone are carried
-   out in the order they were made. **A danger tree with the crew comes off
-   only by a Stop asked through a danger-tree version of that mark that is
-   the live one, or a held one newer than it naming it, by its maker**: a
-   tree moved offline and stopped comes off. A Stop asked through any other
-   version of the mark (an older one, or a held one of a type that doesn't
-   stay) cancels that version if it is held, takes nothing stored off, and
-   answers `gone`: at once when the script can tell, otherwise `waiting`
-   first and `gone` when it is carried out; never `removed`. With a version
-   of a type that doesn't stay stored and a danger-tree version held naming
-   it, the held tree is cancelled and the take-off of the stored one is
-   asked, as for any mark. So a held remove's final answer can differ from
-   the one expected when Stop was tapped (`gone` where `removed` was
-   expected).
-   A Stop asks first the newest version of the share its button showed;
-   the page says the mark is taken off for the crew only on `removed`, and
-   on `waiting` that it is still to go, every note of the share staying on
-   its way off (a remove held under one version's id stands for the whole
-   share). When a row the page holds no note for (a row that is no longer
-   the live version) is answered `gone`, the page says nothing was taken
-   off, lets go of nothing it holds, and asks the list again, so that the
-   live version's own row shows. So Stop is one call on the newest version:
-   asked of a version (live, or queued and not refused), `removed` means
-   every version is off and `waiting` that every one is on its way off;
-   asked of an entry `waiting()` shows as refused, `removed` means only that
-   entry is cleared (next). So the page asks one more: on a tree's own Stop
-   (the share's newest version is a danger tree), whatever the deployment,
-   and on another share when every note of it names the deployment shown
-   and it has no danger tree's version, a version it doesn't know stored (on
-   its way, or not confirmed) answering `removed` (it may have been an entry
-   refused) is followed by the next older version, and the share is said
-   stopped only once that one answers `removed`, or `gone`. Everywhere else
-   Stop asks what it asked before.
-   **`remove(id)` acts by what the id is at that moment**: on an entry
-   `waiting()` shows as refused it only clears that entry and answers
-   `removed`, never taking anything off the crew's map or cancelling
-   anything else (a refused version was never stored, so it is no part of
-   the mark's versions); on a version that is live, or queued and not
-   refused, it is a Stop as above. The page clears a refused version with
-   `remove(id)` only once `waiting()` has shown that id as refused, while an
-   older version stays shared. A refused entry never cleared does no harm:
-   it isn't sent again, holds nothing back and never counts in
-   `appWaiting`.
-   Asked of another version of the same mark, it answers `removed` or
-   `gone`, and there (a mark on the deployment shown) `gone` counts as done;
-   everywhere else `gone` is proof only for the deployment shown, as in
-   §16.4, and before the crew app has said which deployment is shown it
-   proves nothing: the note stays.
+   to be sent) and the mark's refused entries on that phone, and asks the
+   take-off of the stored one (the one the held versions rest on; the id's
+   own, if it is stored; for an older version, whichever is live). With
+   signal the answer is that take-off's; with none the take-off is held and
+   the answer is `waiting`, decided when it is carried out, as things stand
+   then: whichever version of the mark is live then comes off (`removed`);
+   one already off answers `gone`. Once the Stop is decided, `waiting()`
+   holds nothing of the mark. A held version that names nothing (a new mark
+   never sent) is cancelled: `removed` at once. A version on its way when
+   the Stop is asked is followed: the take-off is of it if it was stored,
+   of what it names if not. The outcome is told under the id asked, in
+   `waiting()` and by the change event, never under the stored version's.
+   Held calls from one phone are carried out in the order they were made.
+   While a take-off of the mark is held, a Stop asked again, through the id
+   it was asked under or through the live version, answers `waiting` and
+   adds nothing: there is one held take-off of the mark, listed once in
+   `waiting()`, its outcome told once, under the first id asked. Asked again
+   through a version that could not itself take the mark off (an older
+   version, or a version of another type than a live danger tree), it
+   answers `gone`, and the held take-off stands. **A danger tree with the
+   crew comes off only by a Stop asked through a danger-tree version of
+   that mark that is the live one, or a held one newer than it naming it
+   (directly, or through other held versions), by its maker**: a tree moved
+   offline and stopped comes off. A held tree version rests on the version
+   it names, not on whatever is live when it is held: if another version of
+   the tree has been stored since (from another phone), a Stop through the
+   held one takes nothing off. A Stop asked through any other version of
+   the mark (an older one, or one of a type that doesn't stay) cancels that
+   version if it is held, takes nothing stored off, and answers `gone`: at
+   once when the script can tell, otherwise `waiting` first and `gone` when
+   it is carried out; never `removed`. With a version of a type that doesn't
+   stay stored and a danger-tree version held naming it, the held tree is
+   cancelled and the take-off of the stored one is asked, as for any mark.
+   So a held remove's final answer can differ from the one expected when
+   Stop was tapped (`gone` where `removed` was expected).
+   **`remove(id)` acts by what the id is at that moment: an entry the script
+   refused is cleared by it and by nothing else changed**: `removed` if it named nothing (a new mark refused, or one
+   naming only versions refused too), `gone` if it named a stored version,
+   which stays as it was. Nothing stored is taken off, no held version is
+   cancelled and no take-off is asked; the same for a danger tree and for a
+   type that doesn't stay. The page clears a refused version with
+   `remove(id)` only once `waiting()` has shown that id as refused. A
+   refused entry never cleared does no harm: it isn't sent again, holds
+   nothing back and never counts in `appWaiting`.
+   **What the page does with a Stop.** It asks first the newest version of
+   the share its button showed. On `removed` every version is off, and it
+   says so (taken off for the crew). On `waiting` it says the take-off is
+   still to go, and every note of the share stays on its way off (a remove
+   held under one version's id stands for its whole share). On `gone` it
+   asks the next older version, as the one that may be with the crew: a
+   newest version the script refused, not yet read as such, answers `gone`
+   when it named a stored version, and that version is asked next. For a
+   type that doesn't stay, a share whose every version asked answered
+   `gone` is off, and said so. For a danger tree's share, `gone` from every
+   version is never said taken off: the page says nothing was taken off
+   from here and this phone's share of the tree is gone, lets its notes go,
+   and asks the crew's list again, so that the tree's row shows what the
+   crew has. A Stop of a version of another type never asks a danger
+   tree's version below it (next paragraph). When a row the page holds no
+   note for (a row that is no longer the live version) is answered `gone`,
+   the page says nothing was taken off, lets go of nothing it holds, and
+   asks the list again, so that the live version's own row shows. `gone` is
+   proof only for the deployment shown, as in §16.4; before the crew app
+   has said which deployment is shown it proves nothing: the note stays,
+   and the next older version is asked.
 
    **Stopping or deleting a pin never takes off a danger tree the crew has
    unless the person asked for the tree itself.** This holds for every note
@@ -2485,8 +2506,8 @@ page.
    same pin outside that note's own share (a link counts only between notes
    naming the same deployment, or both none), that the page holds a note of,
    stored or not yet (on its way, or not confirmed) and not already on its
-   way off, on the same deployment or one it can't tell apart (a `remove`
-   on any version takes off whichever is live): that Stop does nothing and
+   way off, on the same deployment or one it can't tell apart (on the crew
+   app's side it may be a version of that tree's mark): that Stop does nothing and
    says why, and that the newer tree's own Stop comes first; only a tree's
    own Stop takes that tree off. When a fresh, whole list from the server
    for the note's deployment, asked after the note last changed, doesn't
@@ -2497,8 +2518,8 @@ page.
    that replaced it, by that version's deployment.
    The one other `remove(id)` the page asks for a mark's version is to
    clear an entry `waiting()` showed refused (asked again after a reopen if
-   no answer came): by the terms above it only clears that entry, since a
-   refused version is no part of the mark's versions.
+   no answer came): by the terms above it only clears that entry, which is
+   no version of the mark.
    Deleting the pin: when its newest share is a
    danger tree, everything of it stays with the crew, as for any danger
    tree; otherwise each share whose newest version isn't a type that stays

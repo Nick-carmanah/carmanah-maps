@@ -124,6 +124,10 @@ const TREE_STAYS =
 /** A Stop of another type's version of a mark whose share holds a danger tree's version below it: that version was never asked. */
 const TREE_KEPT = (withCrew: boolean) => `This isn’t shared any more. ${treeKeptLine(withCrew)}`
 
+/** A danger tree's share whose every id answered gone: nothing is known taken off, and the list is read again. */
+const TREE_GONE =
+  'Nothing was taken off from here: this phone’s share of the tree is gone. The crew’s list is read again, so its row shows what the crew has.'
+
 /** A row with no note here whose Stop was answered gone: nothing was taken off, and the list is read again. */
 const STALE_ROW = 'Nothing was taken off: this row is no longer what the crew has. The crew’s list is read again.'
 
@@ -2864,6 +2868,11 @@ export class CrewSession {
      */
     kept?: number
     keptPending?: number
+    /**
+     * Shares of a type that doesn't stay whose every version asked answered `gone`: off (§16.9 item 6), but a danger tree of
+     * the mark stored since from another phone may be live in their place, so the list is read again. Only when there are any.
+     */
+    gone?: number
   }> {
     const listed = () =>
       this.snap.records
@@ -2930,14 +2939,8 @@ export class CrewSession {
       const ofShare = () => versions().filter((r) => ids.has(r.id))
       let removed = 0
       let shareFailed: StopOne | null = null
-      // A version not known stored (on its way, or not confirmed) answering `removed` says nothing of the older versions: it
-      // may have been an entry the crew app refused, which `removed` only clears, or one still held on the phone, which it
-      // only cancels (§16.9 item 6, §16.4), while an older version is still shared. So the next older is asked too: on a
-      // tree's own Stop (the share's newest version is a danger tree) always, whatever the deployment; on another share in
-      // the clean case only (every note naming the deployment shown, and no danger tree's version). Anywhere else, as before.
-      const walks =
-        isStayingType(share[0].symbol) ||
-        (this.key !== undefined && share.every((r) => r.crewKey === this.key) && !share.some((r) => isStayingType(r.symbol)))
+      // Every version asked answered `gone` (none `removed`, none on its way off, none unanswered).
+      let onlyGone = true
       // A danger tree with the crew comes off only by a Stop through a danger tree's version of its own (§16.9 item 6). A
       // Stop of another type's version (the share's newest isn't a tree's, and its button didn't show the tree) never asks a
       // tree's version below it, however the versions above it answered: asked, it would be the live one, asked through
@@ -2967,13 +2970,15 @@ export class CrewSession {
         // Only "not there" is taken from before the Stop (a note changed after the crew's list isn't one it shows); whether
         // a tree holds it back is worked out as each version is reached, as before (a tree taken off meanwhile holds nothing).
         const one = await this.stopOne(r.id, holds.get(r.id) === 'not-there' ? { hold: 'not-there' } : {})
-        if (one.ok && one.removed && (one.gone || (walks && r.state !== 'sent' && share.some((o) => o.sharedAt < r.sharedAt)))) {
-          // Not there: this one is done; the next older is asked.
+        if (one.ok && one.removed && one.gone) {
+          // Not there (a refused entry cleared answers so too, §16.9 item 6): this one is done; the next older is asked,
+          // as the version that may be with the crew.
           removed++
           continue
         }
+        onlyGone = false
         if (one.ok && one.removed) {
-          // Every version is off: the live one taken off, the queued ones after it cancelled.
+          // `removed`: every version is off (§16.9 item 6), the live one taken off and the held ones cancelled.
           for (const other of ofShare()) if (other.id !== r.id) await this.confirmedStopped(other.id, other)
           removed = share.length
           shareFailed = null
@@ -3003,6 +3008,17 @@ export class CrewSession {
         // crew's list is asked again after each call, stopOne, so the tree's own row shows).
         failed ??= { ok: false, code: 'tree-kept', message: TREE_KEPT(treeWithCrew()) }
         keep()
+      } else if (ownTree && onlyGone && removed) {
+        // A danger tree's share that got only `gone`: none of its ids is with the crew, but that proves nothing taken off (a
+        // newer version of the tree may be live, stored from another phone). Never said taken off: the list is read again,
+        // and the tree's row shows what the crew has.
+        failed ??= { ok: false, code: 'tree-gone', message: TREE_GONE }
+        if (this.wantsList()) this.listSooner()
+      } else if (onlyGone && removed) {
+        // Of a type that doesn't stay, only `gone`: off. A danger tree of the mark may be live in its place (stored from
+        // another phone), which the page holds no note of: the list is read again, so its row shows.
+        out.gone = (out.gone ?? 0) + 1
+        if (this.wantsList()) this.listSooner()
       }
     }
     if (failed) {
