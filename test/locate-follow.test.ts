@@ -811,6 +811,24 @@ describe('The map fills its box', () => {
     expect(canvasHeight(t.map)).toBe(640)
   })
 
+  it('Locate keeps following through a resize at the first frame or at load (not a move by hand)', async () => {
+    for (const when of ['frame', 'load'] as const) {
+      const t = await setup()
+      await t.locate()
+      keepMapFilled(t.map)
+      answer(t.map) // the first answers: nothing to do yet
+      t.box.height = 756
+      if (when === 'load') t.map.fire('load')
+      else await t.wait(50)
+      expect(canvasHeight(t.map), when).toBe(756)
+      expect(t.state(), when).toBe('following')
+      const next = { lng: START.lng, lat: START.lat + north(30) }
+      t.fix(next)
+      await t.wait(SECOND)
+      expect(t.off(next), when).toBeLessThan(0.5)
+    }
+  })
+
   it('Locate keeps following through the resize', async () => {
     const t = await setup()
     keepMapFilled(t.map)
