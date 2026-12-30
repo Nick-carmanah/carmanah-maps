@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref 
 import type { Map as MlMap } from 'maplibre-gl'
 import { locateHadFix, type LocateState } from '../map/locate'
 import { NOTE_KEEPS_OFF, noteMayShow, wordsSpill } from '../lib/map-note'
+import { BANNERS, bannerShape, roomFits } from '../lib/rail-room'
 import { LayersIcon, LocateIcon, MinusIcon, PlusIcon, TerrainIcon } from './icons'
 
 const LOCATE_LABEL: Record<LocateState, string> = {
@@ -119,18 +120,96 @@ export default function MapButtons({
   // The right-hand buttons wrapped into more columns: what is between the
   // columns keeps clear of them, however many there are (a short map, on its
   // side with a note under it, takes three). (A container query would need iOS 16.)
+  // So may the banners that hang from the top of the map, the recording banner
+  // and the navigation panel, which are not inside this, with the phone on its
+  // side: the room the columns take (their width, the 8 px beside the edge and
+  // 8 px before the banner; not the notch, which the CSS adds, so turning the
+  // phone round needs no new measure) is set on each banner (--map-rail-room,
+  // which its CSS reads on its side), and only where it costs that banner
+  // nothing it holds (src/lib/rail-room.ts): each time the columns, a banner or
+  // what is in one change, each is weighed with and without the room, in the
+  // next frame (set from a ResizeObserver, the banners' own observers would
+  // miss the change that frame). One column leaves it unset.
   const rightRef = useRef<HTMLDivElement>(null)
   const [columns, setColumns] = useState(1)
   const wrapped = columns > 1
   useEffect(() => {
     const rail = rightRef.current
     if (!rail) return
+    const root = rail.ownerDocument.documentElement
+    const page = rail.closest('.app') ?? rail.ownerDocument.body
+    let room = ''
+    let frame = 0
+    // Banners that gave the room up keep main's width until the page's size, the
+    // columns, the text size or the look change (`afresh`), or the banner goes: a
+    // change of what is in one may take the room away, never give it back, so a
+    // banner doesn't snap wider and narrower as the distance and time change.
+    let refused = new WeakSet<Element>()
+    const banners = () => [...page.querySelectorAll<HTMLElement>(BANNERS)]
+    const settle = () => {
+      frame = 0
+      for (const banner of banners()) {
+        banner.style.removeProperty('--map-rail-room')
+        if (!room || banner.offsetWidth === 0 || refused.has(banner)) continue
+        const without = bannerShape(banner)
+        banner.style.setProperty('--map-rail-room', room)
+        if (roomFits(without, bannerShape(banner))) continue
+        banner.style.removeProperty('--map-rail-room')
+        refused.add(banner)
+      }
+    }
+    const later = () => {
+      if (!frame) frame = requestAnimationFrame(settle)
+    }
+    const afresh = () => {
+      refused = new WeakSet()
+      later()
+    }
     const watcher = new ResizeObserver(() => {
       const shown = [...rail.children].filter((c): c is HTMLElement => (c as HTMLElement).offsetWidth > 0)
-      setColumns(Math.max(1, new Set(shown.map((c) => c.offsetLeft)).size))
+      const count = Math.max(1, new Set(shown.map((c) => c.offsetLeft)).size)
+      setColumns(count)
+      const boxes = shown.map((c) => c.getBoundingClientRect())
+      const span = Math.max(...boxes.map((b) => b.right)) - Math.min(...boxes.map((b) => b.left))
+      const next = count > 1 ? `${Math.ceil(span + 16)}px` : ''
+      if (next === room) return later()
+      room = next
+      afresh()
     })
-    watcher.observe(rail)
-    return () => watcher.disconnect()
+    // The buttons too: one that comes or goes (the compass) can start or end a column.
+    for (const el of [rail, ...rail.children]) watcher.observe(el)
+    // The page's size: a change of width alone (split screen, a window, a folding phone)
+    // often leaves the buttons as they were, and crosses 480 px, where the CSS starts or
+    // stops reading the room.
+    const pageWatcher = new ResizeObserver(afresh)
+    pageWatcher.observe(page)
+    // A banner came or went, or what is in one changed (a figure, a line, a button, its name).
+    const inBanner = (node: Node) => !!(node instanceof Element ? node : node.parentElement)?.closest(BANNERS)
+    const holdsBanner = (node: Node) => node instanceof Element && (node.matches(BANNERS) || !!node.querySelector(BANNERS))
+    const changed = new MutationObserver((records) => {
+      if (records.some((r) => inBanner(r.target) || [...r.addedNodes, ...r.removedNodes].some(holdsBanner))) later()
+    })
+    changed.observe(page, { childList: true, subtree: true, characterData: true })
+    // The root: its text size, its look (Dark, Sunlight) and the keyboard's classes start
+    // afresh; anything else there (the navigation panel's foot moving the recording
+    // banner) only weighs again what holds the room.
+    const lookOf = () => `${root.getAttribute('data-theme')}|${root.style.getPropertyValue('--text-scale')}|${root.className}`
+    let look = lookOf()
+    const rootChanged = new MutationObserver(() => {
+      const now = lookOf()
+      if (now === look) return later()
+      look = now
+      afresh()
+    })
+    rootChanged.observe(root, { attributes: true, attributeFilter: ['style', 'class', 'data-theme'] })
+    return () => {
+      watcher.disconnect()
+      pageWatcher.disconnect()
+      changed.disconnect()
+      rootChanged.disconnect()
+      cancelAnimationFrame(frame)
+      for (const banner of banners()) banner.style.removeProperty('--map-rail-room')
+    }
   }, [])
 
   // The note: shown only where all of it is on the map and usable (clear of
