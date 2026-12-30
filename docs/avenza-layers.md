@@ -43,7 +43,7 @@ one), and a value already typed stays.
 Names typed are stored without spaces before or after them (the box shows
 them while it is typed in), and a name that matches one of the layer's
 fields that way is stored as that field's exact name (a file's field can be
-"Crew "). Names stored with spaces before this, or from a file (KML and
+"Crew "; a field named exactly as typed comes first). Names stored with spaces before this, or from a file (KML and
 GeoJSON keep names as they are), stay as they are until changed: the name
 exactly as it was is always kept, and changing it is checked like any other
 name, so taking the space off "Crew " beside another "Crew" is refused. A
@@ -51,7 +51,17 @@ layer field with nothing in it on a pin doesn't hold on to its name: a name
 typed by hand for it joins that field, rather than being refused because an
 empty entry was left there earlier. A field of the pin's own with no value
 is still a field, and its name is still taken. A name refused because of
-another row is taken once that row is removed.
+another row is taken once that row is removed, if its box still has the
+focus; once the box was left, the field keeps the name it had, and only the
+sentence goes. A sentence about a refused name goes whenever it no longer
+holds (the other row removed, or the field it clashed with emptied).
+
+A pin can hold one name more than once (from a file, or from before). Each
+entry then shows: a layer field's box is the first one and changes only
+that one; every later one has a row of its own saying "This pin has "Crew"
+more than once: a KML or KMZ keeps only the first. Rename or remove one."
+(KML writes a layer field's first value only, and a reader keeps the first
+of two `Data` with one name; a CSV has a column for each.)
 
 A value with no name is kept on the phone, but exported files leave it out.
 Once its row is left, the pin's form says so: "No exported file has a place
@@ -64,7 +74,10 @@ its own makes them one field on that feature, holding the value that isn't
 blank (`renameAttribute`). If a feature would end up with two different
 values for it (its own field and the renamed one, two of its own that differ
 only by spaces, or the renamed field twice), the layer sheet refuses the
-rename and says how many features do (`renameClashes`).
+rename and says how many features do (`renameClashes`). A feature without the
+field being renamed isn't changed by it and doesn't count. A new name is
+also refused when another of the layer's fields has it, spaces around it
+not counting.
 
 A field that already has one of these names keeps it, and its values, on this
 phone. In a file it travels as before. A CSV keeps the value (a `Description`
@@ -161,7 +174,10 @@ and longitude columns detected by name (lat/latitude/y…, lon/lng/long/x…,
 also "Nom"), or a single coordinates / WKT `POINT` / MGRS / UTM column, or
 zone + easting + northing; decimal comma, DMS and DDM values; swapped
 columns fixed; `;`/tab delimiters; other columns become attributes with
-inferred types. Our own pre-layers CSV (`kind,measurement,attributes`) is
+inferred types. Headers are trimmed, and a name that comes again gets " (2)",
+" (3)"… (`Crew`, `Crew (2)`), so two columns of one name (this app writes a
+column per value when a pin has a name twice, and "Crew" and "Crew " are one
+name trimmed) arrive as two fields, each value in view. Our own pre-layers CSV (`kind,measurement,attributes`) is
 read too. Shapefile: DBF types become the schema.
 
 Where an import shows (`importDestination`, `src/lib/library/viewer.ts`):

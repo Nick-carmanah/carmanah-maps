@@ -237,6 +237,13 @@ function FeatureEditForm({
   /** Store the pin's fields, `fieldKeys` saying which row each one is. */
   const setFields = (next: { k: string; v: string }[], fieldKeys: number[]) => {
     rowKeys.current = fieldKeys
+    // What was said about a name refused earlier goes once it no longer holds:
+    // its row removed, or the field it clashed with emptied or gone.
+    setRefused((r) => {
+      if (!r) return r
+      const at = fieldKeys.indexOf(r.key)
+      return at >= 0 && nameFor(next, at, r.text, next[at].k).problem ? r : null
+    })
     update({ attributes: next })
   }
   /** The field row being typed in (its key): it stays where it is, whatever name it is given. */
@@ -270,7 +277,11 @@ function FeatureEditForm({
   const nameFor = (attrs: { k: string; v: string }[], i: number, text: string, before: string) => {
     const trimmed = text.trim()
     const k =
-      text === before ? before : (trimmed && layer?.schema.find((f) => f.name.trim() === trimmed)?.name) || trimmed
+      text === before
+        ? before
+        : (trimmed &&
+            (layer?.schema.find((f) => f.name === trimmed) ?? layer?.schema.find((f) => f.name.trim() === trimmed))?.name) ||
+          trimmed
     const problem =
       k === before
         ? null
@@ -317,15 +328,24 @@ function FeatureEditForm({
       keys,
     )
   const schemaValue = (name: string) => attributes.find((a) => a.k === name)?.v ?? ''
+  /** A layer field's box is its first entry on the pin. Another under the
+   * same name (from a file or from before) is left alone: it has a row of its own. */
   const setSchemaValue = (field: AttrField, raw: string) => {
     const v = field.type === 'boolean' ? normalizeAttrValue('boolean', raw) : raw
     const at = attributes.findIndex((a) => a.k === field.name)
-    const rest = attributes.flatMap((a, j) => (a.k === field.name ? [] : [[a, keys[j]] as const]))
-    if (v !== '') rest.splice(at >= 0 ? at : rest.length, 0, [{ k: field.name, v }, at >= 0 ? keys[at] : nextKey.current++])
-    setFields(
-      rest.map(([a]) => a),
-      rest.map(([, key]) => key),
-    )
+    if (at < 0) {
+      if (v !== '') setFields([...attributes, { k: field.name, v }], [...keys, nextKey.current++])
+    } else if (v === '') {
+      setFields(
+        attributes.filter((_, j) => j !== at),
+        keys.filter((_, j) => j !== at),
+      )
+    } else {
+      setFields(
+        attributes.map((a, j) => (j === at ? { k: field.name, v } : a)),
+        keys,
+      )
+    }
   }
   // Picking a symbol or track type files the feature into that type's layer,
   // but only while it sits in one of the automatic layers.
@@ -507,15 +527,20 @@ function FeatureEditForm({
           })}
           {attributes.map((a, i) => {
             const key = keys[i]
-            if (listed.has(a.k) && typingIn !== key) return null
+            // The first entry under a listed field's name is that field's box.
+            const first = attributes.findIndex((b) => b.k === a.k) === i
+            if (listed.has(a.k) && first && typingIn !== key) return null
             // Kept on the phone, but files leave out a value with no name: every
             // file one with none at all, a CSV one whose name is only spaces.
-            const nameless =
+            // And of one name twice, a KML or KMZ keeps the first.
+            const hint =
               a.k.trim() === '' && a.v.trim() !== '' && typingIn !== key
                 ? a.k === ''
                   ? 'No exported file has a place for a value with no name. Give this field a name.'
                   : 'A CSV has no place for a value whose field name is only spaces. Give this field a name.'
-                : null
+                : a.k.trim() !== '' && !first
+                  ? `This pin has “${a.k}” more than once: a KML or KMZ keeps only the first. Rename or remove one.`
+                  : null
             return (
               <Fragment key={key}>
                 <div
@@ -575,12 +600,7 @@ function FeatureEditForm({
                         }
                       } else if (draft?.key === key) setDraft(null)
                       // What was said about this row's name goes with it; another row's
-                      // stays, unless what it said no longer holds.
-                      setRefused((r) => {
-                        if (!r || r.key === key) return null
-                        const at = fieldKeys.indexOf(r.key)
-                        return at >= 0 && nameFor(attrs, at, r.text, attrs[at].k).problem ? r : null
-                      })
+                      // stays, unless what it said no longer holds (setFields).
                       setFields(attrs, fieldKeys)
                     }}
                     aria-label={`Remove the field ${a.k}`}
@@ -588,7 +608,7 @@ function FeatureEditForm({
                     ✕
                   </button>
                 </div>
-                {nameless && <div className="settings-hint">{nameless}</div>}
+                {hint && <div className="settings-hint">{hint}</div>}
               </Fragment>
             )
           })}
