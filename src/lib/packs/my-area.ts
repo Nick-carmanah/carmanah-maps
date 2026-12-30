@@ -3,7 +3,8 @@ import { manifestJson, parseManifest, type PackManifest } from './manifest.ts'
 import type { FileStore } from '../storage/files'
 
 /**
- * "Offline maps → My area": an offline map of one of the person's own areas.
+ * "Offline maps → A drawn area" (once "My area"): an offline map of one of the
+ * person's own areas.
  *
  * Offline maps are shared by everyone on the phone (`maps/_packs/`) and stay
  * when a person is removed, so what is saved there must hold nothing of the
@@ -52,7 +53,7 @@ export function myAreaPackRequest(
 const MANIFEST = 'pack.json'
 const JOB = 'job.json'
 
-/** How the app names its own packs that hold nothing personal: "This view"'s, and "My area"'s now. (A fire's carry its fire number.) */
+/** How the app names its own packs that hold nothing personal: "This view"'s, and "A drawn area"'s now. (A fire's carry its fire number.) */
 const NEUTRAL_NAME = /^(Area|Map view) -?\d{1,3}\.\d{3}, -?\d{1,3}\.\d{3}( \(\d+\))?$/
 
 /**

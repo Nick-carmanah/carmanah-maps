@@ -128,3 +128,11 @@ describe('Layers: switching a layer on or off moves no other row', () => {
     expect(day(1).closest('.layer-row')!.classList.contains('off')).toBe(true)
   })
 })
+
+describe('Offline maps → Download an area', () => {
+  it('says the second choice is an area the person drew, not where they are', async () => {
+    const { DOWNLOAD_CHOICES } = await import('../src/components/OfflineMapsSheet')
+    expect(DOWNLOAD_CHOICES.map(([, label]) => label)).toEqual(['A fire', 'A drawn area', 'This view'])
+    expect(DOWNLOAD_CHOICES.find(([choice]) => choice === 'area')![1]).not.toMatch(/\bmy\b/i)
+  })
+})
