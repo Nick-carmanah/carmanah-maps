@@ -120,9 +120,11 @@ export default function MapButtons({
   // columns keeps clear of them, however many there are (a short map, on its
   // side with a note under it, takes three). (A container query would need iOS 16.)
   // So do the banners that hang from the top of the map, the recording banner
-  // and the navigation panel, which are not inside this: the room the columns
-  // take from the right edge is set on the root (--map-rail-room), as the
-  // navigation panel sets its foot (NavPanel.tsx); one column leaves it unset.
+  // and the navigation panel, which are not inside this, with the phone on its
+  // side: the room the columns take (their width, the 8 px beside the edge and
+  // 8 px before the banner; not the notch, which the CSS adds, so turning the
+  // phone round needs no new measure) is set on the root (--map-rail-room), as
+  // the navigation panel sets its foot (NavPanel.tsx); one column leaves it unset.
   const rightRef = useRef<HTMLDivElement>(null)
   const [columns, setColumns] = useState(1)
   const wrapped = columns > 1
@@ -130,14 +132,14 @@ export default function MapButtons({
     const rail = rightRef.current
     if (!rail) return
     const root = rail.ownerDocument.documentElement
-    const edge = rail.closest('.map-container') ?? root
     const watcher = new ResizeObserver(() => {
       const shown = [...rail.children].filter((c): c is HTMLElement => (c as HTMLElement).offsetWidth > 0)
       const count = Math.max(1, new Set(shown.map((c) => c.offsetLeft)).size)
       setColumns(count)
       if (count > 1) {
-        const left = Math.min(...shown.map((c) => c.getBoundingClientRect().left))
-        root.style.setProperty('--map-rail-room', `${Math.ceil(edge.getBoundingClientRect().right - left + 8)}px`)
+        const boxes = shown.map((c) => c.getBoundingClientRect())
+        const span = Math.max(...boxes.map((b) => b.right)) - Math.min(...boxes.map((b) => b.left))
+        root.style.setProperty('--map-rail-room', `${Math.ceil(span + 16)}px`)
       } else root.style.removeProperty('--map-rail-room')
     })
     // The buttons too: one that comes or goes (the compass) can start or end a column.

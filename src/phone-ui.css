@@ -524,8 +524,7 @@
   position: absolute;
   top: var(--nav-panel-bottom, calc(max(8px, env(safe-area-inset-top)) + 117px));
   left: calc(8px + env(safe-area-inset-left));
-  /* Clear of the map's buttons, in as many columns as they take (MapButtons.tsx). */
-  right: var(--map-rail-room, calc(72px + env(safe-area-inset-right)));
+  right: calc(72px + env(safe-area-inset-right));
   width: fit-content;
   z-index: 6;
   display: flex;
@@ -533,6 +532,18 @@
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
+}
+
+/* On its side, the map is short and the buttons wrap into two or three
+   columns that reach up beside the banner: it ends 8 px short of them all
+   (MapButtons.tsx sets the room the columns take, --map-rail-room; the notch
+   stays in env()). Upright, a second column is short, at the foot of the map,
+   and the banner keeps the width it has always had. (Wider than 480 px: a
+   phone upright with its keyboard up can be wider than tall.) */
+@media (orientation: landscape) and (min-width: 480px) {
+  .app .track-chip {
+    right: calc(var(--map-rail-room, 72px) + env(safe-area-inset-right));
+  }
 }
 
 .track-chip .readout {

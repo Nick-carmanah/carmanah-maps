@@ -109,7 +109,7 @@
   position: absolute;
   top: 64px; /* under the coordinate bar */
   left: calc(8px + env(safe-area-inset-left));
-  right: var(--map-rail-room, calc(72px + env(safe-area-inset-right))); /* clear of the map buttons, in all their columns (MapButtons.tsx) */
+  right: calc(72px + env(safe-area-inset-right)); /* clear of the map buttons */
   max-width: 520px;
   z-index: 6;
   background: var(--nav-bg);
@@ -121,6 +121,20 @@
   flex-direction: column;
   gap: 4px;
   box-shadow: 0 2px 10px var(--shadow-45);
+}
+
+/* On its side: clear of every column of the map's buttons, as the recording
+   banner is (phone-ui.css), but never narrower than what it holds: with no
+   signal and no saved map, the "No map saved here" card makes the map so short
+   that the buttons take five columns, and the distance would slide under End.
+   There the panel keeps the width its figures, End and route buttons need
+   (225 to 280 px), and lies over the nearest column instead. On its side that
+   is always less than the width it had before (from 416 px). */
+@media (orientation: landscape) and (min-width: 480px) {
+  .nav-panel {
+    right: calc(var(--map-rail-room, 72px) + env(safe-area-inset-right));
+    min-width: min-content;
+  }
 }
 
 .nav-panel.finished {

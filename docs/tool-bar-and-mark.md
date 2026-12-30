@@ -95,7 +95,12 @@ One rule set, written at the top of `src/components/toolbar.css`:
    keeps its height. The banners at the top (navigation, a track) start
    beside it, and end 8 px short of the map's buttons however many columns
    those take (a short map puts them in two or three; `MapButtons.tsx` sets
-   the room they take, `--map-rail-room`). The Mark sheet stands down the left too, in the bar's place,
+   the room the columns take, `--map-rail-room`, and the CSS adds the notch).
+   Upright they keep their width: a second column there is short, at the
+   foot of the map (with no signal and no saved map, the "No map saved here"
+   card shortens the map), and narrowing the navigation panel for it put its
+   distance and bearing under End; the recording banner can lie over the top
+   of that column there, as it always has. The Mark sheet stands down the left too, in the bar's place,
    and the map is the rest. A button there is never smaller than what it
    holds, so no label is cut: with little height (340 px or less: a phone's
    browser with its own bars showing) the buttons are the least a thumb
