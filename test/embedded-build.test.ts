@@ -35,6 +35,9 @@ import { GLYPH_RANGES, MAP_FONTSTACKS, MAP_STYLE } from '../src/map/basemap'
 import { COMMITTED, expectMedicalPacks } from './helpers/reference-build'
 import { SHARING_MARKS, STANDIN_MARKS } from '../build/crew-share-dev'
 import { CREW_SCRIPT } from '../src/lib/crew/bridge'
+import { contentSecurityPolicy, hostSettings, policyDirectives, policyOf } from '../build/csp'
+import { pageHosts } from '../src/lib/hosts'
+import { OLD_SAFARI_WORKERS_SCRIPT } from '../src/lib/old-safari-name'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const SPRITE_FILES = ['ofm.json', 'ofm.png', 'ofm@2x.json', 'ofm@2x.png']
@@ -135,6 +138,52 @@ describe('what a Content-Security-Policy needs for inline scripts', () => {
     expect(inlineScriptSources('<p>no scripts</p>')).toEqual([])
     // An attribute that only ends in "src" is not a src.
     expect(inlineScriptSources('<script data-src="x">c()</script>')).toEqual([of('c()')])
+  })
+})
+
+describe('the page\u2019s Content-Security-Policy (build/csp.ts)', () => {
+  it('is written into index.html, first in <head> after <meta charset>, above every script', () => {
+    const head = html.slice(html.indexOf('<head>'), html.indexOf('</head>'))
+    const tags = [...head.matchAll(/<(meta|script|link|title)\b[^>]*>/g)].map((m) => m[0])
+    expect(tags[0]).toBe('<meta charset="UTF-8" />')
+    expect(tags[1]).toMatch(/^<meta http-equiv="Content-Security-Policy" content="/)
+    expect(tags[2]).toBe(`<script src="${CAPACITOR_SCRIPT}">`)
+  })
+
+  it('is the one made from the host list and the inline scripts, and the manifest carries both', async () => {
+    const hosts = pageHosts(await hostSettings(EMBEDDED_MODE, ROOT), { embedded: true })
+    expect(manifest.hosts).toEqual(hosts)
+    expect(policyOf(html)).toBe(contentSecurityPolicy({ hosts, inlineScripts: manifest.inlineScripts }))
+    expect(manifest.contentSecurityPolicy).toBe(policyOf(html))
+  })
+
+  it('lets scripts run only from the page\u2019s own address and by hash: no unsafe-inline, unsafe-eval, WebAssembly or blob: scripts', () => {
+    const directives = new Map(policyDirectives({ hosts: manifest.hosts, inlineScripts: manifest.inlineScripts }))
+    expect(directives.get('script-src')).toEqual(["'self'", ...manifest.inlineScripts])
+    expect(manifest.contentSecurityPolicy).not.toMatch(/unsafe-|wasm|blob:[^;]*;\s*style|\*/)
+    expect(manifest.contentSecurityPolicy).toContain("object-src 'none'")
+    expect(manifest.contentSecurityPolicy).toContain("base-uri 'self'")
+    expect(manifest.contentSecurityPolicy).toContain(`connect-src 'self' blob: ${manifest.hosts.map((h) => h.source).join(' ')};`)
+  })
+
+  it('has no inline style in index.html (the policy would refuse it; the run in scripts/policy-run checks the rest)', () => {
+    expect(html).not.toMatch(/\sstyle=/)
+  })
+})
+
+describe('old-safari-workers.js (build/old-safari-workers.ts)', () => {
+  it('is next to index.html, listed, and fills in what iOS 15.0 to 15.3 lacks when run on its own, as a map worker runs it', async () => {
+    const { runInContext, createContext } = await import('node:vm')
+    expect(manifest.files.find((f) => f.path === OLD_SAFARI_WORKERS_SCRIPT)?.url).toBe(`${EMBEDDED_BASE}${OLD_SAFARI_WORKERS_SCRIPT}`)
+    const ctx = createContext({})
+    runInContext('delete Object.hasOwn; delete Array.prototype.at; delete String.prototype.at; delete Array.prototype.toReversed', ctx)
+    runInContext(readFileSync(join(out, OLD_SAFARI_WORKERS_SCRIPT), 'utf8'), ctx)
+    expect(runInContext('[[1,2,3].at(-1), "ab".at(0), Object.hasOwn({ a: 1 }, "a"), [1, 2].toReversed().join()]', ctx)).toEqual([3, 'a', true, '2,1'])
+  })
+
+  it('is what the map workers load: the page never makes a script in memory', () => {
+    expect(scripts).toContain(OLD_SAFARI_WORKERS_SCRIPT)
+    expect(scripts).not.toMatch(/createObjectURL\(new Blob\(\[`\(\$\{/)
   })
 })
 

@@ -124,12 +124,18 @@ const canonicalOf = (t: HeldTile): Tile | null => {
   return c ? { z: c.z, x: c.x, y: c.y } : null
 }
 
-/** The streets tiles MapLibre is drawing right now, each with its state, or null where it can't say. */
-export function drawnTiles(map: unknown): (Tile & { state?: string })[] | null {
+/**
+ * The streets tiles MapLibre is drawing right now, or null where it can't
+ * say; each with whether it has loaded: 'loaded' now, or one `loaded` heard
+ * load before (MapLibre's own tile objects). MapLibre also draws a tile it is
+ * loading again ('expired', 'reloading'), which may be a failed one with
+ * nothing in it.
+ */
+export function drawnTiles(map: unknown, loaded?: WeakSet<object>): (Tile & { hasLoaded: boolean })[] | null {
   return (
     tilesOf(map, BASEMAP, 'getRenderableIds')?.flatMap((t) => {
       const c = canonicalOf(t)
-      return c ? [{ ...c, state: t.state }] : []
+      return c ? [{ ...c, hasLoaded: t.state === 'loaded' || !!loaded?.has(t) }] : []
     }) ?? null
   )
 }
@@ -175,6 +181,12 @@ export interface OwnTile {
   key: string
   /** Still on its way ('loading'). */
   waiting: boolean
+  /**
+   * When it was first seen on its way, as `firstSeen` was told (the newest
+   * copy's): each tile MapLibre asks for afresh is a new object, so one let go
+   * of and asked for again starts afresh, whatever was heard in between.
+   */
+  since?: number
   /** No map from it: failed, or in a state that holds no data and isn't on its way (one MapLibre may add or rename later included). */
   failed: boolean
 }
@@ -197,7 +209,7 @@ function parentOf(oz: number, t: Tile): [number, Tile] {
  * MapLibre may add or rename later can't keep "No map" from being said. Null
  * where it can't say.
  */
-function ownTiles(map: unknown): OwnTile[] | null {
+function ownTiles(map: unknown, firstSeen?: WeakMap<object, number>, now = 0): OwnTile[] | null {
   const tiles = tilesOf(map, BASEMAP, 'getIds')
   if (!tiles) return null
   const own = new Map<string, OwnTile>()
@@ -208,11 +220,17 @@ function ownTiles(map: unknown): OwnTile[] | null {
     const oz = t.tileID?.overscaledZ ?? c.z
     const key = `${oz}/${tileKey(c)}`
     const was = own.get(key)
+    const waiting = t.state === 'loading'
+    // MapLibre's tile objects: a tile is 'loading' only until its first answer.
+    if (waiting && firstSeen && !firstSeen.has(t)) firstSeen.set(t, now)
+    const seen = waiting ? firstSeen?.get(t) : undefined
+    const since = seen === undefined ? was?.since : Math.max(seen, was?.since ?? seen)
     own.set(key, {
       tile: c,
       key,
-      waiting: !!was?.waiting || t.state === 'loading',
-      failed: !!was?.failed || (t.state !== 'loading' && !HOLDS_DATA.has(t.state ?? '')),
+      waiting: !!was?.waiting || waiting,
+      since,
+      failed: !!was?.failed || (!waiting && !HOLDS_DATA.has(t.state ?? '')),
     })
     for (let [z, p] = parentOf(oz, c); z >= 0 && p.z >= 0; [z, p] = parentOf(z, p)) {
       const k = `${z}/${tileKey(p)}`
@@ -316,8 +334,10 @@ export function useBasemapStatus(): BasemapStatus {
      * frame before it).
      */
     let drawnSinceMove = true
-    /** When each own tile on its way was first seen so, by its key. */
-    const waitingSince = new Map<string, number>()
+    /** When each of MapLibre's streets tiles was first seen on its way (a tile asked for afresh is a new one). */
+    const firstSeen = new WeakMap<object, number>()
+    /** Streets tiles heard to load (the `sourcedata` event carries MapLibre's tile). */
+    const loaded = new WeakSet<object>()
     let stuckTimer: ReturnType<typeof setTimeout> | undefined
     /**
      * Has every own tile (see ownTiles) had its answer, as MapLibre holds
@@ -340,7 +360,7 @@ export function useBasemapStatus(): BasemapStatus {
       const counted = current ? own : own.filter((t) => tileInView(t.tile, view))
       const onTheirWay = counted
         .filter((t) => t.waiting)
-        .map((t) => waitingSince.get(t.key) ?? now)
+        .map((t) => t.since ?? now)
         .filter((since) => now - since < STUCK_MS)
       // Look again once the first of them has waited too long: nothing else may happen meanwhile.
       clearTimeout(stuckTimer)
@@ -368,28 +388,15 @@ export function useBasemapStatus(): BasemapStatus {
       if (ok !== null) return ok
       return drawing ? 'later' : settled()
     }
-    /**
-     * Note when each own tile on its way was first seen so, and forget those
-     * no longer on their way, whenever MapLibre's list is of the view on
-     * screen: a drawn view included, or a tile asked for again after the map
-     * went away and came back would carry its old wait, and be counted as
-     * stuck at once.
-     */
-    const noteWaiting = (own: OwnTile[] | null) => {
-      if (!own || !drawnSinceMove) return
-      const now = performance.now()
-      const waiting = new Set(own.filter((t) => t.waiting).map((t) => t.key))
-      for (const k of [...waitingSince.keys()]) if (!waiting.has(k)) waitingSince.delete(k)
-      for (const k of waiting) if (!waitingSince.has(k)) waitingSince.set(k, now)
-    }
+    /** The view's own tiles, noting when each on its way was first seen so. */
+    const ownNow = () => ownTiles(map, firstSeen, performance.now())
     /** Is the base map drawn in the view: what is drawn, and the own tiles that failed, at any zoom. */
     const coverOf = (view: ReturnType<typeof viewNow>, own: OwnTile[] | null) =>
-      watch.cover(view, drawnTiles(map), own && own.filter((t) => t.failed).map((t) => t.tile))
+      watch.cover(view, drawnTiles(map, loaded), own && own.filter((t) => t.failed).map((t) => t.tile))
     /** After tiles answered: "no map" once every one in view has. */
     const settle = () => {
       const view = viewNow()
-      const own = ownTiles(map)
-      noteWaiting(own)
+      const own = ownNow()
       const now = coverOf(view, own)
       lookNow()
       if (now === 'drawn') setCover('drawn')
@@ -400,8 +407,7 @@ export function useBasemapStatus(): BasemapStatus {
     /** After a move, and again once MapLibre has drawn where it ended: what was said was about another view. */
     const settleMoved = (drawing = false) => {
       const view = viewNow()
-      const own = ownTiles(map)
-      noteWaiting(own)
+      const own = ownNow()
       const now = coverOf(view, own)
       lookNow()
       if (now === 'drawn') return setCover('drawn')
@@ -659,6 +665,8 @@ export function useBasemapStatus(): BasemapStatus {
         settleMoved()
         return
       }
+      // MapLibre's own tile object: it has data, now and when it is later loaded again.
+      if (e.sourceId === BASEMAP && e.tile && typeof e.tile === 'object') loaded.add(e.tile)
       const tile = at(e)
       if (!tile) return
       tries.delete(`${e.sourceId}/${tileKey(tile)}`)

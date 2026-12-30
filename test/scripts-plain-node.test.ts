@@ -20,7 +20,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 const ROOT = resolve(import.meta.dirname, '..')
-const FOLDERS = ['scripts/packs', 'scripts/feeds', 'scripts/heat', 'scripts/imagery', 'scripts/imagery/lib']
+const FOLDERS = ['scripts/packs', 'scripts/feeds', 'scripts/heat', 'scripts/imagery', 'scripts/imagery/lib', 'scripts/policy-run']
 
 const tsIn = (dir: string) =>
   readdirSync(join(ROOT, dir))
@@ -67,7 +67,7 @@ describe('scripts Node runs directly', () => {
     }
     expect(problems).toEqual([])
     // It did read them: the scripts, and what they use from src/.
-    expect([...seen].map((f) => relative(ROOT, f))).toEqual(expect.arrayContaining(['scripts/packs/publish.ts', 'scripts/feeds/daily.ts', 'src/lib/packs/manifest.ts']))
+    expect([...seen].map((f) => relative(ROOT, f))).toEqual(expect.arrayContaining(['scripts/packs/publish.ts', 'scripts/feeds/daily.ts', 'src/lib/packs/manifest.ts', 'scripts/policy-run/run.ts', 'test/fixtures/hostile-files.ts']))
   })
 
   it('a parameter property is what this catches', () => {

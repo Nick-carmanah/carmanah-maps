@@ -24,3 +24,6 @@ declare const __BUILD_INFO__: { version: string; date: string; commit: string } 
 declare module 'pdfjs-dist/legacy/build/pdf.worker.min.mjs' {
   export const WorkerMessageHandler: unknown
 }
+
+/** The hosts this build's page may fetch from (src/lib/hosts.ts), worked out at build time by build/csp.ts; the website's list in the tests (vitest.config.ts). */
+declare const __PAGE_HOSTS__: import('./lib/hosts').PageHost[] | undefined
