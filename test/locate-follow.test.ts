@@ -13,6 +13,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GeolocateControl, Map as MlMap } from 'maplibre-gl'
+import type { Position } from 'geojson'
 import type { LocateState } from '../src/map/locate'
 
 /** Every tile MapLibre asked its workers for (by URL, as the server would see it), and every one it cancelled. */
@@ -73,7 +74,10 @@ vi.stubGlobal(
 )
 vi.stubGlobal('Worker', StandInWorker)
 vi.stubGlobal('ImageData', class { constructor(public data: unknown, public width = 0, public height = 0) {} })
-vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }))
+const mediaQuery = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
+/** The phone's Reduce Motion setting, as MapLibre reads it (it keeps the query it asked for): flights become jumps. */
+const reducedMotion = mediaQuery()
+vi.stubGlobal('matchMedia', (query: string) => (query.includes('reduced-motion') ? reducedMotion : mediaQuery()))
 URL.createObjectURL ??= () => 'blob:'
 
 /** A WebGL that does nothing and says yes to everything. */
@@ -116,7 +120,11 @@ let maplibregl: typeof import('maplibre-gl')
 let watchLocate: typeof import('../src/map/locate').watchLocate
 let keepMapFilled: typeof import('../src/map/map-size').keepMapFilled
 let stopFollowing: typeof import('../src/map/locate').stopFollowing
-let followAgain: typeof import('../src/map/locate').followAgain
+let tapLocate: typeof import('../src/map/locate').tapLocate
+let showBounds: typeof import('../src/map/locate').showBounds
+let GoToView: typeof import('../src/map/go-to-view').GoToView
+type GoToView = import('../src/map/go-to-view').GoToView
+let markOffer: typeof import('../src/lib/mark').markOffer
 
 beforeAll(async () => {
   // MapLibre reads the clock when it loads: the test's clock from the start.
@@ -125,7 +133,9 @@ beforeAll(async () => {
     return type.startsWith('webgl') ? fakeGl(this) : null
   } as never
   maplibregl = (await import('maplibre-gl')).default
-  ;({ watchLocate, stopFollowing, followAgain } = await import('../src/map/locate'))
+  ;({ watchLocate, stopFollowing, tapLocate, showBounds } = await import('../src/map/locate'))
+  ;({ GoToView } = await import('../src/map/go-to-view'))
+  ;({ markOffer } = await import('../src/lib/mark'))
   ;({ keepMapFilled } = await import('../src/map/map-size'))
 })
 
@@ -142,6 +152,7 @@ beforeEach(() => {
   cancelled = []
   loads.clear()
   resizeObservers = []
+  reducedMotion.matches = false
 })
 
 /** A phone-sized map as MapView makes it, its Locate control as MapView makes it, and a GPS the test drives. */
@@ -195,6 +206,8 @@ async function setup() {
      * runs on from one test's map to the next here.
      */
     lose: () => fail!({ code: 2, message: 'Position unavailable', PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 } as GeolocationPositionError),
+    /** Location refused (the phone's prompt, or its settings). */
+    refuse: () => fail!({ code: 1, message: 'User denied Geolocation', PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 } as GeolocationPositionError),
     wait: (ms: number) => vi.advanceTimersByTimeAsync(ms),
     centre: () => map.getCenter(),
     /** Metres from the middle of the map to a place. */
@@ -336,21 +349,21 @@ describe('Locate following, one fix a second', () => {
   })
 })
 
-describe('Locate, moved by hand', () => {
-  /** A drag with the mouse across the middle of the map. */
-  async function drag(map: MlMap, dx: number) {
-    const canvas = map.getCanvas()
-    const at = (type: string, x: number, target: EventTarget) =>
-      target.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, buttons: type === 'mouseup' ? 0 : 1, clientX: x, clientY: 300 }))
-    at('mousedown', 200, canvas)
-    for (let i = 1; i <= 5; i++) {
-      at('mousemove', 200 + (dx * i) / 5, document)
-      await vi.advanceTimersByTimeAsync(20)
-    }
-    at('mouseup', 200 + dx, document)
-    await vi.advanceTimersByTimeAsync(SECOND)
+/** A drag with the mouse across the middle of the map. */
+async function drag(map: MlMap, dx: number) {
+  const canvas = map.getCanvas()
+  const at = (type: string, x: number, target: EventTarget) =>
+    target.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, buttons: type === 'mouseup' ? 0 : 1, clientX: x, clientY: 300 }))
+  at('mousedown', 200, canvas)
+  for (let i = 1; i <= 5; i++) {
+    at('mousemove', 200 + (dx * i) / 5, document)
+    await vi.advanceTimersByTimeAsync(20)
   }
+  at('mouseup', 200 + dx, document)
+  await vi.advanceTimersByTimeAsync(SECOND)
+}
 
+describe('Locate, moved by hand', () => {
   it('a pan by hand stops the following; a tap brings the map back to you at 15', async () => {
     const t = await setup()
     await t.locate()
@@ -527,7 +540,8 @@ describe('Showing something the person asked for', () => {
     expect(stopFollowing(t.map)).toBe(true)
     goTo(t.map)
     await t.wait(SECOND)
-    expect(t.state()).toBe('lost-away')
+    // Still "Finding" (not "No fix"): the GPS hasn't failed, it hasn't answered yet.
+    expect(t.state()).toBe('waiting-away')
     const shown = t.centre()
     t.fix(START)
     await t.wait(SECOND)
@@ -539,6 +553,34 @@ describe('Showing something the person asked for', () => {
     expect(t.state()).toBe('following')
     expect(t.off(START)).toBeLessThan(0.5)
     expect(t.map.getZoom()).toBeCloseTo(15, 6)
+  })
+
+  it('still finding you after a show: one tap (tapLocate) follows again, and the first fix brings the map to you', async () => {
+    const t = await setup()
+    t.control.trigger()
+    await t.wait(100)
+    stopFollowing(t.map)
+    goTo(t.map)
+    await t.wait(SECOND)
+    expect(t.state()).toBe('waiting-away')
+    tapLocate(t.map)
+    expect(t.state()).toBe('waiting')
+    expect(t.control._watchState).toBe('WAITING_ACTIVE')
+    t.fix(START)
+    await t.wait(6 * SECOND)
+    expect(t.state()).toBe('following')
+    expect(t.off(START)).toBeLessThan(0.5)
+  })
+
+  it('a tap anywhere else is MapLibre’s own: with the GPS lost after a show, it stops looking', async () => {
+    const t = await setup()
+    await t.locate()
+    t.lose()
+    await t.wait(100)
+    stopFollowing(t.map)
+    expect(t.state()).toBe('lost-away')
+    tapLocate(t.map)
+    expect(t.state()).toBe('off')
   })
 
   it('still finding you, then the wait runs out after the show: still no fix and away; a fix only moves the dot', async () => {
@@ -587,27 +629,24 @@ describe('Showing something the person asked for', () => {
 })
 
 /**
- * Go to's preview of a typed position stops following (or the next fix pulls
- * the preview away). Closing the sheet without going follows again, if the
- * first preview stopped it: MapView's closeSearch jumps back to the view
- * before and calls followAgain only when stopFollowing said it stopped
- * something. Each test does what MapView does, in its order.
+ * Go to's sheet, through MapView's own steps (src/map/go-to-view.ts, which
+ * MapView's previewPosition, goTo, closeSearch and onLocate call): a preview
+ * stops following (or the next fix pulls it away); closing the sheet without
+ * going puts the view back and follows again, if the first preview stopped
+ * it and the person hasn't taken over since.
  */
-describe('A preview closed without going', () => {
+describe('Go to’s sheet: a preview, then Close', () => {
   const FAR: Fix = { lng: START.lng + east(20_000), lat: START.lat + north(15_000) }
-  const preview = (map: MlMap) =>
-    map.easeTo({ center: [FAR.lng, FAR.lat], zoom: Math.max(map.getZoom(), 13), offset: [0, 200], duration: 300 })
-  /** Preview, then close: MapView's previewPosition and closeSearch. */
-  async function previewAndClose(t: Awaited<ReturnType<typeof setup>>, meanwhile?: () => void) {
-    const before = { center: t.map.getCenter(), zoom: t.map.getZoom() }
-    const following = stopFollowing(t.map)
-    preview(t.map)
+  const far: Position = [FAR.lng, FAR.lat]
+  /** Preview, then close, as MapView does them. */
+  async function previewAndClose(t: Awaited<ReturnType<typeof setup>>, meanwhile?: (view: GoToView) => void | Promise<void>) {
+    const view = new GoToView()
+    view.preview(t.map, far, 0)
     await t.wait(SECOND)
-    meanwhile?.()
+    await meanwhile?.(view)
     await t.wait(100)
-    t.map.jumpTo(before)
-    if (following) followAgain(t.map)
-    return following
+    view.close(t.map)
+    return view
   }
 
   it('following before: following again, and the next fix moves the map', async () => {
@@ -615,7 +654,7 @@ describe('A preview closed without going', () => {
     await t.locate()
     t.map.zoomTo(10, { duration: 0 })
     await t.wait(SECOND)
-    expect(await previewAndClose(t)).toBe(true)
+    await previewAndClose(t)
     await t.wait(6 * SECOND)
     expect(t.state()).toBe('following')
     const next = { lng: START.lng, lat: START.lat + north(300) }
@@ -624,9 +663,114 @@ describe('A preview closed without going', () => {
     expect(t.off(next)).toBeLessThan(0.5)
   })
 
+  for (const zoom of [17, 10]) {
+    it(`following at zoom ${zoom}: closed, the view and zoom as they were, no flight; the next fix moves the map, the zoom stays`, async () => {
+      const t = await setup()
+      await t.locate()
+      t.map.zoomTo(zoom, { duration: 0 })
+      await t.wait(SECOND)
+      const before = t.centre()
+      await previewAndClose(t)
+      expect(t.state()).toBe('following')
+      await t.wait(3 * SECOND)
+      // Not MapLibre's flight to the last fix (at most 15): the map is where it was.
+      expect(t.map.getZoom()).toBeCloseTo(zoom, 6)
+      expect(t.centre().distanceTo(before)).toBeLessThan(0.5)
+      const next = { lng: START.lng, lat: START.lat + north(40) }
+      t.fix(next)
+      await t.wait(SECOND)
+      expect(t.off(next)).toBeLessThan(0.5)
+      expect(t.map.getZoom()).toBeCloseTo(zoom, 6)
+    })
+  }
+
+  /** What the Mark sheet offers for a pin marked at `at`, taking the crosshair as on the dot while following (useMark), against the truth. */
+  const markOffers = (t: Awaited<ReturnType<typeof setup>>, at: Fix) => {
+    const pin = { position: [at.lng, at.lat], at: 'gps' as const, reason: 'gps' as const, accuracyM: 5, ageMs: 0 }
+    return [markOffer(pin, pin, t.state() === 'following' ? 0 : t.off(at)), markOffer(pin, pin, t.off(at))]
+  }
+
+  it('following, the person moves kilometres while the preview is up, then Close: the map is with them at once, at its zoom', async () => {
+    const t = await setup()
+    await t.locate()
+    t.map.zoomTo(13, { duration: 0 })
+    await t.wait(SECOND)
+    let at = START
+    await previewAndClose(t, async () => {
+      for (let i = 1; i <= 5; i++) {
+        at = { lng: START.lng, lat: START.lat + north(1000 * i) } // a vehicle, a helicopter
+        t.fix(at)
+        await t.wait(SECOND)
+      }
+      expect(t.state()).toBe('showing')
+    })
+    expect(t.state()).toBe('following')
+    expect(t.off(at)).toBeLessThan(0.5) // no waiting for the next fix
+    expect(t.map.getZoom()).toBeCloseTo(13, 6)
+    const [claimed, truth] = markOffers(t, at)
+    expect(claimed).toBe(truth)
+  })
+
+  it('a preview that cuts off Locate’s first flight, then Close: the map is with you', async () => {
+    const t = await setup()
+    t.control.trigger()
+    const at = { lng: START.lng + east(3000), lat: START.lat }
+    t.fix(at)
+    await t.wait(200) // the flight to you has begun
+    expect(t.state()).toBe('following')
+    await previewAndClose(t)
+    await t.wait(100)
+    expect(t.state()).toBe('following')
+    expect(t.off(at)).toBeLessThan(0.5)
+    const [claimed, truth] = markOffers(t, at)
+    expect(claimed).toBe(truth)
+  })
+
+  it('a tap on Locate while the preview is up, another position typed before the flight ends, then Close: the map is with you', async () => {
+    const t = await setup()
+    await t.locate()
+    const at = { lng: START.lng, lat: START.lat + north(2000) }
+    await previewAndClose(t, async (view) => {
+      t.fix(at) // moved on while looking
+      await t.wait(SECOND)
+      view.tapLocate(t.map)
+      await t.wait(200) // the tap's flight has begun
+      view.preview(t.map, [FAR.lng + 0.01, FAR.lat], 0)
+      await t.wait(SECOND)
+    })
+    expect(t.state()).toBe('following')
+    expect(t.off(at)).toBeLessThan(0.5)
+  })
+
+  it('the GPS lost, a preview, a tap on Locate (which there stops looking), then Close: the view from before is back, Locate off', async () => {
+    const t = await setup()
+    await t.locate()
+    const before = t.centre()
+    t.lose()
+    await t.wait(100)
+    await previewAndClose(t, async (view) => {
+      view.tapLocate(t.map)
+      expect(t.state()).toBe('off')
+    })
+    expect(t.centre().distanceTo(before)).toBeLessThan(0.5)
+    expect(t.state()).toBe('off')
+  })
+
+  it('Locate off, a preview, a tap on Locate that is refused, then Close: the view from before is back', async () => {
+    const t = await setup()
+    const before = t.centre()
+    await previewAndClose(t, async (view) => {
+      view.tapLocate(t.map)
+      t.refuse()
+      await t.wait(100)
+      expect(t.state()).toBe('blocked')
+    })
+    expect(t.centre().distanceTo(before)).toBeLessThan(0.5)
+  })
+
   it('Locate off before: still off', async () => {
     const t = await setup()
-    expect(await previewAndClose(t)).toBe(false)
+    await previewAndClose(t)
     expect(t.state()).toBeUndefined()
     expect(t.control._watchState).toBe('OFF')
   })
@@ -635,7 +779,7 @@ describe('A preview closed without going', () => {
     const t = await setup()
     await t.locate()
     stopFollowing(t.map) // a show (or a drag) before the sheet opened
-    expect(await previewAndClose(t)).toBe(false)
+    await previewAndClose(t)
     expect(t.state()).toBe('showing')
     const there = t.centre()
     t.fix({ lng: START.lng, lat: START.lat + north(30) })
@@ -647,7 +791,7 @@ describe('A preview closed without going', () => {
     const t = await setup()
     t.control.trigger()
     await t.wait(100)
-    expect(await previewAndClose(t)).toBe(true)
+    await previewAndClose(t)
     expect(t.state()).toBe('waiting')
     expect(t.control._watchState).toBe('WAITING_ACTIVE')
     t.fix(START)
@@ -656,13 +800,35 @@ describe('A preview closed without going', () => {
     expect(t.off(START)).toBeLessThan(0.5)
   })
 
+  it('still finding you, the first fix while the preview is up, then Close: the map goes to you, and Mark’s offer is the truth', async () => {
+    const t = await setup()
+    t.control.trigger()
+    await t.wait(100)
+    const at = { lng: START.lng, lat: START.lat + north(20) }
+    await previewAndClose(t, async () => {
+      t.fix(at)
+      await t.wait(SECOND)
+      expect(t.state()).toBe('showing')
+    })
+    await t.wait(6 * SECOND)
+    expect(t.state()).toBe('following')
+    expect(t.off(at)).toBeLessThan(0.5)
+    // A pin marked at the fix: what the Mark sheet offers, with the crosshair
+    // taken as on the dot while following (useMark's crosshairAwayM), is what
+    // it would offer from where the crosshair really is.
+    const pin = { position: [at.lng, at.lat], at: 'gps' as const, reason: 'gps' as const, accuracyM: 5, ageMs: 0 }
+    const claimed = t.state() === 'following' ? 0 : t.off(at)
+    expect(markOffer(pin, pin, claimed)).toBe(markOffer(pin, pin, t.off(at)))
+    expect(markOffer(pin, pin, claimed)).toBeNull() // no "Move it to the crosshair": it is on you
+  })
+
   it('the GPS lost before, or lost while the preview was open: following with no fix, and the next fix brings the map to you', async () => {
     for (const lostBefore of [true, false]) {
       const t = await setup()
       await t.locate()
       if (lostBefore) t.lose()
       await t.wait(100)
-      expect(await previewAndClose(t, lostBefore ? undefined : t.lose)).toBe(true)
+      await previewAndClose(t, lostBefore ? undefined : () => t.lose())
       expect(t.state()).toBe('lost')
       expect(t.control._watchState).toBe('ACTIVE_ERROR')
       const next = { lng: START.lng, lat: START.lat + north(300) }
@@ -671,6 +837,170 @@ describe('A preview closed without going', () => {
       expect(t.state()).toBe('following')
       expect(t.off(next)).toBeLessThan(0.5)
     }
+  })
+
+  it('following at zoom 17, the GPS lost, a preview closed: the next fix brings the map to you at 17', async () => {
+    const t = await setup()
+    await t.locate()
+    t.map.zoomTo(17, { duration: 0 })
+    await t.wait(SECOND)
+    t.lose()
+    await t.wait(100)
+    await previewAndClose(t)
+    expect(t.state()).toBe('lost')
+    const next = { lng: START.lng, lat: START.lat + north(40) }
+    t.fix(next)
+    await t.wait(6 * SECOND)
+    expect(t.state()).toBe('following')
+    expect(t.off(next)).toBeLessThan(0.5)
+    expect(t.map.getZoom()).toBeCloseTo(17, 6)
+  })
+
+  it('a tap on Locate while the preview is up, then Close: the map stays with you, following', async () => {
+    const t = await setup()
+    await t.locate()
+    const at = { lng: START.lng, lat: START.lat + north(50) }
+    await previewAndClose(t, async (view) => {
+      view.tapLocate(t.map) // the Locate button: the map flies back to you
+      await t.wait(6 * SECOND)
+      t.fix(at)
+      await t.wait(SECOND)
+      expect(t.state()).toBe('following')
+    })
+    expect(t.state()).toBe('following')
+    expect(t.control._watchState).toBe('ACTIVE_LOCK')
+    expect(t.off(at)).toBeLessThan(0.5)
+    const next = { lng: START.lng, lat: START.lat + north(80) }
+    t.fix(next)
+    await t.wait(SECOND)
+    expect(t.off(next)).toBeLessThan(0.5)
+  })
+
+  it('still finding you, a tap on Locate while the preview is up, the first fix, then Close: the map stays with you, following', async () => {
+    const t = await setup()
+    t.control.trigger()
+    await t.wait(100)
+    await previewAndClose(t, async (view) => {
+      expect(t.state()).toBe('waiting-away')
+      view.tapLocate(t.map)
+      expect(t.state()).toBe('waiting')
+      t.fix(START)
+      await t.wait(6 * SECOND)
+    })
+    expect(t.state()).toBe('following')
+    expect(t.off(START)).toBeLessThan(0.5)
+  })
+
+  it('a drag while the preview is up (looking around), then Close: the view from before comes back, and the map doesn’t follow', async () => {
+    const t = await setup()
+    await t.locate()
+    const before = t.centre()
+    await previewAndClose(t, () => drag(t.map, 120))
+    expect(t.centre().distanceTo(before)).toBeLessThan(0.5)
+    expect(t.state()).toBe('showing')
+    t.fix({ lng: START.lng, lat: START.lat + north(30) })
+    await t.wait(SECOND)
+    expect(t.centre().distanceTo(before)).toBeLessThan(0.5)
+  })
+
+  it('a tap on Locate, then a drag, while the preview is up: Close leaves the map where the drag left it', async () => {
+    const t = await setup()
+    await t.locate()
+    let left: ReturnType<typeof t.centre> | undefined
+    await previewAndClose(t, async (view) => {
+      view.tapLocate(t.map)
+      await t.wait(6 * SECOND)
+      await drag(t.map, 120)
+      left = t.centre()
+    })
+    expect(t.state()).toBe('showing')
+    expect(t.centre()).toEqual(left)
+  })
+})
+
+/**
+ * MapView's fit for a focus request (showBounds): one the person asked for
+ * stops following; the app's own (a map reopened at launch) leaves Locate
+ * exactly as it was: left undone while the map follows you (or waits where
+ * you were last seen), and shown while Locate is still finding you, the
+ * first fix then bringing the map to you.
+ */
+describe('A fit the app makes by itself', () => {
+  const FAR: Fix = { lng: START.lng + east(20_000), lat: START.lat + north(15_000) }
+  const farBox = (): [[number, number], [number, number]] => [
+    [FAR.lng - 0.2, FAR.lat - 0.1],
+    [FAR.lng + 0.2, FAR.lat + 0.1],
+  ]
+
+  it('while following: left undone; the map stays with you, following, and Mark’s offer is the truth', async () => {
+    for (const reduce of [false, true]) {
+      const t = await setup()
+      await t.locate()
+      reducedMotion.matches = reduce
+      showBounds(t.map, farBox(), { padding: 24, maxZoom: 18, duration: 0 }, false)
+      await t.wait(100)
+      expect(t.state(), `Reduce Motion ${reduce}`).toBe('following')
+      expect(t.off(START)).toBeLessThan(0.5)
+      const pin = { position: [START.lng, START.lat], at: 'gps' as const, reason: 'gps' as const, accuracyM: 5, ageMs: 0 }
+      expect(markOffer(pin, pin, 0)).toBe(markOffer(pin, pin, t.off(START)))
+      const next = { lng: START.lng, lat: START.lat + north(30) }
+      t.fix(next)
+      await t.wait(SECOND)
+      expect(t.off(next)).toBeLessThan(0.5)
+    }
+  })
+
+  it('with the GPS lost while following: left undone; the next fix brings the map to you', async () => {
+    const t = await setup()
+    await t.locate()
+    t.lose()
+    await t.wait(100)
+    showBounds(t.map, farBox(), { padding: 24, maxZoom: 18, duration: 0 }, false)
+    await t.wait(100)
+    expect(t.off(START)).toBeLessThan(0.5)
+    const next = { lng: START.lng, lat: START.lat + north(30) }
+    t.fix(next)
+    await t.wait(SECOND)
+    expect(t.state()).toBe('following')
+    expect(t.off(next)).toBeLessThan(0.5)
+  })
+
+  it('cutting off Locate’s first flight: left undone; the map comes in to you at 15', async () => {
+    const t = await setup()
+    t.control.trigger()
+    t.fix(START)
+    await t.wait(200) // the flight to you has begun
+    showBounds(t.map, farBox(), { padding: 24, maxZoom: 18, duration: 0 }, false)
+    await t.wait(6 * SECOND)
+    expect(t.state()).toBe('following')
+    expect(t.off(START)).toBeLessThan(0.5)
+    expect(t.map.getZoom()).toBeCloseTo(15, 1)
+  })
+
+  it('still finding you: it shows the map; the first fix brings the map to you at 15 (Reduce Motion or not)', async () => {
+    for (const reduce of [false, true]) {
+      const t = await setup()
+      t.control.trigger()
+      await t.wait(100)
+      reducedMotion.matches = reduce
+      showBounds(t.map, farBox(), { padding: 24, maxZoom: 18, duration: 0 }, false)
+      await t.wait(100)
+      expect(t.off(FAR), `Reduce Motion ${reduce}`).toBeLessThan(15_000) // it went there
+      expect(t.state()).toBe('waiting')
+      t.fix(START)
+      await t.wait(6 * SECOND)
+      expect(t.state()).toBe('following')
+      expect(t.off(START)).toBeLessThan(0.5)
+      expect(t.map.getZoom()).toBeCloseTo(15, 1)
+    }
+  })
+
+  it('a fit the person asked for stops following', async () => {
+    const t = await setup()
+    await t.locate()
+    showBounds(t.map, farBox(), { padding: 60, maxZoom: 14, duration: 800 })
+    await t.wait(2 * SECOND)
+    expect(t.state()).toBe('showing')
   })
 })
 
@@ -720,6 +1050,24 @@ describe('The map fills its box', () => {
     answer(t.map)
     expect(resize).toHaveBeenCalledTimes(1)
     expect(canvasHeight(t.map)).toBe(640)
+  })
+
+  it('Locate keeps following through a resize at the first frame or at load (not a move by hand)', async () => {
+    for (const when of ['frame', 'load'] as const) {
+      const t = await setup()
+      await t.locate()
+      keepMapFilled(t.map)
+      answer(t.map) // the first answers: nothing to do yet
+      t.box.height = 756
+      if (when === 'load') t.map.fire('load')
+      else await t.wait(50)
+      expect(canvasHeight(t.map), when).toBe(756)
+      expect(t.state(), when).toBe('following')
+      const next = { lng: START.lng, lat: START.lat + north(30) }
+      t.fix(next)
+      await t.wait(SECOND)
+      expect(t.off(next), when).toBeLessThan(0.5)
+    }
   })
 
   it('Locate keeps following through the resize', async () => {
