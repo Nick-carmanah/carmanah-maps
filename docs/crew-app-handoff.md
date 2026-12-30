@@ -451,10 +451,14 @@ screen on, Send and receive by QR, navigation's "Screen on", track
 recording and GPS averaging, and several can at once. The page calls
 `keepAwake()` when the first starts and `allowSleep()` when the last ends,
 and `keepAwake()` again whenever the page comes back into view while one
-still holds. It sends each call once the one before has answered. If
-`keepAwake()` refuses, the page holds the screen with the web's Screen Wake
-Lock instead, quietly. A plugin without both calls isn't used. With no
-plugin, the page uses the web's lock, as before.
+still holds. It sends each call once the one before has answered or run
+out of time. A call that hasn't answered within 5 seconds of being asked
+counts as refused. If `keepAwake()` refuses, the page holds the screen with
+the web's Screen Wake Lock instead, quietly. A `keepAwake()` that answers
+after its time ran out, with nothing holding any more, is followed by
+`allowSleep()`. A plugin without both calls isn't used, nor one that can't
+be found without an error. With no plugin, the page uses the web's lock, as
+before.
 
 All plugin lookups go through `src/lib/storage/capacitor.ts`. It tries a
 plugin already in `Capacitor.Plugins`, then `registerPlugin`, then the native

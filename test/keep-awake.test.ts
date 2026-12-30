@@ -20,7 +20,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GpsAverageSheet from '../src/components/GpsAverageSheet'
 import { useScreenAwake } from '../src/hooks/useScreenAwake'
-import { holdScreen } from '../src/lib/keep-awake'
+import { APP_CALL_LIMIT_MS, holdScreen } from '../src/lib/keep-awake'
 import { keepScreenOn } from '../src/lib/nav-alerts'
 
 ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
@@ -59,8 +59,19 @@ let visibility: DocumentVisibilityState = 'visible'
 
 async function settle() {
   await act(async () => {
-    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0))
+    for (let i = 0; i < 5; i++) {
+      if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0)
+      else await new Promise((r) => setTimeout(r, 0))
+    }
   })
+}
+
+/** Time passes (with the clock faked). */
+async function wait(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms)
+  })
+  await settle()
 }
 
 async function pageGoes(state: DocumentVisibilityState) {
@@ -139,6 +150,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await act(async () => root.unmount())
   document.body.replaceChildren()
   await settle()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -222,6 +234,14 @@ describe('with no app plugin: the web lock, exactly as before', () => {
 })
 
 describe('GPS averaging, with no app plugin', () => {
+  it('lets go when the sheet closes mid-run', async () => {
+    const gps = await gpsSheet()
+    await gps.click(/^Start averaging$/)
+    expect(web.held.size).toBe(1)
+    await gps.unmount()
+    expect(web.held.size).toBe(0)
+  })
+
   it('lets go of a lock the web grants only after the stop', async () => {
     let grant = () => {}
     web.slow = new Promise<void>((r) => (grant = r))
@@ -460,11 +480,208 @@ describe('with the crew app’s keep-awake plugin', () => {
     expect(web.requests).toBe(1)
   })
 
+  it('GPS averaging closed mid-run lets the screen sleep', async () => {
+    const gps = await gpsSheet()
+    await gps.click(/^Start averaging$/)
+    await gps.unmount()
+    expect(asked).toEqual(['keepAwake', 'allowSleep'])
+  })
+
+  it('finding the plugin goes wrong: the web lock, and nothing thrown into the caller', async () => {
+    vi.stubGlobal('Capacitor', {
+      isNativePlatform: () => true,
+      convertFileSrc: (u: string) => u,
+      get Plugins(): never {
+        throw new Error('Plugins broke')
+      },
+    })
+    const recording = await awake()
+    await recording.set(true)
+    expect(web.requests).toBe(1)
+    await recording.set(false)
+    inApp(null, {
+      PluginHeaders: [{ name: 'CarmanahKeepAwake', methods: [{ name: 'keepAwake' }, { name: 'allowSleep' }] }],
+      registerPlugin: () => {
+        throw new Error('registerPlugin broke')
+      },
+    })
+    const gps = await gpsSheet()
+    await gps.click(/^Start averaging$/)
+    expect(web.requests).toBe(2)
+    await gps.unmount()
+    expect(web.held.size).toBe(0)
+  })
+
   it('outside a native app (the website), the plugin is not looked for', async () => {
     vi.stubGlobal('Capacitor', { isNativePlatform: () => false, convertFileSrc: (u: string) => u, Plugins: { CarmanahKeepAwake: plugin } })
     await navigating(true)
     await navigating(false)
     expect(asked).toEqual([])
     expect(web.requests).toBe(1)
+  })
+})
+
+describe('a call the app does not answer in time', () => {
+  /** A call that answers only when told to (or never). */
+  function unanswered(name: AppCall) {
+    const answers: { ok: () => void; no: () => void }[] = []
+    plugin[name].mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          answers.push({
+            ok: () => {
+              asked.push(name)
+              resolve()
+            },
+            no: () => reject(new Error('Too late')),
+          })
+        }),
+    )
+    return answers
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    asked.length = 0
+    plugin.keepAwake.mockReset().mockImplementation(async () => {
+      asked.push('keepAwake')
+    })
+    plugin.allowSleep.mockReset().mockImplementation(async () => {
+      asked.push('allowSleep')
+    })
+    inApp(plugin)
+  })
+
+  it('is a few seconds, well within the shortest time a screen goes off', () => {
+    expect(APP_CALL_LIMIT_MS).toBe(5000)
+  })
+
+  it('leaves no timer behind once the app answers', async () => {
+    const recording = await awake()
+    await recording.set(true)
+    await recording.set(false)
+    expect(asked).toEqual(['keepAwake', 'allowSleep'])
+    expect(vi.getTimerCount()).toBe(0)
+    // Nor once it refuses.
+    plugin.keepAwake.mockRejectedValueOnce(new Error('Not now'))
+    await recording.set(true)
+    expect(web.requests).toBe(1)
+    expect(vi.getTimerCount()).toBe(0)
+    await recording.set(false)
+  })
+
+  it('an allowSleep() that answers late starts nothing more', async () => {
+    const late = unanswered('allowSleep')
+    const qr = await awake()
+    await qr.set(true)
+    await qr.set(false)
+    await wait(APP_CALL_LIMIT_MS)
+    late[0].ok()
+    await settle()
+    expect(asked).toEqual(['keepAwake', 'allowSleep'])
+    expect(plugin.allowSleep).toHaveBeenCalledTimes(1)
+  })
+
+  it('keepAwake() never answers: holders fall back to the web, and the next calls still go', async () => {
+    plugin.keepAwake.mockImplementation(() => new Promise<void>(() => {}))
+    const recording = await awake()
+    await recording.set(true)
+    await wait(APP_CALL_LIMIT_MS - 1)
+    expect(web.requests).toBe(0)
+    await wait(1)
+    expect(web.requests).toBe(1)
+    // A later holder goes straight to the web.
+    await navigating(true)
+    expect(web.requests).toBe(2)
+    // Back in view: the app is asked again at once, not behind the unanswered call.
+    await pageGoes('hidden')
+    await pageGoes('visible')
+    expect(plugin.keepAwake).toHaveBeenCalledTimes(2)
+    await recording.set(false)
+    await navigating(false)
+    expect(web.held.size).toBe(0)
+    // The last holder's allowSleep() is sent once the call before it is out of time.
+    await wait(APP_CALL_LIMIT_MS)
+    expect(plugin.allowSleep).toHaveBeenCalledTimes(1)
+  })
+
+  it('allowSleep() never answers, once: the next holder is still held, by the app', async () => {
+    unanswered('allowSleep')
+    const qr = await awake()
+    await qr.set(true)
+    await qr.set(false)
+    expect(plugin.allowSleep).toHaveBeenCalledTimes(1)
+    const recording = await awake()
+    await recording.set(true)
+    expect(plugin.keepAwake).toHaveBeenCalledTimes(1)
+    await wait(APP_CALL_LIMIT_MS)
+    expect(asked).toEqual(['keepAwake', 'keepAwake'])
+    expect(web.requests).toBe(0)
+    await recording.set(false)
+    expect(asked).toEqual(['keepAwake', 'keepAwake', 'allowSleep'])
+  })
+
+  it('a call waiting behind an unanswered one still answers its holder within the limit', async () => {
+    unanswered('allowSleep')
+    plugin.keepAwake.mockImplementation(async () => {
+      asked.push('keepAwake')
+    })
+    const qr = await awake()
+    await qr.set(true)
+    await qr.set(false)
+    await wait(APP_CALL_LIMIT_MS - 1000)
+    // Asked 4 s into the unanswered call: sent when that one runs out, answered at once.
+    plugin.keepAwake.mockImplementationOnce(() => new Promise<void>(() => {}))
+    const recording = await awake()
+    await recording.set(true)
+    await wait(1000)
+    expect(plugin.keepAwake).toHaveBeenCalledTimes(2)
+    expect(web.requests).toBe(0)
+    // That one never answers either: the web lock, 5 s after asking, not later.
+    await wait(APP_CALL_LIMIT_MS - 1000 - 1)
+    expect(web.requests).toBe(0)
+    await wait(1)
+    expect(web.requests).toBe(1)
+    await recording.set(false)
+  })
+
+  it('an answer after the fallback, while something still holds: no error, nothing let go twice', async () => {
+    const late = unanswered('keepAwake')
+    const recording = await awake()
+    await recording.set(true)
+    await wait(APP_CALL_LIMIT_MS)
+    expect(web.held.size).toBe(1)
+    late[0].ok()
+    await settle()
+    expect(asked).toEqual(['keepAwake'])
+    expect(web.held.size).toBe(1)
+    await recording.set(false)
+    expect(web.held.size).toBe(0)
+    expect(asked).toEqual(['keepAwake', 'allowSleep'])
+  })
+
+  it('an answer after the last holder ended: the app is told again to let the screen sleep', async () => {
+    const late = unanswered('keepAwake')
+    const recording = await awake()
+    await recording.set(true)
+    await wait(APP_CALL_LIMIT_MS)
+    await recording.set(false)
+    expect(asked).toEqual(['allowSleep'])
+    late[0].ok()
+    await settle()
+    expect(asked).toEqual(['allowSleep', 'keepAwake', 'allowSleep'])
+    expect(web.held.size).toBe(0)
+  })
+
+  it('a refusal after the fallback changes nothing', async () => {
+    const late = unanswered('keepAwake')
+    const recording = await awake()
+    await recording.set(true)
+    await wait(APP_CALL_LIMIT_MS)
+    late[0].no()
+    await settle()
+    expect(web.requests).toBe(1)
+    await recording.set(false)
+    expect(asked).toEqual(['allowSleep'])
   })
 })

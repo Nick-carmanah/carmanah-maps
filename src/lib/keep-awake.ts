@@ -14,9 +14,11 @@
  * starts, `allowSleep()` when the last one ends, and `keepAwake()` again
  * whenever the page comes back into view while one still holds (the app lets
  * the screen sleep when the map page is left). Calls go one at a time, each
- * after the one before has answered. Whenever `keepAwake()` refuses or
- * throws, every holder falls back to its own web lock, quietly: recording,
- * navigation and a transfer never see an error from here.
+ * after the one before has answered. Whenever `keepAwake()` refuses, throws
+ * or has not answered within APP_CALL_LIMIT_MS, every holder falls back to
+ * its own web lock, quietly: recording, navigation and a transfer never see
+ * an error from here. Anything that goes wrong finding the plugin means the
+ * web lock too.
  */
 import { keepAwakePlugin, nativeCapacitor, type KeepAwakePlugin } from './storage/capacitor'
 
@@ -28,13 +30,54 @@ let app: KeepAwakePlugin | null = null
 let held: boolean | undefined
 let calls: Promise<boolean> = Promise.resolve(true)
 
-/** One call to the app, sent once the one before has answered: true if it answered without an error. */
+/**
+ * How long a call to the app may take, from when the page asks, before it
+ * counts as refused. A plugin call on the phone answers in milliseconds;
+ * the screen can go off 15 seconds after the last touch (Android's shortest
+ * screen timeout; an iPhone's is 30 s), so a holder must be on the web's
+ * lock well within that. The time runs from the asking, so a call that
+ * waits behind an unanswered one still answers its holder within this.
+ */
+export const APP_CALL_LIMIT_MS = 5000
+
+/**
+ * One call to the app, sent once the one before has answered or run out of
+ * time: true if it answered without an error in time. A keepAwake() that
+ * answers only after its time ran out, with nothing holding any more, is
+ * followed by an allowSleep(), so the screen is let go.
+ */
 function callApp(plugin: KeepAwakePlugin, method: 'keepAwake' | 'allowSleep'): Promise<boolean> {
-  calls = calls.then(() => plugin[method]()).then(
-    () => true,
-    () => false,
-  )
-  return calls
+  const sent = calls.then(() => plugin[method]())
+  const answer = new Promise<boolean>((resolve) => {
+    let late = false
+    const limit = setTimeout(() => {
+      late = true
+      resolve(false)
+    }, APP_CALL_LIMIT_MS)
+    sent.then(
+      () => {
+        clearTimeout(limit)
+        resolve(true)
+        if (late && method === 'keepAwake' && !holders.size) void callApp(plugin, 'allowSleep')
+      },
+      () => {
+        clearTimeout(limit)
+        resolve(false)
+      },
+    )
+  })
+  calls = answer
+  return answer
+}
+
+/** The app's keep-awake plugin, or null: none, or finding it went wrong. */
+function findPlugin(): KeepAwakePlugin | null {
+  try {
+    const cap = nativeCapacitor()
+    return cap ? keepAwakePlugin(cap) : null
+  } catch {
+    return null
+  }
 }
 
 function toWeb(holder: Holder) {
@@ -61,8 +104,7 @@ if (typeof document !== 'undefined') {
  * the app has no keep-awake plugin, and later only if the plugin refuses.
  */
 export function holdScreen(webLock: () => () => void): () => void {
-  const cap = nativeCapacitor()
-  const plugin = cap ? keepAwakePlugin(cap) : null
+  const plugin = findPlugin()
   if (!plugin) return webLock()
   const holder: Holder = { webLock }
   holders.add(holder)
