@@ -28,8 +28,8 @@ const deps = (registry: unknown) => ({
   setCache: async () => {},
   reads,
 })
-/** A saved area whose reads all wait for `ready`, then answer with the tile. */
-const slowArea = (ready: Promise<unknown>) => ({ tile: async () => (await ready, bytes) })
+/** A saved area (its list read) whose reads all wait for `ready`, then answer with the tile. */
+const slowArea = (ready: Promise<unknown>) => ({ ready: true, tile: async () => (await ready, bytes) })
 const later = <T>(ms: number, value?: T) => new Promise<T>((r) => setTimeout(() => r(value as T), ms))
 
 beforeEach(() => {
@@ -73,11 +73,38 @@ describe('a tile from a saved area, read slowly', () => {
     expect(reads.oldest()).toBe(0)
     await vi.advanceTimersByTimeAsync(11_000)
     expect(reads.size).toBe(1)
+    // Until the list is read, nobody can know whether a saved area covers the tile.
+    expect(reads.listing()).toBe(true)
     await vi.advanceTimersByTimeAsync(1_000)
     expect(reads.size).toBe(0)
+    expect(reads.listing()).toBe(false)
     // Not in a saved area after all: the network, and with no signal it fails (the note then speaks for it).
     await got
     expect(offline).toHaveBeenCalledTimes(1)
+  })
+
+  it('a read once the list of saved areas is read is a saved map being read, not the list', async () => {
+    const registry = new PackRegistry(async () => null)
+    await registry.load()
+    void handlePackRequest({ url: tileUrl('basemap', 1300) }, new AbortController(), deps({ ready: true, tile: () => new Promise(() => {}) }))
+    await vi.advanceTimersByTimeAsync(1)
+    expect(reads.size).toBe(1)
+    expect(reads.listing()).toBe(false)
+    // A real registry, its list read (nothing saved): the same.
+    const none = handlePackRequest({ url: tileUrl('basemap', 1301) }, new AbortController(), deps(registry)).catch((e: unknown) => e)
+    expect(reads.listing()).toBe(false)
+    await none
+  })
+
+  it('a read that fails (an error, not an answer) no longer counts', async () => {
+    let fail!: (e: Error) => void
+    const broken = { ready: true, tile: () => new Promise<ArrayBuffer>((_, reject) => (fail = reject)) }
+    const got = handlePackRequest({ url: tileUrl('basemap', 1300) }, new AbortController(), deps(broken)).catch((e: unknown) => e)
+    await vi.advanceTimersByTimeAsync(11_000)
+    expect(reads.size).toBe(1)
+    fail(new Error('The file could not be read'))
+    expect(((await got) as Error).message).toBe('The file could not be read')
+    expect(reads.size).toBe(0)
   })
 
   it('many tiles at once, all waiting on one slow read of the saved map: under way together, all handed over when it ends', async () => {
