@@ -70,7 +70,7 @@ export class PackRegistry {
   private loading: Promise<void> | null = null
   private loadedOnce = false
   private tidied = false
-  /** Old "My area" packs renamed when the list was first read (./my-area.ts), for the page to say once. */
+  /** Old packs of a drawn area ("My area" then) renamed when the list was first read (./my-area.ts), for the page to say once. */
   renamed: { from: string; to: string }[] = []
   private readers = new Map<string, Promise<PMTiles>>()
   private boxes = new Map<string, TileBox>()
@@ -129,7 +129,7 @@ export class PackRegistry {
     if (this.files && !this.tidied) {
       this.tidied = true
       this.renamed = await tidyOldPersonalPacks(this.files).catch((err) => {
-        console.warn('Old "My area" packs not renamed:', err)
+        console.warn('Old packs of drawn areas not renamed:', err)
         return []
       })
       // A fire map's update that finished as the app stopped: its old map goes now (./follow.ts).

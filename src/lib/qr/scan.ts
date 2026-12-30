@@ -6,6 +6,8 @@
  * functions.
  */
 import jsQR, { type QRCode } from 'jsqr'
+import { EMBEDDED } from '../embedded'
+import { phoneKind } from '../import-accept'
 
 /**
  * A 3×3 box blur of the picture's brightness, as grey RGBA. jsQR reads one
@@ -154,11 +156,154 @@ export function trackScale(rect: ScanRect, version: number): number {
   return Math.min(1, want / Math.max(rect.width, rect.height))
 }
 
+/** Where the camera's switch is for this page. */
+export interface CameraPlace {
+  /** In the crew app: the switch is the app's own, in the phone's Settings. */
+  embedded: boolean
+  /** Opened from the home screen (display-mode: standalone): no address bar to tap. */
+  standalone: boolean
+  /** An iPad that asks for desktop sites says it is a Mac: told apart by its touch points. */
+  phone: 'iphone' | 'ipad' | 'android' | null
+  /**
+   * The browser, by name, where it says its name: on an iPhone or iPad
+   * Chrome, Firefox, Edge, DuckDuckGo or Opera, and Safari only where nothing
+   * else is named (Brave there looks the same); on Android Chrome, Samsung
+   * Internet, Firefox, Edge, DuckDuckGo or Brave (some others built on
+   * Chrome, such as Vivaldi, look the same as Chrome). Null for one not told
+   * apart (then plain words true for any browser).
+   */
+  browser: string | null
+  /**
+   * The page is open inside another app's own view, not a browser (Facebook,
+   * Instagram, the Google app, or an app that doesn't say which): often with
+   * no web address to tap. The app's name, or '' where it doesn't say. Null
+   * (or absent) in a browser.
+   */
+  inApp?: string | null
+}
+
+/**
+ * The browser by name, from its user agent (each says its own name; Chrome's
+ * is in most of them). Brave says its name to the page (`navigator.brave`),
+ * not in its user agent.
+ */
+export function browserName(userAgent: string, phone: CameraPlace['phone'], brave = false): string | null {
+  const ddg = /\b(DuckDuckGo|Ddg)\//.test(userAgent)
+  if (phone === 'iphone' || phone === 'ipad') {
+    if (/\bCriOS\//.test(userAgent)) return 'Chrome'
+    if (/\bFxiOS\//.test(userAgent)) return 'Firefox'
+    if (/\bEdgiOS\//.test(userAgent)) return 'Edge'
+    if (ddg) return 'DuckDuckGo'
+    if (/\b(OPiOS|OPT|OPX)\//.test(userAgent)) return 'Opera'
+    if (brave) return 'Brave'
+    // Safari's own, with nothing after it: other browsers and apps' own views add their names, or leave Safari out.
+    return /\bVersion\/[\d.]+ (Mobile\/\w+ )?Safari\/[\d.]+$/.test(userAgent) ? 'Safari' : null
+  }
+  if (phone === 'android') {
+    if (/\bSamsungBrowser\//.test(userAgent)) return 'Samsung Internet'
+    if (/\bFirefox\//.test(userAgent)) return 'Firefox'
+    if (/\bEdgA\//.test(userAgent)) return 'Edge'
+    if (ddg) return 'DuckDuckGo'
+    if (brave) return 'Brave'
+    // Chrome itself: not a web view ("; wv"), and nothing after its name (Opera, Yandex and apps' own views add theirs).
+    return !/; wv\)/.test(userAgent) && /\bChrome\/[\d.]+ (Mobile )?Safari\/[\d.]+$/.test(userAgent) ? 'Chrome' : null
+  }
+  return null
+}
+
+/**
+ * Inside which app's own view the page is, where no browser is told apart
+ * (CameraPlace.inApp): the app's name where it says it, '' for an app that
+ * doesn't (an iPhone's view without Safari's name, an Android web view);
+ * null where it looks like a browser.
+ */
+export function inAppName(userAgent: string, phone: CameraPlace['phone']): string | null {
+  if (phone !== 'iphone' && phone !== 'ipad' && phone !== 'android') return null
+  if (/\bFBAN\/Messenger|\bFB_IAB\/Orca/.test(userAgent)) return 'Messenger'
+  if (/\b(FBAN|FBAV|FB_IAB)\//.test(userAgent)) return 'Facebook'
+  if (/\bInstagram\b/.test(userAgent)) return 'Instagram'
+  if (/\bGSA\//.test(userAgent)) return 'the Google app'
+  if (phone === 'android') return /; wv\)/.test(userAgent) ? '' : null
+  return /\bSafari\//.test(userAgent) ? null : ''
+}
+
+/** This page's place: the build, the phone, the browser, and how the page was opened. */
+export function cameraPlace(): CameraPlace {
+  const nav = typeof navigator === 'undefined' ? null : (navigator as Navigator & { standalone?: boolean })
+  const standalone =
+    (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches) || nav?.standalone === true
+  const userAgent = nav?.userAgent ?? ''
+  const kind = nav ? phoneKind({ userAgent, maxTouchPoints: nav.maxTouchPoints }) : null
+  const ipad = /\biPad\b/.test(userAgent) || /\bMacintosh\b/.test(userAgent)
+  const phone = kind === 'ios' ? (ipad ? 'ipad' : 'iphone') : kind
+  const browser = browserName(userAgent, phone, !!nav && 'brave' in nav)
+  return { embedded: EMBEDDED, standalone, phone, browser, inApp: browser ? null : inAppName(userAgent, phone) }
+}
+
+/**
+ * The camera was refused: where to turn it back on. A browser stops asking
+ * once refused, so the switch has to be named (as for location,
+ * src/lib/location-help.ts): the crew app's in the phone's Settings; on the
+ * website, the browser's setting for the site, and the browser's own in the
+ * phone's Settings when the phone has stopped asking it. iPhone and iPad
+ * paths hold from iOS 15 on: iOS 18 moved apps under Settings, then Apps, so
+ * the crew app goes by Privacy & Security, which both have, and a browser's
+ * own setting is said both ways. Paths not checked on a phone are said as
+ * what to look for, not as steps; Safari's steps, where a browser only looks
+ * like Safari, say whose steps they are; inside another app's own view, the
+ * way out to a browser, or that app's own switch.
+ */
+export function cameraOffMessage({ embedded, standalone, phone, browser, inApp = null }: CameraPlace): string {
+  const apple = phone === 'iphone' ? 'iPhone' : phone === 'ipad' ? 'iPad' : null
+  // A browser's own camera switch in the iPhone's Settings, from iOS 15 to iOS 18 and later.
+  const appleSwitch = (app: string) => `the ${apple}’s Settings, then ${app} (on iOS 18 and later: Apps, then ${app}), then Camera`
+  if (embedded && apple) {
+    return `Camera access is off. Open the ${apple}’s Settings, then Privacy & Security (Privacy on iOS 15), then Camera, and turn on Carmanah. Then try again.`
+  }
+  if (embedded) {
+    return 'Camera access is off. Open the phone’s Settings, then Apps, then Carmanah, then Permissions, then Camera, and choose Allow only while using the app. Then try again.'
+  }
+  if (standalone && apple) {
+    // A web app on the home screen: look for Safari's camera setting (not checked on every iOS).
+    return `Camera access is off. In the ${apple}’s Settings, look for Safari (on iOS 18 and later: Apps, then Safari), then Camera, and choose Ask or Allow. Then try again.`
+  }
+  const phoneToo = (name: string) => ` If it is allowed there, allow the camera for ${name} itself in the phone’s Settings, under Apps.`
+  if (standalone && phone === 'android') {
+    return browser === 'Chrome'
+      ? `Camera access is off for Carmanah Maps. Open Chrome, then its Settings, then Site settings, then Camera, and allow this site.${phoneToo('Chrome')} Then try again.`
+      : `Camera access is off for Carmanah Maps. Open the browser it was added from and look in its settings for this site’s camera permission; allow it.${phoneToo(browser ?? 'that browser')} Then try again.`
+  }
+  if (standalone) {
+    // Installed on a computer: Chrome keeps Site settings under Privacy and security.
+    return 'Camera access is off for Carmanah Maps. Open the browser it was installed from, then its Settings, then Privacy and security, then Site settings, then Camera, and allow this site. Then try again.'
+  }
+  if (inApp !== null && (apple || phone === 'android')) {
+    // Inside another app's own view (often no web address): out to a browser, or the app's own switch.
+    const settings = apple ? `the ${apple}’s Settings (on iOS 18 and later: under Apps)` : 'the phone’s Settings, under Apps'
+    return `Camera access is off for this page. It is open inside ${inApp || 'another app'}, not a browser: look for a way to open it in a browser (often in a menu, as Open in browser). Or allow the camera for ${inApp || 'that app'} in ${settings}. Then try again.`
+  }
+  if (apple && browser === 'Safari') {
+    // Safari's own user agent: some other browsers (Brave) send the same, so say whose steps these are.
+    return `Camera access is off for this site. These are Safari’s steps (another browser has its own): tap the button beside the web address, then Website Settings, then Camera: Allow. If it is allowed there, open ${appleSwitch('Safari')}, and choose Ask or Allow. Then try again.`
+  }
+  if (apple) {
+    const name = browser ?? 'the browser'
+    return `Camera access is off for this site. Look for this site’s settings by the web address in ${name} and allow the camera. If it is allowed there, open ${appleSwitch(name)}, and turn it on. Then try again.`
+  }
+  if (phone === 'android' && browser === 'Chrome') {
+    return `Camera access is off for this site. Tap the button to the left of the web address, then Permissions, then Camera: Allow.${phoneToo('Chrome')} Then try again.`
+  }
+  if (phone === 'android') {
+    return `Camera access is off for this site. Look for this site’s settings by the web address in ${browser ?? 'the browser'} and allow the camera.${phoneToo(browser ?? 'the browser')} Then try again.`
+  }
+  return 'Camera access is off for this site. Click the button beside the web address and allow the camera. Then try again.'
+}
+
 /** What to tell someone when the camera won't start. */
-export function cameraErrorMessage(err: unknown): string {
+export function cameraErrorMessage(err: unknown, place: CameraPlace = cameraPlace()): string {
   const name = (err as { name?: string } | null)?.name ?? ''
   if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') {
-    return 'Camera access is off. Allow the camera for Carmanah Maps in the phone’s settings, then try again.'
+    return cameraOffMessage(place)
   }
   if (name === 'NotFoundError' || name === 'OverconstrainedError' || name === 'DevicesNotFoundError') {
     return 'No camera found on this device.'

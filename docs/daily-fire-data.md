@@ -572,7 +572,17 @@ Thu 24, Wed 23… Choosing one draws that day's edge as a dashed black line
 on a white casing over today's coloured edge, with its date ("Dec 24") at
 the north and south tips of each part, so it reads on streets and
 satellite, in Dark and Sunlight. The row says which day and when that copy
-was taken. It shows while Fire perimeters is on.
+was taken. It and Fire perimeters are always in the list, greyed and not to
+be changed while Live BC fires (or, for this row, Fire perimeters) is off,
+so switching those on or off moves no other row at the tap. Off, this row
+says nothing is drawn ("Thu 24 picked: drawn with Live BC fires and Fire
+perimeters on."), and its line keeps room for two lines, which each of its
+sentences fits at 320 px wide. What can still move the rows below, later:
+the day buttons come as days are kept (the first time, a moment after the
+fire data lands; a fifth day may start a second row of buttons; keeping
+their room would mean a drop-down list instead of one-tap day buttons), and
+Live BC fires' own line ("updating…", "updated 5 min ago", why an update
+failed) can change length after a refresh and wrap to another line.
 
 | Layers (Dark) | The map (Dark) | Layers (Sunlight) | The map (Sunlight) |
 |---|---|---|---|

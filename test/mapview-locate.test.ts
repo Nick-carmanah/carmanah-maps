@@ -228,6 +228,7 @@ function render(extra: Record<string, unknown> = {}) {
         onLayers: noop,
         onCancelPin: noop,
         onNavigateTo: noop,
+        onUnsavedMark: noop,
         ...extra,
       }),
     ),

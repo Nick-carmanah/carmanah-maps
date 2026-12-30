@@ -146,7 +146,7 @@ const couldNotSave = (what: string, keep = '') =>
 const LIVE_ENABLED_KEY = 'carmanah-live-enabled'
 /** Which files the import picker offers. It differs on iPhone and Android, where
  * the plain extension list greys out map files (src/lib/import-accept.ts). */
-const IMPORT_ACCEPT = importAccept(navigator)
+const IMPORT_ACCEPT = importAccept({ userAgent: navigator.userAgent, maxTouchPoints: navigator.maxTouchPoints, embedded: EMBEDDED })
 
 interface Toast {
   message: string
@@ -262,6 +262,8 @@ export default function App() {
   // The tool bar under the map, and the two sheets it opens itself (Go to is navTools').
   const [barSheet, setBarSheet] = useState<'more' | 'track' | null>(null)
   const download = useDownloadStatus()
+  // The view isn't saved and its note has no room on the map: More says so (ToolBar.tsx).
+  const [unsavedMark, setUnsavedMark] = useState(false)
   // The Locate button's state (MapView's), for Mark; and a way to tap it from here.
   const [locate, setLocate] = useState<LocateState>('off')
   const [locateNonce, setLocateNonce] = useState(0)
@@ -1294,6 +1296,7 @@ export default function App() {
           quiet={sendAreaOpen || markTools.open}
           bannerUp={track.phase !== 'idle'}
           planningRoute={navTools.ownsMapTaps}
+          onUnsavedMark={setUnsavedMark}
         />
 
         <ToolBar
@@ -1302,6 +1305,7 @@ export default function App() {
           trackElapsed={formatDuration(trackTimeMs)}
           navigating={navTools.navigating}
           download={download}
+          unsaved={unsavedMark}
           // Mark puts the other sheets away itself, and only once it knows
           // the tap is a mark (not a double tap's second touch).
           onMark={markTools.mark}
@@ -1495,6 +1499,9 @@ export default function App() {
             onShare={maps.shareFile}
             onSharpen={maps.sharpen}
             homeWaiting={crew.appWaiting}
+            // A track records on behind this list: said at the top, one tap back to the map.
+            track={track.phase === 'idle' ? null : { phase: track.phase, recovered: track.recovered, distanceM: trackNow.distanceM }}
+            onBackToTrack={viewer.showMap}
             onOfflineAreas={() => {
               viewer.open({ kind: 'base' })
               setOfflineNonce((n) => n + 1)
@@ -1507,6 +1514,7 @@ export default function App() {
             title="More tools"
             rows={moreRows({
               download,
+              unsaved: unsavedMark,
               gpsTools: gpsTools.tools,
               actions: {
                 pin: () => {

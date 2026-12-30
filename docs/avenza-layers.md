@@ -287,7 +287,8 @@ differ by platform (`src/lib/import-accept.ts`, `test/import-accept.test.ts`):
 | Platform | `accept` | Status |
 |---|---|---|
 | iPhone, iPad | the extension list + `application/octet-stream` | **Verified** in iOS Safari (simulator) |
-| Android | none | **Reasoned, needs a real-phone test** |
+| Android, browser | `application/*,text/*` + the extension list | **Verified** in Chrome 133 (Android 16 emulator) |
+| Android, crew app | none | Reasoned from Capacitor's source |
 | Anything else | `.kml,.kmz,.gpx,.zip,.shp,.csv,.geojson,.json,.pdf` | As before |
 
 - **iPhone and iPad.** With only the extension list, every `.kml`, `.kmz`
@@ -296,14 +297,72 @@ differ by platform (`src/lib/import-accept.ts`, `test/import-accept.test.ts`):
   Adding `application/octet-stream` goes straight to Files and makes every
   file selectable. An iPad that asks for desktop sites says it is a Mac, so
   it is told apart by `navigator.maxTouchPoints > 1`.
-- **Android.** Not tested here (no Android SDK on the build machine). Both
-  Chrome and Capacitor's `BridgeWebChromeClient` turn the extensions into a
-  strict MIME filter, and a KML whose file provider reports another type
-  (`application/octet-stream`, `text/xml`) is then greyed out. Sending no
-  `accept` at all shows every file. To check on a real phone: a `.kml` and a
-  `.kmz` from Downloads, from Google Drive and from a messaging app.
+- **Android, in a browser.** No `accept` at all made Chrome ask "Allow
+  Chrome to take pictures and record video?" before the picker every time:
+  it offers the camera as a source whenever `accept` is empty or names
+  pictures or video. Refused twice, Android stops asking, and Scan QR can
+  then only say the camera is off. Now: `application/*,text/*` and then the
+  extensions. No picture or video type, so no camera question. Chrome turns
+  an extension Android has no type for (`.gpx`, `.geojson`) into
+  `application/octet-stream` and then filters nothing; the broad types keep
+  every map file pickable should it ever filter. Checked on an Android 16
+  emulator in Chrome 133 with a page trying each value: with none, the
+  camera question; with this one, none, and all of a `.kml`, `.kmz`, `.gpx`,
+  `.geojson`, `.json`, `.csv`, `.zip`, `.shp`, `.pdf`, a KML with no
+  extension, one named `.xml` (`text/xml`) and one named `.txt` could be
+  picked from Downloads. Chrome 87, the oldest we support, may still list
+  the camera among the sources when it already has the camera permission;
+  it asks nothing.
+- **Android, in the crew app.** No `accept`, as before. Capacitor's
+  `BridgeWebChromeClient` asks for the camera only for an input with
+  `capture` (the import input has none), and it turns `accept` into a strict
+  type filter: a file whose provider reports a type outside it
+  (`binary/octet-stream`, or none at all, from some chat and drive apps)
+  would be greyed out. With no `accept` every file can be picked. Still to
+  check on a real phone, in a browser and in the crew app: a `.kml` and a
+  `.kmz` from Google Drive and from a messaging app.
+- **The camera refused.** The scanner's message says where the switch is
+  (`cameraOffMessage`, src/lib/qr/scan.ts), for iOS 15 on (iOS 18 moved
+  apps under Settings, then Apps), naming an iPad as an iPad:
+  - crew app on an iPhone or iPad: Settings, then Privacy & Security
+    (Privacy on iOS 15), then Camera, then Carmanah;
+  - crew app on Android: Settings, Apps, Carmanah, Permissions, Camera, as
+    for location;
+  - in a browser tab: where an iPhone or iPad browser sends Safari's own
+    user agent, Safari's steps, said as Safari's (Brave sends the same):
+    the button beside the web address, then Website Settings, then Camera
+    (and Safari's own setting: Settings, then Safari, or on iOS 18 and
+    later Apps, then Safari, then Camera); in Chrome, Firefox, Edge,
+    DuckDuckGo or Opera there (told apart by CriOS, FxiOS, EdgiOS,
+    DuckDuckGo or Ddg, OPiOS or OPT), or a browser not told apart, what to
+    look for by the web address in that browser, then its own switch, said
+    the same two ways; in Chrome on Android (Chrome's own user agent, with
+    nothing after it), the button to the left of the web address, then
+    Permissions, then Camera (and Chrome's own permission in the phone's
+    Settings); in Samsung Internet, Firefox, Edge, DuckDuckGo or Brave
+    (Brave by `navigator.brave`, not checked on a phone) on Android, or a
+    browser not told apart, what to look for, in plain words. Some browsers
+    built on Chrome send Chrome's user agent unchanged (Vivaldi, Kiwi) and
+    are told Chrome's steps; on a computer, the button beside the web
+    address;
+  - inside another app's own view (Facebook, Messenger, Instagram, the
+    Google app, or an iPhone view without Safari's name or an Android web
+    view that doesn't say whose), where there is often no web address: look
+    for a way out to a browser, or allow the camera for that app in the
+    phone's Settings;
+  - added to the home screen or installed, where there is no address bar:
+    on an iPhone or iPad, where to look for Safari's camera setting (not
+    checked on every iOS); in Chrome on Android, its Settings, then Site
+    settings, then Camera; in another Android browser, what to look for; on
+    a computer, the browser's Settings, then Privacy and security, then
+    Site settings.
+  Paths known to hold (the crew app on each phone, Chrome on Android,
+  Safari's own switch before and after iOS 18, a site installed on a
+  computer) are said as steps; the others as what to look for.
 - Not yet verified on a real iPhone, or inside the Capacitor app on either
   platform.
+
+![Android 16 emulator, Chrome 133: before, "Allow Chrome to take pictures and record video?" before the picker; after, straight to Downloads with every file pickable](phone-ui/android-picker-and-mark-scrollbar.jpg)
 
 Since any file can now be picked, the importer goes by content (see
 "Reading"). Receiving a file from another app (share sheet, AirDrop, "Open

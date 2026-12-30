@@ -339,7 +339,7 @@ export const LONG_WAITS_MANY =
 export function heldByTreeWords(held: number, where: string): string {
   if (!held) return ''
   const it = held === 1 ? 'it' : 'them'
-  return ` ${held === 1 ? 'An older share isn’t' : `${held} older shares aren’t`} stopped: ${held === 1 ? 'a newer danger tree of its mark is' : 'newer danger trees of their marks are'} with the crew (or on the way there), and stopping ${it} could take the tree off too. To stop ${it}, take the tree off first, then stop ${it}: ${where}.`
+  return ` ${held === 1 ? 'An older share isn’t' : `${held} older shares aren’t`} stopped: ${held === 1 ? 'a newer danger tree of its mark is' : 'newer danger trees of their marks are'} with the crew (or on the way there), and stopping ${it} could take the tree off too. To stop ${it}, take the tree off first with its own Stop, then stop ${it}: ${where}.`
 }
 
 /** What deleting shared marks came to, said only as far as it is known; null when none was shared. */
