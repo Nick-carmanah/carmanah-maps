@@ -16,14 +16,12 @@ fillIn()
 
 /**
  * The same for MapLibre's workers, which start from its own code. Call before
- * the first map. In a build the workers load the page's own copy of the
- * fill-in, a file the page's Content-Security-Policy lets them run (they take
- * the page's policy); the dev server, which has no policy, makes one in memory.
+ * the first map. The workers take the page's Content-Security-Policy, so they
+ * load the page's own copy of the fill-in, a file next to index.html
+ * (build/old-safari-workers.ts writes it, and the dev server serves it).
  */
 export function fillInMapWorkers(maplibre: { importScriptInWorkers(url: string): Promise<unknown> }): void {
   if (!missing) return
-  const url = import.meta.env.DEV
-    ? URL.createObjectURL(new Blob([`(${fillIn.toString()})()`], { type: 'text/javascript' }))
-    : new URL(`${import.meta.env.BASE_URL}${OLD_SAFARI_WORKERS_SCRIPT}`, location.href).href
+  const url = new URL(`${import.meta.env.BASE_URL}${OLD_SAFARI_WORKERS_SCRIPT}`, location.href).href
   maplibre.importScriptInWorkers(url).catch((e) => console.error('map workers on an old iPhone', e))
 }

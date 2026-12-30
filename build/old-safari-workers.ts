@@ -1,5 +1,6 @@
 /**
- * Writes `old-safari-workers.js` next to index.html, in both builds: the
+ * Writes `old-safari-workers.js` next to index.html, in both builds (and
+ * serves it from the dev server): the
  * built-in functions Safari on iOS 15.0 to 15.3 lacks (src/lib/old-safari-fill.ts),
  * as one plain script for MapLibre's map workers to load on such a phone
  * (`fillInMapWorkers` in src/lib/old-safari.ts).
@@ -29,11 +30,25 @@ export async function oldSafariWorkersScript(root: string): Promise<string> {
 
 export function oldSafariWorkers(): Plugin {
   let root = process.cwd()
+  let base = '/'
   return {
     name: 'carmanah-old-safari-workers',
-    apply: 'build',
     configResolved(config) {
       root = config.root
+      base = config.base
+    },
+    // The dev server serves the same script at the same address.
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if ((req.url ?? '').split('?')[0] !== `${base}${OLD_SAFARI_WORKERS_SCRIPT}`) return next()
+        oldSafariWorkersScript(root).then(
+          (code) => {
+            res.setHeader('Content-Type', 'text/javascript')
+            res.end(code)
+          },
+          (err: Error) => next(err),
+        )
+      })
     },
     async generateBundle() {
       this.emitFile({ type: 'asset', fileName: OLD_SAFARI_WORKERS_SCRIPT, source: await oldSafariWorkersScript(root) })

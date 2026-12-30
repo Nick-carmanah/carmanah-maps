@@ -527,10 +527,10 @@ export async function fetchFileFromUrl(url: string, opts: { onSlow?: () => void 
  * Why the page won't download from this link at all, before asking anything
  * of the network; null when it may. A link comes from a QR code, a `?kml=`
  * address or someone's typing, so it can be anything: only a whole https
- * address (plain http could be changed on its way), and only from a host this build's list lets
- * links use (src/lib/hosts.ts: in the crew app, its own map hosts; on the
- * website, any https website). Never `javascript:`, `data:`, `blob:`,
- * `file:` or an address relative to the page.
+ * address (plain http could be changed on its way), and only from a host
+ * this build's list lets links use (src/lib/hosts.ts: in the crew app, its
+ * own map hosts; on the website, any https website). Never `javascript:`,
+ * `data:`, `blob:`, `file:` or an address relative to the page.
  */
 export function linkRefusal(url: string): string | null {
   let u: URL
