@@ -60,7 +60,7 @@ import { Crosshair, SearchIcon } from '../components/icons'
 import { useBackLayer } from '../hooks/useBackLayer'
 import { searchPlaces } from '../lib/place-search'
 import { fixFromPosition, noteFix, retryPosition } from '../lib/position'
-import { LOCATION_HELP_LAYER, locateCanTurnOn, stopFollowing, watchLocate, type LocateState } from './locate'
+import { followAgain, LOCATION_HELP_LAYER, locateCanTurnOn, stopFollowing, watchLocate, type LocateState } from './locate'
 import { keepMapFilled } from './map-size'
 import { formatMB } from '../lib/packs/format'
 
@@ -308,7 +308,7 @@ export default function MapView({
 
   /** The ring on the last position gone to, and the view to go back to if the sheet is just closed. */
   const markedRef = useRef<Position | null>(null)
-  const viewBeforeRef = useRef<{ center: maplibregl.LngLat; zoom: number } | null>(null)
+  const viewBeforeRef = useRef<{ center: maplibregl.LngLat; zoom: number; following: boolean } | null>(null)
 
   const setMark = (position: Position | null) => {
     const source = mapRef.current?.getSource('coord-marker') as maplibregl.GeoJSONSource | undefined
@@ -323,9 +323,10 @@ export default function MapView({
   const previewPosition = (position: Position, sheetBottom: number) => {
     const map = mapRef.current
     if (!map) return
-    viewBeforeRef.current ??= { center: map.getCenter(), zoom: map.getZoom() }
-    // Every move the app makes to show something asked for stops following, as a drag does (locate.ts).
-    stopFollowing(map)
+    const before = (viewBeforeRef.current ??= { center: map.getCenter(), zoom: map.getZoom(), following: false })
+    // Every move the app makes to show something asked for stops following, as a drag does (locate.ts),
+    // or the next fix pulls the preview away. Closed without going, it follows again (closeSearch).
+    if (stopFollowing(map)) before.following = true
     setMark(position)
     const box = map.getContainer().getBoundingClientRect()
     const covered = Math.max(0, Math.min(box.height, sheetBottom - box.top))
@@ -355,7 +356,11 @@ export default function MapView({
     if (!before) return
     viewBeforeRef.current = null
     setMark(markedRef.current)
-    mapRef.current?.jumpTo(before)
+    const map = mapRef.current
+    if (!map) return
+    map.jumpTo({ center: before.center, zoom: before.zoom })
+    // Following when the first preview stopped it: following again, as a tap on Locate does.
+    if (before.following) followAgain(map)
   }
 
   const onLocate = () => geolocateRef.current?.trigger()

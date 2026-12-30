@@ -338,6 +338,21 @@ describe('Locate button', () => {
     expect(run(['start', 'no-fix', 'fix'])).toBe('following')
     expect(run(['denied', 'no-fix'])).toBe('blocked')
   })
+  it('a show with no fix (stopFollowing) says so, and a fix then says showing, not following', () => {
+    expect(run(['start', 'shown'])).toBe('lost-away')
+    expect(run(['start', 'shown', 'fix'])).toBe('showing')
+    expect(run(['start', 'fix', 'no-fix', 'shown'])).toBe('lost-away')
+    expect(run(['start', 'fix', 'no-fix', 'shown', 'no-fix'])).toBe('lost-away')
+    expect(run(['start', 'fix', 'no-fix', 'shown', 'fix'])).toBe('showing')
+    expect(run(['shown'])).toBe('off')
+    expect(run(['start', 'fix', 'end', 'moved-away', 'shown'])).toBe('showing')
+  })
+  it('following again with no fix (followAgain)', () => {
+    expect(run(['start', 'fix', 'no-fix', 'shown', 'refollow'])).toBe('lost')
+    expect(run(['start', 'fix', 'no-fix', 'shown', 'refollow', 'fix'])).toBe('following')
+    expect(run(['start', 'shown', 'start'])).toBe('waiting')
+    expect(run(['refollow'])).toBe('off')
+  })
 })
 
 describe('text scale', () => {
