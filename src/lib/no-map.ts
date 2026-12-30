@@ -227,6 +227,8 @@ export interface NoticeInput {
   importedCovers: boolean
   saved: SavedArea[]
   why: NetFailure | null
+  /** A read from the saved areas on the phone has been under way a while (hooks/useBasemapStatus.ts). */
+  opening?: boolean
 }
 
 export type MapNotice =
@@ -238,6 +240,7 @@ export type MapNotice =
       nearest: { area: SavedArea; metres: number } | null
     }
   | { kind: 'zoom-in'; title: string; text: string; area: SavedArea }
+  | { kind: 'opening'; title: string; text: string }
 
 const inside = ([lng, lat]: [number, number], [w, s, e, n]: SavedArea['bbox']) =>
   lng >= w && lng <= e && lat >= s && lat <= n
@@ -277,7 +280,16 @@ function reason(why: NetFailure | null): string {
 
 /** What the map should say about its base map, or null for nothing. */
 export function mapNotice(input: NoticeInput): MapNotice | null {
-  if (input.basemap !== 'streets' || input.importedCovers || input.cover !== 'blank') return null
+  if (input.basemap !== 'streets' || input.importedCovers || input.cover === 'drawn') return null
+  // Saved, but slow to read: not "no map", and nothing to save. It shows when it opens.
+  if (input.opening) {
+    return {
+      kind: 'opening',
+      title: 'The saved map is still opening',
+      text: 'The phone is slow to read its saved maps. The map will show here as soon as they open.',
+    }
+  }
+  if (input.cover !== 'blank') return null
   const here = input.saved.filter((a) => inside(input.center, a.bbox))
   const z = Math.floor(input.zoom)
   const tooFar = here.filter((a) => z < a.minzoom)
