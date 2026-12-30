@@ -89,7 +89,8 @@ Everything else is the same app, from the same source.
 - the policy is the first thing in `<head>`, made from the host list and the
   inline scripts' hashes, with no `unsafe-inline` or `unsafe-eval`, and the
   manifest carries the same policy and list;
-- the app's own scripts need nothing newer than Chrome 86 (§14).
+- the app's own scripts need nothing newer than Chrome 86, and its style
+  sheets no selector that Chrome 87 or iOS 15.0 can't read (§14).
 
 ## 2. What goes into `public/maps/`
 
@@ -1331,6 +1332,15 @@ each licence text, in the order of the lists. The page opens it from
   is a blank page), and MapLibre's credit box calls `Element.replaceChildren`,
   from 86, as the map loads. `test/embedded-build.test.ts` keeps the app's own
   scripts at that floor.
+- **Style sheets:** a browser that can't read one selector of a rule drops
+  the whole rule. The built style sheets use no selector that Chrome 87 or
+  iOS 15.0 can't read (`:is()` and `:where()` need Chrome 88, as does a
+  `:not()` of a list), so every rule holds on the oldest web view too;
+  `test/embedded-build.test.ts` and `test/notices.test.ts` read both builds'
+  CSS for them (`test/helpers/css-floor.ts`). One rule is kept from those
+  that can't read it, by `@supports selector(:where(a))`: in the Sunlight
+  look, an outline for a field with no style of its own, which must stay
+  weaker than any field's own rule. No field relies on it today.
 - **Importing a GeoPDF** uses pdf.js, its own files, which needs more: about
   Chrome 98 (`structuredClone`). On a web view between 86 and 97 the rest of
   the page works and the import says it failed.
