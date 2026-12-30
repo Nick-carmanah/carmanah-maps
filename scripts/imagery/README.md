@@ -56,12 +56,25 @@ The mosaic files sit in the Copernicus Data Space S3 store, which needs a
    ```
 
 The scripts read these two variables and nothing else. They never print them
-or write them to disk. Each band file is read through a presigned URL, which
-carries a signature but not the secret.
+or write them to disk. Each request for a band file is signed as it is sent,
+in its headers (AWS Signature Version 4, `lib/s3-sign.ts`): the signature
+goes to Copernicus, the secret never leaves the Mac. Copernicus refuses
+presigned addresses (a signature in the address itself), so the build makes
+none. Nothing the build prints shows a key, a signature or a refused
+request's error body (those can echo the key's id).
 
 Free-account limits: 4 connections at 20 MB/s each, 2,000 requests a minute,
 and 12 TB a month ([quotas](https://documentation.dataspace.copernicus.eu/Quotas.html)).
-The build stays within them: 4 connections, retries with backoff.
+The build stays within them (`lib/range-reader.ts`): 4 connections at most,
+and a busy answer (HTTP 429, 408 or 5xx), a dropped connection or an
+answer cut short is waited out and tried again, 10 times. Each wait doubles
+from one second up to two minutes, or is what the server's `Retry-After`
+asks (in seconds or as a date), cut to two minutes: about eight minutes in
+all before a request gives up, twenty at most. Each retry is a `retry` line in the log. A refused file
+(403, 404) stops the build at once with the file, the HTTP status, the S3
+error code and what to check: for a 403, that the two keys are a pair and
+not past their end date, or that the Mac's clock is right. After a stop,
+`--resume` carries on from the tiles already made.
 
 ## Build
 
@@ -105,6 +118,7 @@ Options:
 | `--max-zoom` | `13` | |
 | `--format`, `--quality` | `webp`, `80` | `jpeg` has no transparency at the BC edge |
 | `--out` | `samples/bucket` | a local copy of the bucket (git ignores `samples/`) |
+| `--revision` | none | `2`, `3`…: a second build of a period already published, under a new name (`2026-q3-r2`); see "Publish" |
 | `--concurrency` | 4 (cdse), 8 | HTTP connections |
 | `--cache-mb` | 1500 | decoded band blocks kept in memory |
 
@@ -223,7 +237,9 @@ and changes nothing.
    npm run packs:check -- https://pub-XXXX.r2.dev/ --key imagery/s2-quarterly/bc/2026-q3.pmtiles
    ```
 
-   Every line `ok` (byte ranges, the ETag, the year-long cache header, CORS
+   Give the key as the bucket names it, as here: not the file's whole
+   address, and no leading `/` or `./` (it refuses those). Every line `ok`
+   (byte ranges, the ETag, the year-long cache header, CORS
    from every app origin, a real PMTiles file, and
    `listed in catalog.json (sources.imagery), at the size it lists`), then
    `All checks passed.` An imagery file `catalog.json` doesn't list, lists
@@ -233,8 +249,17 @@ and changes nothing.
    public URL. The map reads the file from this setting, not from
    `catalog.json`. It's a build setting, never in a committed `.env` (the
    repo is public):
-   - **Website:** the `env:` of the build step in
-     `.github/workflows/deploy.yml`.
+   - **Website:** the repository variable `VITE_SATELLITE_PMTILES_URL`
+     (GitHub → **Settings** → **Secrets and variables** → **Actions** →
+     **Variables**), which the deploy passes to its build, as it does
+     `VITE_PACKS_URL` ([docs/hosting-r2.md](../../docs/hosting-r2.md) §8).
+     The next deploy uses it. Unset or empty: Esri, online only.
+     **After the deploy, open the site and choose Satellite** on a good
+     connection, at the area the file covers. Imagery should show. If it
+     says "Satellite needs signal" instead, the address is wrong (`http://`
+     instead of `https://`, the wrong host, or a host the bucket's CORS
+     doesn't allow): the app doesn't fall back to Esri then. Put it right
+     and deploy again.
    - **Crew app:**
      `VITE_SATELLITE_PMTILES_URL=https://… npm run build:embedded`
      ([docs/crew-app-handoff.md](../../docs/crew-app-handoff.md) §1).
@@ -278,22 +303,51 @@ write isn't seen: run one publish at a time.)
 **If it stops after the upload,** the file is up. If it stopped before
 writing `catalog.json`, it says `catalog.json was not changed`, and it
 wasn't. If it stopped while writing it or reading it back, it may or may
-not have been written: the dry run (the same command without `--publish`)
-shows which. Either way, running the same command again is safe: it skips
-the file, and changes `catalog.json` only if it still needs it. If it says
-`catalog.json` can't be read, see
+not have been written. Either way, **look at the dry run** (the same
+command without `--publish`) before anything else:
+
+- it ends `catalog.json already lists it so: it is not changed.`: the
+  publish is done. ("before" showing this build's name and period isn't
+  enough: another build of the same period has the same name, and other
+  bytes.)
+- it shows none, or the entry your first dry run showed there: run the
+  same command again. The file is skipped, and the entry goes in;
+- it shows an entry for **another build** that your first dry run didn't
+  show: another publish wrote `catalog.json` meanwhile. **Don't run this
+  again** until you have decided which build should be listed: a run would
+  replace that entry, since there is one entry per area and product.
+
+If it says `catalog.json` can't be read, see
 [docs/hosting-r2.md](../../docs/hosting-r2.md) §6 before anything else.
 
-**If it says the file is already in the bucket at another size,** what to
-do depends on whether `catalog.json` lists that file, and it says which:
+**If it says the file is already in the bucket at another size,** never
+put another file under that name: phones and caches keep a file there as
+unchanging for a year. What else to do depends on whether `catalog.json`
+lists that file, and it says which:
 
-- **Not listed:** a broken or unfinished upload. Delete it (**R2 →
-  carmanah-maps → Objects**), then run the command again. (Unless the app's
-  `VITE_SATELLITE_PMTILES_URL` points at it: then it is in use.)
-- **Listed:** that file is live, so **don't delete it**: phones read it.
-  Publish this build under a new period instead. To replace it after all,
-  take its entry out first (below), point `VITE_SATELLITE_PMTILES_URL`
-  away from it and deploy, and only then delete it.
+- **Listed:** that file is live: leave it as it is, don't delete it. To
+  publish this build, build it again with `--revision 2` (the next number
+  free; it says which), which names it `…/2026-q3-r2.pmtiles`, and publish
+  that: its entry takes the place of the live one, and the live file stays
+  for app builds that point at it.
+- **Not listed:** either a broken or unfinished upload, or an earlier
+  build whose entry a newer one replaced, kept on purpose (app builds made
+  while it was listed have its address built in). Delete it (**R2 →
+  carmanah-maps → Objects**; with `--to`, from that folder) and run the
+  command again **only** if it was never published and no app build in use
+  points at it (`VITE_SATELLITE_PMTILES_URL`). Otherwise leave it, and
+  build this one again with `--revision`, as above.
+
+Only a dry run says this. When a publish's own upload stops, or leaves
+another size at the name, it says to run the dry run and to delete
+nothing on its word: the file there may be another publish's, listed or
+about to be (two builds of one period published at overlapping times, say).
+The dry run reads what is there now.
+
+A name `catalog.json` lists for another build, whose file is gone, isn't
+used again either: the publish refuses it and names the `--revision` to
+build instead. The build takes `--revision 2` to `99`; past that, it says
+there is none left.
 
 **`samples/bucket/catalog.json` is never uploaded**, by this tool under any
 flag, or by hand. It lists this build and not the base map, terrain or
@@ -318,14 +372,23 @@ The same checks of the bucket's `catalog.json`; only that file's entry goes
 prints `checked catalog.json read back: … is no longer listed`. The
 file stays in the bucket. The map still shows it while
 `VITE_SATELLITE_PMTILES_URL` points at it: point that at the previous
-quarter's file (or empty it, for Esri online only) and deploy, then delete
-the file in the dashboard.
+quarter's file (or empty it, for Esri online only) and deploy, then, once
+no app build in use points at it, delete the file in the dashboard. Never
+put another file under its name: a fixed build goes up with `--revision`.
+
+If the removal stops while writing `catalog.json` or reading it back, run
+the same `--remove` command again: if it says there is nothing to take
+out, the entry is gone, and that is the end of it; otherwise it takes it
+out.
 
 The removal leaves no entry for that area and product. To list the
 previous quarter again, publish its build: its entry must be in the
 `catalog.json` beside it, and a new build replaces the one for the same
-area and product there. So before building a new quarter, keep a copy of
-`samples/bucket/catalog.json`.
+area and product there. So before building a new quarter, or a
+`--revision` of one (it replaces the first build's entry there too), keep a
+copy of `samples/bucket/catalog.json`.
 
-Each quarter is a new, immutable file. Keep the previous one for a month,
-then delete it.
+Each quarter (and each revision) is a new, immutable file. Keep the
+previous one while any app build in use points at it
+(`VITE_SATELLITE_PMTILES_URL`, built into each crew app release), and
+never put another file under its name. Delete it only once none does.

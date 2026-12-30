@@ -15,6 +15,7 @@ import { logSafe, runFeeds, runState } from '../scripts/feeds/daily'
 import { pullFeed } from '../scripts/feeds/pull'
 import { spawnSync } from 'node:child_process'
 import { nodeGetJson } from '../scripts/feeds/get'
+import { RCLONE_STANDIN } from './helpers/rclone-standin.ts'
 import { bytesAfter, expiredDays, pushFeed, removeFeedDay } from '../scripts/feeds/r2'
 import { objectHeaders } from '../scripts/packs/layout'
 import { startServer } from '../scripts/packs/serve-local'
@@ -280,6 +281,31 @@ describe('the workflow', () => {
     const uses = [...wf.matchAll(/uses: (\S+)/g)].map((m) => m[1])
     expect(uses.length).toBeGreaterThan(0)
     for (const u of uses) expect(pinned, u).toContain(u)
+  })
+
+  it('installs rclone pinned (the version the tests’ stand-in is), checked against its SHA-256 before it is installed or run; never Ubuntu’s 1.60.1', () => {
+    // Ubuntu's rclone 1.60.1 followed each upload with a HEAD naming the version id R2 hands back; R2 answers that
+    // 501 NotImplemented, so every upload logged a failed first try. rclone 1.61.0: "Ignore versionIDs from uploads
+    // unless using --s3-versions".
+    expect(wf).not.toMatch(/apt(-get)? install[^\n]*rclone/)
+    const step = wf.slice(wf.indexOf('- name: Install rclone'), wf.indexOf('- name: Fetch, check and upload'))
+    const version = /\n {10}RCLONE_VERSION: (v(\d+)\.(\d+)\.(\d+))\n/.exec(step)
+    expect(version).not.toBeNull()
+    const [, tag, major, minor] = version!
+    expect(Number(major) > 1 || Number(minor) >= 61, tag).toBe(true)
+    // The same rclone the tests model (test/helpers/rclone-standin.ts), so what they prove holds for the job.
+    expect(RCLONE_STANDIN).toContain(`rclone ${tag} (stand-in)`)
+    expect(step).toMatch(/\n {10}RCLONE_SHA256: [0-9a-f]{64}\n/)
+    expect(step).toContain('https://github.com/rclone/rclone/releases/download/$RCLONE_VERSION/rclone-$RCLONE_VERSION-linux-amd64.zip')
+    const checked = step.indexOf('sha256sum --check --strict -')
+    const installed = step.indexOf('sudo install -m 0755')
+    const ran = step.indexOf('rclone version')
+    expect(checked).toBeGreaterThan(0)
+    expect(installed).toBeGreaterThan(checked)
+    expect(ran).toBeGreaterThan(installed)
+    // No secret reaches this step; it runs before the one that has them.
+    expect(step).not.toContain('secrets.')
+    expect(wf.indexOf('- name: Install rclone')).toBeLessThan(wf.indexOf('RCLONE_CONFIG_CARMANAH_R2_ACCESS_KEY_ID'))
   })
 
   it('secrets only as environment for rclone; nothing ${{ }} inside a command', () => {
@@ -621,7 +647,7 @@ describe('the deploy workflow', () => {
     // The build step's settings, as written.
     const build = deploy.slice(deploy.indexOf('- run: npm run build'), deploy.indexOf('actions/download-artifact'))
     expect(Object.fromEntries([...build.matchAll(/^ {10}(VITE_\w+): (.*)$/gm)].map((m) => [m[1], m[2]]))).toEqual({
-      VITE_SATELLITE_PMTILES_URL: "''",
+      VITE_SATELLITE_PMTILES_URL: '${{ vars.VITE_SATELLITE_PMTILES_URL }}',
       VITE_FEEDS_URL: "${{ vars.PAGES_FEEDS != 'false' && '/carmanah-maps/' || '' }}",
       VITE_PACKS_URL: '${{ vars.VITE_PACKS_URL }}',
     })

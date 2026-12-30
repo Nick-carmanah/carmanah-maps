@@ -1,11 +1,49 @@
 // Open Sentinel-2 band COGs over HTTP (Range requests) and load decoded
 // blocks on demand, with an LRU cache so neighbouring tiles share reads.
+//
+// Every request geotiff makes goes through one RangeRead (range-reader.ts):
+// the build's connection limit, retries, and for Copernicus a signature made
+// as each request is sent. geotiff's own fetch client can only send headers
+// fixed when a file is opened, which a header signature can't be.
 
-import { fromUrl, type GeoTIFFImage } from 'geotiff'
+import { BaseClient, BaseResponse, fromCustomClient, type GeoTIFFImage } from 'geotiff'
 import proj4 from 'proj4'
 import { dnLookup } from './stretch.ts'
 import type { Block, BlockLookup, Level, SourceRaster } from './render.ts'
+import type { RangeRead, RangeResponse } from './range-reader.ts'
 import type { SourceSpec } from './types.ts'
+
+/** geotiff's view of an answer from the reader. */
+class ReaderResponse extends BaseResponse {
+  private readonly answer: RangeResponse
+  constructor(answer: RangeResponse) {
+    super()
+    this.answer = answer
+  }
+  get status(): number {
+    return this.answer.status
+  }
+  getHeader(name: string): string | undefined {
+    return this.answer.headers.get(name) ?? undefined
+  }
+  async getData(): Promise<ArrayBuffer> {
+    return this.answer.data
+  }
+}
+
+/** A geotiff client for one file: each request it is asked for goes to the reader, as it is made. */
+export class ReaderClient extends BaseClient {
+  private readonly read: RangeRead
+  constructor(url: string, read: RangeRead) {
+    super(url)
+    this.read = read
+  }
+  async request(options: RequestInit = {}): Promise<BaseResponse> {
+    const headers: Record<string, string> = {}
+    new Headers(options.headers).forEach((value, name) => (headers[name] = value))
+    return new ReaderResponse(await this.read(this.url, headers, options.signal ?? undefined))
+  }
+}
 
 export interface OpenSource extends SourceRaster {
   spec: SourceSpec
@@ -26,8 +64,9 @@ function isMask(image: GeoTIFFImage): boolean {
   return typeof v === 'number' && (v & 4) !== 0
 }
 
-export async function openSource(spec: SourceSpec): Promise<OpenSource> {
-  const tiffs = await Promise.all(spec.bands.map((url) => fromUrl(url)))
+export async function openSource(spec: SourceSpec, read: RangeRead): Promise<OpenSource> {
+  // No block options: the same unblocked source fromUrl(url) makes.
+  const tiffs = await Promise.all(spec.bands.map((url) => fromCustomClient(new ReaderClient(url, read))))
   const images: GeoTIFFImage[][] = []
   for (const tiff of tiffs) {
     const count = await tiff.getImageCount()
@@ -141,50 +180,6 @@ export class BlockCache implements BlockLookup {
       if (this.bytes <= this.budget) break
       this.blocks.delete(key)
       this.bytes -= block.bytes
-    }
-  }
-}
-
-/**
- * Limit concurrent HTTP requests (CDSE allows 4 connections per user) and
- * retry transient failures with backoff. geotiff.js calls the global fetch,
- * so this wraps it for the whole build process. A slot is held until the
- * body is read, so the limit counts real transfers.
- */
-export function limitFetch(maxConcurrent: number, retries = 5): void {
-  const realFetch = globalThis.fetch.bind(globalThis)
-  let active = 0
-  const queue: (() => void)[] = []
-  const acquire = () =>
-    new Promise<void>((resolve) => {
-      const go = () => {
-        active++
-        resolve()
-      }
-      if (active < maxConcurrent) go()
-      else queue.push(go)
-    })
-  const release = () => {
-    active--
-    queue.shift()?.()
-  }
-  globalThis.fetch = async (input, init) => {
-    for (let attempt = 0; ; attempt++) {
-      await acquire()
-      try {
-        const res = await realFetch(input, init)
-        if ((res.status === 429 || res.status >= 500) && attempt < retries) {
-          await res.arrayBuffer().catch(() => {})
-          throw new Error(`HTTP ${res.status}`)
-        }
-        const body = await res.arrayBuffer()
-        release()
-        return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers })
-      } catch (err) {
-        release()
-        if (attempt >= retries || (init?.signal as AbortSignal | undefined)?.aborted) throw err
-        await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt))
-      }
     }
   }
 }
