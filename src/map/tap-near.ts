@@ -1,5 +1,5 @@
 import type { LngLat, Map as MlMap } from 'maplibre-gl'
-import type { Geometry } from 'geojson'
+import type { Geometry, Position } from 'geojson'
 import { featureGeometry, type UserFeature } from '../lib/features'
 import { HEAT_TAP_LAYERS, HEAT_TAP_SLOP_PX } from './heat-layers'
 import {
@@ -10,6 +10,7 @@ import {
   HIT_WORK,
   INDEX_WORK,
   isPinLayer,
+  partCount,
   LINE_REACH_PX,
   nearPx,
   outlineNear,
@@ -17,6 +18,7 @@ import {
   PIN_REACH_PX,
   REACH_WORK,
   ReachTooCostly,
+  SHAPE_PART_WORK,
   SHAPE_WORK,
   spend,
   type GroundBox,
@@ -62,14 +64,16 @@ export type Hit = ReturnType<MlMap['queryRenderedFeatures']>[number]
  *
  * The work is counted as tap-target.ts says (REACH_WORK): every hit, every
  * corner the map works out from its tiles (piece by piece, so the bound is
- * checked as each comes), every corner of the person's own shapes and the
- * look-up by id, every corner of every line and outline found (looked at to
- * see whether it reaches the ground round the finger), every piece cut to
- * that ground, and the places put on the screen (a corner within a quarter
- * pixel of the last one put there passed over). Past REACH_WORK, the reach
- * gives up. What the count can't stop is the map's own search for what is
- * round the finger (the up to three square queries above), done before
- * anything can be counted; no time is promised for the whole tap.
+ * checked as each comes), every part and corner of the person's own shapes
+ * (counted from the feature before its shape is made) and the look-up by
+ * id, every part of every line and outline found and every corner of it
+ * (looked at to see whether it reaches the ground round the finger), every
+ * piece cut to that ground, and the places put on the screen (a corner
+ * within a quarter pixel of the last one put there passed over). Past
+ * REACH_WORK, the reach gives up. What the count can't stop is the map's own
+ * search for what is round the finger (the up to three square queries
+ * above), done before anything can be counted; no time is promised for the
+ * whole tap.
  *
  * Measured on a laptop through MapView's tap, everything beside the finger
  * (not under it), with the CPU 6× slower, the worse of the map flat and
@@ -159,8 +163,15 @@ export function nearTap(
       if (!known) {
         if (!lookedUp && shapeOf) spend(work, (shapeOf.size ?? 0) * INDEX_WORK)
         lookedUp = true
+        // Its shape's making, counted from the feature before it is made (its parts first, then its corners), on
+        // every tap; a look-up that can't count first is counted once the shape is there.
+        const parts = shapeOf?.parts?.(id)
+        if (parts !== undefined) {
+          spend(work, parts * SHAPE_PART_WORK)
+          spend(work, shapeOf!.corners!(id) * SHAPE_WORK)
+        }
         const shape = shapeOf?.(id)
-        if (shape) spend(work, cornerCount(shape) * SHAPE_WORK)
+        if (shape && parts === undefined) spend(work, partCount(shape) * SHAPE_PART_WORK + cornerCount(shape) * SHAPE_WORK)
         const tiles = shape ? null : decoded(hit)
         const area = isPolygon(shape ?? tiles!)
         let px = Infinity // an area with no known outline has no reach
@@ -186,8 +197,17 @@ export function nearTap(
 
 const isPolygon = (geometry: Geometry) => geometry.type === 'Polygon' || geometry.type === 'MultiPolygon'
 
-/** One of the person's features' shape by its id; `size`, how many features it looks among (each counted, INDEX_WORK). */
-export type ShapeOf = ((id: string) => Geometry | undefined) & { readonly size?: number }
+/**
+ * One of the person's features' shape by its id; `size`, how many features
+ * it looks among (each counted, INDEX_WORK); `parts` and `corners`, how many
+ * of each its shape has, counted from the feature without making the shape
+ * (`parts` at once, `corners` a step a part).
+ */
+export type ShapeOf = ((id: string) => Geometry | undefined) & {
+  readonly size?: number
+  readonly parts?: (id: string) => number
+  readonly corners?: (id: string) => number
+}
 
 /**
  * MapView's `shapeOf` for the person's own features: each one's shape as the
@@ -199,14 +219,31 @@ export type ShapeOf = ((id: string) => Geometry | undefined) & { readonly size?:
  * whenever it changes), so a tap beside many lines costs no copying.
  */
 export function ownShapeOf(features: readonly UserFeature[]): ShapeOf {
-  const shapeOf = (id: string) => {
+  const find = (id: string) => {
     let byId = BY_ID.get(features)
     if (!byId) {
       byId = new Map(features.map((f) => [f.id, f]))
       BY_ID.set(features, byId)
     }
     const f = byId.get(id)
-    if (!f || f.kind === 'pin') return undefined
+    return f && f.kind !== 'pin' ? f : undefined
+  }
+  // As featureGeometry makes them: a line's stretches between its gaps; an area's outline and each hole.
+  const parts = (id: string) => {
+    const f = find(id)
+    if (!f) return 0
+    return f.kind === 'line' ? (f.segmentStarts?.length ?? 0) + 1 : (f.holes?.length ?? 0) + 1
+  }
+  const corners = (id: string) => {
+    const f = find(id)
+    if (!f) return 0
+    let n = (f.coordinates as Position[]).length + (f.kind === 'area' ? 1 : 0)
+    if (f.kind === 'area') for (const hole of f.holes ?? []) n += hole.length + 1
+    return n
+  }
+  const shapeOf = (id: string) => {
+    const f = find(id)
+    if (!f) return undefined
     let shape = SHAPES.get(f)
     if (!shape) {
       shape = featureGeometry(f)
@@ -214,7 +251,7 @@ export function ownShapeOf(features: readonly UserFeature[]): ShapeOf {
     }
     return shape
   }
-  return Object.assign(shapeOf, { size: features.length })
+  return Object.assign(shapeOf, { size: features.length, parts, corners })
 }
 const BY_ID = new WeakMap<readonly UserFeature[], Map<string, UserFeature>>()
 const SHAPES = new WeakMap<UserFeature, Geometry>()

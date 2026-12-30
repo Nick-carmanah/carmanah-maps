@@ -18,7 +18,7 @@ import type { Map as MlMap } from 'maplibre-gl'
 import type { Geometry, Position } from 'geojson'
 import { GROUND_AROUND_PX, nearTap, ownShapeOf } from '../src/map/tap-near'
 import { featureGeometry, type UserFeature } from '../src/lib/features'
-import { aheadOf, DECODE_WORK, HIT_WORK, LINE_REACH_PX, nearPx, PIN_REACH_PX, pickTap, PLACE_WORK, REACH_WORK, type TapHit } from '../src/map/tap-target'
+import { aheadOf, DECODE_WORK, HIT_WORK, LINE_REACH_PX, nearPx, PART_WORK, PIN_REACH_PX, pickTap, PLACE_WORK, REACH_WORK, type TapHit } from '../src/map/tap-target'
 import { HEAT_TAP_LAYERS, HEAT_TAP_SLOP_PX } from '../src/map/heat-layers'
 import { CREW_LAYERS, CREW_MARK_LAYERS } from '../src/map/crew-layer'
 import { REFERENCE_LAYERS } from '../src/map/reference-layers'
@@ -627,9 +627,9 @@ describe('a hard bound on the work round one tap (REACH_WORK): past it, as main'
   }
   /** A pin's work, and a knot's of `n` corners: the hit, its corners worked out from tiles, looked at, put on the screen. */
   const PIN = HIT_WORK + DECODE_WORK + PLACE_WORK
-  const KNOT = (n: number) => HIT_WORK + n * (DECODE_WORK + 1 + PLACE_WORK)
-  const most = Math.floor((REACH_WORK - PIN - HIT_WORK) / (DECODE_WORK + 1 + PLACE_WORK))
-  const mostAlone = Math.floor((REACH_WORK - HIT_WORK) / (DECODE_WORK + 1 + PLACE_WORK))
+  const KNOT = (n: number) => HIT_WORK + PART_WORK + n * (DECODE_WORK + 1 + PLACE_WORK)
+  const most = Math.floor((REACH_WORK - PIN - HIT_WORK - PART_WORK) / (DECODE_WORK + 1 + PLACE_WORK))
+  const mostAlone = Math.floor((REACH_WORK - HIT_WORK - PART_WORK) / (DECODE_WORK + 1 + PLACE_WORK))
   const pin = pinAt('uf-pts', 'pin', 0, 12, 9) // 3 px past its drawn edge, nearer than any line beside it
   const finger = { x: 0, y: 0 }
 
@@ -642,10 +642,42 @@ describe('a hard bound on the work round one tap (REACH_WORK): past it, as main'
     const work = { left: REACH_WORK }
     nearTap(asMap(new StandIn(ALL_LAYERS, [pin, own, crew])), finger, { shapeOf: ownShapeOf([line]), work })
     // The pin: its hit 25, its one corner worked out 45, put on the screen 75 (145). The line: its hit 25, one feature
-    // looked up by id 16, its 4 corners made into its shape 2, looked at 4, put on the screen 300 (347). The crew
-    // track: its hit 25, its 3 corners worked out 135, looked at 3, its first piece cut to the box 30, both ends of
-    // what is left put on the screen 150, its second piece wholly off the box nothing more (343).
-    expect(REACH_WORK - work.left).toBe(145 + 347 + 343)
+    // looked up by id 16, its one part made into its shape 27 and its 4 corners 2, the part set up 10, its corners
+    // looked at 4, put on the screen 300 (384). The crew track: its hit 25, its 3 corners worked out 135, its one part
+    // set up 10, its corners looked at 3, its first piece cut to the box 30, both ends of what is left put on the
+    // screen 150, its second piece wholly off the box nothing more (353).
+    expect(REACH_WORK - work.left).toBe(145 + 384 + 353)
+  })
+
+  it('an area counted to the unit: its outline and its hole, each made into its shape, each ring looked through, the side near the finger cut and measured', () => {
+    const at = (x: number, y: number) => lngLatAt(x, y)
+    const feature = {
+      id: 'area',
+      kind: 'area',
+      coordinates: [at(15, -50), at(200, -50), at(200, 50), at(15, 50)],
+      holes: [[at(100, 0), at(101, 0), at(100, 1)]],
+    } as unknown as UserFeature
+    const hit = lineAt('uf-line', 'area', [[15, -50], [15, 50]])
+    const work = { left: REACH_WORK }
+    nearTap(asMap(new StandIn(ALL_LAYERS, [hit])), finger, { shapeOf: ownShapeOf([feature]), work })
+    // Its hit 25; the look-up among 1 feature 16; 2 parts made 54 and their 9 corners (closed) 4.5; each ring set up
+    // 10 and its 5 and 4 corners looked at (29); of them one run, its west side, set up 10, its 2 corners looked at 2,
+    // the side cut to the box 30, both ends of what is left put on the screen 150 (192).
+    expect(REACH_WORK - work.left).toBe(25 + 16 + 54 + 4.5 + 29 + 192)
+  })
+
+  it('the look-up by id is counted once a tap, however many of the person’s lines are measured', () => {
+    const at = (x: number, y: number) => lngLatAt(x, y)
+    const features = [
+      { id: 'one', kind: 'line', coordinates: [at(-10, 5), at(0, 5)] },
+      { id: 'two', kind: 'line', coordinates: [at(-10, -5), at(0, -5)] },
+    ] as unknown as UserFeature[]
+    const hits = [lineAt('uf-line', 'one', [[-10, 5], [0, 5]]), lineAt('uf-line', 'two', [[-10, -5], [0, -5]])]
+    const work = { left: REACH_WORK }
+    nearTap(asMap(new StandIn(ALL_LAYERS, hits)), finger, { shapeOf: ownShapeOf(features), work })
+    // Each line: its hit 25, its part made 27 and 2 corners 1, set up 10, looked at 2, put on the screen 150 (215).
+    // The look-up among the 2 features, 32, once.
+    expect(REACH_WORK - work.left).toBe(2 * 215 + 32)
   })
 
   it('just under it, the reach: the pin beside the finger, or with no pin the knot', () => {
@@ -702,6 +734,57 @@ describe('a hard bound on the work round one tap (REACH_WORK): past it, as main'
     // 100,000: past it.
     const hundred = zigzag(100_000)
     expect(opens(new StandIn(ALL_LAYERS, [hundred.hit]), finger, [], false, hundred.shapeOf)).toBeUndefined()
+  })
+
+  it('each part of a line counts, made into its shape and measured, though far from the finger: a line in 300,000 parts gives the reach up, one in 30,000 is measured', () => {
+    // One stretch beside the finger (15 px right), then parts of two corners each, all 3,000 px off.
+    const inParts = (n: number) => {
+      const corners: Position[] = [lngLatAt(15, -10), lngLatAt(15, 10)]
+      for (let i = 0; i < n; i++) corners.push(lngLatAt(3000 + i * 1e-3, 0), lngLatAt(3000 + i * 1e-3, 1))
+      const feature = { id: 'parts', kind: 'line', coordinates: corners, segmentStarts: Array.from({ length: n }, (_, i) => 2 * (i + 1)) } as unknown as UserFeature
+      const hit: Feature = { name: 'parts', layer: { id: 'uf-line' }, geometry: { type: 'LineString', coordinates: corners.slice(0, 2) }, properties: { id: 'parts', width: 3 } }
+      return { hit, shapeOf: ownShapeOf([feature]) }
+    }
+    // Each part: made 27, its 2 corners 1, set up 10, looked at 2 (40): 30,000 parts 1.2 million, 300,000 12 million.
+    const some = inParts(30_000)
+    expect(opens(new StandIn(ALL_LAYERS, [some.hit]), finger, [], false, some.shapeOf)).toBe('parts')
+    const many = inParts(300_000)
+    expect(opens(new StandIn(ALL_LAYERS, [many.hit]), finger, [], false, many.shapeOf)).toBeUndefined()
+  })
+
+  it('a line in 1,200,000 parts gives the reach up before its shape is made: its parts are counted from the feature first', () => {
+    const corners: Position[] = []
+    for (let i = 0; i <= 1_200_000; i++) corners.push(lngLatAt(15 + (i % 2), i * 1e-4))
+    const feature = { id: 'parts', kind: 'line', coordinates: corners, segmentStarts: Array.from({ length: 1_199_999 }, (_, i) => i + 1) } as unknown as UserFeature
+    const own = ownShapeOf([feature])
+    let made = 0
+    let cornersCounted = 0
+    const counting = Object.assign((id: string) => (made++, own(id)), {
+      size: own.size,
+      parts: own.parts,
+      corners: (id: string) => (cornersCounted++, own.corners!(id)),
+    })
+    const hit = lineAt('uf-line', 'parts', [[15, -10], [15, 10]])
+    expect(opens(new StandIn(ALL_LAYERS, [hit]), finger, [], false, counting)).toBeUndefined()
+    // Its parts alone pass the bound: its corners are never counted (an area's, a step a hole), nor its shape made.
+    expect(cornersCounted).toBe(0)
+    expect(made).toBe(0)
+  })
+
+  it('each hole of an area counts, made into its shape and measured: an area with 300,000 small holes far from the finger gives the reach up', () => {
+    const ring = (x: number, y: number, r: number, n: number) => Array.from({ length: n }, (_, i) => lngLatAt(x + r * Math.cos((2 * Math.PI * i) / n), y + r * Math.sin((2 * Math.PI * i) / n)))
+    const holes = (n: number) => Array.from({ length: n }, (_, i) => ring(2000 + (i % 1000) * 2, -500 + Math.floor(i / 1000) * 2, 0.5, 3))
+    const outline = [lngLatAt(15, -3000), lngLatAt(6000, -3000), lngLatAt(6000, 3000), lngLatAt(15, 3000)]
+    const area = (n: number) => {
+      const feature = { id: 'holed', kind: 'area', coordinates: outline, holes: holes(n) } as unknown as UserFeature
+      const hit: Feature = { name: 'holed', layer: { id: 'uf-line' }, geometry: { type: 'LineString', coordinates: [lngLatAt(15, -50), lngLatAt(15, 50)] }, properties: { id: 'holed', width: 3 } }
+      return { hit, shapeOf: ownShapeOf([feature]) }
+    }
+    // Each hole: made 27, its 4 corners (closed) 2, its sides set up 10 and looked at 4 (43).
+    const some = area(30_000)
+    expect(opens(new StandIn(ALL_LAYERS, [some.hit]), finger, [], false, some.shapeOf)).toBe('holed')
+    const many = area(300_000)
+    expect(opens(new StandIn(ALL_LAYERS, [many.hit]), finger, [], false, many.shapeOf)).toBeUndefined()
   })
 
   it('an outline counts its every corner made into its shape and every side looked at: a 50,000-corner area beside the finger is measured; 1.6 million corners give the reach up', () => {

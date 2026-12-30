@@ -74,7 +74,8 @@ nothing on it that saves.
   nearest, a square measured to its nearest side (before, of several
   squares beside the finger, the first the map listed opened). With 3D hills
   on, and where too much is round the finger to measure (a few dozen long
-  tracks from one camp are enough), only heat counts beside the finger.
+  tracks from one camp are enough, two dozen can be), only heat counts
+  beside the finger.
 - **A heat square can't be turned into a hotspot.** Nothing on the card
   saves a pin (Nick, 2026-12-29: in a front, a pin for every detection
   would bury the map, and a square's middle can be a couple of hundred
