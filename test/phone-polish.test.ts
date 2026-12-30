@@ -57,7 +57,7 @@ describe('the "not saved" note on the map', () => {
   })
 })
 
-describe('Layers: switching a layer on or off moves no other row', () => {
+describe('Layers: switching Live BC fires or Fire perimeters on or off moves no other row', () => {
   const onEarlierDay = vi.fn()
   const onToggleLivePerimeters = vi.fn()
   const panel = (liveEnabled: boolean, livePerimetersEnabled = true) =>
