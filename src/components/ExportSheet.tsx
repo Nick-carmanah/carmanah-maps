@@ -63,6 +63,19 @@ export default function ExportSheet({
   const goingIds = new Set(going.layers.map((l) => l.id))
   const roots = going.tree.filter(({ depth }) => depth === 0)
   const docName = roots.length === 1 ? roots[0].layer.name : 'Carmanah Maps export'
+  /** What a ticked row says when it won't be in the file the Share button makes. */
+  const rowNote = (id: string): string | null => {
+    if (!chosen.has(id)) return null
+    // Nothing in it: it stays on this phone, whatever the format.
+    if (!goingIds.has(id)) return 'empty, not sent'
+    const within = subtreeIds(going.layers, id)
+    const carried = going.features.some((f) => within.has(f.layerId) && (format !== 'csv' || f.kind === 'pin'))
+    // A CSV holds placemarks only and a GPX no forms (Send by QR still sends them).
+    if (!carried && (format === 'csv' || format === 'gpx')) return `not in a ${format.toUpperCase()}`
+    // Only a form (fields, no features yet) ticked: no file has a feature to go with it.
+    if (!going.features.length) return 'sent only along with features'
+    return null
+  }
 
   return (
     <div className="feature-sheet export-sheet">
@@ -88,8 +101,7 @@ export default function ExportSheet({
               <input type="checkbox" checked={chosen.has(layer.id)} onChange={() => toggle(layer.id)} />
               {layer.name}
               <span className="meta"> · {features.filter((f) => f.layerId === layer.id).length}</span>
-              {/* Ticked, but nothing in it: it stays on this phone. */}
-              {chosen.has(layer.id) && !goingIds.has(layer.id) && <span className="meta"> · empty, not sent</span>}
+              {rowNote(layer.id) && <span className="meta"> · {rowNote(layer.id)}</span>}
             </label>
           ))}
         </div>

@@ -155,6 +155,25 @@ export const NOTES_FIELD = 'Description'
 export const PHOTOS_FIELD = 'pdfmaps_photos'
 
 /**
+ * Why a field can't be given this name, or null if it can. In a KML or KMZ
+ * file the two built-ins are the pin's notes and photos, and readers (Avenza,
+ * this app) take a value under either name, in any case, as just that: a
+ * "Description" value arrives as the notes of a pin with none, a
+ * "pdfmaps_photos" value doesn't arrive at all. A field that already has one
+ * of these names keeps it, and its values (this is for a name being typed).
+ */
+export function fieldNameProblem(name: string): string | null {
+  const n = name.trim().toLowerCase()
+  if (n === NOTES_FIELD.toLowerCase()) {
+    return `A field can’t be called “${name.trim()}”: in a KML or KMZ file that name holds the notes, so its value would arrive as the notes. Pick another name.`
+  }
+  if (n === PHOTOS_FIELD.toLowerCase()) {
+    return `A field can’t be called “${name.trim()}”: in a KML or KMZ file that name holds the photos, so its value would be lost on the way. Pick another name.`
+  }
+  return null
+}
+
+/**
  * Does a field with this name make a layer a form, wherever the layer is?
  * Not one of the two built-ins above (no file carries them as a field), nor
  * one of Avenza's seven photo fields (Avenza puts them in every layer, so on

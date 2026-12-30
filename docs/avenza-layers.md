@@ -27,6 +27,14 @@ style (`color`, `width`, `fill`, `fillOpacity`, `symbol`, `iconHref`), area
 layer schema are typed fields; any other key is a per-feature field (Avenza
 has both).
 
+A field can't be given the name `Description` or `pdfmaps_photos`, in any
+case: in a KML or KMZ file these hold the pin's notes and photos, and readers
+(Avenza, this app) take a value under either name as just that, so it would
+arrive as the notes of a pin with none, or not at all. The layer sheet and a
+pin's "+ Add field" row say so and put the old name back
+(`fieldNameProblem`). A field that already has one of these names keeps it
+and its values.
+
 Storage: two new stores, `layers` and `icons` (KMZ icon images), in the
 existing database via `src/lib/store.ts` (DB v6). Photos stay in `photos`.
 `writeBatch` writes an import, the migration or a layer delete in one
@@ -256,7 +264,11 @@ A ticked layer that holds nothing (the same rule as reading: no features, no
 attribute fields that make a form, no sublayer with something in it) is left
 out of every format and of Send by QR, so ticking **All** doesn't send the
 default "Placemarks" layer empty. The export sheet says "empty, not sent" on
-its row.
+its row. A ticked row that holds something the chosen format can't carry says
+so too: "not in a CSV" (no placemarks in it or beneath it: lines, areas or a
+form) or "not in a GPX" (a form). Send by QR, on the same sheet, still sends
+those as KML or KMZ. A form ticked with nothing else says "sent only along
+with features".
 
 A form (a layer with attribute fields and no features yet) goes in a KML, a
 KMZ or Send by QR only alongside at least one feature from another ticked

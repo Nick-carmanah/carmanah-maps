@@ -127,3 +127,83 @@ describe('the export sheet with an empty layer ticked beside a full one', () => 
     expect(onSendByQr).not.toHaveBeenCalled()
   })
 })
+
+describe('rows that won’t be in a CSV or a GPX say so', () => {
+  /** A pin layer, a layer of lines, and a form (fields, nothing in it yet). */
+  function more() {
+    const pins = newLayer('Water', { order: 0 })
+    const lines = newLayer('Fire edge', { order: 1 })
+    const form = newLayer('Plot survey', { order: 2, schema: [{ name: 'Crew', type: 'string' }] })
+    const at = (i: number, layerId: string, kind: UserFeature['kind'], coordinates: UserFeature['coordinates']): UserFeature => ({
+      id: `f-${i}`,
+      kind,
+      name: `Feature ${i}`,
+      notes: '',
+      color: '#e11d1d',
+      coordinates,
+      layerId,
+      createdAt: T0,
+      updatedAt: T0,
+    })
+    const features = [
+      at(1, pins.id, 'pin', [-121.3, 51.2]),
+      ...[2, 3, 4].map((i) => at(i, lines.id, 'line', [[-121.31, 51.21], [-121.3, 51.2 + i / 1000]])),
+    ]
+    return { pins, lines, form, layers: [pins, lines, form], features }
+  }
+  const pick = (format: string) =>
+    click([...host.querySelectorAll<HTMLButtonElement>('.units-toggle button')].find((b) => b.textContent === format)!)
+  const note = (name: string) => /· (empty, not sent|not in a \w+|sent only along with features)/.exec(row(name).textContent ?? '')?.[1] ?? null
+
+  it('KMZ (and KML): every ticked row goes, the form with the features', () => {
+    const { layers, features } = more()
+    open(layers, features, layers.map((l) => l.id))
+    for (const format of ['KMZ', 'KML']) {
+      pick(format)
+      expect([note('Water'), note('Fire edge'), note('Plot survey')], format).toEqual([null, null, null])
+    }
+  })
+
+  it('CSV: the layer of lines and the form aren’t in it', () => {
+    const { layers, features } = more()
+    open(layers, features, layers.map((l) => l.id))
+    pick('CSV')
+    expect([note('Water'), note('Fire edge'), note('Plot survey')]).toEqual([null, 'not in a CSV', 'not in a CSV'])
+    // The row still counts what the layer has.
+    expect(row('Fire edge').textContent).toContain('· 3')
+  })
+
+  it('GPX: the form isn’t in it; the lines are', () => {
+    const { layers, features } = more()
+    open(layers, features, layers.map((l) => l.id))
+    pick('GPX')
+    expect([note('Water'), note('Fire edge'), note('Plot survey')]).toEqual([null, null, 'not in a GPX'])
+  })
+
+  it('a parent with nothing of its own goes in a CSV when a sublayer has placemarks', () => {
+    const { pins, lines, features } = more()
+    const parent = newLayer('Division A', { order: 3 })
+    const child = { ...pins, parentId: parent.id }
+    open([parent, child, lines], features, [parent.id, child.id])
+    pick('CSV')
+    expect([note('Division A'), note('Water')]).toEqual([null, null])
+  })
+
+  it('only the form ticked: it says it goes only along with features, and the buttons are off', () => {
+    const { layers, features, form } = more()
+    open(layers, features, [form.id])
+    expect(note('Plot survey')).toBe('sent only along with features')
+    expect(button('Pick at least one layer with features').disabled).toBe(true)
+    pick('CSV')
+    expect(note('Plot survey')).toBe('not in a CSV')
+  })
+
+  it('a row not ticked says nothing, whatever the format', () => {
+    const { layers, features, pins } = more()
+    open(layers, features, [pins.id])
+    for (const format of ['KMZ', 'KML', 'GPX', 'CSV']) {
+      pick(format)
+      expect([note('Fire edge'), note('Plot survey')], format).toEqual([null, null])
+    }
+  })
+})

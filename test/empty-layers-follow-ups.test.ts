@@ -99,13 +99,22 @@ describe('a form is a form on both phones', () => {
     }
   })
 
-  it('a form with a field of its own goes, and arrives with every field, the reserved names too', async () => {
-    const input = withForm(['Device Type', 'Crew'])
-    expect(sent(input)).toBe(true)
-    for (const format of ['kml', 'kmz'] as const) {
-      const form = arrived(await roundTrip(input, format))
-      expect(form, format).toBeDefined()
-      expect(form!.schema.map((f) => f.name)).toEqual(['Device Type', 'Crew'])
+  it('a form with a field of its own goes, and arrives with its fields: Avenza’s photo field names too, its two built-ins never', async () => {
+    // The KML writer and reader both leave out Description and pdfmaps_photos:
+    // every layer has them as the pin's notes and photos, never as fields.
+    const cases: [string[], string[]][] = [
+      [['Device Type', 'Crew'], ['Device Type', 'Crew']],
+      [['Description', 'Crew'], ['Crew']],
+      [['pdfmaps_photos', 'Crew'], ['Crew']],
+    ]
+    for (const [fields, back] of cases) {
+      const input = withForm(fields)
+      expect(sent(input), fields.join(', ')).toBe(true)
+      for (const format of ['kml', 'kmz'] as const) {
+        const form = arrived(await roundTrip(input, format))
+        expect(form, `${fields.join(', ')} ${format}`).toBeDefined()
+        expect(form!.schema.map((f) => f.name), `${fields.join(', ')} ${format}`).toEqual(back)
+      }
     }
   })
 

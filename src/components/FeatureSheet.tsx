@@ -1,10 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { displaySymbol } from '../lib/avenza-icons'
 import { FEATURE_COLORS, type UserFeature } from '../lib/features'
 import { DEFAULT_FENCE_RADIUS_M } from '../lib/fences'
 import {
   attrValueValid,
+  fieldNameProblem,
   isAutoLayer,
+  isAvenzaPhotoField,
   layerTree,
   normalizeAttrValue,
   sheetSchema,
@@ -210,10 +212,28 @@ function FeatureEditForm({
   const photoInputRef = useRef<HTMLInputElement>(null)
 
   const layer = layers.find((l) => l.id === feature.layerId)
-  // Avenza's photo fields stay in the layer's schema but aren't shown empty.
-  const schema = sheetSchema(layer, feature)
-  const schemaNames = new Set((layer?.schema ?? []).map((f) => f.name))
+  // Avenza's photo fields stay in the layer's schema but aren't shown empty
+  // (sheetSchema). Which of them are shown is decided when the form opens on
+  // this pin in this layer, not at every key: a value typed into one by hand
+  // ("+ Add field") stays in the row it is typed in.
+  const photoFieldsShown = useMemo(
+    () => new Set(sheetSchema(layer, feature).map((f) => f.name)),
+    // Once per pin and layer, on purpose.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [feature.id, layer?.id],
+  )
+  const schema = (layer?.schema ?? []).filter((f) => !isAvenzaPhotoField(layer, f.name) || photoFieldsShown.has(f.name))
+  const listed = new Set(schema.map((f) => f.name))
   const attributes = feature.attributes ?? []
+  /** The field row being typed in: it stays where it is, whatever name it is given. */
+  const [typingIn, setTypingIn] = useState<number | null>(null)
+  /** The name of that row's field when the row was entered: put back if the name typed can't be taken. */
+  const nameAtFocus = useRef('')
+  /** Why a name typed for a field was put back (fieldNameProblem). */
+  const [refused, setRefused] = useState<string | null>(null)
+  const typed = typingIn !== null ? attributes[typingIn] : undefined
+  const nameProblem =
+    (typed && typed.k !== nameAtFocus.current ? fieldNameProblem(typed.k) : null) ?? refused
   // The symbol the map draws: the pin's own, or the one standing in for an
   // Avenza built-in icon (the pin then still has no `symbol` of its own).
   const shownSymbol = displaySymbol(feature)
@@ -429,12 +449,33 @@ function FeatureEditForm({
               </div>
             )
           })}
-          {attributes.map((a, i) => schemaNames.has(a.k) ? null : (
-            <div className="attr-row" key={i}>
+          {attributes.map((a, i) => listed.has(a.k) && typingIn !== i ? null : (
+            <div
+              className="attr-row"
+              key={i}
+              onFocus={() => {
+                if (typingIn !== i) nameAtFocus.current = a.k
+                setTypingIn(i)
+              }}
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setTypingIn(null)
+              }}
+            >
               <input
                 value={a.k}
                 placeholder="Field"
-                onChange={(e) => setAttr(i, { k: e.target.value })}
+                className={typingIn === i && a.k !== nameAtFocus.current && fieldNameProblem(a.k) ? 'invalid' : ''}
+                onChange={(e) => {
+                  setRefused(null)
+                  setAttr(i, { k: e.target.value })
+                }}
+                onBlur={() => {
+                  // A field already called that keeps its name; a new name can't be one of these.
+                  const problem = a.k !== nameAtFocus.current ? fieldNameProblem(a.k) : null
+                  if (!problem) return
+                  setRefused(problem)
+                  setAttr(i, { k: nameAtFocus.current })
+                }}
               />
               <input
                 value={a.v}
@@ -442,15 +483,21 @@ function FeatureEditForm({
                 onChange={(e) => setAttr(i, { v: e.target.value })}
               />
               <button
-                onClick={() =>
+                onClick={() => {
+                  setTypingIn(null)
                   update({ attributes: attributes.filter((_, j) => j !== i) })
-                }
+                }}
                 aria-label={`Remove the field ${a.k}`}
               >
                 ✕
               </button>
             </div>
           ))}
+          {nameProblem && (
+            <div className="settings-hint error" role="alert">
+              {nameProblem}
+            </div>
+          )}
           <button
             className="btn small"
             onClick={() => update({ attributes: [...attributes, { k: '', v: '' }] })}

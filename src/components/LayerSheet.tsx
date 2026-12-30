@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { DEFAULT_LINE_WIDTH, FEATURE_COLORS } from '../lib/features'
 import {
   ATTR_TYPES,
+  fieldNameProblem,
   layerTree,
   subtreeIds,
   type AttrField,
@@ -47,6 +48,8 @@ export default function LayerSheet({
 
   // Field names commit on blur, so values are renamed once, not per keystroke.
   const [names, setNames] = useState(layer.schema.map((f) => f.name))
+  /** Why the last name typed wasn't taken (fieldNameProblem). */
+  const [refused, setRefused] = useState<string | null>(null)
   useEffect(() => setNames(layer.schema.map((f) => f.name)), [layer.id, layer.schema])
 
   const blocked = subtreeIds(layers, layer.id)
@@ -125,10 +128,16 @@ export default function LayerSheet({
                 <input
                   value={names[i] ?? ''}
                   placeholder="Attribute name"
-                  onChange={(e) => setNames((prev) => prev.map((n, j) => (j === i ? e.target.value : n)))}
+                  onChange={(e) => {
+                    setRefused(null)
+                    setNames((prev) => prev.map((n, j) => (j === i ? e.target.value : n)))
+                  }}
                   onBlur={() => {
                     const to = (names[i] ?? '').trim()
-                    if (to && to !== f.name && !layer.schema.some((s) => s.name === to)) {
+                    // A field already called that keeps its name; a new name can't be one of these.
+                    const problem = to !== f.name ? fieldNameProblem(to) : null
+                    if (problem) setRefused(problem)
+                    if (to && to !== f.name && !problem && !layer.schema.some((s) => s.name === to)) {
                       onRenameField(layer.id, f.name, to)
                     } else setNames(layer.schema.map((s) => s.name))
                   }}
@@ -170,6 +179,7 @@ export default function LayerSheet({
               )}
             </div>
           ))}
+          {refused && <div className="settings-hint error" role="alert">{refused}</div>}
           <button
             className="btn small"
             onClick={() => {
