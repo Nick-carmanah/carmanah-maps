@@ -729,7 +729,7 @@ const LITERAL = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color
 /** Properties whose words are names of other things (a font, an animation, a grid area, what a transition watches). */
 const NAMES_OTHER_THINGS = /^(font|animation|transition|will-change|grid|counter)/
 /** Set from script and holding sizes, never a colour: keyboard-fit.ts, text-scale.ts, NavPanel.tsx. */
-const LAYOUT_VARIABLES = ['--visible-top', '--visible-height', '--text-scale', '--nav-panel-bottom']
+const LAYOUT_VARIABLES = ['--visible-top', '--visible-height', '--text-scale', '--nav-panel-bottom', '--map-rail-room']
 
 /** The colour a declaration writes out, if it does: a literal or a colour's name. */
 function writtenColour(property: string, value: string): string | null {

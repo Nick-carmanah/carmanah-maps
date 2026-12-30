@@ -251,7 +251,7 @@ describe('camera errors', () => {
       each({ phone: 'iphone', browser: null }, (said) => {
         expect(said).not.toMatch(/Safari|Website Settings/)
         expect(said).toBe(
-          'Camera access is off for this site. Look for this site’s settings by the web address in the browser and allow the camera. If it is allowed there, open the iPhone’s Settings, then the browser (on iOS 18 and later: Apps, then the browser), then Camera, and turn it on. Then try again.',
+          'Camera access is off for this site. Look for this site’s settings by the web address in the browser and allow the camera. If it is allowed there, find the browser in the iPhone’s Settings (on iOS 18 and later, under Apps), then Camera, and turn it on. Then try again.',
         )
       })
     })
@@ -292,7 +292,7 @@ describe('camera errors', () => {
         expect(said).toMatch(/^Camera access is off for this site\. Tap the button to the left of the web address, then Permissions, then Camera: Allow\./)
         expect(said).toContain('allow the camera for Chrome itself in the phone’s Settings, under Apps')
       })
-      for (const browser of ['Samsung Internet', 'Firefox', 'Edge', 'DuckDuckGo', 'Brave']) {
+      for (const browser of ['Samsung Internet', 'Firefox', 'Edge', 'DuckDuckGo', 'Opera', 'Brave']) {
         each({ phone: 'android', browser }, (said) => {
           expect(said, browser).toMatch(new RegExp(`^Camera access is off for this site\\. Look for this site’s settings by the web address in ${browser}`))
           expect(said, browser).not.toMatch(/Permissions, then Camera/)
@@ -378,13 +378,14 @@ describe('camera errors', () => {
       expect(browserName(UA.androidFirefox, 'android')).toBe('Firefox')
       expect(browserName(UA.androidEdge, 'android')).toBe('Edge')
       expect(browserName(UA.androidDuckDuckGo, 'android')).toBe('DuckDuckGo')
+      expect(browserName(UA.androidOpera, 'android')).toBe('Opera')
       expect(browserName(UA.androidWebView, 'android')).toBeNull()
       // Brave sends Safari's (or Chrome's) user agent, and says its name to the page instead.
       expect(browserName(UA.iphone, 'iphone', true)).toBe('Brave')
       expect(browserName(UA.android, 'android', true)).toBe('Brave')
       // Only Safari's own looks like Safari, and only Chrome's own like Chrome: apps' views and other browsers add to it.
       for (const ua of [UA.iphoneGoogle, UA.iphoneFacebook, UA.iphoneMessenger, UA.iphoneInstagram]) expect(browserName(ua, 'iphone'), ua).toBeNull()
-      for (const ua of [UA.androidOpera, UA.androidFacebook, UA.androidInstagram, UA.androidGoogle]) expect(browserName(ua, 'android'), ua).toBeNull()
+      for (const ua of [UA.androidFacebook, UA.androidInstagram, UA.androidGoogle]) expect(browserName(ua, 'android'), ua).toBeNull()
     })
 
     it('tells an app’s own view from a browser, by the app’s name where it gives one', () => {

@@ -334,13 +334,15 @@ differ by platform (`src/lib/import-accept.ts`, `test/import-accept.test.ts`):
     (and Safari's own setting: Settings, then Safari, or on iOS 18 and
     later Apps, then Safari, then Camera); in Chrome, Firefox, Edge,
     DuckDuckGo or Opera there (told apart by CriOS, FxiOS, EdgiOS,
-    DuckDuckGo or Ddg, OPiOS or OPT), or a browser not told apart, what to
-    look for by the web address in that browser, then its own switch, said
-    the same two ways; in Chrome on Android (Chrome's own user agent, with
-    nothing after it), the button to the left of the web address, then
-    Permissions, then Camera (and Chrome's own permission in the phone's
-    Settings); in Samsung Internet, Firefox, Edge, DuckDuckGo or Brave
-    (Brave by `navigator.brave`, not checked on a phone) on Android, or a
+    DuckDuckGo or Ddg, OPiOS or OPT), what to look for by the web address
+    in that browser, then its own switch, said the same two ways; in a
+    browser there not told apart, the same, with its switch to be found in
+    Settings (under Apps on iOS 18 and later); in Chrome on Android
+    (Chrome's own user agent, with nothing after it), the button to the
+    left of the web address, then Permissions, then Camera (and Chrome's own
+    permission in the phone's Settings); in Samsung Internet, Firefox, Edge,
+    DuckDuckGo, Opera (OPR) or Brave (Brave by `navigator.brave`, not
+    checked on a phone) on Android, or a
     browser not told apart, what to look for, in plain words. Some browsers
     built on Chrome send Chrome's user agent unchanged (Vivaldi, Kiwi) and
     are told Chrome's steps; on a computer, the button beside the web

@@ -93,7 +93,21 @@ One rule set, written at the top of `src/components/toolbar.css`:
    keyboard put away with Back, a phone with a keyboard attached).
 5. **Phone on its side: the bar stands down the left edge**, so the map
    keeps its height. The banners at the top (navigation, a track) start
-   beside it. The Mark sheet stands down the left too, in the bar's place,
+   beside it, and end 8 px short of the map's buttons however many columns
+   those take (a short map puts them in two or three; `MapButtons.tsx` sets
+   the room the columns take, `--map-rail-room`, and the CSS adds the notch).
+   Upright they keep their width: a second column there is short, at the
+   foot of the map (with no signal and no saved map, the "No map saved here"
+   card shortens the map), and narrowing the navigation panel for it put its
+   distance and bearing under End; the recording banner can lie over the top
+   of that column there, as it always has. On its side too, a banner takes
+   the room only where it costs it nothing it holds (`src/lib/rail-room.ts`):
+   one that would grow taller with it (a route button pushed off a short
+   screen, Stop below its fold), spill sideways (a figure under End), or
+   leave anything in it ending lower below its fold (a banner that already
+   scrolls can keep its height while Resume drops to the row it doesn't
+   show) keeps its width and lies over the buttons as before. A long place name doesn't
+   count: it is cut with "…" either way. The Mark sheet stands down the left too, in the bar's place,
    and the map is the rest. A button there is never smaller than what it
    holds, so no label is cut: with little height (340 px or less: a phone's
    browser with its own bars showing) the buttons are the least a thumb
@@ -105,6 +119,7 @@ One rule set, written at the top of `src/components/toolbar.css`:
    come near the crosshair (under about 320 px tall; `src/lib/map-note.ts`).
    Offline maps stays on More.
    ![Short landscape, before and after](phone-ui/short-landscape-874x240.jpg)
+   ![Recording and navigating on its side: the banners end before the map's buttons, before and after](phone-ui/banner-columns.jpg)
 
 The bar pads itself for the iPhone home indicator and the Android gesture
 bar (`env(safe-area-inset-bottom)`), and on its side for the notch. Its
