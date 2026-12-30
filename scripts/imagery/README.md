@@ -105,6 +105,7 @@ Options:
 | `--max-zoom` | `13` | |
 | `--format`, `--quality` | `webp`, `80` | `jpeg` has no transparency at the BC edge |
 | `--out` | `samples/bucket` | a local copy of the bucket (git ignores `samples/`) |
+| `--revision` | none | `2`, `3`…: a second build of a period already published, under a new name (`2026-q3-r2`); see "Publish" |
 | `--concurrency` | 4 (cdse), 8 | HTTP connections |
 | `--cache-mb` | 1500 | decoded band blocks kept in memory |
 
@@ -223,7 +224,9 @@ and changes nothing.
    npm run packs:check -- https://pub-XXXX.r2.dev/ --key imagery/s2-quarterly/bc/2026-q3.pmtiles
    ```
 
-   Every line `ok` (byte ranges, the ETag, the year-long cache header, CORS
+   Give the key as the bucket names it, as here: not the file's whole
+   address, and no leading `/` or `./` (it refuses those). Every line `ok`
+   (byte ranges, the ETag, the year-long cache header, CORS
    from every app origin, a real PMTiles file, and
    `listed in catalog.json (sources.imagery), at the size it lists`), then
    `All checks passed.` An imagery file `catalog.json` doesn't list, lists
@@ -278,22 +281,41 @@ write isn't seen: run one publish at a time.)
 **If it stops after the upload,** the file is up. If it stopped before
 writing `catalog.json`, it says `catalog.json was not changed`, and it
 wasn't. If it stopped while writing it or reading it back, it may or may
-not have been written: the dry run (the same command without `--publish`)
-shows which. Either way, running the same command again is safe: it skips
-the file, and changes `catalog.json` only if it still needs it. If it says
-`catalog.json` can't be read, see
+not have been written. Either way, **look at the dry run** (the same
+command without `--publish`) before anything else:
+
+- its "before" shows this build's entry: the publish is done;
+- it shows none, or the entry your first dry run showed there: run the
+  same command again. The file is skipped, and the entry goes in;
+- it shows an entry for **another build** that your first dry run didn't
+  show: another publish wrote `catalog.json` meanwhile. **Don't run this
+  again** until you have decided which build should be listed: a run would
+  replace that entry, since there is one entry per area and product.
+
+If it says `catalog.json` can't be read, see
 [docs/hosting-r2.md](../../docs/hosting-r2.md) §6 before anything else.
 
-**If it says the file is already in the bucket at another size,** what to
-do depends on whether `catalog.json` lists that file, and it says which:
+**If it says the file is already in the bucket at another size,** never
+put another file under that name: phones and caches keep a file there as
+unchanging for a year. What else to do depends on whether `catalog.json`
+lists that file, and it says which:
 
-- **Not listed:** a broken or unfinished upload. Delete it (**R2 →
-  carmanah-maps → Objects**), then run the command again. (Unless the app's
-  `VITE_SATELLITE_PMTILES_URL` points at it: then it is in use.)
-- **Listed:** that file is live, so **don't delete it**: phones read it.
-  Publish this build under a new period instead. To replace it after all,
-  take its entry out first (below), point `VITE_SATELLITE_PMTILES_URL`
-  away from it and deploy, and only then delete it.
+- **Listed:** that file is live: leave it as it is, don't delete it. To
+  publish this build, build it again with `--revision 2` (the next number
+  free; it says which), which names it `…/2026-q3-r2.pmtiles`, and publish
+  that: its entry takes the place of the live one, and the live file stays
+  for app builds that point at it.
+- **Not listed:** either a broken or unfinished upload, or an earlier
+  build whose entry a newer one replaced, kept on purpose (app builds made
+  while it was listed have its address built in). Delete it (**R2 →
+  carmanah-maps → Objects**) and run the command again **only** if it was
+  never published and no app build in use points at it
+  (`VITE_SATELLITE_PMTILES_URL`). Otherwise leave it, and build this one
+  again with `--revision`, as above.
+
+If the file there is one this run uploaded and it came out broken, it says
+so: delete it and run again, or, if `catalog.json` already listed that
+name, take the entry out first and publish under a `--revision`.
 
 **`samples/bucket/catalog.json` is never uploaded**, by this tool under any
 flag, or by hand. It lists this build and not the base map, terrain or
@@ -318,8 +340,14 @@ The same checks of the bucket's `catalog.json`; only that file's entry goes
 prints `checked catalog.json read back: … is no longer listed`. The
 file stays in the bucket. The map still shows it while
 `VITE_SATELLITE_PMTILES_URL` points at it: point that at the previous
-quarter's file (or empty it, for Esri online only) and deploy, then delete
-the file in the dashboard.
+quarter's file (or empty it, for Esri online only) and deploy, then, once
+no app build in use points at it, delete the file in the dashboard. Never
+put another file under its name: a fixed build goes up with `--revision`.
+
+If the removal stops while writing `catalog.json` or reading it back, run
+the same `--remove` command again: if it says there is nothing to take
+out, the entry is gone, and that is the end of it; otherwise it takes it
+out.
 
 The removal leaves no entry for that area and product. To list the
 previous quarter again, publish its build: its entry must be in the

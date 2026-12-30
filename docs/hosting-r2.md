@@ -464,7 +464,10 @@ npm run packs:check -- https://pub-XXXX.r2.dev/ --key imagery/s2-quarterly/bc/20
 
 With `--key`, the check also checks that `catalog.json` lists the file at
 the size the bucket serves: for an `imagery/…` key, a file it doesn't list
-(or no `catalog.json` at all) fails. Every step, what each prints, and what
+(or no `catalog.json` at all) fails. The key is the file's name in the
+bucket, as above: a whole address, a leading `/` or `./`, or an empty key is
+refused. A second build of a period already published goes up under a new
+name (the build's `--revision`), never over the first. Every step, what each prints, and what
 to do when it stops: [scripts/imagery/README.md](../scripts/imagery/README.md),
 "Publish".
 

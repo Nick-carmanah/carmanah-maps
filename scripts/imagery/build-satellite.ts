@@ -4,6 +4,7 @@
 //   node build-satellite.ts                       # BC, newest quarterly mosaic (needs CDSE keys)
 //   node build-satellite.ts --estimate            # tile counts and sizes only, no keys needed
 //   node build-satellite.ts --source aws-l2a --bbox=-121.70,50.17,-121.45,50.33 --name lytton
+//   node build-satellite.ts --revision 2            # a second build of a period already published: 2026-q3-r2
 //
 // Output goes under samples/bucket/ (git ignores samples/), a local copy of
 // the R2 bucket (docs/hosting-r2.md): the file at its bucket key,
@@ -22,7 +23,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import sharp from 'sharp'
 import { areaFromBbox, areaFromRings, countTiles, tileTouchesArea, type Area } from './lib/area.ts'
-import { addImageryEntry, COPERNICUS_LICENCE, imageryKey, type Catalog } from './lib/catalog.ts'
+import { addImageryEntry, COPERNICUS_LICENCE, imageryKey, periodWithRevision, type Catalog } from './lib/catalog.ts'
 import { PmTileType, PmCompression } from '../../src/lib/pmtiles-writer.ts'
 import { SpoolWriter } from './lib/pmtiles-out.ts'
 import { BlockCache, limitFetch, openSource, type OpenSource } from './lib/raster.ts'
@@ -54,12 +55,15 @@ const { values: args } = parseArgs({
     resume: { type: 'boolean', default: false },
     estimate: { type: 'boolean', default: false },
     'tile-kb': { type: 'string', default: '10' },
+    revision: { type: 'string' },
   },
 })
 
 const maxZoom = Number(args['max-zoom'])
 const format = args.format === 'jpeg' ? 'jpeg' : 'webp'
 const quality = Number(args.quality)
+// A --revision that isn't one stops here, before anything is read.
+periodWithRevision('', args.revision)
 
 function loadArea(): Area {
   if (args.bbox) {
@@ -179,12 +183,15 @@ async function build(area: Area): Promise<void> {
   }
 
   // Bucket key (docs/hosting-r2.md): imagery/<product>/<area>/<period>.pmtiles.
-  // Immutable once uploaded: a new quarter is a new key.
+  // Immutable once uploaded: a new quarter is a new key, and so is a second
+  // build of the same quarter (--revision 2: 2026-q3-r2).
   const product = args.source === 'cdse' ? 's2-quarterly' : 's2-l2a'
-  const period =
+  const period = periodWithRevision(
     args.source === 'cdse'
       ? label.slice(-7).toLowerCase() // 2026-q3
-      : specs.map((s) => s.date).sort().at(-1)! // newest scene, 2026-09-18
+      : specs.map((s) => s.date).sort().at(-1)!, // newest scene, 2026-09-18
+    args.revision,
+  )
   const key = imageryKey(product, area.name, period)
   const outPath = resolve(args.out!, key)
   mkdirSync(dirname(outPath), { recursive: true })

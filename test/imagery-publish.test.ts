@@ -11,7 +11,7 @@
  * (scripts/imagery/lib/pmtiles-out.ts), its entry by the build's own code
  * (scripts/imagery/lib/catalog.ts).
  */
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -19,9 +19,9 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, relative } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkBuild, planImagery, planRemoval, publishImagery, removeImagery } from '../scripts/imagery/publish.ts'
-import { addImageryEntry, COPERNICUS_LICENCE, imageryKey, type Catalog, type ImageryEntry } from '../scripts/imagery/lib/catalog.ts'
+import { addImageryEntry, COPERNICUS_LICENCE, imageryKey, periodWithRevision, type Catalog, type ImageryEntry } from '../scripts/imagery/lib/catalog.ts'
 import { SpoolWriter } from '../scripts/imagery/lib/pmtiles-out.ts'
-import { checkHosting } from '../scripts/packs/check-hosting.ts'
+import { checkHosting, keyProblem } from '../scripts/packs/check-hosting.ts'
 import { localTarget, type Target } from '../scripts/packs/publish.ts'
 import { startServer } from '../scripts/packs/serve-local.ts'
 import { PmCompression, PmTileType, type PackHeaderInfo } from '../src/lib/pmtiles-writer.ts'
@@ -34,6 +34,23 @@ const BOUNDS: [number, number, number, number] = [-121.7, 50.17, -121.45, 50.33]
 
 /** Text to match as it is, in a RegExp. */
 const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** What a publish that stopped once its file was up says to do next. */
+const PUBLISH_NEXT =
+  /Look at the dry run \(the same command without --publish\) before anything else\. If its "before" shows this build's entry, the publish is done\. If it shows none, or the entry your first dry run showed there, run the same command again: the file is skipped, and the entry goes in\. If it shows an entry for another build that your first dry run didn't show, another publish wrote catalog\.json meanwhile: don't run this again until you have decided which build should be listed, since a run would replace that entry\.$/
+/** What a removal whose write or read-back went wrong says to do next. */
+const REMOVE_NEXT =
+  /Run the same --remove command again: if it says there is nothing to take out, the entry is gone and nothing more is needed; otherwise it takes it out\.$/
+
+/** The message of what `run` throws (a run that changes things is run once). */
+function errorOf(run: () => unknown): string {
+  try {
+    run()
+  } catch (err) {
+    return (err as Error).message
+  }
+  throw new Error('it did not stop')
+}
 
 const home = mkdtempSync(join(tmpdir(), 'imagery-publish-'))
 afterAll(() => rmSync(home, { recursive: true, force: true }))
@@ -429,31 +446,63 @@ describe('refusals: nothing is uploaded, and catalog.json stays as it was', () =
     await stopsBeforeUpload(bucket(d), /lists no sources\.basemap and no sources\.terrain/)
   })
 
-  it('the file already in the bucket at another size: never replaced; delete it only when catalog.json doesn’t list it', async () => {
+  it('the file already in the bucket at another size: never replaced, never advice to delete a file in use or reuse its name', async () => {
     let b = bucket(live())
+    mkdirSync(join(b, 'imagery/s2-quarterly/bc'), { recursive: true })
+    writeFileSync(join(b, KEY), 'an earlier, different upload')
+    const REVISE = `build it again with --revision 2 \\(build-satellite\\.ts; or the next number free\\), which names it imagery/s2-quarterly/bc/2026-q3-r2\\.pmtiles, and publish that: its entry takes the place of this one's\\.`
+    // Not listed: a broken upload, or an earlier build kept on purpose: delete only if it was never published and nothing points at it.
+    await stopsBeforeUpload(
+      b,
+      new RegExp(
+        `^${esc(KEY)} is in .* at 28 bytes, not this file's \\d+, and a file there is never replaced\\. catalog\\.json doesn't list it\\. ` +
+          `It is either a broken or unfinished upload, or an earlier build whose entry a newer one replaced, kept on purpose \\(app builds made while it was listed have its address built in\\)\\. ` +
+          `Only if it was never published and no app build in use points at it \\(VITE_SATELLITE_PMTILES_URL\\), delete it \\(R2 → carmanah-maps → Objects\\) and run this again\\. ` +
+          `Otherwise leave it, and ${REVISE} Nothing was published\\.$`,
+        'm',
+      ),
+    )
+    // Listed: a quarter rebuilt after it was published. That file is live: leave it, publish this one under a new name.
+    rmSync(b, { recursive: true })
+    b = bucket(live([{ ...PREVIOUS, period: '2026-q3', url: KEY, bytes: 28 }, YUKON]))
     mkdirSync(join(b, 'imagery/s2-quarterly/bc'), { recursive: true })
     writeFileSync(join(b, KEY), 'an earlier, different upload')
     await stopsBeforeUpload(
       b,
       new RegExp(
-        `^${esc(KEY)} is in .* at 28 bytes, not this file's \\d+, and a file there is never replaced\\. catalog\\.json doesn't list it, so it is a broken or unfinished upload, ` +
-          `unless the app's VITE_SATELLITE_PMTILES_URL points at it: delete it \\(R2 → carmanah-maps → Objects\\), then run this again\\. Nothing was published\\.$`,
+        `^${esc(KEY)} is in .* at 28 bytes, not this file's \\d+, and a file there is never replaced\\. catalog\\.json lists that file: it is live\\. ` +
+          `Leave it as it is: don't delete it, and don't put another file under its name \\(phones and caches keep it as unchanging for a year\\)\\. ` +
+          `To publish this build, ${REVISE} Nothing was published\\.$`,
         'm',
       ),
     )
-    // Listed: a quarter rebuilt after it was published. That file is live: never "delete it".
-    rmSync(b, { recursive: true })
-    b = bucket(live([{ ...PREVIOUS, period: '2026-q3', url: KEY, bytes: 28 }, YUKON]))
-    mkdirSync(join(b, 'imagery/s2-quarterly/bc'), { recursive: true })
-    writeFileSync(join(b, KEY), 'an earlier, different upload')
-    const live_ = new RegExp(
-      `^${esc(KEY)} is in .* at 28 bytes, not this file's \\d+, and a file there is never replaced\\. catalog\\.json lists that file: it is live, so don't delete it\\. ` +
-        `Publish this build under a new period instead\\. \\(To replace it after all: take its entry out first, --remove ${esc(KEY)}, point the app's VITE_SATELLITE_PMTILES_URL away from it, and only then delete it\\.\\) Nothing was published\\.$`,
-      'm',
-    )
-    await stopsBeforeUpload(b, live_)
     const r = cli([made({ out: 'listed' }).file, '--to', b])
-    expect(r.stderr).not.toMatch(/broken or unfinished upload/)
+    expect(r.stderr).not.toMatch(/broken or unfinished upload|delete it \(R2/)
+  })
+
+  it('a second build of a period (--revision 2): publishes under its own name, takes the live entry’s place, and leaves the live file', async () => {
+    expect(periodWithRevision('2026-q3')).toBe('2026-q3')
+    expect(periodWithRevision('2026-q3', '2')).toBe('2026-q3-r2')
+    expect(periodWithRevision('2026-09-18', '12')).toBe('2026-09-18-r12')
+    for (const bad of ['', '0', '1', '02', 'x', '2b', '100', ' 2']) expect(() => periodWithRevision('2026-q3', bad), bad).toThrow(/--revision is a whole number from 2 to 99/)
+    const first = made()
+    const b = bucket(live([YUKON]))
+    expect(cli([first.file, '--publish', '--to', b]).status).toBe(0)
+    // Rebuilt with --revision 2: its own key, and the build's catalog.json entry for it in place of the first's.
+    const second = made({ period: periodWithRevision('2026-q3', '2'), credit: CREDIT })
+    expect(second.entry.url).toBe('imagery/s2-quarterly/bc/2026-q3-r2.pmtiles')
+    const build = await checkBuild(second.file)
+    const plan = planImagery(localTarget(b), build)
+    expect(plan.before).toEqual([first.entry])
+    publishImagery(localTarget(b), build, plan)
+    expect(catalogOf(b).sources.imagery).toEqual([YUKON, second.entry])
+    expect(readFileSync(join(b, KEY)).equals(readFileSync(first.file))).toBe(true)
+    // A third would be -r3: the advice counts on from the name it finds.
+    mkdirSync(join(b, 'imagery/s2-quarterly/bc'), { recursive: true })
+    writeFileSync(join(b, second.entry.url), 'another upload')
+    rmSync(join(b, KEY))
+    const again = made({ out: 'again', period: '2026-q3-r2' })
+    expect(cli([again.file, '--to', b]).stderr).toContain('--revision 3 (build-satellite.ts; or the next number free), which names it imagery/s2-quarterly/bc/2026-q3-r3.pmtiles')
   })
 })
 
@@ -461,21 +510,44 @@ describe('refusals after the upload: catalog.json stays as it was', () => {
   /** The bucket folder, with its upload changed. */
   const withPut = (b: string, put: Target['put']): Target => ({ ...localTarget(b), put })
 
-  it('the upload is missing, or the wrong size, once done', async () => {
+  it('the upload is missing, or the wrong size, once done: listed or not, never advice that reuses a listed name', async () => {
     const m = made()
     const build = await checkBuild(m.file)
-    for (const [what, put, why] of [
-      ['missing', () => {}, new RegExp(`^${KEY.replace(/\./g, '\\.')} isn't in .* after the upload\\. catalog\\.json was not changed\\. Run it again\\.$`)],
-      ['short', (file: string, key: string) => {
-        mkdirSync(dirname(join(dir, 'bucket', key)), { recursive: true })
-        writeFileSync(join(dir, 'bucket', key), readFileSync(file).subarray(0, -1))
-      }, new RegExp(`^After the upload: ${esc(KEY)} is in .* at ${build.bytes - 1} bytes, not this file's ${build.bytes}, and a file there is never replaced\\. catalog\\.json doesn't list it, so it is a broken or unfinished upload.*\\. catalog\\.json was not changed\\.$`)],
-    ] as const) {
+    const short = (file: string, key: string) => {
+      mkdirSync(dirname(join(dir, 'bucket', key)), { recursive: true })
+      writeFileSync(join(dir, 'bucket', key), readFileSync(file).subarray(0, -1))
+    }
+    const head = `${esc(KEY)} is in .* at ${build.bytes - 1} bytes, not this file's ${build.bytes}, and a file there is never replaced\\. `
+    const unlisted = `This run put it there, and catalog\\.json doesn't list it: a broken upload, never published\\. Delete it \\(R2 → carmanah-maps → Objects\\), then run this again\\.`
+    const listed =
+      `This run put it there, yet catalog\\.json lists that name, though nothing was at it before this run: phones now read this broken file\\. ` +
+      `Take the entry out first \\(node scripts/imagery/publish\\.ts --remove ${esc(KEY)} --publish\\), then delete the file \\(R2 → carmanah-maps → Objects\\)\\. ` +
+      `A listed name may have been served before, so don't reuse it: build it again with --revision 2 .*, and publish that: its entry takes the place of this one's\\.`
+    // Listed with its file absent: an entry left behind (the file deleted by hand, say).
+    const listedAbsent = live([{ ...m.entry }, YUKON])
+    const cases: [string, unknown, Target['put'], RegExp][] = [
+      ['missing', live(), () => {}, new RegExp(`^${esc(KEY)} isn't in .* after the upload\\. catalog\\.json was not changed\\. Run it again\\.$`)],
+      ['short, not listed', live(), short, new RegExp(`^After the upload: ${head}${unlisted} catalog\\.json was not changed\\.$`)],
+      ['short, listed, its file absent', listedAbsent, short, new RegExp(`^After the upload: ${head}${listed} catalog\\.json was not changed\\.$`)],
+      // The upload itself stops on the short file, as upload.ts does after it uploads.
+      ['short and stopped, not listed', live(), (file, key) => {
+        short(file, key)
+        throw new Error(`${key}: the bucket has ${build.bytes - 1} bytes, expected ${build.bytes}`)
+      }, new RegExp(`^Uploading ${esc(KEY)} stopped: ${esc(KEY)}: the bucket has ${build.bytes - 1} bytes, expected ${build.bytes}\\. catalog\\.json was not changed\\. ${head}${unlisted}$`)],
+      ['short and stopped, listed, its file absent', listedAbsent, (file, key) => {
+        short(file, key)
+        throw new Error('rclone copyto failed')
+      }, new RegExp(`^Uploading ${esc(KEY)} stopped: rclone copyto failed\\. catalog\\.json was not changed\\. ${head}${listed}$`)],
+      ['nothing and stopped', live(), () => {
+        throw new Error('rclone copyto failed')
+      }, new RegExp(`^Uploading ${esc(KEY)} stopped: rclone copyto failed\\. catalog\\.json was not changed\\. Run it again\\.$`)],
+    ]
+    for (const [what, catalog, put, why] of cases) {
       rmSync(join(dir, 'bucket'), { recursive: true, force: true })
-      const b = bucket(live())
-      const catalog = readFileSync(join(b, 'catalog.json'))
+      const b = bucket(catalog)
+      const before = readFileSync(join(b, 'catalog.json'))
       expect(() => publishImagery(withPut(b, put), build), what).toThrow(why)
-      expect(readFileSync(join(b, 'catalog.json')).equals(catalog), what).toBe(true)
+      expect(readFileSync(join(b, 'catalog.json')).equals(before), what).toBe(true)
     }
   })
 
@@ -490,9 +562,9 @@ describe('refusals after the upload: catalog.json stays as it was', () => {
       localTarget(b).put(file, key)
       if (key === KEY) writeFileSync(join(b, 'catalog.json'), asWritten(other))
     })
-    expect(() => publishImagery(meanwhile, build)).toThrow(
-      /^catalog\.json in .* changed while the file was uploading \(another publish wrote it\)\. The file is up; catalog\.json was not changed by this run\. Run the same command again: the file is skipped/,
-    )
+    const said = errorOf(() => publishImagery(meanwhile, build))
+    expect(said).toMatch(/^catalog\.json in .* changed while the file was uploading \(another publish wrote it\)\. The file is up; catalog\.json was not changed by this run\. Look at the dry run/)
+    expect(said).toMatch(PUBLISH_NEXT)
     expect(readFileSync(join(b, 'catalog.json'), 'utf8')).toBe(asWritten(other))
     expect(existsSync(join(b, KEY))).toBe(true)
     const r = cli([m.file, '--publish', '--to', b])
@@ -525,10 +597,9 @@ describe('refusals after the upload: catalog.json stays as it was', () => {
   })
 })
 
-describe('failures while looking, writing or reading back: it says what may have happened, and running again is safe', () => {
+describe('failures while looking, writing or reading back: it says what may have happened, and what to do next', () => {
   /** The bucket folder, with one of its methods changed. */
   const changed = (b: string, change: Partial<Target>): Target => ({ ...localTarget(b), ...change })
-  const AGAIN = /Running the same command again is safe: it skips the file, and changes catalog\.json only if it still needs it\.$/
 
   it('the listing of the file’s folder fails: before the upload, nothing is published; after it, catalog.json isn’t changed', async () => {
     const m = made()
@@ -559,7 +630,7 @@ describe('failures while looking, writing or reading back: it says what may have
     expect(catalogOf(b).sources.imagery).toEqual([YUKON, m.entry])
   })
 
-  it('writing catalog.json fails: it may or may not have been written, the dry run shows which; running again finishes', async () => {
+  it('writing catalog.json fails: it may or may not have been written; look at the dry run; then running again finishes', async () => {
     const m = made()
     const build = await checkBuild(m.file)
     const b = bucket(live())
@@ -569,21 +640,34 @@ describe('failures while looking, writing or reading back: it says what may have
         localTarget(b).put(file, key)
       },
     })
-    const said = /^Writing catalog\.json in .* stopped: rclone copyto failed: made-up\. It may or may not have been written: the dry run \(the same command without --publish\) shows which\. /
+    const said = /^Writing catalog\.json in .* stopped: rclone copyto failed: made-up\. It may or may not have been written\. /
     expect(() => publishImagery(failing, build)).toThrow(said)
-    expect(() => publishImagery(failing, build)).toThrow(AGAIN)
+    expect(() => publishImagery(failing, build)).toThrow(PUBLISH_NEXT)
     expect(readFileSync(join(b, 'catalog.json'), 'utf8')).toBe(asWritten(live()))
     expect(cli([m.file, '--to', b]).stdout).toMatch(/ {4}before:\n {6}none\n/)
     const r = cli([m.file, '--publish', '--to', b])
     expect(r.status).toBe(0)
     expect(r.stdout).toContain(`skip    ${KEY}`)
     expect(catalogOf(b).sources.imagery).toEqual([YUKON, m.entry])
-    // A removal whose write fails says the same.
+
+    // A removal has its own next step. Not written: running it again takes the entry out.
     expect(() => removeImagery(failing, planRemoval(localTarget(b), KEY))).toThrow(said)
+    expect(() => removeImagery(failing, planRemoval(localTarget(b), KEY))).toThrow(REMOVE_NEXT)
     expect(catalogOf(b).sources.imagery).toEqual([YUKON, m.entry])
+    // Written, though the write said it failed: running it again says there is nothing to take out. That is the end of it.
+    const wroteThenFailed = changed(b, {
+      put: (file, key) => {
+        localTarget(b).put(file, key)
+        throw new Error('rclone copyto failed: made-up')
+      },
+    })
+    expect(() => removeImagery(wroteThenFailed, planRemoval(localTarget(b), KEY))).toThrow(REMOVE_NEXT)
+    expect(catalogOf(b).sources.imagery).toEqual([YUKON])
+    const again = cli(['--remove', KEY, '--publish', '--to', b])
+    expect(again.stderr).toContain(`lists no imagery entry for ${KEY}: there is nothing to take out. Nothing was changed.`)
   })
 
-  it('reading catalog.json back fails, or finds another entry there: it says so; running again is safe', async () => {
+  it('reading catalog.json back fails, or finds another entry there: it says so, and what to look at first', async () => {
     const m = made()
     const build = await checkBuild(m.file)
     const b = bucket(live())
@@ -595,27 +679,36 @@ describe('failures while looking, writing or reading back: it says what may have
         return localTarget(b).getCatalog()
       },
     })
-    expect(() => publishImagery(noReadBack, build)).toThrow(
-      /^catalog\.json in .* was written, but couldn't be read back to check it \(made-up read failure\)\. The dry run \(the same command without --publish\) shows where it stands\. /,
-    )
+    expect(() => publishImagery(noReadBack, build)).toThrow(/^catalog\.json in .* was written, but couldn't be read back to check it \(made-up read failure\)\. Look at the dry run/)
     reads = 0
     expect(() => publishImagery(noReadBack, build)).not.toThrow()
     expect(catalogOf(b).sources.imagery).toEqual([YUKON, m.entry])
+    // A removal whose read-back fails says its own next step.
+    reads = 2
+    expect(() => removeImagery(noReadBack, planRemoval(localTarget(b), KEY))).toThrow(
+      /^catalog\.json in .* was written, but couldn't be read back to check it \(made-up read failure\)\. Run the same --remove command again/,
+    )
+  })
 
-    writeFileSync(join(b, 'catalog.json'), asWritten(live()))
-    reads = 0
-    const overwritten = changed(b, {
-      getCatalog: () => {
-        const c = localTarget(b).getCatalog()!
-        return ++reads > 2 ? { ...c, sources: { ...c.sources, imagery: [YUKON] } } : c
+  it('two publishes clash: another build’s entry lands last; it says not to run again before deciding, and the dry run shows that entry', async () => {
+    const m = made()
+    const build = await checkBuild(m.file)
+    const b = bucket(live())
+    // Another publish (Q4, the same area and product) writes catalog.json just after this one does.
+    const Q4 = { ...m.entry, period: '2026-q4', url: 'imagery/s2-quarterly/bc/2026-q4.pmtiles' }
+    const clash = changed(b, {
+      put: (file, key) => {
+        localTarget(b).put(file, key)
+        if (key === 'catalog.json') writeFileSync(join(b, 'catalog.json'), asWritten(live([YUKON, Q4])))
       },
     })
-    expect(() => publishImagery(overwritten, build)).toThrow(
-      new RegExp(`was written, but read back it doesn't list ${esc(KEY)} as written: something else may have written it at the same moment\\. .*${AGAIN.source}`),
-    )
-    const r = cli([m.file, '--publish', '--to', b])
-    expect(r.status).toBe(0)
-    expect(r.stdout).toContain(`catalog.json already lists ${KEY} as built: not changed`)
+    const said = errorOf(() => publishImagery(clash, build))
+    expect(said).toMatch(new RegExp(`^catalog\\.json in .* was written, but read back it doesn't list ${esc(KEY)} as written: something else may have written it at the same moment\\. Look at the dry run`))
+    expect(said).toMatch(PUBLISH_NEXT)
+    // The dry run shows the other build's entry under "before": the sign not to run this again yet.
+    const dry = cli([m.file, '--to', b])
+    expect(dry.stdout).toMatch(new RegExp(` {4}before:\\n {6}\\{\\n[^]*"url": "${esc(Q4.url)}"[^]* {4}after:`))
+    expect(catalogOf(b).sources.imagery).toEqual([YUKON, Q4])
   })
 })
 
@@ -821,7 +914,7 @@ describe('against the bucket, through rclone (the stand-in), as the owner runs i
     expect(r.status).toBe(1)
     // rclone's own words come first (it writes to the terminal itself), then the tool's.
     expect(r.stderr).toMatch(/StatusCode: 500\n/)
-    expect(r.stderr).toMatch(new RegExp(`Writing catalog\\.json in ${WHERE} stopped: rclone copyto failed\\. It may or may not have been written: the dry run`))
+    expect(r.stderr).toMatch(new RegExp(`Writing catalog\\.json in ${WHERE} stopped: rclone copyto failed\\. It may or may not have been written\\. Look at the dry run`))
     expect(readFileSync(join(b, 'catalog.json'), 'utf8')).toBe(asWritten(live()))
     expect(cli([m.file, '--publish'], env).status).toBe(0)
     expect(catalogOf(b).sources.imagery).toEqual([YUKON, m.entry])
@@ -883,5 +976,65 @@ describe('check it from outside: scripts/packs/check-hosting.ts on what was publ
     result = await checkHosting(base, { key: 'basemap/bc/previous.pmtiles' })
     expect(result.ok, result.lines.join('\n')).toBe(true)
     expect(result.lines.join('\n')).toContain('note  basemap/bc/previous.pmtiles: not listed in catalog.json')
+  })
+
+  /** `node scripts/packs/check-hosting.ts ...args`, without blocking this process (it serves the bucket). */
+  const checkCli = (...args: string[]) =>
+    new Promise<{ status: number | null; stdout: string; stderr: string }>((done) => {
+      const child = spawn(process.execPath, ['scripts/packs/check-hosting.ts', ...args], { cwd: ROOT })
+      let stdout = ''
+      let stderr = ''
+      child.stdout.on('data', (d) => (stdout += d))
+      child.stderr.on('data', (d) => (stderr += d))
+      child.on('close', (status) => done({ status, stdout, stderr }))
+    })
+
+  it('a key is taken only as the bucket names it: an address, a leading / or ./, or an empty key is refused; --key=… is read', async () => {
+    for (const plain of [KEY, 'LICENSE.txt', 'catalog.json', 'basemap/bc/20261215_080022_pt.pmtiles']) expect(keyProblem(plain), plain).toBeNull()
+    const wrong: [string, RegExp][] = [
+      ['', /empty \(an unset variable\?\)/],
+      [' ', /empty/],
+      [`/${KEY}`, /starts with \/ or \.\//],
+      [`./${KEY}`, /starts with \/ or \.\//],
+      [`../${KEY}`, /starts with \/ or \.\//],
+      [`https://pub-XXXX.r2.dev/${KEY}`, /it is an address/],
+      [`http://127.0.0.1:8787/${KEY}`, /it is an address/],
+      ['imagery//bc/2026-q3.pmtiles', /an empty, \. or \.\. part/],
+      ['imagery/../catalog.json', /an empty, \. or \.\. part/],
+      [`${KEY}?x=1`, /a space, \?, # or \\ in it/],
+    ]
+    for (const [key, why] of wrong) expect(keyProblem(key), JSON.stringify(key)).toMatch(why)
+
+    const m = made()
+    const b = bucket(live())
+    expect(cli([m.file, '--publish', '--to', b]).status).toBe(0)
+    server = await startServer({ root: b, port: 0 })
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+
+    // In the code: refused before anything is fetched.
+    for (const [key] of wrong) {
+      let fetched = 0
+      const result = await checkHosting(base, { key, fetch: (() => (fetched++, Promise.reject(new Error('no')))) as typeof fetch })
+      expect(result.ok, JSON.stringify(key)).toBe(false)
+      expect(result.lines[0]).toMatch(new RegExp(`^ {2}FAIL {2}--key ${esc(JSON.stringify(key))}: `))
+      expect(fetched).toBe(0)
+    }
+
+    // From the command line: --key=… is read; the wrong forms stop with exit 2, nothing checked.
+    let r = await checkCli(base, `--key=${KEY}`)
+    expect(r.stderr).toBe('')
+    expect(r.status).toBe(0)
+    expect(r.stdout).toContain(`ok    ${KEY}: listed in catalog.json (sources.imagery), at the size it lists`)
+    expect(r.stdout).toContain('All checks passed.')
+    for (const key of ['', `/${KEY}`, `./${KEY}`, `${base}${KEY}`]) {
+      r = await checkCli(base, '--key', key)
+      expect(r.status, JSON.stringify(key)).toBe(2)
+      expect(r.stderr).toMatch(new RegExp(`^--key ${esc(JSON.stringify(key))}: .*\\. Nothing was checked\\.\\n`))
+      expect(r.stdout).toBe('')
+    }
+    // The order of arguments doesn't matter; two addresses, or none, is a usage error.
+    expect((await checkCli('--key', KEY, base)).status).toBe(0)
+    expect((await checkCli(base, base)).status).toBe(2)
+    expect((await checkCli('--key', KEY)).status).toBe(2)
   })
 })

@@ -12,8 +12,13 @@
 // doesn't list is only noted: the previous build is kept, unlisted, for a
 // month on purpose.)
 //
+// A key is given as the bucket names it: imagery/s2-quarterly/bc/2026-q3.pmtiles,
+// never as an address, with a leading / or ./, or empty. Written any other way it
+// would still fetch the file, but match nothing in catalog.json.
+//
 // Exit code 0 when everything passes.
 
+import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { loadCorsPolicy } from './cors.ts'
 import { objectHeaders } from './layout.ts'
@@ -28,6 +33,21 @@ export function appOrigins(): string[] {
   return loadCorsPolicy()
     .flatMap((r) => r.AllowedOrigins)
     .filter((o) => o !== '*' && !/^http:\/\/localhost/.test(o))
+}
+
+/**
+ * Why a key isn't written the way the bucket names it, or null when it is.
+ * The file is fetched with new URL(key, base), which reads /imagery/…,
+ * ./imagery/… and a whole address as the same file, while catalog.json lists
+ * it only as imagery/…: a key written so would pass unlisted.
+ */
+export function keyProblem(key: string): string | null {
+  if (!key.trim()) return 'it is empty (an unset variable?)'
+  if (/^[a-z][a-z0-9+.-]*:/i.test(key)) return 'it is an address; give the file as the bucket names it, e.g. imagery/s2-quarterly/bc/2026-q3.pmtiles'
+  if (/^\.{0,2}\//.test(key)) return 'it starts with / or ./; give the file as the bucket names it, e.g. imagery/s2-quarterly/bc/2026-q3.pmtiles'
+  if (key.split('/').some((part) => part === '' || part === '.' || part === '..')) return 'it has an empty, . or .. part'
+  if (/[\s?#\\]/.test(key)) return 'it has a space, ?, # or \\ in it'
+  return null
 }
 
 interface CatalogLike {
@@ -49,6 +69,12 @@ export async function checkHosting(
     lines.push(`  FAIL  ${msg}`)
   }
   const note = (msg: string) => lines.push(`  note  ${msg}`)
+
+  const keyWrong = opts.key === undefined ? null : keyProblem(opts.key)
+  if (keyWrong) {
+    fail(`--key ${JSON.stringify(opts.key)}: ${keyWrong}`)
+    return { ok, lines }
+  }
 
   // 1. The catalog.
   let key = opts.key
@@ -160,14 +186,23 @@ export async function checkHosting(
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const args = process.argv.slice(2)
-  const base = args.find((a) => /^https?:\/\//.test(a))
-  const k = args.indexOf('--key')
-  if (!base) {
+  const usage = (why?: string): never => {
+    if (why) console.error(why)
     console.error('usage: node scripts/packs/check-hosting.ts <public bucket URL> [--key <path in bucket>]')
     process.exit(2)
   }
-  const result = await checkHosting(base, { key: k >= 0 ? args[k + 1] : undefined })
+  let parsed
+  try {
+    parsed = parseArgs({ allowPositionals: true, options: { key: { type: 'string' } } })
+  } catch (err) {
+    usage((err as Error).message)
+  }
+  const { values, positionals } = parsed!
+  const base = positionals[0]
+  if (positionals.length !== 1 || !/^https?:\/\//.test(base)) usage()
+  const keyWrong = values.key === undefined ? null : keyProblem(values.key)
+  if (keyWrong) usage(`--key ${JSON.stringify(values.key)}: ${keyWrong}. Nothing was checked.`)
+  const result = await checkHosting(base, { key: values.key })
   console.log(`Checking ${base}`)
   console.log(result.lines.join('\n'))
   console.log(result.ok ? 'All checks passed.' : 'Some checks failed: see docs/hosting-r2.md.')
