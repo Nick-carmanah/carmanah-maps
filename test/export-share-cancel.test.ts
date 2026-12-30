@@ -124,6 +124,30 @@ describe('Export and the share sheet', () => {
   })
 })
 
+describe('Export’s other ways out', () => {
+  it('Send by QR: Export closes and the QR sheet opens', async () => {
+    const page = await exportOpenPage()
+    await page.click(page.button('Send by QR'))
+    expect(page.exportSheet()).toBeNull()
+    expect(page.host.querySelector('.qr-send')).not.toBeNull()
+    expect(share).not.toHaveBeenCalled()
+  })
+
+  it('a share that fails outright: Export stays open with the error said, and its button works again', async () => {
+    const page = await exportOpenPage()
+    Object.assign(navigator, { canShare: () => false }) // straight to the download, which fails
+    URL.createObjectURL = vi.fn(() => {
+      throw new Error('This phone has no room for the file')
+    })
+    await page.click(page.button('Share 1 feature as KMZ'))
+    expect(page.exportSheet(), 'Export still open').not.toBeNull()
+    expect(page.toast()).toContain('Export failed')
+    const again = page.button('Share 1 feature as KMZ')
+    expect(again, 'the button is back, not "Preparing…"').toBeTruthy()
+    expect(again!.disabled).toBe(false)
+  })
+})
+
 /** The app with one layer holding one pin, and Export open from Layers. */
 async function exportOpenPage() {
   const first = await startApp()
