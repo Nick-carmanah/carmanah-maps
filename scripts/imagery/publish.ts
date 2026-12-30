@@ -104,7 +104,7 @@ const message = (err: unknown) => (err as Error).message.replace(/\.$/, '')
 /** After a publish stopped once the file was up: what to do next. */
 const PUBLISH_NEXT =
   'Look at the dry run (the same command without --publish) before anything else. ' +
-  'If it ends "catalog.json already lists it so: it is not changed.", the publish is done (its "before" is this build\'s entry, bytes and all, not only its name). ' +
+  'If it shows "catalog.json already lists it so: it is not changed.", the publish is done (this build\'s entry, bytes and all, and its file there). ' +
   'If it shows none, or the entry your first dry run showed there, run the same command again: the file is skipped, and the entry goes in. ' +
   'If it shows an entry for another build that your first dry run didn\'t show, another publish wrote catalog.json meanwhile: ' +
   'don\'t run this again until you have decided which build should be listed, since a run would replace that entry.'
@@ -287,7 +287,8 @@ function atOtherSize(target: Target, catalog: StoredCatalog, key: string, there:
     head +
     `catalog.json doesn't list it. It is either a broken or unfinished upload, or an earlier build whose entry a newer one replaced, ` +
     `kept on purpose (app builds made while it was listed have its address built in). ` +
-    `Only if it was never published and no app build in use points at it (VITE_SATELLITE_PMTILES_URL), ${deleteHow(target, key)} and run this again. ` +
+    `Only if it was never published, no app build in use points at it (VITE_SATELLITE_PMTILES_URL) and no other publish is running ` +
+    `(its file may be up and not yet listed), ${deleteHow(target, key)} and run this again. ` +
     `Otherwise leave it, and ${revise}.`
   )
 }
@@ -301,6 +302,26 @@ function atOtherSize(target: Target, catalog: StoredCatalog, key: string, there:
 const lookFirst = (key: string) =>
   `Run the dry run (the same command without --publish) before anything else: it reads what is at ${key} now and says whether it may be deleted. ` +
   `Delete nothing on the strength of this message: another publish may have put a file there.`
+
+/** The command that takes an entry out, for the target this run used: a dry run first. */
+const removeCommand = (target: Target, key: string) => `node scripts/imagery/publish.ts --remove ${key}${target.folder ? ` --to ${target.folder}` : ''}`
+
+/**
+ * Another build of the same name was listed while this one uploaded. An
+ * upload checks the name is free when it begins and then sends the whole
+ * file; one that lands meanwhile can be replaced by it. So that build's file
+ * may now hold this build's bytes, under its entry.
+ */
+function overwritten(target: Target, build: Build, theirs: StoredEntry): string {
+  return (
+    `catalog.json in ${target.describe} now lists ${build.key} for another build (${JSON.stringify(theirs.bytes)} bytes), published while this one was uploading ` +
+    `under the same name. This upload may have replaced that build's file: the name was free when it began, and an upload doesn't stop for a file that lands meanwhile. ` +
+    `catalog.json was not changed by this run. Don't run this again. Check: the dry run (the same command without --publish) shows the size of the file at ${build.key}; ` +
+    `if it isn't the ${JSON.stringify(theirs.bytes)} bytes catalog.json lists, that entry no longer matches its file and phones would read this build's bytes as that build. ` +
+    `Then take the entry out (${removeCommand(target, build.key)}, a dry run first, then the same with --publish) and publish one of the two builds again under a new name ` +
+    `(--revision): this name has been served with two files. Never start a second publish until the first has ended.`
+  )
+}
 
 /** What a publish of this build would do: reads only. */
 export function planImagery(target: Target, build: Build): ImageryPlan {
@@ -378,7 +399,7 @@ export function publishImagery(target: Target, build: Build, plan: ImageryPlan =
   try {
     there = target.sizeOf(build.key)
   } catch (err) {
-    throw new Error(`Couldn't see whether ${build.key} is in ${target.describe} after the upload (${message(err)}). catalog.json was not changed. Run it again.`)
+    throw new Error(`Couldn't see whether ${build.key} is in ${target.describe} after the upload (${message(err)}). catalog.json was not changed. ${lookFirst(build.key)}`)
   }
   if (there !== build.bytes) {
     throw new Error(
@@ -393,6 +414,9 @@ export function publishImagery(target: Target, build: Build, plan: ImageryPlan =
   // unreadable or gone now stops here. Changed since the first read stops too.
   const now = catalogToChange(target, plan.catalog)
   if (!same(now, plan.catalog)) {
+    // Another build listed under this very name meanwhile: its upload and this one wrote the same name.
+    const theirs = entries(now, 'imagery').find((e) => e.url === build.key && !same(e, build.entry))
+    if (theirs) throw new Error(overwritten(target, build, theirs))
     throw new Error(
       `catalog.json in ${target.describe} changed while the file was uploading (another publish wrote it). The file is up; catalog.json was not changed by this run. ` +
         PUBLISH_NEXT,
@@ -436,14 +460,16 @@ export function describePlan(plan: ImageryPlan, file?: string): string[] {
   const count = (l: 'basemap' | 'terrain' | 'imagery' | 'packs') => entries(c, l).length
   const block = (list: StoredEntry[]) =>
     list.length ? list.flatMap((e) => JSON.stringify(e, null, 2).split('\n').map((l) => `      ${l}`)) : ['      none']
-  const unchanged = plan.after !== null && plan.before.length === 1 && same(plan.before[0], plan.after)
+  // Listed so, and its file there: only then is nothing to do. A plan for a removal has no `after`.
+  const listedSo = plan.after !== null && plan.before.length === 1 && same(plan.before[0], plan.after)
+  const fileGone = listedSo && plan.there === null
   const lines = [`Target: ${plan.target}`]
   if (file !== undefined) {
     const headers = objectHeaders(plan.key)
     lines.push(
       plan.there === null
         ? `  File:  upload ${plan.key} from ${file} (${headers?.cacheControl})`
-        : `  File:  ${plan.key} is already there at this file's size: skipped`,
+        : `  File:  ${plan.key} is already there at this file's size (${plan.there} bytes): skipped`,
     )
   }
   const which = plan.after
@@ -456,9 +482,11 @@ export function describePlan(plan: ImageryPlan, file?: string): string[] {
     ...block(plan.before),
     '    after:',
     ...block(plan.after ? [plan.after] : []),
-    unchanged
-      ? '  catalog.json already lists it so: it is not changed.'
-      : '  Nothing else in catalog.json changes, apart from "updated".',
+    fileGone
+      ? '  catalog.json already lists it so, but its file is not there: phones have no file until the publish puts it back. catalog.json is not changed.'
+      : listedSo
+        ? '  catalog.json already lists it so: it is not changed.'
+        : '  Nothing else in catalog.json changes, apart from "updated".',
   )
   return lines
 }
@@ -522,9 +550,12 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       console.log(
         build
           ? `\nPublished ${plan.key} to ${target.describe}.`
-          : `\nTook ${plan.key} out of catalog.json in ${target.describe}. The file itself is still there; delete it in the dashboard once nothing points at it.`,
+          : `\nTook ${plan.key} out of catalog.json in ${target.describe}. The file itself is still there; delete it once no app build in use points at it. ` +
+              `Never publish another build under this name, even once the file is deleted: phones and caches may keep the old one as unchanging for a year. ` +
+              `A fixed build goes up under a new name (build-satellite.ts --revision).`,
       )
-      if (values.to === undefined) {
+      // After a publish only: a removed file is no longer listed, so the check would fail on it.
+      if (build && values.to === undefined) {
         console.log(`Check it from outside, as phones see it:\n  npm run packs:check -- <the bucket's public address> --key ${plan.key}`)
       }
     }
