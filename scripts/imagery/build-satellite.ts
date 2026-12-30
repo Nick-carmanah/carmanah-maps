@@ -14,7 +14,9 @@
 //
 // Credentials (CDSE S3 keys) are read only from the environment:
 //   CDSE_S3_ACCESS_KEY, CDSE_S3_SECRET_KEY
-// They are never printed or written anywhere.
+// They are never printed or written anywhere. Each request for a band file
+// is signed in its headers as it is sent (lib/s3-sign.ts, lib/range-reader.ts):
+// Copernicus refuses presigned addresses.
 
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -25,9 +27,11 @@ import { areaFromBbox, areaFromRings, countTiles, tileTouchesArea, type Area } f
 import { addImageryEntry, COPERNICUS_LICENCE, imageryKey, type Catalog } from './lib/catalog.ts'
 import { PmTileType, PmCompression } from '../../src/lib/pmtiles-writer.ts'
 import { SpoolWriter } from './lib/pmtiles-out.ts'
-import { BlockCache, limitFetch, openSource, type OpenSource } from './lib/raster.ts'
+import { BlockCache, openSource, type OpenSource } from './lib/raster.ts'
+import { rangeReader } from './lib/range-reader.ts'
+import { credentialsFrom, type Signer } from './lib/s3-sign.ts'
 import { alphaStats, downsample, drawTile, planTile, type Block, type BlockLookup } from './lib/render.ts'
-import { awsL2aSources, cdseMosaicSources } from './lib/sources.ts'
+import { awsL2aSources, cdseMosaicSources, cdseSigner } from './lib/sources.ts'
 import { TRUE_COLOUR } from './lib/stretch.ts'
 import type { SourceSpec } from './lib/types.ts'
 import { children, tileBounds, TILE_SIZE, type TileId } from './lib/tiles.ts'
@@ -76,10 +80,7 @@ function loadArea(): Area {
 }
 
 function credentials() {
-  const accessKeyId = process.env.CDSE_S3_ACCESS_KEY
-  const secretAccessKey = process.env.CDSE_S3_SECRET_KEY
-  if (!accessKeyId || !secretAccessKey) return null
-  return { accessKeyId, secretAccessKey }
+  return credentialsFrom(process.env)
 }
 
 const fmtBytes = (n: number) =>
@@ -95,7 +96,7 @@ async function estimate(area: Area): Promise<void> {
     console.log('  ' + counts.map((c, i) => `z${i} ${c.toLocaleString()}`).join(' · '))
   }
   if (args.source === 'cdse') {
-    const { quarter, sources } = await cdseMosaicSources(area, args.quarter!, null)
+    const { quarter, sources } = await cdseMosaicSources(area, args.quarter!)
     const bytes = sources.reduce((n, s) => n + (s.bytes ?? 0), 0)
     console.log(
       `\nSource: Sentinel-2 mosaic ${quarter}, ${sources.length} grid squares, ${fmtBytes(bytes)} of band files ` +
@@ -141,6 +142,7 @@ async function build(area: Area): Promise<void> {
   let specs: SourceSpec[]
   let label: string
   let year: string
+  let sign: Signer | undefined
   if (args.source === 'cdse') {
     const creds = credentials()
     if (!creds) {
@@ -149,7 +151,8 @@ async function build(area: Area): Promise<void> {
           'https://eodata-s3keysmanager.dataspace.copernicus.eu). See README.md.',
       )
     }
-    const found = await cdseMosaicSources(area, args.quarter!, creds, Number(args['fill-quarters']))
+    sign = cdseSigner(creds)
+    const found = await cdseMosaicSources(area, args.quarter!, Number(args['fill-quarters']))
     specs = found.sources
     label = `Sentinel-2 quarterly mosaic ${found.quarter}`
     year = found.quarter.slice(0, 4)
@@ -168,13 +171,20 @@ async function build(area: Area): Promise<void> {
       (specs.length > mainSpecs.length ? ` (+${specs.length - mainSpecs.length} older squares to fill gaps)` : ''),
   )
 
-  // CDSE allows 4 connections per user.
-  limitFetch(Number(args.concurrency ?? (args.source === 'cdse' ? 4 : 8)))
+  // Every band read goes through one reader: CDSE allows 4 connections per
+  // user; each CDSE request is signed as it is sent; busy answers and dropped
+  // connections are waited out and retried; a refused file stops the build
+  // saying why.
+  const read = rangeReader({
+    maxConcurrent: Number(args.concurrency ?? (args.source === 'cdse' ? 4 : 8)),
+    sign,
+    log: (line) => console.log(line),
+  })
   const cache = new BlockCache(Number(args['cache-mb']) * 1e6)
   const opened = new Map<string, Promise<OpenSource>>()
   const open = (spec: SourceSpec) => {
     let p = opened.get(spec.id)
-    if (!p) opened.set(spec.id, (p = openSource(spec)))
+    if (!p) opened.set(spec.id, (p = openSource(spec, read)))
     return p
   }
 
