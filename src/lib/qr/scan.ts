@@ -164,9 +164,34 @@ export interface CameraPlace {
   standalone: boolean
   /** An iPad that asks for desktop sites says it is a Mac: told apart by its touch points. */
   phone: 'iphone' | 'ipad' | 'android' | null
+  /**
+   * The browser, by name, where its own steps differ: on an iPhone or iPad
+   * Safari, Chrome, Firefox or Edge; on Android Chrome, Samsung Internet,
+   * Firefox or Edge. Null for one not told apart (then plain words true for
+   * any browser).
+   */
+  browser: string | null
 }
 
-/** This page's place: the build, the phone, and how the page was opened. */
+/** The browser by name, from its user agent (each says its own name; Chrome's is in most of them). */
+export function browserName(userAgent: string, phone: CameraPlace['phone']): string | null {
+  if (phone === 'iphone' || phone === 'ipad') {
+    if (/\bCriOS\//.test(userAgent)) return 'Chrome'
+    if (/\bFxiOS\//.test(userAgent)) return 'Firefox'
+    if (/\bEdgiOS\//.test(userAgent)) return 'Edge'
+    return /\bVersion\/[\d.]+.*\bSafari\//.test(userAgent) ? 'Safari' : null
+  }
+  if (phone === 'android') {
+    if (/\bSamsungBrowser\//.test(userAgent)) return 'Samsung Internet'
+    if (/\bFirefox\//.test(userAgent)) return 'Firefox'
+    if (/\bEdgA\//.test(userAgent)) return 'Edge'
+    // Chrome itself: not a web view ("; wv"), nor another browser built on it (Opera and others add their names).
+    return /\bChrome\//.test(userAgent) && !/; wv\)|\bOPR\/|\bYaBrowser\/|\bUCBrowser\//.test(userAgent) ? 'Chrome' : null
+  }
+  return null
+}
+
+/** This page's place: the build, the phone, the browser, and how the page was opened. */
 export function cameraPlace(): CameraPlace {
   const nav = typeof navigator === 'undefined' ? null : (navigator as Navigator & { standalone?: boolean })
   const standalone =
@@ -174,11 +199,8 @@ export function cameraPlace(): CameraPlace {
   const userAgent = nav?.userAgent ?? ''
   const kind = nav ? phoneKind({ userAgent, maxTouchPoints: nav.maxTouchPoints }) : null
   const ipad = /\biPad\b/.test(userAgent) || /\bMacintosh\b/.test(userAgent)
-  return {
-    embedded: EMBEDDED,
-    standalone,
-    phone: kind === 'ios' ? (ipad ? 'ipad' : 'iphone') : kind,
-  }
+  const phone = kind === 'ios' ? (ipad ? 'ipad' : 'iphone') : kind
+  return { embedded: EMBEDDED, standalone, phone, browser: browserName(userAgent, phone) }
 }
 
 /**
@@ -188,13 +210,14 @@ export function cameraPlace(): CameraPlace {
  * website, the browser's setting for the site, and the browser's own in the
  * phone's Settings when the phone has stopped asking it. iPhone and iPad
  * paths hold from iOS 15 on: iOS 18 moved apps under Settings, then Apps, so
- * the crew app goes by Privacy & Security, which both have, and Safari's
- * setting is said both ways.
+ * the crew app goes by Privacy & Security, which both have, and a browser's
+ * own setting is said both ways. Paths not checked on a phone are said as
+ * what to look for, not as steps.
  */
-export function cameraOffMessage({ embedded, standalone, phone }: CameraPlace): string {
+export function cameraOffMessage({ embedded, standalone, phone, browser }: CameraPlace): string {
   const apple = phone === 'iphone' ? 'iPhone' : phone === 'ipad' ? 'iPad' : null
-  // Safari's own camera setting, from iOS 15 to iOS 18 and later.
-  const safariCamera = `the ${apple}’s Settings, then Safari (on iOS 18 and later: Apps, then Safari), then Camera, and choose Ask or Allow`
+  // A browser's own camera switch in the iPhone's Settings, from iOS 15 to iOS 18 and later.
+  const appleSwitch = (app: string) => `the ${apple}’s Settings, then ${app} (on iOS 18 and later: Apps, then ${app}), then Camera`
   if (embedded && apple) {
     return `Camera access is off. Open the ${apple}’s Settings, then Privacy & Security (Privacy on iOS 15), then Camera, and turn on Carmanah. Then try again.`
   }
@@ -202,22 +225,31 @@ export function cameraOffMessage({ embedded, standalone, phone }: CameraPlace): 
     return 'Camera access is off. Open the phone’s Settings, then Apps, then Carmanah, then Permissions, then Camera, and choose Allow only while using the app. Then try again.'
   }
   if (standalone && apple) {
-    // A web app on the home screen uses Safari's camera setting.
-    return `Camera access is off. Open ${safariCamera}. Then try again.`
+    // A web app on the home screen: look for Safari's camera setting (not checked on every iOS).
+    return `Camera access is off. In the ${apple}’s Settings, look for Safari (on iOS 18 and later: Apps, then Safari), then Camera, and choose Ask or Allow. Then try again.`
   }
-  const browserToo = ' If it is allowed there, allow the camera for the browser itself in the phone’s Settings.'
+  const phoneToo = (name: string) => ` If it is allowed there, allow the camera for ${name} itself in the phone’s Settings, under Apps.`
   if (standalone && phone === 'android') {
-    return `Camera access is off for Carmanah Maps. Open the browser it was added from, then its Settings, then Site settings, then Camera, and allow this site.${browserToo} Then try again.`
+    return browser === 'Chrome'
+      ? `Camera access is off for Carmanah Maps. Open Chrome, then its Settings, then Site settings, then Camera, and allow this site.${phoneToo('Chrome')} Then try again.`
+      : `Camera access is off for Carmanah Maps. Open the browser it was added from and look in its settings for this site’s camera permission; allow it.${phoneToo(browser ?? 'that browser')} Then try again.`
   }
   if (standalone) {
     // Installed on a computer: Chrome keeps Site settings under Privacy and security.
     return 'Camera access is off for Carmanah Maps. Open the browser it was installed from, then its Settings, then Privacy and security, then Site settings, then Camera, and allow this site. Then try again.'
   }
-  if (apple) {
-    return `Camera access is off for this site. Tap the button beside the web address, then Website Settings, then Camera: Allow. If it is allowed there, open ${safariCamera}. Then try again.`
+  if (apple && (browser === 'Safari' || browser === null)) {
+    // Safari (or a page inside another app): Safari's Website Settings, then its own switch.
+    return `Camera access is off for this site. Tap the button beside the web address, then Website Settings, then Camera: Allow. If it is allowed there, open ${appleSwitch('Safari')}, and choose Ask or Allow. Then try again.`
+  }
+  if (apple && browser) {
+    return `Camera access is off for this site. Look for this site’s settings by the web address in ${browser} and allow the camera. If it is allowed there, open ${appleSwitch(browser)}, and turn it on. Then try again.`
+  }
+  if (phone === 'android' && browser === 'Chrome') {
+    return `Camera access is off for this site. Tap the button to the left of the web address, then Permissions, then Camera: Allow.${phoneToo('Chrome')} Then try again.`
   }
   if (phone === 'android') {
-    return `Camera access is off for this site. Tap the button to the left of the web address, then Permissions, then Camera: Allow.${browserToo} Then try again.`
+    return `Camera access is off for this site. Look for this site’s settings by the web address in ${browser ?? 'the browser'} and allow the camera.${phoneToo(browser ?? 'the browser')} Then try again.`
   }
   return 'Camera access is off for this site. Click the button beside the web address and allow the camera. Then try again.'
 }

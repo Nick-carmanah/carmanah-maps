@@ -324,16 +324,26 @@ differ by platform (`src/lib/import-accept.ts`, `test/import-accept.test.ts`):
     (Privacy on iOS 15), then Camera, then Carmanah;
   - crew app on Android: Settings, Apps, Carmanah, Permissions, Camera, as
     for location;
-  - in a browser tab: on an iPhone or iPad, the button beside the web
-    address, then Website Settings, then Camera (and Safari's own setting:
-    Settings, then Safari, or on iOS 18 and later Apps, then Safari, then
-    Camera); on Android, the button to the left of the web address, then
-    Permissions, then Camera (and the browser's own permission in the
-    phone's Settings); on a computer, the button beside the web address;
+  - in a browser tab: in Safari on an iPhone or iPad, the button beside the
+    web address, then Website Settings, then Camera (and Safari's own
+    setting: Settings, then Safari, or on iOS 18 and later Apps, then
+    Safari, then Camera); in Chrome, Firefox or Edge there (told apart by
+    CriOS, FxiOS, EdgiOS), what to look for by the web address in that
+    browser, then its own switch, said the same two ways; in Chrome on
+    Android, the button to the left of the web address, then Permissions,
+    then Camera (and Chrome's own permission in the phone's Settings); in
+    Samsung Internet, Firefox or Edge on Android, or a browser not told
+    apart, what to look for, in plain words; on a computer, the button
+    beside the web address;
   - added to the home screen or installed, where there is no address bar:
-    on an iPhone or iPad, Safari's own setting; on Android, the browser's
-    Settings, then Site settings, then Camera; on a computer, the browser's
-    Settings, then Privacy and security, then Site settings.
+    on an iPhone or iPad, where to look for Safari's camera setting (not
+    checked on every iOS); in Chrome on Android, its Settings, then Site
+    settings, then Camera; in another Android browser, what to look for; on
+    a computer, the browser's Settings, then Privacy and security, then
+    Site settings.
+  Paths known to hold (the crew app on each phone, Chrome on Android,
+  Safari's own switch before and after iOS 18, a site installed on a
+  computer) are said as steps; the others as what to look for.
 - Not yet verified on a real iPhone, or inside the Capacitor app on either
   platform.
 
