@@ -162,7 +162,8 @@ export interface CameraPlace {
   embedded: boolean
   /** Opened from the home screen (display-mode: standalone): no address bar to tap. */
   standalone: boolean
-  phone: 'ios' | 'android' | null
+  /** An iPad that asks for desktop sites says it is a Mac: told apart by its touch points. */
+  phone: 'iphone' | 'ipad' | 'android' | null
 }
 
 /** This page's place: the build, the phone, and how the page was opened. */
@@ -170,38 +171,55 @@ export function cameraPlace(): CameraPlace {
   const nav = typeof navigator === 'undefined' ? null : (navigator as Navigator & { standalone?: boolean })
   const standalone =
     (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches) || nav?.standalone === true
+  const userAgent = nav?.userAgent ?? ''
+  const kind = nav ? phoneKind({ userAgent, maxTouchPoints: nav.maxTouchPoints }) : null
+  const ipad = /\biPad\b/.test(userAgent) || /\bMacintosh\b/.test(userAgent)
   return {
     embedded: EMBEDDED,
     standalone,
-    phone: nav ? phoneKind({ userAgent: nav.userAgent ?? '', maxTouchPoints: nav.maxTouchPoints }) : null,
+    phone: kind === 'ios' ? (ipad ? 'ipad' : 'iphone') : kind,
   }
 }
 
 /**
  * The camera was refused: where to turn it back on. A browser stops asking
- * once refused, so the switch has to be named: the crew app's in the phone's
- * Settings (as for location, src/lib/location-help.ts); on the website, the
- * browser's setting for the site, and the browser's own in the phone's
- * Settings when the phone has stopped asking it.
+ * once refused, so the switch has to be named (as for location,
+ * src/lib/location-help.ts): the crew app's in the phone's Settings; on the
+ * website, the browser's setting for the site, and the browser's own in the
+ * phone's Settings when the phone has stopped asking it. iPhone and iPad
+ * paths hold from iOS 15 on: iOS 18 moved apps under Settings, then Apps, so
+ * the crew app goes by Privacy & Security, which both have, and Safari's
+ * setting is said both ways.
  */
 export function cameraOffMessage({ embedded, standalone, phone }: CameraPlace): string {
-  if (embedded && phone === 'ios') {
-    return 'Camera access is off. Open the iPhone’s Settings, then Carmanah, and turn on Camera. Then try again.'
+  const apple = phone === 'iphone' ? 'iPhone' : phone === 'ipad' ? 'iPad' : null
+  // Safari's own camera setting, from iOS 15 to iOS 18 and later.
+  const safariCamera = `the ${apple}’s Settings, then Safari (on iOS 18 and later: Apps, then Safari), then Camera, and choose Ask or Allow`
+  if (embedded && apple) {
+    return `Camera access is off. Open the ${apple}’s Settings, then Privacy & Security (Privacy on iOS 15), then Camera, and turn on Carmanah. Then try again.`
   }
   if (embedded) {
     return 'Camera access is off. Open the phone’s Settings, then Apps, then Carmanah, then Permissions, then Camera, and choose Allow only while using the app. Then try again.'
   }
-  const browserToo = phone ? ' If it is allowed there, allow the camera for the browser itself in the phone’s Settings.' : ''
-  if (standalone && phone === 'ios') {
+  if (standalone && apple) {
     // A web app on the home screen uses Safari's camera setting.
-    return 'Camera access is off. Open the iPhone’s Settings, then Safari, then Camera, and choose Ask or Allow. Then try again.'
+    return `Camera access is off. Open ${safariCamera}. Then try again.`
   }
-  if (standalone) {
+  const browserToo = ' If it is allowed there, allow the camera for the browser itself in the phone’s Settings.'
+  if (standalone && phone === 'android') {
     return `Camera access is off for Carmanah Maps. Open the browser it was added from, then its Settings, then Site settings, then Camera, and allow this site.${browserToo} Then try again.`
   }
-  return phone
-    ? `Camera access is off for this site. Tap the button beside the web address and allow the camera.${browserToo} Then try again.`
-    : 'Camera access is off for this site. Click the button beside the web address and allow the camera. Then try again.'
+  if (standalone) {
+    // Installed on a computer: Chrome keeps Site settings under Privacy and security.
+    return 'Camera access is off for Carmanah Maps. Open the browser it was installed from, then its Settings, then Privacy and security, then Site settings, then Camera, and allow this site. Then try again.'
+  }
+  if (apple) {
+    return `Camera access is off for this site. Tap the button beside the web address, then Website Settings, then Camera: Allow. If it is allowed there, open ${safariCamera}. Then try again.`
+  }
+  if (phone === 'android') {
+    return `Camera access is off for this site. Tap the button to the left of the web address, then Permissions, then Camera: Allow.${browserToo} Then try again.`
+  }
+  return 'Camera access is off for this site. Click the button beside the web address and allow the camera. Then try again.'
 }
 
 /** What to tell someone when the camera won't start. */

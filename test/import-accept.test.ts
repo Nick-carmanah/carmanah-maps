@@ -54,19 +54,19 @@ describe('importAccept', () => {
 
   it('adds application/octet-stream on iPhone, so the Files picker stops greying out map files', () => {
     for (const ua of [UA.iphoneSafari, UA.iphoneCapacitor, UA.iphoneChrome, UA.iphoneFirefox, UA.ipod]) {
-      expect(importAccept({ userAgent: ua, maxTouchPoints: 5 }), ua).toBe(IOS)
+      expect(importAccept({ userAgent: ua, maxTouchPoints: 5 , embedded: false }), ua).toBe(IOS)
     }
   })
 
   it('does the same on iPad, whether it says iPad or says it is a Mac', () => {
-    expect(importAccept({ userAgent: UA.ipadMobileSite, maxTouchPoints: 5 })).toBe(IOS)
-    expect(importAccept({ userAgent: UA.macSafari, maxTouchPoints: 5 })).toBe(IOS)
-    expect(importAccept({ userAgent: UA.ipadCapacitorDesktop, maxTouchPoints: 5 })).toBe(IOS)
+    expect(importAccept({ userAgent: UA.ipadMobileSite, maxTouchPoints: 5 , embedded: false })).toBe(IOS)
+    expect(importAccept({ userAgent: UA.macSafari, maxTouchPoints: 5 , embedded: false })).toBe(IOS)
+    expect(importAccept({ userAgent: UA.ipadCapacitorDesktop, maxTouchPoints: 5 , embedded: false })).toBe(IOS)
   })
 
   it('in an Android browser: broad types, then the extensions', () => {
     for (const ua of [UA.androidChrome, UA.androidTablet, UA.androidFirefox, UA.samsungInternet]) {
-      expect(importAccept({ userAgent: ua, maxTouchPoints: 5 }), ua).toBe(`application/*,text/*,${IMPORT_EXTENSIONS}`)
+      expect(importAccept({ userAgent: ua, maxTouchPoints: 5 , embedded: false }), ua).toBe(`application/*,text/*,${IMPORT_EXTENSIONS}`)
       expect(importAccept({ userAgent: ua, maxTouchPoints: 5, embedded: false }), ua).toBe(`application/*,text/*,${IMPORT_EXTENSIONS}`)
     }
   })
@@ -83,7 +83,7 @@ describe('importAccept', () => {
   })
 
   describe('Android browsers: the picker opens without asking for the camera, and every map file can be picked', () => {
-    const accept = importAccept({ userAgent: UA.androidChrome, maxTouchPoints: 5 })!.split(',')
+    const accept = importAccept({ userAgent: UA.androidChrome, maxTouchPoints: 5 , embedded: false })!.split(',')
     const types = accept.filter((t) => t.includes('/'))
 
     it('names no picture, sound or video type, so Chrome does not ask for the camera first', () => {
@@ -125,19 +125,19 @@ describe('importAccept', () => {
   })
 
   it('keeps the plain extension list on a computer, a real Mac included', () => {
-    expect(importAccept({ userAgent: UA.macSafari, maxTouchPoints: 0 })).toBe(IMPORT_EXTENSIONS)
-    expect(importAccept({ userAgent: UA.macSafari })).toBe(IMPORT_EXTENSIONS)
-    expect(importAccept({ userAgent: UA.macChrome, maxTouchPoints: 0 })).toBe(IMPORT_EXTENSIONS)
+    expect(importAccept({ userAgent: UA.macSafari, maxTouchPoints: 0 , embedded: false })).toBe(IMPORT_EXTENSIONS)
+    expect(importAccept({ userAgent: UA.macSafari , embedded: false })).toBe(IMPORT_EXTENSIONS)
+    expect(importAccept({ userAgent: UA.macChrome, maxTouchPoints: 0 , embedded: false })).toBe(IMPORT_EXTENSIONS)
     // A Mac reports at most one touch point (a trackpad, in some browsers).
-    expect(importAccept({ userAgent: UA.macChrome, maxTouchPoints: 1 })).toBe(IMPORT_EXTENSIONS)
+    expect(importAccept({ userAgent: UA.macChrome, maxTouchPoints: 1 , embedded: false })).toBe(IMPORT_EXTENSIONS)
     for (const ua of [UA.windowsChrome, UA.windowsFirefox, UA.linuxChrome]) {
       // A Windows or Linux touch screen is still a computer.
-      expect(importAccept({ userAgent: ua, maxTouchPoints: 10 }), ua).toBe(IMPORT_EXTENSIONS)
+      expect(importAccept({ userAgent: ua, maxTouchPoints: 10 , embedded: false }), ua).toBe(IMPORT_EXTENSIONS)
     }
   })
 
-  it('takes navigator as it is', () => {
+  it('takes navigator as it is, with whether it is the crew app', () => {
     const nav = { userAgent: UA.iphoneCapacitor, maxTouchPoints: 5, language: 'en-CA' }
-    expect(importAccept(nav)).toBe(IOS)
+    expect(importAccept({ ...nav, embedded: true })).toBe(IOS)
   })
 })

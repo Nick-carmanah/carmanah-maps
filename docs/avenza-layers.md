@@ -318,13 +318,22 @@ differ by platform (`src/lib/import-accept.ts`, `test/import-accept.test.ts`):
   check on a real phone, in a browser and in the crew app: a `.kml` and a
   `.kmz` from Google Drive and from a messaging app.
 - **The camera refused.** The scanner's message says where the switch is
-  (`cameraOffMessage`, src/lib/qr/scan.ts): in a browser tab, the button
-  beside the web address (and the browser's own camera permission in the
-  phone's Settings, once the phone has stopped asking); added to the home
-  screen, where there is no address bar, the browser's Site settings (on an
-  iPhone, Settings, then Safari, then Camera); in the crew app, the phone's
-  Settings under Carmanah (on Android: Apps, Carmanah, Permissions, as for
-  location).
+  (`cameraOffMessage`, src/lib/qr/scan.ts), for iOS 15 on (iOS 18 moved
+  apps under Settings, then Apps), naming an iPad as an iPad:
+  - crew app on an iPhone or iPad: Settings, then Privacy & Security
+    (Privacy on iOS 15), then Camera, then Carmanah;
+  - crew app on Android: Settings, Apps, Carmanah, Permissions, Camera, as
+    for location;
+  - in a browser tab: on an iPhone or iPad, the button beside the web
+    address, then Website Settings, then Camera (and Safari's own setting:
+    Settings, then Safari, or on iOS 18 and later Apps, then Safari, then
+    Camera); on Android, the button to the left of the web address, then
+    Permissions, then Camera (and the browser's own permission in the
+    phone's Settings); on a computer, the button beside the web address;
+  - added to the home screen or installed, where there is no address bar:
+    on an iPhone or iPad, Safari's own setting; on Android, the browser's
+    Settings, then Site settings, then Camera; on a computer, the browser's
+    Settings, then Privacy and security, then Site settings.
 - Not yet verified on a real iPhone, or inside the Capacitor app on either
   platform.
 

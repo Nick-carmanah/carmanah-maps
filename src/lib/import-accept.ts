@@ -43,8 +43,12 @@ export interface PickerPlatform {
   userAgent: string
   /** `navigator.maxTouchPoints`: tells an iPad (which says it is a Mac) from a Mac. */
   maxTouchPoints?: number
-  /** In the crew app (src/lib/embedded.ts), not a browser. */
-  embedded?: boolean
+}
+
+/** Where the import picker opens: the crew app's web view or a browser. */
+export interface ImportPlatform extends PickerPlatform {
+  /** In the crew app (src/lib/embedded.ts), not a browser. Required: the crew app on Android must not get a type filter. */
+  embedded: boolean
 }
 
 /** Which phone or tablet this is, or null for a computer. */
@@ -56,7 +60,7 @@ export function phoneKind({ userAgent, maxTouchPoints = 0 }: PickerPlatform): 'i
 }
 
 /** `accept` for the import `<input type="file">`; undefined = leave the attribute off. */
-export function importAccept(platform: PickerPlatform): string | undefined {
+export function importAccept(platform: ImportPlatform): string | undefined {
   const phone = phoneKind(platform)
   if (phone === 'android') return platform.embedded ? undefined : `${ANDROID_TYPES},${IMPORT_EXTENSIONS}`
   return phone === 'ios' ? `${IMPORT_EXTENSIONS},application/octet-stream` : IMPORT_EXTENSIONS
