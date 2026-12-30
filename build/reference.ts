@@ -8,11 +8,12 @@
  *
  *  - The committed packs (public/reference/index.json and the files it
  *    lists: the medical centres) are in every build, website and crew app.
- *  - Private packs live in public/reference/local/, which is not in the
- *    repo. Only the crew app's build (`npm run build:embedded`) on a machine
- *    that has that folder ships them. The website is public, so its build
- *    never does: the folder is taken out of its output even when the machine
- *    has it. The dev server shows them, so a pack can be looked at first.
+ *  - public/reference/local/, which is not in the repo, is for trying a
+ *    pack on your own machine: the dev server shows it, and no build ships
+ *    it. Anything in a build can be read by anyone who gets the build, so
+ *    the folder is taken out of the output of both builds (website and crew
+ *    app) even when the machine has it, and neither build's list of index
+ *    files names it.
  *  - The synthetic sample pack (invented places, for tests) is only in a
  *    dev server or build started with REFERENCE_SAMPLE=1.
  *  - It tells the app which index files this build has
@@ -22,7 +23,6 @@
 import { existsSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { Plugin, ResolvedConfig } from 'vite'
-import { EMBEDDED_MODE } from './embedded'
 
 /** Folder under public/ (and under the build's base path). */
 export const REFERENCE_DIR = 'reference'
@@ -43,9 +43,9 @@ export function sampleWanted(env: NodeJS.ProcessEnv = process.env): boolean {
   return env[SAMPLE_ENV] === '1'
 }
 
-/** Private packs: the dev server shows them; of the builds, only the crew app's ships them. */
-export function localWanted(command: 'serve' | 'build', mode: string): boolean {
-  return command === 'serve' || mode === EMBEDDED_MODE
+/** The local folder: the dev server shows it; no build ships it, whatever its mode. */
+export function localWanted(command: 'serve' | 'build'): boolean {
+  return command === 'serve'
 }
 
 /** The index files this build has under `<publicDir>/reference/`, in merge order. */
@@ -68,8 +68,8 @@ export function referencePacks(): Plugin {
   let withSample = false
   return {
     name: 'carmanah-reference-packs',
-    config(userConfig, { command, mode }) {
-      withLocal = localWanted(command, mode)
+    config(userConfig, { command }) {
+      withLocal = localWanted(command)
       withSample = sampleWanted()
       const root = resolve(userConfig.root ?? process.cwd())
       const publicDir = resolve(root, typeof userConfig.publicDir === 'string' ? userConfig.publicDir : 'public')

@@ -4,11 +4,11 @@
  * under public/reference/ must be valid, list every pack file beside it, and
  * every pack must load. That covers the committed index (the medical centre
  * packs), the synthetic sample, and public/reference/local/ when this
- * machine has one, so private packs that aren't in the repo are checked
- * where they live, by `npm test`, before a build ships them.
+ * machine has one, so a pack being tried there (not in the repo, and in no
+ * build) is checked where it lives, by `npm test`, as the dev server shows it.
  *
- * Also: what the committed medical centre packs are, and that the private
- * local folder can't be committed by accident.
+ * Also: what the committed medical centre packs are, and that the local
+ * folder can't be committed by accident.
  */
 // The storage module opens IndexedDB on import; tests use an in-memory one.
 import 'fake-indexeddb/auto'

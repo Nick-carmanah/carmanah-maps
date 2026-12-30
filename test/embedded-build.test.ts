@@ -9,10 +9,12 @@
  *
  * Runs a real `vite build --mode embedded` into a temporary folder. The
  * built-in layers' packs are checked in the same build (last block), so the
- * tests make one crew app build between them.
+ * tests make one crew app build between them. It is built from a temporary
+ * copy of public/ that never has this machine's own public/reference/local/
+ * and has a made-up pack there instead, which the build must leave out.
  */
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { build, parseAst } from 'vite'
@@ -32,7 +34,7 @@ import { sampleWanted } from '../build/reference'
 import { browserCheckScript } from '../build/browser-check'
 import { themeBootScript } from '../build/theme-boot'
 import { GLYPH_RANGES, MAP_FONTSTACKS, MAP_STYLE } from '../src/map/basemap'
-import { COMMITTED, expectMedicalPacks } from './helpers/reference-build'
+import { addMadeUpLocalPack, COMMITTED, expectMedicalPacks, localTraces } from './helpers/reference-build'
 import { SHARING_MARKS, STANDIN_MARKS } from '../build/crew-share-dev'
 import { CREW_SCRIPT } from '../src/lib/crew/bridge'
 import { contentSecurityPolicy, hostSettings, policyDirectives, policyOf } from '../build/csp'
@@ -55,6 +57,7 @@ function walk(dir: string, rel = ''): string[] {
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 
 let out: string
+let publicDir: string
 let manifest: PrecacheManifest
 let files: string[]
 let html: string
@@ -62,11 +65,18 @@ let scripts: string
 
 beforeAll(async () => {
   out = mkdtempSync(join(tmpdir(), 'carmanah-embedded-'))
+  publicDir = mkdtempSync(join(tmpdir(), 'carmanah-embedded-public-'))
+  cpSync(join(ROOT, 'public'), publicDir, {
+    recursive: true,
+    filter: (src) => !src.startsWith(join(ROOT, 'public/reference/local')),
+  })
+  addMadeUpLocalPack(publicDir)
   await build({
     root: ROOT,
     configFile: resolve(ROOT, 'vite.config.ts'),
     mode: EMBEDDED_MODE,
     logLevel: 'error',
+    publicDir,
     build: { outDir: out, emptyOutDir: true },
   })
   manifest = JSON.parse(readFileSync(join(out, MANIFEST_NAME), 'utf8'))
@@ -80,6 +90,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   if (out) rmSync(out, { recursive: true, force: true })
+  if (publicDir) rmSync(publicDir, { recursive: true, force: true })
 })
 
 describe('precache-manifest.json', () => {
@@ -330,9 +341,20 @@ describe('built-in layers in the crew app build', () => {
       expect(entry?.url, file).toBe(`${EMBEDDED_BASE}${file}`)
       expect(entry?.bytes, file).toBe(statSync(join(out, file)).size)
     }
-    // Anything else under reference/ (private packs of the machine that built
-    // it, in public/reference/local/) is listed too: nothing ships unlisted.
+    // Anything else under reference/ (the sample, when asked for) is listed too: nothing ships unlisted.
     expect(listed().map((f) => f.path).sort()).toEqual(files.filter((f) => f.startsWith('reference/')).sort())
+  })
+
+  it('ships nothing of public/reference/local/, though the folder it was built from has a pack there', () => {
+    expect(existsSync(join(publicDir, 'reference/local/index.json'))).toBe(true)
+    expect(files.filter((f) => f.startsWith('reference/local'))).toEqual([])
+    expect(manifest.files.filter((f) => f.path.includes('local/'))).toEqual([])
+    // The app is told of exactly the index files this build has: never local/index.json.
+    const indexes = sampleWanted() ? ['index.json', 'sample/index.json'] : ['index.json']
+    expect(scripts.includes(JSON.stringify(indexes))).toBe(true)
+    expect(scripts.includes('local/index.json')).toBe(false)
+    // Nor any name or pin from it, in any file: the page, the scripts, the manifest, the notices.
+    expect(localTraces(out)).toEqual([])
   })
 
   it('finds every pack under /maps/ with the app’s own loader, unchanged', async () => {
