@@ -25,8 +25,11 @@ const LOCATE_TITLE: Record<LocateState, string> = {
   blocked: 'Location is turned off. Tap to see how to turn it on',
 }
 
-/** 'lost' once a position has come this visit: "now", as MapView's note says, not "yet". */
-const LOST_AFTER_A_FIX = 'No GPS position now. Tap to stop looking'
+/** No fix, once a position has come this visit: "now", as MapView's note says; before any, "yet". */
+const NO_FIX_TITLE = {
+  now: 'No GPS position now. Tap to stop looking',
+  yet: 'No GPS position yet. Tap to stop looking',
+}
 
 /** 3D: hills raised, and the map tilted so they can be seen. */
 const TERRAIN = { source: 'terrain', exaggeration: 1.3 }
@@ -146,7 +149,7 @@ export default function MapButtons({
         <MapButton
           name="locate"
           label={LOCATE_LABEL[locate]}
-          title={locate === 'lost' && locateHadFix(map) ? LOST_AFTER_A_FIX : LOCATE_TITLE[locate]}
+          title={locate === 'lost' || locate === 'lost-away' ? NO_FIX_TITLE[locateHadFix(map) ? 'now' : 'yet'] : LOCATE_TITLE[locate]}
           // Finding looks the same, whether or not the map will come to you.
           state={locate === 'waiting-away' ? 'waiting' : locate}
           pressed={locate === 'following'}

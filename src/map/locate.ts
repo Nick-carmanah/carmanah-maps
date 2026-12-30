@@ -114,6 +114,8 @@ interface Following {
   point(): FollowPoint
   /** Take following up again from there: no flight, the zoom as it was. */
   resume(at: FollowPoint): void
+  /** How many times following has moved the map to you (its flight, or a jump to a fix). */
+  moves(): number
 }
 
 function followWithoutZooming(control: GeolocateControl, map: MlMap): Following {
@@ -147,13 +149,17 @@ function followWithoutZooming(control: GeolocateControl, map: MlMap): Following 
       { ...control.options.fitBoundsOptions, bearing: map.getBearing() },
     )?.zoom
   }
+  /** Times this has moved the map to you. */
+  let moves = 0
   control._updateCamera = (position) => {
     if (starting) {
       starting = false
       zoomYours = false
+      moves++
       return flyTo(position)
     }
     if (map.isMoving()) return
+    moves++
     const closer = zoomYours ? undefined : zoomFor(position)
     const zoom = closer !== undefined && closer > map.getZoom() + CLOSER ? { zoom: closer } : {}
     // Marked as the control's own move, so it keeps following.
@@ -166,6 +172,7 @@ function followWithoutZooming(control: GeolocateControl, map: MlMap): Following 
       starting = at.starting
       zoomYours = at.zoomYours
     },
+    moves: () => moves,
   }
 }
 
@@ -307,16 +314,14 @@ export function tapLocate(map: MlMap): void {
   }
 }
 
-/** Is Locate on (finding you, following, or showing you with the map moved away)? Off and refused aren't. */
-export function locateIsOn(map: MlMap): boolean {
-  const state = follows.get(map)?.control._watchState
-  return state !== undefined && state !== 'OFF'
-}
-
-/** Is Locate on with a position: following you, or showing you with the map moved away? */
-export function locateHasFix(map: MlMap): boolean {
-  const state = follows.get(map)?.control._watchState
-  return state === 'ACTIVE_LOCK' || state === 'BACKGROUND'
+/**
+ * How many times Locate has moved the map to you (a tap's flight, or
+ * following's jump to a fix). Compared with an earlier count, it says
+ * whether Locate has brought the map to you since: what Go to's sheet asks
+ * after a tap on Locate (go-to-view.ts).
+ */
+export function locateMoves(map: MlMap): number {
+  return follows.get(map)?.following.moves() ?? 0
 }
 
 /**

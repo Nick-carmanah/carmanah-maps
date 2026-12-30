@@ -182,15 +182,16 @@ vi.mock('maplibre-gl', () => {
   return { default: lib, ...lib }
 })
 
-const locate = vi.hoisted(() => ({ stopped: true, on: true }))
+const locate = vi.hoisted(() => ({ stopped: true, moves: 0, tapMoves: 0 }))
 vi.mock('../src/map/locate', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/map/locate')>()
   return {
     ...real,
     stopFollowing: vi.fn(() => locate.stopped),
     followAgain: vi.fn(),
-    tapLocate: vi.fn(),
-    locateIsOn: vi.fn(() => locate.on),
+    // A tap that brings the map to you moves it: locate.tapMoves times.
+    tapLocate: vi.fn(() => void (locate.moves += locate.tapMoves)),
+    locateMoves: vi.fn(() => locate.moves),
     showBounds: vi.fn(real.showBounds),
   }
 })
@@ -238,7 +239,8 @@ beforeEach(() => {
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
   locate.stopped = true
-  locate.on = true
+  locate.moves = 0
+  locate.tapMoves = 1
   vi.mocked(stopFollowing).mockClear()
   vi.mocked(followAgain).mockClear()
   vi.mocked(tapLocate).mockClear()
@@ -321,11 +323,11 @@ describe('MapView: Go to’s preview and Locate', () => {
     expect(fits).toEqual([{ geolocateSource: true }, undefined])
   })
 
-  it('a tap on Locate that turned it off (stop looking) while the preview is up: Close puts the view back', async () => {
+  it('a tap on Locate that didn’t bring the map to you (it stopped looking) while the preview is up: Close puts the view back', async () => {
+    locate.tapMoves = 0
     const map = render({ openSearchNonce: 1 })
     await preview(map)
     act(() => void host.querySelector<HTMLButtonElement>('[data-ctl=locate]')!.click())
-    locate.on = false
     map.moves = []
     act(() => void button('Close').click())
     expect(map.moves).toEqual([['jumpTo', { center: { lng: -122, lat: 54.1 }, zoom: 12 }]])
