@@ -27,14 +27,19 @@ feature's read view.
 
 A line or a recorded track opens from beside it too, not only from its few
 drawn pixels: a tap within 22 px of its drawn edge (a 44 px finger touching
-it) opens it. Not when the finger is right on something else that opens (a
-pin, a fire's point, a heat mark, another line), nor when a heat mark is
-beside the finger, nor when the finger touches a pin, a built-in pin, a
-crew-mate's mark (a danger tree among them) or a fire's point: those taps
-open what they did before. Of two lines beside the finger the nearer opens.
-Inside one of your areas the area still opens, except beside a line drawn
-inside it; another area's edge never takes a tap from inside one of yours.
-The whole rule is at the top of `src/map/tap-target.ts`.
+it) opens it. That counts for everything of your own drawn as a line,
+imported lines, tracks and areas' edges included, and for crew-mates' shared
+tracks. Something right under the finger still wins (a pin, a fire's point
+or its drawn perimeter, a heat mark, another line), and beside the finger a
+heat mark comes first, then a pin within 20 px (yours, a built-in one, a
+crew-mate's mark, a danger tree among them, a fire's point), then the
+nearest line: a danger tree marked beside your track opens before the
+track. Of two lines beside the finger the nearer opens, yours on a tie.
+Inside one of your areas the area still opens, except beside a line nearer
+than the area's edge; another area's edge never takes a tap from inside one
+of yours. A double tap to zoom beside a line opens it on the first tap, as a
+double tap right on a pin or line always has. The whole rule is at the top
+of `src/map/tap-target.ts`.
 
 ## The read view (`src/components/FeatureReadView.tsx`)
 

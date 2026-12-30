@@ -1,5 +1,6 @@
 import type { Geometry, Position } from 'geojson'
 import { DEFAULT_LINE_WIDTH } from '../lib/features'
+import { CREW_TRACK_WIDTH } from './crew-layer'
 
 /**
  * Which of the things under a tap on the map opens.
@@ -28,52 +29,49 @@ import { DEFAULT_LINE_WIDTH } from '../lib/features'
  * steal taps. Anything else on the map (the base map, opened GeoPDFs, the
  * grid, the track being recorded) is not something a tap opens.
  *
- * A finger in a glove is wide and the small things are thin, so a tap near
- * one counts too (pickTap):
+ * A finger in a glove is wide and the small things are small, so a tap near
+ * one counts too (pickTap). Around the finger the map looks (MapView,
+ * tap-near.ts) for:
  *
- *  - a heat mark (3 to 6 px across zoomed out, or a square up close) within
- *    14 px of the finger, in a square around it (HEAT_TAP_SLOP_PX),
- *  - one of the person's own lines, a saved track included, or the drawn
- *    edge of one of their areas, within LINE_REACH_PX (22 px) of its drawn
- *    edge: a finger taken as 44 px across, Apple's and Android's smallest
- *    touch target, touches it. Measured from the edge, not the middle, so a
- *    wide line reaches as far past its edge as a thin one.
+ *  - heat marks (3 to 6 px across zoomed out, or a square up close) in a
+ *    square 14 px each way (HEAT_TAP_SLOP_PX),
+ *  - pins in a square PIN_REACH_PX (20 px) each way, the same reach as when
+ *    planning a route (useNavTools): the person's own pins (imported ones
+ *    too), built-in pins, crew-mates' marks (danger trees among them), a
+ *    fire's point; and the safe tree shown beside a pin,
+ *  - lines within LINE_REACH_PX (22 px) of their drawn edge: the person's
+ *    own lines and saved tracks (imported ones too: everything of theirs is
+ *    drawn by `uf-line`), the drawn edges of their areas, and crew-mates'
+ *    tracks. 22 px is half a finger taken as 44 px across, Apple's and
+ *    Android's smallest touch target, so the finger touches the line.
+ *    Measured from the drawn edge, not the middle, so a wide line reaches as
+ *    far past its edge as a thin one.
  *
  * Something right under the finger wins over anything near it, by the order
  * above, when it is itself something a finger aims at: a pin, a built-in pin
  * or crew mark, a fire's point, a heat mark, one of the person's own lines or
- * an area's drawn edge, a crew-mate's drawn track. Only these give way to
- * something near (GIVES_WAY_TO_NEAR):
+ * an area's drawn edge, a crew-mate's drawn track. Otherwise (nothing, or
+ * only one of the big things below under the finger), of what is near:
  *
- *  - the inside of one of the person's areas: tracks and lines are often
- *    drawn inside the crew's own areas, and would otherwise open only right
- *    on the line. The area still opens from anywhere else inside it, and from
- *    near its own edge: an area's edge (its own or a neighbour's sharing it)
- *    never takes a tap from inside one of the person's areas, the area under
- *    the finger opens. So a line outside the area takes a tap from inside it
- *    only if its drawn edge is nearer the finger than the area's own edge.
- *  - a fire's perimeter, inside or on its drawn edge: most heat, and most of
- *    a crew's lines and tracks, lie inside it or along it; the fire opens
- *    from its point, or anywhere in it away from them.
- *  - the wide unseen band around a crew-mate's track (`crew-hit`), itself a
- *    near hit: so the person's own line near the finger opens before a
- *    crew-mate's (5 before 6) when neither is right under it. A finger on the
- *    crew-mate's drawn line finds the line, and that wins as any exact hit
- *    does. Without the Crew layer there is no band, and nothing else changes.
- *
- * Then, of what is near the finger:
- *
- *  1. a heat mark opens first, the nearest of them, as it did before lines
- *     had a reach: a line beside it never takes its tap, even if nearer;
- *  2. a line's reach is off while anything small that a finger aims at is
- *     within the finger's 44 px (isSmallTarget): one of the person's pins, a
- *     built-in pin, a crew-mate's mark (a danger tree among them), the safe
- *     tree shown beside a pin, a fire's point. A finger that just misses one
- *     of those opens what it did before (nothing, or the area or fire under
- *     it), never the line beside it; right on the line, the line opens.
- *  3. otherwise the nearest of the person's own lines within reach (to its
- *     drawn edge): of two lines close together, the nearer one. A tap just
- *     outside an area's edge opens the area.
+ *  1. a heat mark, the nearest, as before lines and pins had a reach. Every
+ *     big thing gives way to it (GIVES_WAY_TO_HEAT): the inside of one of
+ *     the person's areas, a fire's perimeter (inside or on its drawn line),
+ *     and the unseen band round a crew-mate's track (`crew-hit`);
+ *  2. right on a fire's drawn perimeter line, the fire: only heat takes that
+ *     tap. Its inside, an area's inside and the crew band give way to what
+ *     follows (GIVES_WAY_TO_REACH);
+ *  3. a pin, the nearest: a danger tree marked beside a track is never
+ *     harder to open than the track. The safe tree beside a pin opens
+ *     nothing itself, but no line takes a tap meant for it either;
+ *  4. a line, the nearest (own first on a tie): of two lines close together
+ *     the nearer, so a crew-mate's track the finger is nearly on opens before
+ *     one of the person's own lines further off, as two people walking
+ *     together leave parallel tracks. A tap just outside an area's edge
+ *     opens the area. From inside one of the person's areas, an area's edge
+ *     (its own, or a neighbour's sharing it) is not a choice: the area under
+ *     the finger opens unless a line is nearer than that edge, so a track
+ *     drawn inside the area opens from beside it, while a road just outside
+ *     a small area never takes a tap from inside it.
  *
  * When nothing is near, what is under the finger opens (an area's inside, a
  * fire, a crew track), else nothing. Measuring and dropping a pin take the
@@ -85,7 +83,7 @@ import { DEFAULT_LINE_WIDTH } from '../lib/features'
 export function tapRank(layerId: string): number | null {
   if (layerId.endsWith('-label')) return null
   // The small safe tree beside the person's own pin only says what the crew's list says: a tap opens the pin under it.
-  if (layerId === 'crew-own-safe') return null
+  if (layerId === SAFE_TREE_LAYER) return null
   if (layerId === 'uf-pts' || layerId === 'uf-sym') return 1
   if (layerId.startsWith('ref-') || layerId.startsWith('crew-mark-')) return 2
   if (layerId === 'live-pts') return 3
@@ -112,23 +110,45 @@ export function opensFeature(layerId: string): boolean {
   return tapKind(layerId) === 'feature'
 }
 
-/** Half of a 44 px finger: one of the person's own lines opens when the finger is this close to its drawn edge. */
+/** Half of a 44 px finger: a line opens when the finger is this close to its drawn edge. */
 export const LINE_REACH_PX = 22
-/** The person's own lines and their areas' drawn edges (MapView): the layer a tap near a line looks in. */
+/** How far round the finger a pin is looked for: a square this far each way (and when planning a route, useNavTools). */
+export const PIN_REACH_PX = 20
+/** The person's own lines and their areas' drawn edges (MapView): the layer a tap near one of their lines looks in. */
 export const OWN_LINE_LAYER = 'uf-line'
+/** A crew-mate's track, its widest drawn part (crew-layer.ts): the layer a tap near a crew track looks in. */
+export const CREW_TRACK_LAYER = 'crew-casing'
 const AREA_INSIDE_LAYER = 'uf-fill'
 const CREW_NEAR_LAYER = 'crew-hit'
+const SAFE_TREE_LAYER = 'crew-own-safe'
 
 /**
- * Under the finger, these give way to something near it (the header): the
- * inside of one of the person's own areas, a fire's perimeter (inside or
- * edge), and the wide unseen band around a crew-mate's track (`crew-hit`,
- * under the track's own lines, so a finger on the line itself finds the
- * line). A tap on an area's drawn edge finds its line (`uf-line`) first,
- * which doesn't.
+ * Under the finger, these give way to a heat mark near it (the header, 1):
+ * the inside of one of the person's own areas, a fire's perimeter (inside or
+ * its drawn line), and the wide unseen band around a crew-mate's track
+ * (`crew-hit`, under the track's own lines, so a finger on the line itself
+ * finds the line). A tap on an area's drawn edge finds its line (`uf-line`)
+ * first, which doesn't.
  */
-const GIVES_WAY_TO_NEAR = (layerId: string) =>
+const GIVES_WAY_TO_HEAT = (layerId: string) =>
   layerId === AREA_INSIDE_LAYER || layerId.startsWith('live-perim') || layerId === CREW_NEAR_LAYER
+
+/** And these to a pin or a line near it (2 to 4): the same, but for a fire's drawn perimeter line, which keeps its tap. */
+const GIVES_WAY_TO_REACH = (layerId: string) =>
+  layerId === AREA_INSIDE_LAYER || layerId === 'live-perim-fill' || layerId === CREW_NEAR_LAYER
+
+/** A pin a tap near it can open (rank 1 to 3): the person's own, a built-in one, a crew-mate's mark, a fire's point. */
+export function isPinLayer(layerId: string): boolean {
+  const rank = tapRank(layerId)
+  return rank !== null && rank <= 3
+}
+
+/** What is looked for round the finger with the pins: the pins, and the safe tree beside a pin. */
+export function isPinReachLayer(layerId: string): boolean {
+  return isPinLayer(layerId) || layerId === SAFE_TREE_LAYER
+}
+
+const isLineLayer = (layerId: string) => layerId === OWN_LINE_LAYER || layerId === CREW_TRACK_LAYER
 
 /** What a tap looks at: a hit the map found, with its geometry and properties when it is one of the map's. */
 export type TapHit = {
@@ -137,21 +157,10 @@ export type TapHit = {
   properties?: Record<string, unknown> | null
 }
 
-/** Something found near the finger (a heat mark, one of the person's lines, a small target), and how far it is in screen pixels (nearPx). */
+/** Something found near the finger (a heat mark, a pin, a line), and how far it is in screen pixels (nearPx). */
 export interface NearHit<T> {
   hit: T
   px: number
-}
-
-/**
- * The small things a finger aims at (rank 1 to 3, and the safe tree beside a
- * pin, which opens nothing of its own): near the finger, they keep a line's
- * reach off (the header). MapView looks for them in the same square as lines.
- */
-export function isSmallTarget(layerId: string): boolean {
-  if (layerId === 'crew-own-safe') return true
-  const rank = tapRank(layerId)
-  return rank !== null && rank <= 3
 }
 
 /** An area's drawn edge: the person's line layer draws their areas' outlines too. */
@@ -160,32 +169,42 @@ function isAreaEdge(hit: TapHit): boolean {
   return hit.layer.id === OWN_LINE_LAYER && (type === 'Polygon' || type === 'MultiPolygon')
 }
 
-function nearest<T>(found: readonly NearHit<T>[], counts: (near: NearHit<T>) => boolean): NearHit<T> | undefined {
+/** The nearest of those that count; on a tie, the one first in the order (own line before crew track). */
+function nearest<T extends TapHit>(found: readonly NearHit<T>[], counts: (near: NearHit<T>) => boolean): NearHit<T> | undefined {
   let best: NearHit<T> | undefined
-  for (const near of found) if (counts(near) && (!best || near.px < best.px)) best = near
+  for (const near of found) {
+    if (!counts(near)) continue
+    if (!best || near.px < best.px || (near.px === best.px && (tapRank(near.hit.layer.id) ?? 9) < (tapRank(best.hit.layer.id) ?? 9))) best = near
+  }
   return best
 }
 
 /**
  * The hit a tap opens: what the map found right under the finger, by the
- * order above, unless that is nothing, or only something that gives way
- * (GIVES_WAY_TO_NEAR): then what is near the finger (`near`), as the header
- * says: a heat mark, else (with nothing small near) the nearest of the
- * person's lines within reach. `near` is asked for only when it is needed.
+ * order above, unless that is nothing, or only something big that gives way
+ * (GIVES_WAY_TO_HEAT, GIVES_WAY_TO_REACH): then what is near the finger
+ * (`near`), as the header says, 1 to 4. `near` is asked for only when it is
+ * needed. Heat marks and pins count when the map's square round the finger
+ * found them; lines when within LINE_REACH_PX of their drawn edge.
  */
 export function pickTap<T extends TapHit>(exact: readonly T[], near: () => readonly NearHit<T>[]): T | undefined {
   const under = pickTapTarget(exact)
-  if (under && !GIVES_WAY_TO_NEAR(under.layer.id)) return under
+  if (under && !GIVES_WAY_TO_HEAT(under.layer.id)) return under
   const found = near()
-  // Heat marks: the map's square around the finger found them, so they are in reach.
   const heat = nearest(found, (n) => tapRank(n.hit.layer.id) === 4)
   if (heat) return heat.hit
-  if (exact.some((h) => isSmallTarget(h.layer.id)) || found.some((n) => isSmallTarget(n.hit.layer.id))) return under
-  const line = nearest(found, (n) => n.hit.layer.id === OWN_LINE_LAYER && n.px <= LINE_REACH_PX)
-  if (!line) return under
-  // An area's edge never takes a tap from inside one of the person's areas: that area opens.
-  if (under?.layer.id === AREA_INSIDE_LAYER && isAreaEdge(line.hit)) return under
-  return line.hit
+  if (under && !GIVES_WAY_TO_REACH(under.layer.id)) return under
+  const pin = nearest(found, (n) => isPinLayer(n.hit.layer.id))
+  if (pin) return pin.hit
+  if (exact.some((h) => h.layer.id === SAFE_TREE_LAYER) || found.some((n) => n.hit.layer.id === SAFE_TREE_LAYER)) return under
+  const inside = under?.layer.id === AREA_INSIDE_LAYER
+  // From inside an area, the edges are no choice, only a limit: a line opens if nearer than every area edge.
+  const fence = inside ? (nearest(found, (n) => isAreaEdge(n.hit))?.px ?? Infinity) : Infinity
+  const line = nearest(
+    found,
+    (n) => isLineLayer(n.hit.layer.id) && !(inside && isAreaEdge(n.hit)) && n.px <= LINE_REACH_PX && n.px < fence,
+  )
+  return line?.hit ?? under
 }
 
 /** The hit a tap opens, from what the map found at the point (top-most first). */
@@ -205,39 +224,62 @@ export function pickTapTarget<T extends { layer: { id: string } }>(hits: readonl
 type Px = { x: number; y: number }
 
 /**
- * How far a hit found near the finger is from it, in screen pixels: to the
- * middle of a point (a heat mark), to the nearest side of a polygon (a heat
- * square beside the finger), and for one of the person's own lines to its
- * drawn edge (half its width in from the middle of the line, the width the
- * map draws it at). An area's edge is its outline, holes included, whether
- * the finger is inside or out. `project` is the map's, lon/lat to screen.
+ * The map's projection, lon/lat to screen pixels; null for a place it can't
+ * draw (behind the camera, at a steep pitch): what is there isn't measured,
+ * rather than measured wrong at a mirrored place.
  */
-export function nearPx(hit: TapHit, point: Px, project: (position: Position) => Px): number {
+export type Project = (position: Position) => Px | null
+
+/** With 3D terrain on, lines are draped over the ground: measure them in pieces this long on the screen. */
+export const DRAPE_STEP_PX = 8
+const MOST_PIECES = 128
+
+/**
+ * How far a hit found near the finger is from it, in screen pixels: to the
+ * middle of a point (a heat mark, a pin), to the nearest side of a polygon
+ * (a heat square beside the finger), and for a line to its drawn edge (half
+ * its width in from its middle: the person's own at the width the map draws
+ * it, a crew-mate's at its casing). An area's edge is its outline, holes
+ * included, whether the finger is inside or out.
+ *
+ * `drapeStepPx` (with 3D terrain on): the map drapes a line over the ground,
+ * so a straight line between two corners can be drawn far from the chord
+ * between them on the screen (across a valley). Each piece longer than this
+ * is cut into shorter ones, each corner placed by the map, as it draws them.
+ * A piece running behind the camera is measured only as far as the camera.
+ */
+export function nearPx(hit: TapHit, point: Px, project: Project, drapeStepPx?: number): number {
   const geometry = hit.geometry
   if (!geometry || !('coordinates' in geometry || 'geometries' in geometry)) return Infinity
-  const px = pxTo(geometry as Geometry, point, project)
-  if (hit.layer.id !== OWN_LINE_LAYER) return px
-  const width = Number(hit.properties?.width)
-  const half = (Number.isFinite(width) && width > 0 ? width : DEFAULT_LINE_WIDTH) / 2
-  return Math.max(0, px - half)
+  const px = pxTo(geometry as Geometry, { point, project, step: drapeStepPx })
+  return Math.max(0, px - drawnHalfWidth(hit))
 }
 
-function pxTo(geometry: Geometry, point: Px, project: (position: Position) => Px): number {
+function drawnHalfWidth(hit: TapHit): number {
+  if (hit.layer.id === CREW_TRACK_LAYER) return CREW_TRACK_WIDTH / 2
+  if (hit.layer.id !== OWN_LINE_LAYER) return 0
+  const width = Number(hit.properties?.width)
+  return (Number.isFinite(width) && width > 0 ? width : DEFAULT_LINE_WIDTH) / 2
+}
+
+type Measure = { point: Px; project: Project; step: number | undefined }
+
+function pxTo(geometry: Geometry, m: Measure): number {
   switch (geometry.type) {
     case 'Point':
-      return pxToPoint(point, project(geometry.coordinates))
+      return pxToPlace(m, geometry.coordinates)
     case 'MultiPoint':
-      return minOf(geometry.coordinates, (c) => pxToPoint(point, project(c)))
+      return minOf(geometry.coordinates, (c) => pxToPlace(m, c))
     case 'LineString':
-      return pxToPath(geometry.coordinates, point, project, false)
+      return pxToPath(m, geometry.coordinates, false)
     case 'MultiLineString':
-      return minOf(geometry.coordinates, (line) => pxToPath(line, point, project, false))
+      return minOf(geometry.coordinates, (line) => pxToPath(m, line, false))
     case 'Polygon':
-      return minOf(geometry.coordinates, (ring) => pxToPath(ring, point, project, true))
+      return minOf(geometry.coordinates, (ring) => pxToPath(m, ring, true))
     case 'MultiPolygon':
-      return minOf(geometry.coordinates, (rings) => minOf(rings, (ring) => pxToPath(ring, point, project, true)))
+      return minOf(geometry.coordinates, (rings) => minOf(rings, (ring) => pxToPath(m, ring, true)))
     case 'GeometryCollection':
-      return minOf(geometry.geometries, (g) => pxTo(g, point, project))
+      return minOf(geometry.geometries, (g) => pxTo(g, m))
   }
   return Infinity
 }
@@ -248,19 +290,65 @@ function minOf<P>(parts: readonly P[], px: (part: P) => number): number {
   return best
 }
 
-const pxToPoint = (p: Px, q: Px) => Math.hypot(p.x - q.x, p.y - q.y)
+const pxBetween = (p: Px, q: Px) => Math.hypot(p.x - q.x, p.y - q.y)
+
+function pxToPlace(m: Measure, position: Position): number {
+  const at = m.project(position)
+  return at ? pxBetween(m.point, at) : Infinity
+}
 
 /** To the nearest piece of a line on screen; a ring also back from its last point to its first. */
-function pxToPath(positions: readonly Position[], point: Px, project: (position: Position) => Px, ring: boolean): number {
+function pxToPath(m: Measure, positions: readonly Position[], ring: boolean): number {
   if (!positions.length) return Infinity
-  const first = project(positions[0]!)
-  let best = pxToPoint(point, first)
-  let a = first
+  let best = pxToPlace(m, positions[0]!)
   const last = ring ? positions.length : positions.length - 1
+  let a = positions[0]!
+  let pa = m.project(a)
   for (let i = 1; i <= last; i++) {
-    const b = i === positions.length ? first : project(positions[i]!)
-    best = Math.min(best, pxToSegment(point, a, b))
+    const b = i === positions.length ? positions[0]! : positions[i]!
+    const pb = m.project(b)
+    best = Math.min(best, pxToPiece(m, a, b, pa, pb))
     a = b
+    pa = pb
+  }
+  return best
+}
+
+/** The place `t` of the way from `a` to `b` along a straight piece as the map draws it (straight in Web Mercator). */
+function along(a: Position, b: Position, t: number): Position {
+  const y = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360))
+  const ya = y(a[1]!)
+  const yb = y(b[1]!)
+  const lat = ((2 * Math.atan(Math.exp(ya + (yb - ya) * t)) - Math.PI / 2) * 180) / Math.PI
+  return [a[0]! + (b[0]! - a[0]!) * t, lat]
+}
+
+function pxToPiece(m: Measure, a: Position, b: Position, pa: Px | null, pb: Px | null): number {
+  if (!pa && !pb) return Infinity // wholly behind the camera
+  if (!pa || !pb) {
+    // Part behind the camera: measure only the part in front, up to where it goes behind.
+    let front = pa ? a : b
+    let back = pa ? b : a
+    for (let i = 0; i < 24; i++) {
+      const mid = along(front, back, 0.5)
+      if (m.project(mid)) front = mid
+      else back = mid
+    }
+    const seen = pa ? a : b
+    const edge = m.project(front)
+    return edge ? pxToPiece(m, seen, front, pa ?? pb, edge) : Infinity
+  }
+  const length = pxBetween(pa, pb)
+  if (!m.step || length <= m.step) return pxToSegment(m.point, pa, pb)
+  // Draped over terrain: in pieces, each corner placed by the map.
+  const pieces = Math.min(MOST_PIECES, Math.ceil(length / m.step))
+  let best = Infinity
+  let from = pa
+  for (let i = 1; i <= pieces; i++) {
+    const to = i === pieces ? pb : m.project(along(a, b, i / pieces))
+    if (!to) continue
+    best = Math.min(best, pxToSegment(m.point, from, to))
+    from = to
   }
   return best
 }

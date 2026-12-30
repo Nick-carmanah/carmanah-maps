@@ -7,27 +7,42 @@
  *    line opens, whatever its width, measured on the screen (any zoom);
  *  - something a finger aims at right under it still wins: a pin, a built-in
  *    pin or crew mark, a fire's point, a heat mark, another of the person's
- *    lines, a crew-mate's drawn track;
- *  - the inside of an area, a fire's perimeter and the band round a crew
- *    track give way to a line near the finger; an area's edge never takes a
- *    tap from inside one of the person's areas;
- *  - of two lines near the finger the nearer opens; the person's own line
- *    before a crew-mate's track when both are only near;
- *  - a line never takes a tap from a heat mark or square beside the finger,
- *    nor from a pin, built-in pin, crew-mate's mark (a danger tree among
- *    them), safe tree or fire's point the finger touches: those taps open
- *    what they did before;
+ *    lines, a crew-mate's drawn track, a fire's drawn perimeter line;
+ *  - beside the finger, a heat mark comes first, then a pin (within 20 px,
+ *    as when planning a route): a danger tree is never harder to open than
+ *    the track it stands on; then the nearest line, own first on a tie, a
+ *    crew-mate's track measured like the person's own;
+ *  - the inside of an area, a fire's perimeter's inside and the band round a
+ *    crew track give way; from inside an area, an area's edge is no choice,
+ *    only a limit a line must be nearer than;
+ *  - 3D terrain (lines draped over the ground) and places behind the camera
+ *    are measured where the map draws them, or not at all;
  *  - nothing changes for measuring, dropping a pin, or open ground.
  *
  * The map is stood in for by hits as MapLibre gives them (layer, geometry,
  * properties) and a projection: here a lon/lat of [x, y] is the screen pixel
- * (x, y), times `zoom`.
+ * (x, y), times `zoom`. MapView's own search round the finger runs on a
+ * stand-in map in test/tap-near.test.ts.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Geometry, Position } from 'geojson'
-import { isSmallTarget, LINE_REACH_PX, nearPx, OWN_LINE_LAYER, pickTap, tapRank, type NearHit, type TapHit } from '../src/map/tap-target'
+import {
+  CREW_TRACK_LAYER,
+  DRAPE_STEP_PX,
+  isPinLayer,
+  isPinReachLayer,
+  LINE_REACH_PX,
+  nearPx,
+  OWN_LINE_LAYER,
+  PIN_REACH_PX,
+  pickTap,
+  type NearHit,
+  type Project,
+  type TapHit,
+} from '../src/map/tap-target'
+import { CREW_TRACK_WIDTH } from '../src/map/crew-layer'
 import { HEAT_TAP_SLOP_PX } from '../src/map/heat-layers'
 
 type Hit = TapHit & { name: string }
@@ -51,6 +66,20 @@ const area = (name: string, ring: Position[]) => {
 }
 /** Something right under the finger, by its layer. */
 const under = (layerId: string, name = layerId): Hit => ({ name, layer: { id: layerId } })
+/** A crew-mate's track as the map finds it near the finger: its casing, drawn CREW_TRACK_WIDTH wide. */
+const crewTrack = (name: string, coords: Position[]): Hit => ({
+  name,
+  layer: { id: CREW_TRACK_LAYER },
+  geometry: { type: 'LineString', coordinates: coords },
+  properties: { id: `crew:${name}` },
+})
+/** A pin (of any kind, by its layer) the map's square round the finger found. */
+const pin = (layerId: string, name: string, x: number, y: number): Hit => ({
+  name,
+  layer: { id: layerId },
+  geometry: { type: 'Point', coordinates: [x, y] },
+  properties: { id: name },
+})
 const heat = (name: string, x: number, y: number): Hit => ({
   name,
   layer: { id: 'heat-pt' },
@@ -197,6 +226,110 @@ describe('right under the finger wins over a line beside it', () => {
   })
 })
 
+describe('a pin beside the finger', () => {
+  /** 5 px below the track (3.5 past its drawn edge), 12 px from the pin's middle. */
+  const FINGER = { x: 120, y: 105 }
+  const PIN_AT = [120 + Math.sqrt(12 ** 2 - 0), 105] as const // 12 px to the right of the finger
+
+  it('reaches 20 px each way, the same as when planning a route', () => {
+    expect(PIN_REACH_PX).toBe(20)
+    const nav = readFileSync(join(import.meta.dirname, '../src/hooks/useNavTools.tsx'), 'utf8')
+    expect(nav).toContain('const TAP_SLOP_PX = PIN_REACH_PX')
+  })
+
+  const PINS: [string, string][] = [
+    ['uf-sym', 'the person’s own pin: a danger tree they marked while recording'],
+    ['uf-pts', 'the person’s own plain pin (imported ones too)'],
+    ['crew-mark-sym', 'a crew-mate’s danger tree'],
+    ['crew-mark-ring', 'the ring round a crew-mate’s mark'],
+    ['crew-mark-pt', 'a crew-mate’s plain pin'],
+    ['ref-sym', 'a built-in pin (a medical centre)'],
+    ['ref-pts', 'a built-in plain pin'],
+    ['live-pts', 'a live fire’s point'],
+  ]
+  for (const [layerId, what] of PINS) {
+    it(`${what}, 12 px away, opens before the track 5 px away`, () => {
+      expect(isPinLayer(layerId)).toBe(true)
+      expect(isPinReachLayer(layerId)).toBe(true)
+      const p = pin(layerId, 'pin', PIN_AT[0], PIN_AT[1])
+      // Control: without the pin, the track.
+      expect(tap(FINGER, [], [TRACK])).toBe('track')
+      expect(tap(FINGER, [], [TRACK, p])).toBe('pin')
+      expect(tap(FINGER, [], [p, TRACK])).toBe('pin')
+      // From inside an area, a fire's perimeter, or the band round a crew track, the same.
+      expect(tap(FINGER, [under('uf-fill', 'area')], [TRACK, p])).toBe('pin')
+      expect(tap(FINGER, [under('live-perim-fill', 'fire')], [TRACK, p])).toBe('pin')
+      expect(tap(FINGER, [under('crew-hit', 'crew')], [TRACK, p])).toBe('pin')
+    })
+  }
+
+  it('of several pins, the nearest', () => {
+    const far = pin('uf-sym', 'far', 135, 105) // 15 px
+    const near = pin('crew-mark-sym', 'near', 120, 114) // 9 px
+    expect(tap(FINGER, [], [far, TRACK, near])).toBe('near')
+    expect(tap(FINGER, [], [near, far])).toBe('near')
+  })
+
+  it('a heat mark beside the finger still comes first, as before pins had a reach', () => {
+    expect(tap(FINGER, [], [pin('uf-sym', 'pin', 125, 105), heat('heat', 132, 105)])).toBe('heat')
+  })
+
+  it('right on a fire’s drawn perimeter line, the fire, though a pin or a line is beside the finger', () => {
+    const p = pin('uf-sym', 'pin', PIN_AT[0], PIN_AT[1])
+    expect(tap(FINGER, [under('live-perim-line', 'fire'), under('live-perim-fill')], [TRACK, p])).toBe('fire')
+  })
+
+  it('the safe tree beside the person’s danger tree opens nothing itself, and no line takes a tap meant for it', () => {
+    expect(isPinLayer('crew-own-safe')).toBe(false)
+    expect(isPinReachLayer('crew-own-safe')).toBe(true)
+    const safe = pin('crew-own-safe', 'safe', 130, 100)
+    expect(tap(FINGER, [], [TRACK, safe])).toBeUndefined()
+    expect(tap(FINGER, [under('crew-own-safe')], [TRACK])).toBeUndefined()
+    expect(tap(FINGER, [under('uf-fill', 'area')], [TRACK, safe])).toBe('area')
+    // Its own pin beside it opens.
+    expect(tap(FINGER, [], [TRACK, safe, pin('uf-sym', 'danger tree', 125, 112)])).toBe('danger tree')
+  })
+
+  it('names are not pins', () => {
+    for (const id of ['uf-label', 'ref-label', 'crew-mark-label', 'live-pts-label', 'uf-line', 'uf-fill', 'heat-pt', 'roads']) {
+      expect(isPinReachLayer(id), id).toBe(false)
+    }
+    expect(tap(FINGER, [under('uf-label'), under('roads')], [TRACK, under('ref-label')])).toBe('track')
+  })
+})
+
+describe('a heat mark beside the finger', () => {
+  const FINGER = { x: 120, y: 103 } // 1.5 px past the track's drawn edge
+
+  it('opens before a line, though the line is nearer', () => {
+    expect(tap(FINGER, [], [TRACK])).toBe('track')
+    expect(tap(FINGER, [], [heat('heat', 120, 116), TRACK])).toBe('heat') // 13 px to the mark
+  })
+
+  it('a heat square (up close) too', () => {
+    const square: Hit = {
+      name: 'square',
+      layer: { id: 'heat-sq-fill' },
+      geometry: { type: 'Polygon', coordinates: [[[100, 120], [160, 120], [160, 180], [100, 180], [100, 120]]] },
+      properties: { i: 3 },
+    }
+    expect(tap({ x: 130, y: 103 }, [], [TRACK, square])).toBe('square')
+  })
+
+  it('inside one of the person’s areas, near its edge: the heat mark, not the area (the edge 5 px away, the mark 8)', () => {
+    const SQUARE = area('square', [[100, 100], [300, 100], [300, 300], [100, 300]])
+    const finger = { x: 200, y: 106.5 } // 6.5 px from the edge's middle: 5 px past its drawn edge
+    expect(nearPx(SQUARE.edge, finger, at())).toBe(5)
+    expect(tap(finger, [SQUARE.inside], [SQUARE.edge, heat('heat', 200, 114.5)])).toBe('heat')
+    expect(tap(finger, [SQUARE.inside], [heat('heat', 200, 114.5), SQUARE.edge])).toBe('heat')
+    expect(tap(finger, [SQUARE.inside], [SQUARE.edge])).toBe('square')
+  })
+
+  it('right on a fire’s drawn perimeter line: the heat mark, as before', () => {
+    expect(tap(FINGER, [under('live-perim-line', 'fire')], [heat('heat', 125, 110), TRACK])).toBe('heat')
+  })
+})
+
 describe('what gives way to a line beside the finger', () => {
   /** A big area, 0–400 × 0–400, with a track through it at y = 200. */
   const BIG = area('big', [[0, 0], [400, 0], [400, 400], [0, 400]])
@@ -208,21 +341,55 @@ describe('what gives way to a line beside the finger', () => {
     expect(tap({ x: 200, y: 300 }, [BIG.inside], [THROUGH])).toBe('big')
   })
 
-  it('a fire’s perimeter, inside or right on its drawn edge', () => {
+  it('a fire’s perimeter, inside: the line', () => {
     expect(tap({ x: 200, y: 212 }, [under('live-perim-fill', 'fire')], [THROUGH])).toBe('through')
-    expect(tap({ x: 200, y: 212 }, [under('live-perim-line', 'fire'), under('live-perim-fill')], [THROUGH])).toBe('through')
     expect(tap({ x: 200, y: 300 }, [under('live-perim-fill', 'fire')], [THROUGH])).toBe('fire')
   })
 
-  it('a crew-mate’s track only near the finger (its unseen band): the person’s own line first, though the crew track is nearer', () => {
-    expect(tap({ x: 200, y: 215 }, [under('crew-hit', 'crew')], [THROUGH])).toBe('through')
-    // The crew track alone, as before.
-    expect(tap({ x: 200, y: 300 }, [under('crew-hit', 'crew')], [THROUGH])).toBe('crew')
-    expect(tapRank('uf-line')).toBeLessThan(tapRank('crew-hit')!)
+  it('a fire’s drawn perimeter line right under the finger: the fire, as before (a small perimeter zoomed out opens from more than its point)', () => {
+    expect(tap({ x: 200, y: 212 }, [under('live-perim-line', 'fire'), under('live-perim-fill')], [THROUGH])).toBe('fire')
+    expect(tap({ x: 200, y: 212 }, [under('live-perim-line', 'fire')], [THROUGH])).toBe('fire')
+  })
+})
+
+describe('a crew-mate’s track and the person’s own line, both beside the finger', () => {
+  const OWN = line('own', [[0, 100], [400, 100]])
+  const CREW = crewTrack('crew', [[0, 130], [400, 130]]) // walking alongside, 30 px apart
+
+  it('the crew track is measured to its drawn edge, its casing', () => {
+    expect(CREW_TRACK_WIDTH).toBe(7)
+    expect(nearPx(CREW, { x: 200, y: 120 }, at())).toBe(10 - 3.5)
   })
 
-  it('without the Crew layer, the same line opens: the rule needs no crew band', () => {
-    expect(tap({ x: 200, y: 215 }, [], [THROUGH])).toBe('through')
+  it('the nearer opens: the crew track the finger is nearly on, before the person’s own further off', () => {
+    // The finger 4 px past the crew track's casing, in its unseen band, 20.5 px past the own line's edge.
+    const finger = { x: 200, y: 122.5 }
+    expect(tap(finger, [under('crew-hit', 'band')], [OWN, CREW])).toBe('crew')
+    expect(tap(finger, [], [CREW, OWN])).toBe('crew')
+    // Nearer the own line: the own line.
+    expect(tap({ x: 200, y: 108 }, [under('crew-hit', 'band')], [CREW, OWN])).toBe('own')
+  })
+
+  it('on a tie, the person’s own', () => {
+    const tie = pickTap<Hit>([], () => [
+      { hit: CREW, px: 6 },
+      { hit: OWN, px: 6 },
+    ])
+    expect(tie?.name).toBe('own')
+  })
+
+  it('without the Crew layer, the own line opens: nothing else is needed', () => {
+    expect(tap({ x: 200, y: 122.5 }, [], [OWN])).toBe('own')
+  })
+
+  it('a crew track alone beside the finger opens from as far as the person’s own would', () => {
+    expect(tap({ x: 200, y: 130 + 3.5 + 21 }, [], [CREW])).toBe('crew')
+    expect(tap({ x: 200, y: 130 + 3.5 + 23 }, [], [CREW])).toBeUndefined()
+  })
+
+  it('inside one of the person’s areas, a crew track drawn through it opens from beside it too', () => {
+    const BIG = area('big', [[-100, -100], [500, -100], [500, 500], [-100, 500]])
+    expect(tap({ x: 200, y: 140 }, [BIG.inside], [CREW, BIG.edge])).toBe('crew')
   })
 })
 
@@ -240,11 +407,16 @@ describe('areas: their edge is a line too', () => {
     expect(tap({ x: 200, y: 200 }, [SQUARE.inside], [])).toBe('square')
   })
 
-  it('a line just outside an area never takes a tap from inside it: the area’s own edge is nearer', () => {
+  it('from inside, a line opens only if nearer than the area’s edge: a road just outside never takes the tap', () => {
     const road = line('road', [[100 - 10, 0], [100 - 10, 400]]) // 10 px outside the square's left edge
     expect(tap({ x: 85, y: 200 }, [], [road, SQUARE.edge])).toBe('road') // outside, nearer the road
     expect(tap({ x: 106, y: 200 }, [SQUARE.inside], [road, SQUARE.edge])).toBe('square')
     expect(tap({ x: 106, y: 200 }, [SQUARE.inside], [SQUARE.edge, road])).toBe('square')
+    // A track inside the square, nearer the finger than the edge: the track.
+    const inner = line('inner', [[115, 100], [115, 300]])
+    expect(tap({ x: 108, y: 200 }, [SQUARE.inside], [SQUARE.edge, inner])).toBe('inner')
+    // The same track, the finger nearer the edge: the square.
+    expect(tap({ x: 103, y: 200 }, [SQUARE.inside], [SQUARE.edge, inner])).toBe('square')
   })
 
   it('two areas side by side: a tap inside one, beside the edge they share, opens the one it is in', () => {
@@ -272,76 +444,6 @@ describe('two lines near the finger', () => {
     const wide = line('wide', [[0, 124], [400, 124]], 20) // edge at 114
     expect(tap({ x: 200, y: 110 }, [], [thin, wide])).toBe('wide') // 9.5 px to the thin one's edge, 4 to the wide one's
   })
-
-})
-
-describe('a line never takes a tap from something small beside the finger', () => {
-  /** 10 px below the track: within reach of it. */
-  const BESIDE = { x: 120, y: 110 }
-  /** Something small the map's square round the finger found, its middle `px` from the finger. */
-  const small = (layerId: string, name: string, x: number, y: number): Hit => ({
-    name,
-    layer: { id: layerId },
-    geometry: { type: 'Point', coordinates: [x, y] },
-    properties: { id: name },
-  })
-
-  it('a heat mark beside the finger opens, as before, though the line is nearer', () => {
-    expect(tap(BESIDE, [], [TRACK])).toBe('track')
-    expect(tap({ x: 120, y: 103 }, [], [heat('heat', 120, 116), TRACK])).toBe('heat') // 1.5 px to the line's edge, 13 to the mark
-    expect(tap(BESIDE, [under('uf-fill')], [TRACK, heat('heat', 128, 118)])).toBe('heat')
-  })
-
-  it('a heat square beside the finger (up close) opens, as before, though the line is nearer', () => {
-    const square: Hit = {
-      name: 'square',
-      layer: { id: 'heat-sq-fill' },
-      geometry: { type: 'Polygon', coordinates: [[[100, 120], [160, 120], [160, 180], [100, 180], [100, 120]]] },
-      properties: { i: 3 },
-    }
-    expect(tap({ x: 130, y: 103 }, [], [TRACK, square])).toBe('square') // 1.5 px to the line's edge, 17 to the square
-    expect(tap({ x: 130, y: 103 }, [], [TRACK])).toBe('track')
-  })
-
-  const SMALL: [string, string][] = [
-    ['uf-sym', 'the person’s own pin (a danger tree they marked)'],
-    ['uf-pts', 'the person’s own plain pin'],
-    ['ref-sym', 'a built-in pin'],
-    ['ref-pts', 'a built-in plain pin'],
-    ['crew-mark-sym', 'a crew-mate’s mark (a danger tree)'],
-    ['crew-mark-ring', 'the ring round a crew-mate’s mark'],
-    ['crew-mark-pt', 'a crew-mate’s plain pin'],
-    ['crew-own-safe', 'the safe tree beside the person’s danger tree'],
-    ['live-pts', 'a live fire’s point'],
-  ]
-
-  for (const [layerId, what] of SMALL) {
-    it(`${what} within the finger’s 44 px: what opened before opens, not the line`, () => {
-      expect(isSmallTarget(layerId)).toBe(true)
-      const near = small(layerId, 'small', 135, 120) // the finger touches it: 18 px from its middle
-      // Control: the same finger with nothing small near opens the line.
-      expect(tap(BESIDE, [], [TRACK])).toBe('track')
-      expect(tap(BESIDE, [], [TRACK, near])).toBeUndefined()
-      expect(tap(BESIDE, [], [near, TRACK])).toBeUndefined()
-      expect(tap(BESIDE, [under('uf-fill', 'area')], [TRACK, near])).toBe('area')
-      expect(tap(BESIDE, [under('live-perim-fill', 'fire')], [near, TRACK])).toBe('fire')
-      // Right on the line, the line, as before.
-      expect(tap({ x: 120, y: 100 }, [TRACK], [TRACK, near])).toBe('track')
-    })
-  }
-
-  it('the safe tree right under the finger (it opens nothing itself): not the line beside it', () => {
-    expect(tapRank('crew-own-safe')).toBeNull()
-    expect(tap(BESIDE, [under('crew-own-safe')], [TRACK])).toBeUndefined()
-    expect(tap(BESIDE, [under('crew-own-safe'), under('uf-fill', 'area')], [TRACK])).toBe('area')
-  })
-
-  it('names, lines and fills are not small targets: they don’t keep a line’s reach off', () => {
-    for (const id of ['uf-label', 'ref-label', 'crew-mark-label', 'uf-line', 'uf-fill', 'crew-hit', 'crew-line-1', 'live-perim-fill', 'heat-pt', 'roads']) {
-      expect(isSmallTarget(id), id).toBe(false)
-    }
-    expect(tap(BESIDE, [under('uf-label'), under('roads')], [TRACK, under('ref-label')])).toBe('track')
-  })
 })
 
 describe('how far: nearPx', () => {
@@ -368,20 +470,52 @@ describe('how far: nearPx', () => {
     expect(pickTap([], () => [{ hit: { layer: { id: OWN_LINE_LAYER } }, px: nearPx({ layer: { id: OWN_LINE_LAYER } }, finger, at()) }])).toBeUndefined()
   })
 
-  it('only the person’s own lines count as lines beside the finger: names and others’ lines don’t', () => {
+  it('only lines count as lines beside the finger: names and fills don’t', () => {
     expect(pickTap([], () => [{ hit: under('uf-label'), px: 2 }])).toBeUndefined()
     expect(pickTap([], () => [{ hit: under('crew-line-1'), px: 2 }])).toBeUndefined()
     expect(pickTap([], () => [{ hit: under('live-perim-line'), px: 2 }])).toBeUndefined()
+    expect(pickTap([], () => [{ hit: under('uf-fill'), px: 2 }])).toBeUndefined()
+  })
+
+  /** Real places: 0.0001° of longitude is 10 px across, latitude up the screen; nothing behind the camera. */
+  const lon0 = -120.5
+  const lat0 = 50.5
+  const flat = ([lon, lat]: Position) => ({ x: (lon! - lon0) * 1e5, y: (lat0 - lat!) * 1e5 })
+
+  it('with 3D terrain, where the line is drawn over the ground, not the straight chord between its corners', () => {
+    // A line straight across a valley: its two corners on the rims, its middle 100 px lower on the screen.
+    const valley: Project = (p) => {
+      const at = flat(p)
+      const across = at.x / 400 // 0 at one rim, 1 at the other
+      return { x: at.x, y: at.y + 400 * across * (1 - across) }
+    }
+    const crossing = line('crossing', [[lon0, lat0], [lon0 + 0.004, lat0]])
+    const onTheFloor = { x: 200, y: 100 } // where the map draws the line's middle
+    expect(DRAPE_STEP_PX).toBeLessThanOrEqual(10)
+    expect(nearPx(crossing, onTheFloor, valley)).toBeGreaterThan(90) // the chord: as if drawn straight
+    expect(nearPx(crossing, onTheFloor, valley, DRAPE_STEP_PX)).toBeLessThan(2)
+    expect(pickTap<Hit>([], () => [{ hit: crossing, px: nearPx(crossing, onTheFloor, valley, DRAPE_STEP_PX) }])?.name).toBe('crossing')
+  })
+
+  it('a piece running behind the camera is measured only up to the camera; one wholly behind it, not at all', () => {
+    // Behind the camera: south of 50.499 (the camera looks north). The map would draw it mirrored.
+    const camera: Project = (p) => (p[1]! < 50.499 ? null : flat(p))
+    const long = line('long', [[lon0, lat0], [lon0, 50.49]]) // from in view to far behind the camera
+    // Beside the part in front of the camera (x = 0, y from 0 down to 100): in reach.
+    expect(nearPx(long, { x: 10, y: 50 }, camera)).toBeCloseTo(10 - 1.5, 3)
+    // Where the part behind the camera would be (y 100 to 1000): nothing there.
+    expect(nearPx(long, { x: 5, y: 500 }, camera)).toBeGreaterThan(300)
+    expect(nearPx(line('behind', [[lon0, 50.495], [lon0 + 0.001, 50.49]]), { x: 0, y: 0 }, camera)).toBe(Infinity)
+    expect(nearPx(heat('h', lon0, 50.49), { x: 0, y: 1000 }, camera)).toBe(Infinity)
   })
 })
 
 describe('on the map (MapView)', () => {
   const view = readFileSync(join(import.meta.dirname, '../src/map/MapView.tsx'), 'utf8')
 
-  it('looks for the person’s lines, and the small things that keep their reach off, in a square a finger’s width round the tap, with the heat marks', () => {
+  it('looks round the finger with tap-near.ts’s nearTap (test/tap-near.test.ts runs it)', () => {
+    expect(view).toContain("import { nearTap } from './tap-near'")
     expect(view).toContain('pickTap(map.queryRenderedFeatures(e.point), () => nearTap(map, e.point))')
-    expect(view).toContain('const lineAndSmall = [OWN_LINE_LAYER, ...map.getLayersOrder().filter(isSmallTarget)]')
-    expect(view).toContain('around(HEAT_TAP_LAYERS, HEAT_TAP_SLOP_PX), ...around(lineAndSmall, LINE_REACH_PX)')
     expect(OWN_LINE_LAYER).toBe('uf-line')
   })
 
@@ -394,11 +528,11 @@ describe('on the map (MapView)', () => {
   it('measuring and dropping a pin take the tap before anything opens', () => {
     const click = view.slice(view.indexOf("map.on('click', (e) => {"))
     const measuring = click.indexOf('if (measureModeRef.current)')
-    const pin = click.indexOf('if (pinModeRef.current)')
+    const pinMode = click.indexOf('if (pinModeRef.current)')
     const opening = click.indexOf('pickTap(')
     expect(measuring).toBeGreaterThan(-1)
-    expect(pin).toBeGreaterThan(measuring)
-    expect(opening).toBeGreaterThan(pin)
+    expect(pinMode).toBeGreaterThan(measuring)
+    expect(opening).toBeGreaterThan(pinMode)
     expect(click.slice(measuring, opening)).toMatch(/setMeasurePoints[\s\S]*return[\s\S]*onDropPinRef[\s\S]*return/)
   })
 })

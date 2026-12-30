@@ -31,6 +31,7 @@ import { readOwnerPref, writeOwnerPref } from '../lib/storage/prefs'
 import { formatDistance } from '../lib/units'
 import { drawNav, removeNav, type NavDrawing } from '../map/nav-layers'
 import { REFERENCE_PIN_LAYERS } from '../map/reference-layers'
+import { PIN_REACH_PX } from '../map/tap-target'
 import { useBackLayer } from './useBackLayer'
 import { useNavigation } from './useNavigation'
 import type { ToolEntry } from './useGpsTools'
@@ -63,8 +64,8 @@ export interface NavToolsDeps {
 /** Per person, like the units: the route being navigated survives the app being closed. */
 const SESSION_PREF = 'nav-session'
 const DRAFT_PREF = 'nav-route-draft'
-/** Map taps within this many pixels of a placemark pick the placemark (gloves). */
-const TAP_SLOP_PX = 20
+/** Map taps within this many pixels of a placemark pick the placemark (gloves): the same reach a pin has on any tap (tap-target.ts). */
+const TAP_SLOP_PX = PIN_REACH_PX
 /** The map's placemark layers: My Data's (MapView: plain dots and symbols) and the built-in layers'. */
 const PIN_LAYERS = ['uf-pts', 'uf-sym', ...REFERENCE_PIN_LAYERS]
 
