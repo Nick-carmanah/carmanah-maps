@@ -124,15 +124,31 @@ this is: the commit it was built from and that commit's date, e.g.
 - **No map here.** `hooks/useBasemapStatus.ts` watches the map's tile
   events (attached the moment the map is made). What is drawn is what
   MapLibre says it is drawing (its renderable tiles), at most two zooms
-  coarser. Once every streets tile in view has answered
-  (`map.isSourceLoaded`; or, while MapLibre is still asking for coarser
-  tiles to draw in place of failed ones, the view's own tiles at its zoom
-  as MapLibre holds them now, each loaded, holding data, or failed: it asks
-  for those coarser ones at each move, one zoom at a time, each with its
-  own wait, and Locate following moves the map at every fix; a tile it let
-  go of and asks for again hasn't answered, whatever happened to it
-  before), `mapNotice()` (`src/lib/no-map.ts`) decides what to
-  say, and `components/MapNotice.tsx` shows it. Try again, and the phone's
+  coarser. Once every streets tile in view has answered, `mapNotice()`
+  (`src/lib/no-map.ts`) decides what to say, and
+  `components/MapNotice.tsx` shows it. What says every tile has answered
+  is MapLibre's list of the tiles it holds (`getIds`): the view's own tiles
+  at its zoom, those it draws for the zoom on screen (`overscaledZ`), each
+  loaded, holding data, or failed, and none still on its way. The coarser
+  ones it asks for to draw in place of failed ones don't count: it asks for
+  those at each move, one zoom at a time, each with its own wait, and
+  Locate following moves the map at every fix (past zoom 14 one of them is
+  the same server tile, drawn for a zoom less). A tile it let go of and
+  asks for again hasn't answered, whatever happened to it before. MapLibre
+  takes up a new view's tiles as it next draws, a frame after a move
+  without animation has ended (Locate following, closing Go to after a
+  preview, any move with Reduce Motion), so its list at `moveend` is still
+  of the view before: after every move the hook looks again once it has
+  drawn. Once it has, tiles in the box around a turned or tilted view that
+  it never asks for (the corners) don't count. `map.isSourceLoaded` is
+  not the same thing: after any tile fails it says every tile has answered
+  until MapLibre next asks for a tile, others still on their way or not.
+  It decides only where the list can't be read (or, once MapLibre has
+  drawn, holds none of the view's tiles). What the hook says is kept in a
+  store read with `useSyncExternalStore`, so a change made in one of
+  MapLibre's events is on screen in the map's own frame: as React state it
+  showed only a task later, and on a busy page the note stayed for a moment
+  over a map that had moved on. Try again, and the phone's
   `online`, ask again only for tiles that failed, or call the streets
   source's `setUrl()` when it never started. Each failed tile is fetched
   first, away from the map (`src/lib/tile-prefetch.ts`): MapLibre counts a
@@ -206,12 +222,15 @@ this is: the commit it was built from and that commit's date, e.g.
 Tests: `test/net.test.ts` (the limit, against a real connection that never
 answers, and a slow one), `test/outside-requests.test.ts` (each kind of
 request), `test/no-map.test.ts`, `test/basemap-status.test.ts` (the hook,
-on a stand-in map), `test/mapview-wiring.test.ts` (MapView on a stand-in
+on a stand-in map that, as MapLibre, says every tile has answered once
+one fails, and takes up a view's tiles when it next draws, not at
+`moveend`), `test/mapview-wiring.test.ts` (MapView on a stand-in
 MapLibre: layers at `style.load`, the repaint, Try again),
 `test/plain-words.test.ts`, `test/safety-screen.test.ts`, and
 `test/maplibre-internals.test.ts`, which checks what the app reads of
 MapLibre's internals (`style.tileManagers`, `getRenderableIds`,
-`getTileByID`, the location control's `_updateCamera`) against the
+`getIds`, `getTileByID`, a tile's `overscaledZ`, the location control's
+`_updateCamera`) against the
 installed library, and `test/locate-follow.test.ts` (Locate following on
 MapLibre's own map, camera and location control, with a stand-in worker
 that writes down every tile asked for and cancelled: fixes a second 5, 30
@@ -333,10 +352,11 @@ are those for the tiles in view.
 - A fix that comes during a pinch or the tap's flight is left out; the next
   one catches up, so after a long flight the map can jump a few seconds'
   travel.
-- Turned (course-up) or tilted (3D), the box around the view can take in
-  corner tiles MapLibre never asks for, so the note doesn't come once the
-  view's own tiles have failed there: it waits for MapLibre's own word that
-  every tile it holds has answered, as before.
+- Where MapLibre's list of tiles can't be read (an update that renames it,
+  which `test/maplibre-internals.test.ts` catches first), the note goes by
+  `map.isSourceLoaded` as before, so it can show for a moment once one
+  tile has failed while others are still on their way, and after a move
+  without animation back to where tiles failed, until one of them answers.
 - On a slow server the note can show once the view's own tiles have failed
   and be taken back when a coarser tile then arrives and is drawn.
 - A move the app makes that changes the zoom while Locate follows (Show

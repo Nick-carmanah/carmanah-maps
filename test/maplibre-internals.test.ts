@@ -1,6 +1,6 @@
 /**
  * What the app reads of MapLibre beyond its documented API
- * (hooks/useBasemapStatus.ts, drawnTiles; map/locate.ts, the follow),
+ * (hooks/useBasemapStatus.ts, the tiles held and drawn; map/locate.ts, the follow),
  * checked against the installed library itself: a MapLibre update that
  * renames any of it fails here, not quietly on a phone. (useBasemapStatus
  * falls back without them, but "No map saved here" would then go by its own
@@ -41,8 +41,11 @@ describe('the installed MapLibre', () => {
     expect(types).toMatch(/getTileByID\(id: string\): Tile \| undefined;/)
   })
 
-  it('a tile has its canonical z/x/y, and a refreshed tile counts as having data (why retries fetch first)', () => {
+  it('a tile has its canonical z/x/y and the zoom it is drawn for, and a refreshed tile counts as having data (why retries fetch first)', () => {
     expect(types).toMatch(/canonical: CanonicalTileID;/)
+    // Past the source's last zoom, the view's own tiles are drawn for the zoom on screen; the coarser one drawn in a failed one's place, for a zoom less.
+    expect(types).toMatch(/\n\toverscaledZ: number;/)
+    expect(js).toMatch(/new (?:\w+\.)?OverscaledTileID\(it\.zoom === maxZoom \? overscaledZ : it\.zoom, it\.wrap, it\.zoom, x, y\)/)
     expect(js).toMatch(/hasData\(\) \{\s*return this\.state === 'loaded' \|\| this\.state === 'reloading' \|\| this\.state === 'expired';/)
     expect(js).toMatch(/_reloadTile\(id, 'expired'\)/)
   })
