@@ -408,9 +408,9 @@ describe('app satellite source', () => {
   })
 
   it('takes the URL from the build, not a committed .env', () => {
-    // The website build sets it (empty until the file is on R2).
+    // The website build takes it from the repository variable of the same name (unset reads as '': Esri).
     const deploy = readFileSync(join(__dirname, '../.github/workflows/deploy.yml'), 'utf8')
-    expect(deploy).toMatch(/run: npm run build\n\s+env:\n(\s+#.*\n)*\s+VITE_SATELLITE_PMTILES_URL: ''/)
+    expect(deploy).toMatch(/run: npm run build\n\s+env:\n(\s+#.*\n)*\s+VITE_SATELLITE_PMTILES_URL: \$\{\{ vars\.VITE_SATELLITE_PMTILES_URL \}\}\n/)
     // The repo is public: env files stay out of git.
     expect(readFileSync(join(__dirname, '../.gitignore'), 'utf8')).toMatch(/^\.env$/m)
   })

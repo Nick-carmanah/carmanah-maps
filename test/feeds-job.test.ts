@@ -289,14 +289,14 @@ describe('the workflow', () => {
     // unless using --s3-versions".
     expect(wf).not.toMatch(/apt(-get)? install[^\n]*rclone/)
     const step = wf.slice(wf.indexOf('- name: Install rclone'), wf.indexOf('- name: Fetch, check and upload'))
-    const version = /\n {10}RCLONE_VERSION: (v(\d+)\.(\d+)\.(\d+))\n/.exec(step)
+    const version = /\n {10}PIN_VERSION: (v(\d+)\.(\d+)\.(\d+))\n/.exec(step)
     expect(version).not.toBeNull()
     const [, tag, major, minor] = version!
     expect(Number(major) > 1 || Number(minor) >= 61, tag).toBe(true)
     // The same rclone the tests model (test/helpers/rclone-standin.ts), so what they prove holds for the job.
     expect(RCLONE_STANDIN).toContain(`rclone ${tag} (stand-in)`)
-    expect(step).toMatch(/\n {10}RCLONE_SHA256: [0-9a-f]{64}\n/)
-    expect(step).toContain('https://github.com/rclone/rclone/releases/download/$RCLONE_VERSION/rclone-$RCLONE_VERSION-linux-amd64.zip')
+    expect(step).toMatch(/\n {10}PIN_SHA256: [0-9a-f]{64}\n/)
+    expect(step).toContain('https://github.com/rclone/rclone/releases/download/$PIN_VERSION/rclone-$PIN_VERSION-linux-amd64.zip')
     const checked = step.indexOf('sha256sum --check --strict -')
     const installed = step.indexOf('sudo install -m 0755')
     const ran = step.indexOf('rclone version')
@@ -306,6 +306,24 @@ describe('the workflow', () => {
     // No secret reaches this step; it runs before the one that has them.
     expect(step).not.toContain('secrets.')
     expect(wf.indexOf('- name: Install rclone')).toBeLessThan(wf.indexOf('RCLONE_CONFIG_CARMANAH_R2_ACCESS_KEY_ID'))
+  })
+
+  it('no RCLONE_ variable where rclone runs but the remote’s own config: rclone reads every RCLONE_<FLAG> as that flag', () => {
+    // #73 set RCLONE_VERSION for its own use in the install step; `rclone version` took it as --version and died
+    // ("CRITICAL: Invalid value when setting --version from environment variable"), so the job never uploaded.
+    // RCLONE_CONFIG_<REMOTE>_<KEY> is a remote's configuration, not a flag: only the upload step's carmanah_r2 ones.
+    const envOf = (part: string) => [...part.matchAll(/^ +([A-Z][A-Z0-9_]*): /gm)].map((m) => m[1])
+    // Anywhere outside a step (workflow or job env) would reach every step.
+    const beforeSteps = wf.slice(0, wf.indexOf('    steps:'))
+    expect(envOf(beforeSteps).filter((n) => n.startsWith('RCLONE_'))).toEqual([])
+    const steps = wf.slice(wf.indexOf('    steps:')).split(/\n(?= {6}- )/)
+    const runsRclone = steps.filter((step) => /\brclone\b|scripts\/feeds\/daily\.ts|scripts\/packs\//.test(step.replace(/^ *#.*$/gm, '')))
+    expect(runsRclone.length).toBeGreaterThanOrEqual(2)
+    const found = runsRclone.flatMap(envOf).filter((n) => n.startsWith('RCLONE_'))
+    expect(found.filter((n) => !/^RCLONE_CONFIG_CARMANAH_R2_[A-Z_]+$/.test(n))).toEqual([])
+    expect(found.sort()).toEqual(
+      ['ACCESS_KEY_ID', 'ENDPOINT', 'PROVIDER', 'SECRET_ACCESS_KEY', 'TYPE'].map((k) => `RCLONE_CONFIG_CARMANAH_R2_${k}`),
+    )
   })
 
   it('secrets only as environment for rclone; nothing ${{ }} inside a command', () => {
@@ -647,7 +665,7 @@ describe('the deploy workflow', () => {
     // The build step's settings, as written.
     const build = deploy.slice(deploy.indexOf('- run: npm run build'), deploy.indexOf('actions/download-artifact'))
     expect(Object.fromEntries([...build.matchAll(/^ {10}(VITE_\w+): (.*)$/gm)].map((m) => [m[1], m[2]]))).toEqual({
-      VITE_SATELLITE_PMTILES_URL: "''",
+      VITE_SATELLITE_PMTILES_URL: '${{ vars.VITE_SATELLITE_PMTILES_URL }}',
       VITE_FEEDS_URL: "${{ vars.PAGES_FEEDS != 'false' && '/carmanah-maps/' || '' }}",
       VITE_PACKS_URL: '${{ vars.VITE_PACKS_URL }}',
     })

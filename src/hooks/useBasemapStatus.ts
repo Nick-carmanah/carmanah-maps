@@ -124,9 +124,14 @@ const canonicalOf = (t: HeldTile): Tile | null => {
   return c ? { z: c.z, x: c.x, y: c.y } : null
 }
 
-/** The streets tiles MapLibre is drawing right now, or null where it can't say. */
-export function drawnTiles(map: unknown): Tile[] | null {
-  return tilesOf(map, BASEMAP, 'getRenderableIds')?.flatMap((t) => canonicalOf(t) ?? []) ?? null
+/** The streets tiles MapLibre is drawing right now, each with its state, or null where it can't say. */
+export function drawnTiles(map: unknown): (Tile & { state?: string })[] | null {
+  return (
+    tilesOf(map, BASEMAP, 'getRenderableIds')?.flatMap((t) => {
+      const c = canonicalOf(t)
+      return c ? [{ ...c, state: t.state }] : []
+    }) ?? null
+  )
 }
 
 /** The URL template a source's tiles come from (MapLibre keeps it on the source). */
@@ -332,11 +337,6 @@ export function useBasemapStatus(): BasemapStatus {
     const viewAnswered = (view: ReturnType<typeof viewNow>, own: OwnTile[] | null, current: boolean): boolean | 'later' | 'none' | null => {
       if (!own) return null
       const now = performance.now()
-      if (current) {
-        const waiting = new Set(own.filter((t) => t.waiting).map((t) => t.key))
-        for (const k of [...waitingSince.keys()]) if (!waiting.has(k)) waitingSince.delete(k)
-        for (const k of waiting) if (!waitingSince.has(k)) waitingSince.set(k, now)
-      }
       const counted = current ? own : own.filter((t) => tileInView(t.tile, view))
       const onTheirWay = counted
         .filter((t) => t.waiting)
@@ -368,6 +368,20 @@ export function useBasemapStatus(): BasemapStatus {
       if (ok !== null) return ok
       return drawing ? 'later' : settled()
     }
+    /**
+     * Note when each own tile on its way was first seen so, and forget those
+     * no longer on their way, whenever MapLibre's list is of the view on
+     * screen: a drawn view included, or a tile asked for again after the map
+     * went away and came back would carry its old wait, and be counted as
+     * stuck at once.
+     */
+    const noteWaiting = (own: OwnTile[] | null) => {
+      if (!own || !drawnSinceMove) return
+      const now = performance.now()
+      const waiting = new Set(own.filter((t) => t.waiting).map((t) => t.key))
+      for (const k of [...waitingSince.keys()]) if (!waiting.has(k)) waitingSince.delete(k)
+      for (const k of waiting) if (!waitingSince.has(k)) waitingSince.set(k, now)
+    }
     /** Is the base map drawn in the view: what is drawn, and the own tiles that failed, at any zoom. */
     const coverOf = (view: ReturnType<typeof viewNow>, own: OwnTile[] | null) =>
       watch.cover(view, drawnTiles(map), own && own.filter((t) => t.failed).map((t) => t.tile))
@@ -375,6 +389,7 @@ export function useBasemapStatus(): BasemapStatus {
     const settle = () => {
       const view = viewNow()
       const own = ownTiles(map)
+      noteWaiting(own)
       const now = coverOf(view, own)
       lookNow()
       if (now === 'drawn') setCover('drawn')
@@ -386,6 +401,7 @@ export function useBasemapStatus(): BasemapStatus {
     const settleMoved = (drawing = false) => {
       const view = viewNow()
       const own = ownTiles(map)
+      noteWaiting(own)
       const now = coverOf(view, own)
       lookNow()
       if (now === 'drawn') return setCover('drawn')

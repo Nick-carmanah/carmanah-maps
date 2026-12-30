@@ -31,6 +31,20 @@ export const COPERNICUS_LICENCE =
   'Copernicus Sentinel data: free, full and open (Copernicus Sentinel Data Legal Notice, ' +
   'https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice)'
 
+/**
+ * A build's period with its revision. The first build of a period has none
+ * (2026-q3); a second build of a period already published needs one
+ * (2026-q3-r2), since a file in the bucket is never replaced under the same
+ * name: phones and caches keep it as unchanging for a year.
+ */
+export function periodWithRevision(period: string, revision?: string): string {
+  if (revision === undefined) return period
+  if (!/^(?:[2-9]|[1-9][0-9])$/.test(revision)) {
+    throw new Error(`--revision is a whole number from 2 to 99 (a first build has none), not ${JSON.stringify(revision)}`)
+  }
+  return `${period}-r${revision}`
+}
+
 /** Imagery bucket key: imagery/<product>/<area>/<period>.pmtiles */
 export function imageryKey(product: string, area: string, period: string): string {
   return `imagery/${product}/${area}/${period}.pmtiles`
