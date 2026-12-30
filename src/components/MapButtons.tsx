@@ -119,18 +119,33 @@ export default function MapButtons({
   // The right-hand buttons wrapped into more columns: what is between the
   // columns keeps clear of them, however many there are (a short map, on its
   // side with a note under it, takes three). (A container query would need iOS 16.)
+  // So do the banners that hang from the top of the map, the recording banner
+  // and the navigation panel, which are not inside this: the room the columns
+  // take from the right edge is set on the root (--map-rail-room), as the
+  // navigation panel sets its foot (NavPanel.tsx); one column leaves it unset.
   const rightRef = useRef<HTMLDivElement>(null)
   const [columns, setColumns] = useState(1)
   const wrapped = columns > 1
   useEffect(() => {
     const rail = rightRef.current
     if (!rail) return
+    const root = rail.ownerDocument.documentElement
+    const edge = rail.closest('.map-container') ?? root
     const watcher = new ResizeObserver(() => {
       const shown = [...rail.children].filter((c): c is HTMLElement => (c as HTMLElement).offsetWidth > 0)
-      setColumns(Math.max(1, new Set(shown.map((c) => c.offsetLeft)).size))
+      const count = Math.max(1, new Set(shown.map((c) => c.offsetLeft)).size)
+      setColumns(count)
+      if (count > 1) {
+        const left = Math.min(...shown.map((c) => c.getBoundingClientRect().left))
+        root.style.setProperty('--map-rail-room', `${Math.ceil(edge.getBoundingClientRect().right - left + 8)}px`)
+      } else root.style.removeProperty('--map-rail-room')
     })
-    watcher.observe(rail)
-    return () => watcher.disconnect()
+    // The buttons too: one that comes or goes (the compass) can start or end a column.
+    for (const el of [rail, ...rail.children]) watcher.observe(el)
+    return () => {
+      watcher.disconnect()
+      root.style.removeProperty('--map-rail-room')
+    }
   }, [])
 
   // The note: shown only where all of it is on the map and usable (clear of

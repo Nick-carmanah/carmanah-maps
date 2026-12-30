@@ -93,7 +93,9 @@ One rule set, written at the top of `src/components/toolbar.css`:
    keyboard put away with Back, a phone with a keyboard attached).
 5. **Phone on its side: the bar stands down the left edge**, so the map
    keeps its height. The banners at the top (navigation, a track) start
-   beside it. The Mark sheet stands down the left too, in the bar's place,
+   beside it, and end 8 px short of the map's buttons however many columns
+   those take (a short map puts them in two or three; `MapButtons.tsx` sets
+   the room they take, `--map-rail-room`). The Mark sheet stands down the left too, in the bar's place,
    and the map is the rest. A button there is never smaller than what it
    holds, so no label is cut: with little height (340 px or less: a phone's
    browser with its own bars showing) the buttons are the least a thumb
@@ -105,6 +107,7 @@ One rule set, written at the top of `src/components/toolbar.css`:
    come near the crosshair (under about 320 px tall; `src/lib/map-note.ts`).
    Offline maps stays on More.
    ![Short landscape, before and after](phone-ui/short-landscape-874x240.jpg)
+   ![Recording and navigating on its side: the banners end before the map's buttons, before and after](phone-ui/banner-columns.jpg)
 
 The bar pads itself for the iPhone home indicator and the Android gesture
 bar (`env(safe-area-inset-bottom)`), and on its side for the notch. Its

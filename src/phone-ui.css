@@ -521,7 +521,8 @@
   position: absolute;
   top: var(--nav-panel-bottom, calc(max(8px, env(safe-area-inset-top)) + 117px));
   left: calc(8px + env(safe-area-inset-left));
-  right: calc(72px + env(safe-area-inset-right));
+  /* Clear of the map's buttons, in as many columns as they take (MapButtons.tsx). */
+  right: var(--map-rail-room, calc(72px + env(safe-area-inset-right)));
   width: fit-content;
   z-index: 6;
   display: flex;

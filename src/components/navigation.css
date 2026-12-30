@@ -109,7 +109,7 @@
   position: absolute;
   top: 64px; /* under the coordinate bar */
   left: calc(8px + env(safe-area-inset-left));
-  right: calc(72px + env(safe-area-inset-right)); /* clear of the map buttons */
+  right: var(--map-rail-room, calc(72px + env(safe-area-inset-right))); /* clear of the map buttons, in all their columns (MapButtons.tsx) */
   max-width: 520px;
   z-index: 6;
   background: var(--nav-bg);
