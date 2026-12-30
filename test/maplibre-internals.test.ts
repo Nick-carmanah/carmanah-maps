@@ -49,6 +49,13 @@ describe('the installed MapLibre', () => {
     expect(js).toMatch(/_reloadTile\(id, 'expired'\)/)
   })
 
+  it('a tile carries its id (`tileID`) and state, and a tile that fails says which (the hook tells a failed tile from a map that never started by it)', () => {
+    const tile = types.slice(types.indexOf('export declare class Tile {'), types.indexOf('\n}', types.indexOf('export declare class Tile {')))
+    expect(tile).toMatch(/\n\ttileID: OverscaledTileID;/)
+    expect(tile).toMatch(/\n\tstate: TileState;/)
+    expect(classBody('TileManager')).toMatch(/this\._source\.fire\(new symbol_layout\.ErrorEvent\(symbol_layout\.ensureError\(err\), \{ tile \}\)\);/)
+  })
+
   it('a tile is in one of six states; only "loading" is on its way (the hook counts any other name as answered, so a new one can’t keep "No map" from being said)', () => {
     expect(types).toMatch(/type TileState = "loading" \| "loaded" \| "reloading" \| "unloaded" \| "errored" \| "expired";/)
   })
