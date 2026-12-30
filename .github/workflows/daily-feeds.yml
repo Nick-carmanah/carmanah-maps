@@ -53,15 +53,17 @@ jobs:
       # retry that found the file already there. rclone 1.61.0 stopped doing
       # that ("Ignore versionIDs from uploads unless using --s3-versions").
       # A mismatched download stops the job here, before any secret is used.
+      # No variable here starts with RCLONE_: rclone reads every RCLONE_<FLAG>
+      # in its environment as that flag (RCLONE_VERSION would be --version).
       - name: Install rclone
         env:
-          RCLONE_VERSION: v1.76.1
-          RCLONE_SHA256: 76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31
+          PIN_VERSION: v1.76.1
+          PIN_SHA256: 76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31
         run: |
           zip="$RUNNER_TEMP/rclone.zip"
-          curl -fsSL --retry 3 -o "$zip" "https://github.com/rclone/rclone/releases/download/$RCLONE_VERSION/rclone-$RCLONE_VERSION-linux-amd64.zip"
-          echo "$RCLONE_SHA256  $zip" | sha256sum --check --strict -
-          unzip -q -j "$zip" "rclone-$RCLONE_VERSION-linux-amd64/rclone" -d "$RUNNER_TEMP/rclone-bin"
+          curl -fsSL --retry 3 -o "$zip" "https://github.com/rclone/rclone/releases/download/$PIN_VERSION/rclone-$PIN_VERSION-linux-amd64.zip"
+          echo "$PIN_SHA256  $zip" | sha256sum --check --strict -
+          unzip -q -j "$zip" "rclone-$PIN_VERSION-linux-amd64/rclone" -d "$RUNNER_TEMP/rclone-bin"
           sudo install -m 0755 "$RUNNER_TEMP/rclone-bin/rclone" /usr/local/bin/rclone
           rclone version
       # The secrets reach rclone only, as its own environment variables. The

@@ -100,11 +100,15 @@ jobs:
       - run: npm test
       - run: npm run build
         env:
-          # Our Sentinel-2 satellite file on R2 (public URL), e.g.
-          # https://<bucket address>/imagery/s2-quarterly/bc/2026-q3.pmtiles.
-          # Empty: satellite is Esri World Imagery, online only. See
-          # src/map/satellite-source.ts and scripts/imagery/README.md.
-          VITE_SATELLITE_PMTILES_URL: ''
+          # Our Sentinel-2 satellite file on R2 (public URL), from the repository
+          # variable of the same name, e.g.
+          # https://pub-XXXX.r2.dev/imagery/s2-quarterly/bc/2026-q3.pmtiles.
+          # Unset or empty: satellite is Esri World Imagery, online only. See
+          # src/map/satellite-source.ts and scripts/imagery/README.md. After
+          # setting it, open the site and choose Satellite: "Satellite needs
+          # signal" on a good connection means the address is wrong (no Esri
+          # fall-back then).
+          VITE_SATELLITE_PMTILES_URL: ${{ vars.VITE_SATELLITE_PMTILES_URL }}
           # The daily fire data from this site's own feeds/ (the feeds job above).
           # Empty: phones fetch fires straight from BC Wildfire Service.
           VITE_FEEDS_URL: ${{ vars.PAGES_FEEDS != 'false' && '/carmanah-maps/' || '' }}
