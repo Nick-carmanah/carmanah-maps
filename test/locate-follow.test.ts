@@ -768,6 +768,70 @@ describe('Go to’s sheet: a preview, then Close', () => {
     expect(t.centre().distanceTo(before)).toBeLessThan(0.5)
   })
 
+  it('the GPS lost, preview A, a tap on Locate (it stops looking), position B, Close: back to where the map was before Go to, not to A', async () => {
+    const t = await setup()
+    await t.locate()
+    const before = t.centre()
+    t.lose()
+    await t.wait(100)
+    await previewAndClose(t, async (view) => {
+      view.tapLocate(t.map)
+      expect(t.state()).toBe('off')
+      view.preview(t.map, [FAR.lng + 0.05, FAR.lat], 0)
+      await t.wait(SECOND)
+    })
+    expect(t.centre().distanceTo(before)).toBeLessThan(0.5)
+  })
+
+  it('Locate off, preview A, a tap refused, position B, Close: back to where the map was before Go to', async () => {
+    const t = await setup()
+    const before = t.centre()
+    await previewAndClose(t, async (view) => {
+      view.tapLocate(t.map)
+      t.refuse()
+      await t.wait(100)
+      view.preview(t.map, [FAR.lng + 0.05, FAR.lat], 0)
+      await t.wait(SECOND)
+    })
+    expect(t.centre().distanceTo(before)).toBeLessThan(0.5)
+  })
+
+  it('Locate off, preview A, a tap on Locate, position B while still finding you, Close: back to the view before Go to, still finding; the first fix brings the map to you', async () => {
+    const t = await setup()
+    const before = t.centre()
+    await previewAndClose(t, async (view) => {
+      view.tapLocate(t.map)
+      expect(t.state()).toBe('waiting')
+      view.preview(t.map, [FAR.lng + 0.05, FAR.lat], 0)
+      await t.wait(SECOND)
+      expect(t.state()).toBe('waiting-away')
+    })
+    expect(t.centre().distanceTo(before)).toBeLessThan(0.5)
+    expect(t.state()).toBe('waiting')
+    t.fix(START)
+    await t.wait(6 * SECOND)
+    expect(t.state()).toBe('following')
+    expect(t.off(START)).toBeLessThan(0.5)
+    expect(t.map.getZoom()).toBeCloseTo(15, 1)
+  })
+
+  it('following at zoom 17, preview A, a tap on Locate (to you, at 15), position B, Close: with you at the tap’s zoom, not 17', async () => {
+    const t = await setup()
+    await t.locate()
+    t.map.zoomTo(17, { duration: 0 })
+    await t.wait(SECOND)
+    await previewAndClose(t, async (view) => {
+      view.tapLocate(t.map)
+      await t.wait(6 * SECOND)
+      expect(t.map.getZoom()).toBeCloseTo(15, 1)
+      view.preview(t.map, [FAR.lng + 0.05, FAR.lat], 0)
+      await t.wait(SECOND)
+    })
+    expect(t.state()).toBe('following')
+    expect(t.off(START)).toBeLessThan(0.5)
+    expect(t.map.getZoom()).toBeCloseTo(15, 1)
+  })
+
   it('Locate off before: still off', async () => {
     const t = await setup()
     await previewAndClose(t)
@@ -813,6 +877,8 @@ describe('Go to’s sheet: a preview, then Close', () => {
     await t.wait(6 * SECOND)
     expect(t.state()).toBe('following')
     expect(t.off(at)).toBeLessThan(0.5)
+    // Following had not reached you: the flight a tap makes, to 15, not a jump at the old zoom.
+    expect(t.map.getZoom()).toBeCloseTo(15, 1)
     // A pin marked at the fix: what the Mark sheet offers, with the crosshair
     // taken as on the dot while following (useMark's crosshairAwayM), is what
     // it would offer from where the crosshair really is.
@@ -975,6 +1041,24 @@ describe('A fit the app makes by itself', () => {
     expect(t.state()).toBe('following')
     expect(t.off(START)).toBeLessThan(0.5)
     expect(t.map.getZoom()).toBeCloseTo(15, 1)
+  })
+
+  it('never found yet (the first wait ran out): it shows the map, Reduce Motion or not', async () => {
+    for (const reduce of [false, true]) {
+      const t = await setup()
+      t.control.trigger()
+      t.lose() // position unavailable before any fix: MapLibre's ACTIVE_ERROR, as for a GPS lost later
+      await t.wait(100)
+      expect(t.control._watchState).toBe('ACTIVE_ERROR')
+      reducedMotion.matches = reduce
+      showBounds(t.map, farBox(), { padding: 24, maxZoom: 18, duration: 0 }, false)
+      await t.wait(100)
+      expect(t.off(FAR), `Reduce Motion ${reduce}`).toBeLessThan(15_000)
+      t.fix(START)
+      await t.wait(6 * SECOND)
+      expect(t.state()).toBe('following')
+      expect(t.off(START)).toBeLessThan(0.5)
+    }
   })
 
   it('still finding you: it shows the map; the first fix brings the map to you at 15 (Reduce Motion or not)', async () => {

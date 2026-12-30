@@ -363,6 +363,27 @@ describe('MapView: Go to’s preview and Locate', () => {
     }
   })
 
+  it('the Locate button says "no position yet" when the first wait runs out, and "now" once a position has come', async () => {
+    for (const [fixFirst, says] of [
+      [false, 'No GPS position yet. Tap to stop looking'],
+      [true, 'No GPS position now. Tap to stop looking'],
+    ] as const) {
+      await act(async () => root.unmount())
+      root = createRoot(host)
+      FakeControl.all = []
+      render()
+      const control = FakeControl.all.find((c) => c.listeners.has('geolocate'))!
+      act(() => control.fire('trackuserlocationstart', {}))
+      if (fixFirst) {
+        act(() => control.fire('geolocate', { coords: { longitude: -122, latitude: 54.1, accuracy: 5 }, timestamp: Date.now() }))
+      }
+      act(() => control.fire('error', { code: 3, message: 'Timeout expired' }))
+      const button = host.querySelector<HTMLButtonElement>('[data-ctl=locate]')!
+      expect(button.dataset.state).toBe('lost')
+      expect(button.title, fixFirst ? 'after a fix' : 'before any').toBe(says)
+    }
+  })
+
   it('the Locate button goes through tapLocate', () => {
     const map = render()
     act(() => void host.querySelector<HTMLButtonElement>('[data-ctl=locate]')!.click())

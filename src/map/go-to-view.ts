@@ -1,6 +1,6 @@
 import type { Position } from 'geojson'
 import type { LngLat, Map as MlMap } from 'maplibre-gl'
-import { followAgain, locateIsOn, stopFollowing, tapLocate } from './locate'
+import { followAgain, locateHasFix, locateIsOn, stopFollowing, tapLocate } from './locate'
 
 /**
  * What Go to's sheet does to the map, and a tap on Locate meanwhile: the
@@ -21,8 +21,12 @@ export class GoToView {
    * pulls it away while it is looked at.
    */
   preview(map: MlMap, position: Position, sheetBottom: number): void {
-    // A preview after a tap on Locate starts afresh, from the view the tap gave.
-    if (this.tapped) this.before = null
+    // A preview after a tap on Locate that brought the map to you (Locate on,
+    // with a position) starts afresh, from the view the tap gave, its zoom
+    // included. After a tap that stopped looking, was refused or is still
+    // finding you, the view from before Go to stays the one to go back to:
+    // the map has only been at positions previewed.
+    if (this.tapped && locateHasFix(map)) this.before = null
     this.tapped = false
     const before = (this.before ??= { center: map.getCenter(), zoom: map.getZoom(), following: false })
     if (stopFollowing(map)) before.following = true

@@ -183,6 +183,8 @@ interface Follow {
    * followAgain takes it up from here, or does nothing.
    */
   stoppedAt: FollowPoint | null
+  /** A position has come since the page opened. */
+  hadFix: boolean
 }
 const follows = new WeakMap<MlMap, Follow>()
 
@@ -244,20 +246,13 @@ function resume(follow: Follow, at: FollowPoint): void {
   const { control } = follow
   const button = control._geolocateButton
   if (control._watchState === 'BACKGROUND') {
-    if (at.starting && control._lastKnownPosition) {
-      // Following had not yet brought the map to you (still finding you when
-      // it stopped; the fix came meanwhile): MapLibre's own tap, which flies
-      // there. "Following" with the map elsewhere would tell Mark the
-      // crosshair is on you.
-      follow.following.resume(at)
-      control.trigger()
-      return
-    }
-    // MapLibre's own step for a tap here, but for its flight: following's
-    // own jump to the last fix, at the zoom as it was (followWithoutZooming).
-    // The fixes that came while the map was away (a vehicle, a helicopter)
-    // may be kilometres on, and "following" with the map elsewhere would tell
-    // Mark the crosshair is on you.
+    // MapLibre's own step for a tap here, with following's own move to the
+    // last fix (followWithoutZooming): a jump at the zoom as it was, or, if
+    // following had not yet brought the map to you (still finding you when
+    // it stopped; the fix came meanwhile), the flight a tap makes. The fixes
+    // that came while the map was away (a vehicle, a helicopter) may be
+    // kilometres on, and "following" with the map elsewhere would tell Mark
+    // the crosshair is on you.
     control._watchState = 'ACTIVE_LOCK'
     button?.classList.remove('maplibregl-ctrl-geolocate-background')
     button?.classList.add('maplibregl-ctrl-geolocate-active')
@@ -318,16 +313,31 @@ export function locateIsOn(map: MlMap): boolean {
   return state !== undefined && state !== 'OFF'
 }
 
+/** Is Locate on with a position: following you, or showing you with the map moved away? */
+export function locateHasFix(map: MlMap): boolean {
+  const state = follows.get(map)?.control._watchState
+  return state === 'ACTIVE_LOCK' || state === 'BACKGROUND'
+}
+
+/**
+ * Has a position come to Locate since the page opened? After one, the GPS
+ * failing is "no position now", not "yet" (the Locate button's words, and
+ * MapView's note, which counts the same events).
+ */
+export function locateHadFix(map: MlMap | null): boolean {
+  return !!(map && follows.get(map)?.hadFix)
+}
+
 /**
  * Fit the map to something. Asked for by the person (an import, a feature or
  * map chosen from a list): following stops first (stopFollowing).
  *
  * The app's own fit (a map reopened at launch) leaves Locate exactly as it
- * was. While the map follows you (or, with the GPS lost, stays where you were
- * last seen), the fit is left undone: the next fix would only bring the map
+ * was. While the map follows you (or, with the GPS lost after following
+ * reached you, stays where you were last seen), the fit is left undone: the next fix would only bring the map
  * back, and until it came "following" would be untrue, and Mark would take
- * the crosshair to be on you. Otherwise (Locate off, or still finding you)
- * it is marked as Locate's own kind of move (geolocateSource): unmarked, a
+ * the crosshair to be on you. Otherwise (Locate off, still finding you, or
+ * never found yet) it is marked as Locate's own kind of move (geolocateSource): unmarked, a
  * fit MapLibre makes as a jump (Reduce Motion) reads as a move by hand, and
  * its zoom would count as the person's.
  */
@@ -337,8 +347,13 @@ export function showBounds(map: MlMap, bounds: LngLatBoundsLike, options: FitBou
     map.fitBounds(bounds, options)
     return
   }
-  const state = follows.get(map)?.control._watchState
-  if (state === 'ACTIVE_LOCK' || state === 'ACTIVE_ERROR') return
+  const follow = follows.get(map)
+  const state = follow?.control._watchState
+  // Following, or the GPS lost after following had brought the map to you.
+  // Lost before any fix (the first wait ran out: ACTIVE_ERROR too) is still
+  // finding you, and the map is nowhere in particular: it is fitted.
+  const onYou = state === 'ACTIVE_LOCK' || (state === 'ACTIVE_ERROR' && !follow!.following.point().starting)
+  if (onYou) return
   map.fitBounds(bounds, options, { geolocateSource: true })
 }
 
@@ -382,9 +397,13 @@ export function watchLocate(
     tell: (event) => on(event)(),
     awayFrom: null,
     stoppedAt: null,
+    hadFix: false,
   }
   // A fix: no longer without one. A wait run out: no longer just waiting.
-  control.on('geolocate', () => (follow.awayFrom = null))
+  control.on('geolocate', () => {
+    follow.awayFrom = null
+    follow.hadFix = true
+  })
   control.on('error', (e: { code?: number }) => {
     if (e.code === 1) {
       follow.awayFrom = null
