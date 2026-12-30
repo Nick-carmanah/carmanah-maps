@@ -23,7 +23,6 @@ import {
   MARK_WHAT_IS_SENT,
   MARK_WHERE,
   staysWords,
-  TREE_KEPT,
   conditionLine,
   SAFE_NOT_ASSESSMENT,
   myShareWord,
@@ -128,8 +127,6 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
         say(appWords ?? 'The crew app didn’t answer, so stopping isn’t confirmed: the crew may still have it. Stop again.', true)
       }
       else if (all.waiting) say('Stopping: the crew app does it when it has signal.', false)
-      // An earlier version of it, a danger tree, left with the crew (never asked from this Stop).
-      else if (all.treeKept) say(TREE_KEPT, false)
       // Another share of this pin still shared (a first one not confirmed, the tree beside it): only this one is said stopped.
       else if (!stays && session.sharedBeside(feature.id, id)) say('Stopped sharing.', false)
       else say(stays ? 'Taken off for the crew. It stays on your map.' : 'Stopped sharing. The crew no longer gets this mark.', false)
@@ -611,9 +608,7 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
         ? 'Stopping is not confirmed: the crew app didn’t answer.'
         : out.message
       : out.removed
-        ? out.treeKept
-          ? TREE_KEPT
-          : 'Stopped.'
+        ? 'Stopped.'
         : 'Stopping: the crew app does it when it has signal.'
     const now = session.mine().find((m) => m.id === id)
     setStopSaid((prev) => ({ ...prev, [id]: { text, state: now?.state ?? 'gone' } }))

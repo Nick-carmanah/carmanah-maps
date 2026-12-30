@@ -374,10 +374,6 @@ export function deletedMarkWords(out: {
 /** Before a shared mark is deleted: the words beside Delete. */
 export const DELETE_STOPS_MARK = 'Deleting it stops sharing it with the crew too.'
 
-/** A Stop that left an earlier version of the share, a danger tree, with the crew (never asked from a Stop that isn't its own). */
-export const TREE_KEPT =
-  'Stopped sharing this version. An earlier version of this mark was a danger tree: it is left with the crew, and only its own Stop takes it off (Layers → Crew → Shared by you).'
-
 /** What stopping a kind came to. */
 export function stoppedKindWords(
   out: { stopped: number; waiting: number; notConfirmed: number; stayed?: number; stayedPending?: number; heldByTree?: number },

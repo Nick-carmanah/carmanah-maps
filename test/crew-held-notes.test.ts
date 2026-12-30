@@ -1457,97 +1457,201 @@ describe('later 2: never “stopped” while a version is still shared', () => {
   })
 })
 
-describe('later 3: “gone” for a note naming no deployment, another deployment shown', () => {
-  it('a hotspot shared on A, its note naming none; on B its Stop is answered gone: not stopped, the note kept, and the words say it may still be shared there', async () => {
+// ---- #81, narrowed: outside the clean case the page does what main does ----
+
+type V2State = 'refused' | 'queued' | 'stored-waiting' | 'gone' | 'silent'
+type Entry = 'sheet' | 'row' | 'delete'
+
+/**
+ * V1 a danger tree stored on A; V2 a hotspot naming it (as only older notes can hold), in the state given; the page, its
+ * notes as given, opened with no list yet, then signal and a Stop (from the sheet, a row, or by deleting the pin).
+ */
+async function outsideClean(v2s: V2State, entry: Entry, opts: { noKey?: 'v1' | 'v2'; shownB?: boolean; v1Hotspot?: boolean } = {}) {
+  const tree = pin('t1', opts.v1Hotspot ? 'hotspot' : 'danger-tree')
+  const made = await started(setup(), [tree])
+  const sent: Record<string, unknown>[] = []
+  const passOn = made.raw.share
+  made.raw.share = (item: unknown) => {
+    sent.push(JSON.parse(JSON.stringify(item)))
+    return passOn(item)
+  }
+  expect((await made.crew.share(tree, undefined, undefined, A)).ok).toBe(true)
+  const v1 = notesOf(made, tree.id)[0]
+  made.crew.stop()
+  const h: UserFeature = { ...tree, symbol: 'hotspot' }
+  const v2id = '00000000-0000-4000-8000-00000000ff07'
+  const first = sent[0] as { geojson: { properties: Record<string, unknown> } }
+  const item = { ...first, id: v2id, replaces: v1.id, geojson: { ...first.geojson, properties: { ...first.geojson.properties, type: 'hotspot' } } }
+  const shareRaw = made.raw.share as (i: unknown) => Promise<unknown>
+  if (v2s === 'refused' || v2s === 'queued' || v2s === 'silent') {
+    made.standin.setMode('no-signal')
+    await shareRaw(item)
+  }
+  if (v2s === 'refused')
+    made.standin.state.queue = made.standin.state.queue.map((q) => (q.id === v2id ? { ...q, refused: { code: 'not-valid', message: 'Stand-in: not valid.' } } : q))
+  if (v2s === 'stored-waiting') await shareRaw(item)
+  if (v2s === 'silent') made.removeAs.set(v2id, never)
+  // The page hasn't read a refusal yet, and has no list before the Stop.
+  const waiting = made.raw.waiting
+  made.raw.waiting = () => (waiting() as Promise<{ refused?: unknown }[]>).then((entries) => entries.filter((e) => !e.refused))
+  made.standin.setMode('no-signal')
+  if (opts.shownB) made.standin.state.crewKey = B
+  let v2: ShareRecord = { ...v1, id: v2id, symbol: 'hotspot', sharedAt: v1.sharedAt + 1_000, state: v2s === 'gone' || v2s === 'silent' ? 'sending' : 'waiting', replaces: v1.id, fingerprint: markFingerprint(h) }
+  let first1: ShareRecord = { ...v1 }
+  if (opts.noKey === 'v1') first1 = noKeyOf(first1)
+  if (opts.noKey === 'v2') v2 = noKeyOf(v2)
+  const page = made.reopen([first1, v2], [h])
+  await page.crew.start()
+  await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS + 1_000)
+  made.standin.setMode('signal')
+  const before = made.removed.length
+  const label = (id: unknown) => (id === v1.id ? 'V1' : id === v2id ? 'V2' : 'other')
+  let act: Promise<unknown>
+  if (entry === 'sheet') act = page.crew.stopMark(h.id, { byPerson: true, forId: v2id })
+  else if (entry === 'row') act = page.crew.stopShare(v2id)
+  else {
+    page.crew.setFeatures([], [])
+    act = page.crew.deleted([h.id])
+  }
+  await vi.advanceTimersByTimeAsync(11_000)
+  const result = await act
+  return {
+    calls: made.removed.slice(before).map(label),
+    result,
+    ...(entry === 'delete' ? { words: deletedMarkWords(result as Parameters<typeof deletedMarkWords>[0]) } : {}),
+    notes: [...page.store.records.values()].map((r) => `${label(r.id)} ${r.state}`).sort(),
+    v1Live: crewHas(made, v1.id),
+  }
+}
+
+const OUTSIDE_CLEAN: [string, V2State, Entry, { noKey?: 'v1' | 'v2'; shownB?: boolean; v1Hotspot?: boolean }][] = []
+for (const v2s of ['refused', 'queued', 'stored-waiting', 'gone', 'silent'] as const)
+  for (const entry of ['sheet', 'row', 'delete'] as const) OUTSIDE_CLEAN.push([`${v2s}, ${entry}`, v2s, entry, {}])
+for (const [name, o] of [
+  ['V1 naming no deployment', { noKey: 'v1' as const }],
+  ['V2 naming no deployment', { noKey: 'v2' as const }],
+  ['B shown', { shownB: true }],
+  ['no tree, V1 naming no deployment', { v1Hotspot: true, noKey: 'v1' as const }],
+  ['no tree, V2 naming no deployment', { v1Hotspot: true, noKey: 'v2' as const }],
+] as const)
+  for (const entry of ['sheet', 'row', 'delete'] as const) OUTSIDE_CLEAN.push([`refused, ${name}, ${entry}`, 'refused', entry, o])
+
+describe('#81 narrowed: a tree below a non-tree newest version, outside the clean case: the calls, outcomes and words are main’s', () => {
+  for (const [name, v2s, entry, o] of OUTSIDE_CLEAN)
+    it(name, async () => {
+      const got = await outsideClean(v2s, entry, o)
+      if (process.env.RECORD_MAIN) {
+        console.log(`RECORD ${JSON.stringify(name)}: ${JSON.stringify(got)},`)
+        return
+      }
+      expect(got).toEqual(FROM_MAIN[name])
+    })
+})
+
+/** What main d90b4ac (as merged in #62) does in each case: recorded by running these same cases on it. */
+const FROM_MAIN: Record<string, unknown> = {
+  "refused, sheet": {"calls":["V2"],"result":{"ok":true,"removed":2,"waiting":0,"notConfirmed":0,"held":0,"others":0},"notes":[],"v1Live":true},
+  "refused, row": {"calls":["V2"],"result":{"ok":true,"removed":true},"notes":[],"v1Live":true},
+  "refused, delete": {"calls":["V2"],"result":{"stopped":1,"waiting":0,"notConfirmed":0,"stayed":0,"stayedPending":0},"words":"Deleted, and stopped sharing it with the crew.","notes":[],"v1Live":true},
+  "queued, sheet": {"calls":["V2"],"result":{"ok":true,"removed":2,"waiting":0,"notConfirmed":0,"held":0,"others":0},"notes":[],"v1Live":false},
+  "queued, row": {"calls":["V2"],"result":{"ok":true,"removed":true},"notes":[],"v1Live":false},
+  "queued, delete": {"calls":["V2"],"result":{"stopped":1,"waiting":0,"notConfirmed":0,"stayed":0,"stayedPending":0},"words":"Deleted, and stopped sharing it with the crew.","notes":[],"v1Live":false},
+  "stored-waiting, sheet": {"calls":["V2"],"result":{"ok":true,"removed":2,"waiting":0,"notConfirmed":0,"held":0,"others":0},"notes":[],"v1Live":false},
+  "stored-waiting, row": {"calls":["V2"],"result":{"ok":true,"removed":true},"notes":[],"v1Live":false},
+  "stored-waiting, delete": {"calls":["V2"],"result":{"stopped":1,"waiting":0,"notConfirmed":0,"stayed":0,"stayedPending":0},"words":"Deleted, and stopped sharing it with the crew.","notes":[],"v1Live":false},
+  "gone, sheet": {"calls":["V2","V1"],"result":{"ok":true,"removed":2,"waiting":0,"notConfirmed":0,"held":0,"others":0},"notes":[],"v1Live":false},
+  "gone, row": {"calls":["V2","V1"],"result":{"ok":true,"removed":true},"notes":[],"v1Live":false},
+  "gone, delete": {"calls":["V2","V1"],"result":{"stopped":1,"waiting":0,"notConfirmed":0,"stayed":0,"stayedPending":0},"words":"Deleted, and stopped sharing it with the crew.","notes":[],"v1Live":false},
+  "silent, sheet": {"calls":["V2","V1"],"result":{"ok":true,"removed":2,"waiting":0,"notConfirmed":0,"held":0,"others":0},"notes":[],"v1Live":false},
+  "silent, row": {"calls":["V2","V1"],"result":{"ok":true,"removed":true},"notes":[],"v1Live":false},
+  "silent, delete": {"calls":["V2","V1"],"result":{"stopped":1,"waiting":0,"notConfirmed":0,"stayed":0,"stayedPending":0},"words":"Deleted, and stopped sharing it with the crew.","notes":[],"v1Live":false},
+  "refused, V1 naming no deployment, sheet": {"calls":["V2"],"result":{"ok":true,"removed":2,"waiting":0,"notConfirmed":0,"held":0,"others":0},"notes":[],"v1Live":true},
+  "refused, V1 naming no deployment, row": {"calls":["V2"],"result":{"ok":true,"removed":true},"notes":[],"v1Live":true},
+  "refused, V1 naming no deployment, delete": {"calls":["V2"],"result":{"stopped":1,"waiting":0,"notConfirmed":0,"stayed":0,"stayedPending":0},"words":"Deleted, and stopped sharing it with the crew.","notes":[],"v1Live":true},
+  "refused, V2 naming no deployment, sheet": {"calls":["V2"],"result":{"ok":true,"removed":2,"waiting":0,"notConfirmed":0,"held":0,"others":0},"notes":[],"v1Live":true},
+  "refused, V2 naming no deployment, row": {"calls":["V2"],"result":{"ok":true,"removed":true},"notes":[],"v1Live":true},
+  "refused, V2 naming no deployment, delete": {"calls":["V2"],"result":{"stopped":1,"waiting":0,"notConfirmed":0,"stayed":0,"stayedPending":0},"words":"Deleted, and stopped sharing it with the crew.","notes":[],"v1Live":true},
+  "refused, B shown, sheet": {"calls":[],"result":{"ok":false,"removed":0,"waiting":0,"notConfirmed":0,"code":"elsewhere","message":"It was shared on another deployment than the one the crew app shows now, so it can’t be stopped from here: go back to that deployment to stop it."},"notes":["V1 sent","V2 sending"],"v1Live":true},
+  "refused, B shown, row": {"calls":["V2"],"result":{"ok":true,"removed":true},"notes":["V1 sent"],"v1Live":true},
+  "refused, B shown, delete": {"calls":["V2","V1"],"result":{"stopped":1,"waiting":0,"notConfirmed":0,"stayed":0,"stayedPending":0},"words":"Deleted, and stopped sharing it with the crew.","notes":[],"v1Live":false},
+  "refused, no tree, V1 naming no deployment, sheet": {"calls":["V2"],"result":{"ok":true,"removed":2,"waiting":0,"notConfirmed":0,"held":0,"others":0},"notes":[],"v1Live":true},
+  "refused, no tree, V1 naming no deployment, row": {"calls":["V2"],"result":{"ok":true,"removed":true},"notes":[],"v1Live":true},
+  "refused, no tree, V1 naming no deployment, delete": {"calls":["V2"],"result":{"stopped":1,"waiting":0,"notConfirmed":0,"stayed":0,"stayedPending":0},"words":"Deleted, and stopped sharing it with the crew.","notes":[],"v1Live":true},
+  "refused, no tree, V2 naming no deployment, sheet": {"calls":["V2"],"result":{"ok":true,"removed":2,"waiting":0,"notConfirmed":0,"held":0,"others":0},"notes":[],"v1Live":true},
+  "refused, no tree, V2 naming no deployment, row": {"calls":["V2"],"result":{"ok":true,"removed":true},"notes":[],"v1Live":true},
+  "refused, no tree, V2 naming no deployment, delete": {"calls":["V2"],"result":{"stopped":1,"waiting":0,"notConfirmed":0,"stayed":0,"stayedPending":0},"words":"Deleted, and stopped sharing it with the crew.","notes":[],"v1Live":true},
+}
+
+describe('#81 narrowed: the clean case, and what pins it', () => {
+  it('finding 3: a tree’s own Stop, its newest version stored but noted waiting, no list yet: the older version of its own chain isn’t held by the tree being taken off; taken off, said so', async () => {
     const h = pin('h1')
     const made = await started(setup(), [h])
     expect((await made.crew.share(h, undefined, undefined, A)).ok).toBe(true)
-    const note = notesOf(made, h.id)[0]
-    made.crew.stop()
-    made.standin.state.crewKey = B
-    made.removeAs.set(note.id, () => Promise.reject({ code: 'gone', message: 'Stand-in: not there.' }))
-    const page = made.reopen([noKeyOf(note)], [h])
-    await page.crew.start()
-    await listCame(page)
-    expect(page.crew.deployment).toBe(B)
-    expect(await page.crew.stopShare(note.id)).toMatchObject({ ok: false, message: expect.stringContaining('doesn’t say which deployment') })
-    expect(page.store.records.get(note.id)).toMatchObject({ state: 'sent' })
-    expect(crewHas(made, note.id)).toBe(true)
-    // Asked again, the person lets the note go.
-    expect(await page.crew.stopShare(note.id)).toMatchObject({ ok: true })
-    expect(page.store.records.has(note.id)).toBe(false)
-    expect(page.crew.mine().some((m) => m.id === note.id)).toBe(false)
-  })
-
-  it('a note naming none whose next version (on A, stored, its note still waiting) replaced it: on A, the Stop takes both off and says stopped, no row left', async () => {
-    let h = pin('h1')
-    const made = await started(setup(), [h])
-    expect((await made.crew.share(h, undefined, undefined, A)).ok).toBe(true)
     const v1 = notesOf(made, h.id)[0]
-    h = moved(h, 0.001)
-    made.crew.setFeatures([h], [])
+    made.crew.setFeatures([{ ...h, symbol: 'danger-tree' }], [])
     await vi.advanceTimersByTimeAsync(2 * STATUS_EVERY_MS)
-    const v2 = notesOf(made, h.id).find((r) => r.replaces === v1.id)!
-    expect(crewHas(made, v2.id)).toBe(true)
+    const t = notesOf(made, h.id).find((r) => r.id !== v1.id)!
+    expect(t).toMatchObject({ symbol: 'danger-tree', replaces: v1.id })
+    expect(crewHas(made, t.id)).toBe(true)
     made.crew.stop()
     made.standin.setMode('no-signal')
-    const page = made.reopen([noKeyOf(v1), { ...v2, state: 'waiting' }], [h])
+    const tree: UserFeature = { ...h, symbol: 'danger-tree' }
+    const page = made.reopen([{ ...v1 }, { ...t, state: 'waiting' }], [tree])
     await page.crew.start()
     await vi.advanceTimersByTimeAsync(5_000)
     made.standin.setMode('signal')
-    expect(await page.crew.stopMark(h.id, { byPerson: true, forId: v2.id })).toMatchObject({ ok: true, waiting: 0 })
-    expect(made.removed).toEqual([v2.id, v1.id])
-    expect(crewHas(made, v2.id)).toBe(false)
+    const out = await page.crew.stopMark(h.id, { byPerson: true, forId: t.id })
+    expect(out).toMatchObject({ ok: true, waiting: 0 })
+    expect(out.code).toBeUndefined()
+    expect(made.removed).toEqual([t.id, v1.id])
+    expect(crewHas(made, t.id)).toBe(false)
     expect([...page.store.records.values()].filter((r) => r.featureId === h.id)).toEqual([])
   })
-})
 
-describe('later 2: the walk never goes on to a danger tree from a Stop that isn’t that tree’s own', () => {
-  /** V1 a stored danger tree; V2 a hotspot naming it (as older notes can hold), queued and then refused before the page saw. */
-  async function treeThenRefusedHotspot() {
-    const tree = pin('t1', 'danger-tree')
-    const made = await started(setup(), [tree])
-    const sent: Record<string, unknown>[] = []
-    const passOn = made.raw.share
-    made.raw.share = (item: unknown) => {
-      sent.push(JSON.parse(JSON.stringify(item)))
-      return passOn(item)
-    }
-    expect((await made.crew.share(tree, undefined, undefined, A)).ok).toBe(true)
-    const v1 = notesOf(made, tree.id)[0]
-    made.crew.stop()
-    made.standin.setMode('no-signal')
-    const v2id = '00000000-0000-4000-8000-00000000ff05'
-    const first = sent[0] as { geojson: { properties: Record<string, unknown> } }
-    const item = { ...first, id: v2id, replaces: v1.id, geojson: { ...first.geojson, properties: { ...first.geojson.properties, type: 'hotspot' } } }
-    expect(await (made.raw.share as (i: unknown) => Promise<unknown>)(item)).toMatchObject({ state: 'waiting' })
-    made.standin.state.queue = made.standin.state.queue.map((q) => (q.id === v2id ? { ...q, refused: { code: 'not-valid', message: 'Stand-in: not valid.' } } : q))
-    const waiting = made.raw.waiting
-    made.raw.waiting = () => (waiting() as Promise<{ refused?: unknown }[]>).then((entries) => entries.filter((e) => !e.refused))
-    const h = { ...tree, symbol: 'hotspot' }
-    const v2: ShareRecord = { ...v1, id: v2id, symbol: 'hotspot', sharedAt: v1.sharedAt + 1_000, state: 'waiting', replaces: v1.id, fingerprint: markFingerprint(h) }
-    const page = made.reopen([{ ...v1 }, v2], [h])
-    await page.crew.start()
-    await vi.advanceTimersByTimeAsync(5_000)
-    made.standin.setMode('signal')
-    return { made, page, h, v1, v2 }
-  }
-
-  it('Stop on the hotspot: only V2 is asked; the tree isn’t, stays with the crew and keeps its note, and the row says so', async () => {
-    const { made, page, v1, v2 } = await treeThenRefusedHotspot()
-    expect(await page.crew.stopShare(v2.id)).toMatchObject({ ok: true, removed: true, treeKept: true })
-    expect(made.removed).toEqual([v2.id])
+  it('“not there” needs a list asked after the note last changed: a whole list from before V1 was shared lets nothing go; its Stop is held', async () => {
+    const h = pin('h1')
+    const made = await started(setup(), [h])
+    await askNow(made)
+    expect((await made.crew.share(h, undefined, undefined, A)).ok).toBe(true)
+    const v1 = notesOf(made, h.id)[0]
+    // A separate, newer danger tree's share of the same pin (a plain Share: no confirm, nothing named).
+    expect((await made.crew.share({ ...h, symbol: 'danger-tree' })).ok).toBe(true)
+    const t = notesOf(made, h.id).find((r) => r.id !== v1.id)!
+    expect(t).toMatchObject({ symbol: 'danger-tree', state: 'sent' })
+    expect(t.replaces).toBeUndefined()
+    expect(await made.crew.stopShare(v1.id)).toMatchObject({ ok: false, code: 'tree-stays' })
+    expect(made.store.records.get(v1.id)).toMatchObject({ state: 'sent' })
     expect(crewHas(made, v1.id)).toBe(true)
-    expect(page.store.records.get(v1.id)).toMatchObject({ symbol: 'danger-tree', state: 'sent' })
   })
 
-  it('deleting the pin: the tree isn’t asked, and the words say it stays', async () => {
-    const { made, page, h, v1, v2 } = await treeThenRefusedHotspot()
-    page.crew.setFeatures([], [])
-    const out = await page.crew.deleted([h.id])
-    expect(made.removed).toEqual([v2.id])
-    expect(crewHas(made, v1.id)).toBe(true)
-    expect(out).toMatchObject({ stayed: 1 })
-    expect(deletedMarkWords(out)).toContain('danger-tree mark stays')
+  it('a danger tree retyped here is never sent as a version naming the tree: not followed, the sheet offers no “Share this version”, and a Share or a kind sends it as a new share', async () => {
+    const tree = pin('t1', 'danger-tree')
+    const made = await started(setup(), [tree])
+    const sent: { id: string; replaces?: string }[] = []
+    const passOn = made.raw.share
+    made.raw.share = (item: unknown) => {
+      sent.push(item as { id: string; replaces?: string })
+      return passOn(item)
+    }
+    const passMany = made.raw.shareMany
+    if (passMany)
+      made.raw.shareMany = (items: unknown) => {
+        sent.push(...(items as { id: string; replaces?: string }[]))
+        return passMany(items)
+      }
+    expect((await made.crew.share(tree, undefined, undefined, A)).ok).toBe(true)
+    const t = notesOf(made, tree.id)[0]
+    const retyped: UserFeature = { ...tree, symbol: 'hotspot' }
+    made.crew.setFeatures([retyped], [])
+    await vi.advanceTimersByTimeAsync(3 * STATUS_EVERY_MS)
+    expect(made.crew.view(retyped)).toMatchObject({ kind: 'shared', retyped: true })
+    const { CrewShareSection } = await import('../src/components/CrewShare')
+    await act(async () => root.render(createElement(CrewShareSection, { feature: retyped, view: made.crew.view(retyped), session: made.crew, status: made.crew.state.status })))
+    expect(button('Share this version')).toBeUndefined()
+    await made.crew.share(retyped, undefined, undefined, A)
+    await made.crew.shareKind('m:hotspot', A)
+    await vi.advanceTimersByTimeAsync(3 * STATUS_EVERY_MS)
+    expect(sent.filter((i) => i.replaces === t.id)).toEqual([])
+    expect(crewHas(made, t.id)).toBe(true)
   })
 })
