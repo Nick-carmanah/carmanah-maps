@@ -478,7 +478,12 @@ export default function MapView({
     })
     geolocateRef.current = geolocate
     // The blue dot's positions are the freshest there are while only Locate is on (lib/position.ts).
-    geolocate.on('geolocate', (e) => noteFix(fixFromPosition(e as unknown as GeolocationPosition)))
+    /** A position has come in this visit: a wait run out after it is "no position now", not "yet". */
+    let hadFix = false
+    geolocate.on('geolocate', (e) => {
+      hadFix = true
+      noteFix(fixFromPosition(e as unknown as GeolocationPosition))
+    })
     let saidNoFix = false
     watchLocate(
       geolocate,
@@ -492,7 +497,10 @@ export default function MapView({
         if (code === 1) setLocationHelp(true)
         else if (!saidNoFix) {
           saidNoFix = true
-          onNotifyRef.current('No GPS position yet. Still looking: step into the open, away from trees and walls.', true)
+          onNotifyRef.current(
+            `No GPS position ${hadFix ? 'now' : 'yet'}. Still looking: step into the open, away from trees and walls.`,
+            true,
+          )
         }
       },
     )

@@ -27,7 +27,7 @@ class FakeMap {
   static last: FakeMap
   listeners = new Map<string, Listener[]>()
   layers = new Set<string>()
-  sources = new Map<string, { setData: () => void; setUrl: ReturnType<typeof vi.fn> }>()
+  sources = new Map<string, { setData: ReturnType<typeof vi.fn>; setUrl: ReturnType<typeof vi.fn> }>()
   repaints = 0
   sourceLoaded = false
   canvas = document.createElement('canvas')
@@ -70,7 +70,7 @@ class FakeMap {
     for (const fn of this.listeners.get(type) ?? []) fn(e)
   }
   addSource(id: string) {
-    this.sources.set(id, { setData: () => {}, setUrl: vi.fn() })
+    this.sources.set(id, { setData: vi.fn(), setUrl: vi.fn() })
   }
   getSource(id: string) {
     if (id === 'openmaptiles' && !this.sources.has(id)) this.addSource(id)
@@ -136,8 +136,17 @@ class FakeMap {
 }
 
 class FakeControl {
-  on() {
+  static all: FakeControl[] = []
+  listeners = new Map<string, ((e: unknown) => void)[]>()
+  constructor() {
+    FakeControl.all.push(this)
+  }
+  on(type: string, fn: (e: unknown) => void) {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn])
     return this
+  }
+  fire(type: string, e: unknown) {
+    for (const fn of this.listeners.get(type) ?? []) fn(e)
   }
   off() {
     return this
@@ -173,7 +182,7 @@ vi.mock('maplibre-gl', () => {
   return { default: lib, ...lib }
 })
 
-const locate = vi.hoisted(() => ({ stopped: true }))
+const locate = vi.hoisted(() => ({ stopped: true, on: true }))
 vi.mock('../src/map/locate', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/map/locate')>()
   return {
@@ -181,6 +190,7 @@ vi.mock('../src/map/locate', async (importOriginal) => {
     stopFollowing: vi.fn(() => locate.stopped),
     followAgain: vi.fn(),
     tapLocate: vi.fn(),
+    locateIsOn: vi.fn(() => locate.on),
     showBounds: vi.fn(real.showBounds),
   }
 })
@@ -228,6 +238,7 @@ beforeEach(() => {
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
   locate.stopped = true
+  locate.on = true
   vi.mocked(stopFollowing).mockClear()
   vi.mocked(followAgain).mockClear()
   vi.mocked(tapLocate).mockClear()
@@ -265,6 +276,21 @@ describe('MapView: Go to’s preview and Locate', () => {
     expect(followAgain).toHaveBeenCalledTimes(1)
   })
 
+  it('closed without going, or after a tap on Locate: the ring goes back to where it was (none here)', async () => {
+    for (const tapFirst of [false, true]) {
+      const map = render({ openSearchNonce: 1 })
+      act(() => map.emit('style.load'))
+      const ring = map.sources.get('coord-marker')!.setData
+      await preview(map)
+      expect(ring.mock.calls.at(-1)?.[0], 'the ring on the preview').toMatchObject({ geometry: { type: 'Point' } })
+      if (tapFirst) act(() => void host.querySelector<HTMLButtonElement>('[data-ctl=locate]')!.click())
+      act(() => void button('Close').click())
+      expect(ring.mock.calls.at(-1)?.[0], `the ring after Close${tapFirst ? ', a tap first' : ''}`).toEqual({ type: 'FeatureCollection', features: [] })
+      await act(async () => root.unmount())
+      root = createRoot(host)
+    }
+  })
+
   it('not following when the preview began: closed, nothing follows', async () => {
     locate.stopped = false
     const map = render({ openSearchNonce: 1 })
@@ -295,6 +321,16 @@ describe('MapView: Go to’s preview and Locate', () => {
     expect(fits).toEqual([{ geolocateSource: true }, undefined])
   })
 
+  it('a tap on Locate that turned it off (stop looking) while the preview is up: Close puts the view back', async () => {
+    const map = render({ openSearchNonce: 1 })
+    await preview(map)
+    act(() => void host.querySelector<HTMLButtonElement>('[data-ctl=locate]')!.click())
+    locate.on = false
+    map.moves = []
+    act(() => void button('Close').click())
+    expect(map.moves).toEqual([['jumpTo', { center: { lng: -122, lat: 54.1 }, zoom: 12 }]])
+  })
+
   it('a tap on Locate while the preview is up: Close neither moves the map nor follows again', async () => {
     const map = render({ openSearchNonce: 1 })
     await preview(map)
@@ -304,6 +340,27 @@ describe('MapView: Go to’s preview and Locate', () => {
     act(() => void button('Close').click())
     expect(map.moves).toEqual([])
     expect(followAgain).not.toHaveBeenCalled()
+  })
+
+  it('a GPS wait run out says "no position yet" before any fix, and "no position now" after one', async () => {
+    for (const [fixFirst, says] of [
+      [false, 'No GPS position yet.'],
+      [true, 'No GPS position now.'],
+    ] as const) {
+      await act(async () => root.unmount())
+      root = createRoot(host)
+      FakeControl.all = []
+      const onNotify = vi.fn()
+      render({ onNotify })
+      const control = FakeControl.all.find((c) => c.listeners.has('geolocate'))!
+      if (fixFirst) {
+        act(() =>
+          control.fire('geolocate', { coords: { longitude: -122, latitude: 54.1, accuracy: 5 }, timestamp: Date.now() }),
+        )
+      }
+      act(() => control.fire('error', { code: 3, message: 'Timeout expired' }))
+      expect(onNotify.mock.calls.at(-1)?.[0], fixFirst ? 'after a fix' : 'before any').toMatch(new RegExp(`^${says}`))
+    }
   })
 
   it('the Locate button goes through tapLocate', () => {

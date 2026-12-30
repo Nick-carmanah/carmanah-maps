@@ -253,14 +253,18 @@ function resume(follow: Follow, at: FollowPoint): void {
       control.trigger()
       return
     }
-    // MapLibre's own step for a tap here, but for its flight to the last
-    // fix: the map stays as it is, and the next fix moves it, as following does.
+    // MapLibre's own step for a tap here, but for its flight: following's
+    // own jump to the last fix, at the zoom as it was (followWithoutZooming).
+    // The fixes that came while the map was away (a vehicle, a helicopter)
+    // may be kilometres on, and "following" with the map elsewhere would tell
+    // Mark the crosshair is on you.
     control._watchState = 'ACTIVE_LOCK'
     button?.classList.remove('maplibregl-ctrl-geolocate-background')
     button?.classList.add('maplibregl-ctrl-geolocate-active')
     follow.following.resume(at)
     control.fire('trackuserlocationstart')
     control.fire('userlocationfocus')
+    if (control._lastKnownPosition) control._updateCamera(control._lastKnownPosition)
   } else if (control._watchState === 'BACKGROUND_ERROR') {
     // As it was, or (the GPS lost meanwhile) following with no fix.
     const to = follow.awayFrom ?? 'ACTIVE_ERROR'
@@ -275,11 +279,11 @@ function resume(follow: Follow, at: FollowPoint): void {
 
 /**
  * Follow again after stopFollowing, when what was shown is put away unused
- * (a position previewed in Go to, the sheet closed without going): from the
- * view the map is put back to, at its zoom, with no flight; the next fix
- * moves it, as following does. If following had not reached you yet (a fix
- * came while it was away), to you, as a tap on Locate does. With no fix yet,
- * back to waiting for one. Nothing if the person has taken it over since:
+ * (a position previewed in Go to, the sheet closed without going): at the
+ * zoom the map is put back to, with no flight, straight to the last fix (as
+ * following moves it at each fix). If following had not reached you yet (a
+ * fix came while it was away), to you, as a tap on Locate does. With no fix
+ * yet, back to waiting for one. Nothing if the person has taken it over since:
  * a tap on Locate, location refused, or a move of the map by hand (a drag,
  * a pinch: looking around).
  */
@@ -308,18 +312,34 @@ export function tapLocate(map: MlMap): void {
   }
 }
 
+/** Is Locate on (finding you, following, or showing you with the map moved away)? Off and refused aren't. */
+export function locateIsOn(map: MlMap): boolean {
+  const state = follows.get(map)?.control._watchState
+  return state !== undefined && state !== 'OFF'
+}
+
 /**
  * Fit the map to something. Asked for by the person (an import, a feature or
- * map chosen from a list): following stops first (stopFollowing). The app's
- * own fit (a map reopened at launch): marked as Locate's own kind of move
- * (geolocateSource), so Locate goes on exactly as it was. Unmarked, a fit
- * MapLibre makes as a jump (Reduce Motion) would read as a move by hand and
- * stop following, and its zoom would count as the person's, so following
- * would stay at the whole map's zoom and never come in to you.
+ * map chosen from a list): following stops first (stopFollowing).
+ *
+ * The app's own fit (a map reopened at launch) leaves Locate exactly as it
+ * was. While the map follows you (or, with the GPS lost, stays where you were
+ * last seen), the fit is left undone: the next fix would only bring the map
+ * back, and until it came "following" would be untrue, and Mark would take
+ * the crosshair to be on you. Otherwise (Locate off, or still finding you)
+ * it is marked as Locate's own kind of move (geolocateSource): unmarked, a
+ * fit MapLibre makes as a jump (Reduce Motion) reads as a move by hand, and
+ * its zoom would count as the person's.
  */
 export function showBounds(map: MlMap, bounds: LngLatBoundsLike, options: FitBoundsOptions, asked = true): void {
-  if (asked) stopFollowing(map)
-  map.fitBounds(bounds, options, asked ? undefined : { geolocateSource: true })
+  if (asked) {
+    stopFollowing(map)
+    map.fitBounds(bounds, options)
+    return
+  }
+  const state = follows.get(map)?.control._watchState
+  if (state === 'ACTIVE_LOCK' || state === 'ACTIVE_ERROR') return
+  map.fitBounds(bounds, options, { geolocateSource: true })
 }
 
 /**

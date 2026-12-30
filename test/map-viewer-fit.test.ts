@@ -3,14 +3,13 @@
  * The map reopened at launch is fitted by the app itself, not because the
  * person asked to see it (src/hooks/useMapViewer.ts): its fit says so
  * (`asked` false), and App turns that into a focus request that leaves
- * Locate as it was (`keepFollowing`, then locate.ts showBounds). A map the
- * person opens is asked for. The map and its extent are made up.
+ * Locate as it was (`keepFollowing`, then locate.ts showBounds: App's part
+ * is in app-launch-fit.test.ts). A map the person opens is asked for. The
+ * map and its extent are made up.
  */
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import type { LibraryMap } from '../src/lib/library/types'
 import type { FitMap } from '../src/hooks/useMapViewer'
 
@@ -66,10 +65,5 @@ describe('the fit of a map reopened at launch', () => {
     await act(async () => api().open({ kind: 'map', id: 'm2' }))
     expect(fit).toHaveBeenCalledTimes(2)
     expect(fit.mock.calls[1][2]).toBe(true)
-  })
-
-  it('App’s fit turns it into a focus request that leaves Locate as it was', () => {
-    const app = readFileSync(join(import.meta.dirname, '..', 'src', 'App.tsx'), 'utf8')
-    expect(app).toMatch(/\(bounds: LngLatBoundsLike, maxZoom: number, asked = true\) =>\s*setFocusRequest\(\{[^}]*keepFollowing: !asked/)
   })
 })
