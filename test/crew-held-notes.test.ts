@@ -21,6 +21,8 @@
  * wrapper. Fake time; everything made up.
  */
 import 'fake-indexeddb/auto'
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
 import type { Position } from 'geojson'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCrewStandin, type StandinOptions } from '../dev/crew-share-standin'
@@ -28,9 +30,11 @@ import { wrapBridge } from '../src/lib/crew/bridge'
 import { memoryChangeStore } from '../src/lib/crew/condition'
 import { memoryKindStore } from '../src/lib/crew/kinds'
 import { CrewSession, LIST_EVERY_MS, STATUS_EVERY_MS, type CrewSessionOptions } from '../src/lib/crew/session'
-import { memoryShareStore } from '../src/lib/crew/shares'
+import { memoryShareStore, type ShareRecord } from '../src/lib/crew/shares'
 import { deletedMarkWords } from '../src/lib/crew/words'
 import type { UserFeature } from '../src/lib/features'
+
+;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
 const T0 = Date.parse('2026-08-02T18:00:00Z')
 const A = 'standin-key-1'
@@ -68,7 +72,22 @@ function setup(standin: StandinOptions = {}, opts: Partial<CrewSessionOptions> =
     mono: () => Date.now() - T0,
     ...opts,
   })
-  return { standin: s, raw, crew, store, written, removed, removeAs }
+  /** The page opened again on the same phone (the same crew app): its notes as given (an older page's, say). */
+  const reopen = (records: ShareRecord[], features: UserFeature[]) => {
+    const again = memoryShareStore(records)
+    const page = new CrewSession(wrapBridge(s.bridge, target)!, {
+      store: again,
+      kindStore: memoryKindStore(),
+      changeStore: memoryChangeStore(),
+      layerOn: true,
+      newId: () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`,
+      mono: () => Date.now() - T0,
+      ...opts,
+    })
+    page.setFeatures(features, [])
+    return { crew: page, store: again }
+  }
+  return { standin: s, raw, crew, store, written, removed, removeAs, reopen }
 }
 
 async function started(made: ReturnType<typeof setup>, features: UserFeature[] = []) {
@@ -135,10 +154,27 @@ async function treeBesideHotspot() {
   return { made, retyped, t, h }
 }
 
+let root: Root
+let host: HTMLElement
+const text = () => host.textContent ?? ''
+const button = (label: string) => [...host.querySelectorAll('button')].filter((b) => b.textContent === label).at(-1)
+async function tap(label: string, wait = 12_000) {
+  const b = button(label)
+  expect(b, label).toBeTruthy()
+  await act(async () => {
+    b!.click()
+    await vi.advanceTimersByTimeAsync(wait)
+  })
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ now: T0 })
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host)
 })
-afterEach(() => {
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
   vi.useRealTimers()
 })
 
@@ -289,5 +325,263 @@ describe('7: deleting a pin that holds the tree beside another share', () => {
     expect(out).toMatchObject({ stayed: 1 })
     expect(deletedMarkWords(out)).toContain('Its danger-tree mark stays with the crew')
     expect(made.standin.state.items.some((i) => i.id === t.id)).toBe(true)
+  })
+})
+
+// ---- the review of e6bc69a ----
+
+/** Every row of the pin in "Shared by you" that reads as shared and isn't a danger tree, stopped as a person would. */
+async function stopHotspotRows(crew: CrewSession, featureId: string) {
+  for (const row of crew.mine().filter((m) => m.featureId === featureId && m.symbol !== 'danger-tree' && m.state === 'sent')) await crew.stopShare(row.id)
+}
+const crewHas = (made: ReturnType<typeof setup>, id: string) => made.standin.state.items.some((i) => i.id === id)
+
+/** A Hotspot pin shared (V1, sent), then given type Danger tree: its new version T3 names V1 and is stored. */
+async function hotspotThenTree() {
+  const h = pin('h1')
+  const made = await started(setup(), [h])
+  expect((await made.crew.share(h, undefined, undefined, A)).ok).toBe(true)
+  const v1 = notesOf(made, h.id)[0]
+  made.crew.setFeatures([{ ...h, symbol: 'danger-tree' }], [])
+  await vi.advanceTimersByTimeAsync(2 * STATUS_EVERY_MS)
+  const t3 = notesOf(made, h.id).find((r) => r.id !== v1.id)!
+  expect(t3).toMatchObject({ state: 'sent', replaces: v1.id })
+  expect(crewHas(made, t3.id)).toBe(true)
+  return { made, h, v1, t3 }
+}
+
+describe('review of e6bc69a, 1: an older version’s note left beside the crew’s tree can never take the tree off', () => {
+  it('1a: notes kept by an older page (V1 sent, T3 naming a V2 no longer held), the pin back to Hotspot: repaired on opening, and the Hotspot row’s Stop can’t reach the tree', async () => {
+    const { made, h, v1, t3 } = await hotspotThenTree()
+    made.crew.stop()
+    made.standin.setMode('no-signal')
+    const page = made.reopen([{ ...v1 }, { ...t3, replaces: '00000000-0000-4000-8000-00000000ff02' }], [{ ...h, symbol: 'hotspot' }])
+    await page.crew.start()
+    await vi.advanceTimersByTimeAsync(5_000)
+    made.standin.state.removeAnyVersion = true
+    expect(page.store.records.has(v1.id)).toBe(false)
+    await stopHotspotRows(page.crew, h.id)
+    expect(made.removed).not.toContain(v1.id)
+    expect(crewHas(made, t3.id)).toBe(true)
+  })
+
+  it('1b: T3 on its way when the refused V2 is cleared: its answer keeps the note naming V1, V1’s note goes once T3 is stored, and the Hotspot row’s Stop can’t reach the tree', async () => {
+    let h = pin('h1')
+    const made = await started(setup(), [h])
+    expect((await made.crew.share(h, undefined, undefined, A)).ok).toBe(true)
+    const v1 = notesOf(made, h.id)[0]
+    made.standin.setMode('no-signal')
+    h = moved(h, 0.001)
+    made.crew.setFeatures([h], [])
+    await vi.advanceTimersByTimeAsync(2 * STATUS_EVERY_MS)
+    const v2 = notesOf(made, h.id).find((r) => r.replaces === v1.id)!
+    expect(v2).toMatchObject({ state: 'waiting' })
+    made.standin.setMode('signal')
+    // T3 is stored at once; its answer is held 8 s, while the crew app refuses V2 in its queue and the page clears it.
+    const passOn = made.raw.share
+    made.raw.share = (item: unknown) => {
+      if ((item as { replaces?: string }).replaces !== v2.id) return passOn(item)
+      const answer = passOn(item) as Promise<unknown>
+      made.standin.state.queue = made.standin.state.queue.map((q) => (q.id === v2.id ? { ...q, refused: { code: 'full', message: 'Stand-in: no room.' } } : q))
+      made.standin.setMode('signal')
+      return answer.then((a) => new Promise((done) => setTimeout(() => done(a), 8_000)))
+    }
+    made.crew.setFeatures([{ ...h, symbol: 'danger-tree' }], [])
+    await vi.advanceTimersByTimeAsync(4 * STATUS_EVERY_MS)
+    const t3 = notesOf(made, h.id).find((r) => r.id !== v1.id && r.id !== v2.id)!
+    expect(made.store.records.has(v2.id)).toBe(false)
+    expect(t3).toMatchObject({ state: 'sent', replaces: v1.id })
+    expect(made.store.records.has(v1.id)).toBe(false)
+    made.crew.setFeatures([{ ...h, symbol: 'hotspot' }], [])
+    made.standin.state.removeAnyVersion = true
+    await stopHotspotRows(made.crew, h.id)
+    expect(made.removed).not.toContain(v1.id)
+    expect(crewHas(made, t3.id)).toBe(true)
+  })
+
+  it('1c: two refused versions in the middle (T4 names V3 names V2): both cleared, T4 names V1; V1’s note goes once T4 is stored; the Hotspot row’s Stop can’t reach the tree', async () => {
+    let h = pin('h1')
+    const made = await started(setup(), [h])
+    expect((await made.crew.share(h, undefined, undefined, A)).ok).toBe(true)
+    const v1 = notesOf(made, h.id)[0]
+    made.standin.setMode('no-signal')
+    h = moved(h, 0.001)
+    made.crew.setFeatures([h], [])
+    await vi.advanceTimersByTimeAsync(2 * STATUS_EVERY_MS)
+    const v2 = notesOf(made, h.id).find((r) => r.replaces === v1.id)!
+    h = moved(h, 0.001)
+    made.crew.setFeatures([h], [])
+    await vi.advanceTimersByTimeAsync(2 * STATUS_EVERY_MS)
+    const v3 = notesOf(made, h.id).find((r) => r.replaces === v2.id)!
+    made.crew.setFeatures([{ ...h, symbol: 'danger-tree' }], [])
+    await vi.advanceTimersByTimeAsync(2 * STATUS_EVERY_MS)
+    const t4 = notesOf(made, h.id).find((r) => r.replaces === v3.id)!
+    expect(t4).toBeDefined()
+    // The crew app answers V2 and V3 refused after taking them; the page clears both.
+    const waiting = made.raw.waiting
+    const since = new Date(T0).toISOString()
+    made.raw.waiting = () =>
+      (waiting() as Promise<unknown[]>).then((entries) => [
+        ...entries,
+        ...[v2, v3].map((v) => ({ id: v.id, kind: 'mark', action: 'share', since, refused: { code: 'full', message: 'Stand-in: no room.' } })),
+      ])
+    made.crew.refresh('visible')
+    await vi.advanceTimersByTimeAsync(3 * STATUS_EVERY_MS)
+    expect(made.store.records.has(v2.id) || made.store.records.has(v3.id)).toBe(false)
+    expect(made.store.records.get(t4.id)).toMatchObject({ replaces: v1.id })
+    // Signal: T4 is stored; V1's note goes.
+    made.standin.setMode('signal')
+    made.standin.sendWaiting()
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS + 5_000)
+    expect(made.store.records.get(t4.id)).toMatchObject({ state: 'sent' })
+    expect(made.store.records.has(v1.id)).toBe(false)
+    made.crew.setFeatures([{ ...h, symbol: 'hotspot' }], [])
+    made.standin.state.removeAnyVersion = true
+    await stopHotspotRows(made.crew, h.id)
+    expect(made.removed).not.toContain(v1.id)
+    expect(crewHas(made, t4.id)).toBe(true)
+  })
+
+  it('1 (iv): a stale note beside a newer stored tree, not linked to it at all: its Stop sends no remove, says why, and the tree stays', async () => {
+    const { made, h, v1, t3 } = await hotspotThenTree()
+    made.crew.stop()
+    made.standin.setMode('no-signal')
+    const { replaces: _named, ...unlinked } = t3
+    void _named
+    const page = made.reopen([{ ...v1 }, unlinked], [{ ...h, symbol: 'hotspot' }])
+    await page.crew.start()
+    await vi.advanceTimersByTimeAsync(5_000)
+    made.standin.state.removeAnyVersion = true
+    expect(page.store.records.get(v1.id)).toMatchObject({ state: 'sent' })
+    expect(await page.crew.stopShare(v1.id)).toMatchObject({ ok: false, message: expect.stringContaining('danger tree is with the crew') })
+    expect(made.removed).not.toContain(v1.id)
+    made.standin.setMode('signal')
+    made.standin.sendWaiting()
+    expect(crewHas(made, t3.id)).toBe(true)
+  })
+})
+
+describe('review of e6bc69a, 2: the tree’s own Stop beside a newer share', () => {
+  it('a newer hotspot share not confirmed isn’t marked as asked to stop; confirmed later, its moves still follow', async () => {
+    const tree = pin('my-tree', 'danger-tree')
+    const made = await started(setup(), [tree])
+    expect((await made.crew.share(tree, undefined, undefined, A)).ok).toBe(true)
+    const t = notesOf(made, tree.id)[0]
+    let retyped: UserFeature = { ...tree, symbol: 'hotspot' }
+    made.crew.setFeatures([retyped], [])
+    const passOn = made.raw.share
+    let silent = true
+    made.raw.share = (item: unknown) => (silent ? never() : passOn(item))
+    const first = made.crew.share(retyped, undefined, undefined, A)
+    await vi.advanceTimersByTimeAsync(11_000)
+    expect(await first).toMatchObject({ ok: true, state: 'sending' })
+    const h = notesOf(made, tree.id).find((r) => r.id !== t.id)!
+    silent = false
+    expect(await made.crew.stopShare(t.id)).toMatchObject({ ok: true })
+    expect(made.store.records.get(h.id)?.stopAsked).toBeUndefined()
+    expect(await made.crew.share(retyped, made.store.records.get(h.id), undefined, A)).toMatchObject({ ok: true, state: 'sent' })
+    const writes = made.written.length
+    retyped = moved(retyped, 0.002)
+    made.crew.setFeatures([retyped], [])
+    await vi.advanceTimersByTimeAsync(3 * STATUS_EVERY_MS)
+    expect(made.written.length).toBe(writes + 1)
+  })
+})
+
+describe('review of e6bc69a, 3: what the sheet says after a Stop with another share of the pin left', () => {
+  it('a resend stopped beside a first share not confirmed: "Stopped sharing." only, never that the crew no longer gets it', async () => {
+    const h = pin('h1')
+    const made = await started(setup(), [h])
+    const passOn = made.raw.share
+    let silent = true
+    made.raw.share = (item: unknown) => (silent ? never() : passOn(item))
+    const first = made.crew.share(h, undefined, undefined, A)
+    await vi.advanceTimersByTimeAsync(11_000)
+    expect(await first).toMatchObject({ ok: true, state: 'sending' })
+    silent = false
+    expect((await made.crew.share(h)).ok).toBe(true)
+    const { CrewShareSection } = await import('../src/components/CrewShare')
+    const draw = () => root.render(createElement(CrewShareSection, { feature: h, view: made.crew.view(h), session: made.crew, status: made.crew.state.status }))
+    made.crew.subscribe(() => draw())
+    await act(async () => draw())
+    await tap('Stop sharing', 0)
+    await tap('Tap again to stop sharing')
+    expect(text()).toContain('Stopped sharing.')
+    expect(text()).not.toContain('The crew no longer gets this mark')
+  })
+})
+
+describe('review of e6bc69a, 4 and 6: deleting a pin, each share counted', () => {
+  it('4: a pin holding two danger trees’ shares: both said to stay', async () => {
+    const tree = pin('my-tree', 'danger-tree')
+    const made = await started(setup(), [tree])
+    expect((await made.crew.share(tree, undefined, undefined, A)).ok).toBe(true)
+    // A second, separate share of the same tree (no confirm naming the deployment, so not taken for the first).
+    expect((await made.crew.share(tree)).ok).toBe(true)
+    expect(notesOf(made, tree.id).filter((r) => r.state === 'sent')).toHaveLength(2)
+    made.crew.setFeatures([], [])
+    const out = await made.crew.deleted([tree.id])
+    expect(out).toMatchObject({ stopped: 0, stayed: 2 })
+    expect(deletedMarkWords(out)).toContain('2 danger-tree marks stay')
+  })
+
+  it('6: on another deployment, a refused version in the middle doesn’t split the share: a tree retyped to Hotspot through it isn’t counted as staying', async () => {
+    const made = await started(setup())
+    const base = { featureId: 'p1', kind: 'mark' as const, fingerprint: 'made-up', crewKey: A }
+    const v1: ShareRecord = { ...base, id: '00000000-0000-4000-8000-00000000aa01', symbol: 'danger-tree', sharedAt: T0 - 3_000, state: 'sent' }
+    const v2: ShareRecord = {
+      ...base,
+      id: '00000000-0000-4000-8000-00000000aa02',
+      symbol: 'hotspot',
+      sharedAt: T0 - 2_000,
+      state: 'waiting',
+      replaces: v1.id,
+      refused: { code: 'full', message: 'Stand-in: no room.' },
+    }
+    const v3: ShareRecord = { ...base, id: '00000000-0000-4000-8000-00000000aa03', symbol: 'hotspot', sharedAt: T0 - 1_000, state: 'sent', replaces: v2.id }
+    made.crew.stop()
+    // The refused one's clearing never answers, so its note is still held when the pin is deleted.
+    made.removeAs.set(v2.id, never)
+    made.standin.state.crewKey = B
+    const page = made.reopen([v1, v2, v3], [])
+    await page.crew.start()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(page.crew.deployment).toBe(B)
+    const out = await page.crew.deleted(['p1'])
+    expect(out.stayed).toBe(0)
+  })
+})
+
+describe('review of e6bc69a, 7: the headline of note 1', () => {
+  it('V1 sent, V2 refused and cleared, V3 naming it: a Stop on V3 whose remove answers gone goes on to remove(V1)', async () => {
+    let h = pin('h1')
+    const made = await started(setup(), [h])
+    expect((await made.crew.share(h, undefined, undefined, A)).ok).toBe(true)
+    const v1 = notesOf(made, h.id)[0]
+    made.standin.setMode('no-signal')
+    h = moved(h, 0.001)
+    made.crew.setFeatures([h], [])
+    await vi.advanceTimersByTimeAsync(2 * STATUS_EVERY_MS)
+    const v2 = notesOf(made, h.id).find((r) => r.replaces === v1.id)!
+    h = moved(h, 0.001)
+    made.crew.setFeatures([h], [])
+    await vi.advanceTimersByTimeAsync(2 * STATUS_EVERY_MS)
+    const v3 = notesOf(made, h.id).find((r) => r.replaces === v2.id)!
+    const waiting = made.raw.waiting
+    made.raw.waiting = () =>
+      (waiting() as Promise<unknown[]>).then((entries) => [
+        ...entries,
+        { id: v2.id, kind: 'mark', action: 'share', since: new Date(T0).toISOString(), refused: { code: 'full', message: 'Stand-in: no room.' } },
+      ])
+    made.crew.refresh('visible')
+    await vi.advanceTimersByTimeAsync(3 * STATUS_EVERY_MS)
+    expect(made.store.records.get(v3.id)).toMatchObject({ replaces: v1.id })
+    made.standin.setMode('signal')
+    made.removeAs.set(v3.id, () => Promise.reject({ code: 'gone', message: 'Stand-in: not there.' }))
+    const removedBefore = made.removed.length
+    expect(await made.crew.stopMark(h.id, { byPerson: true, forId: v3.id })).toMatchObject({ ok: true })
+    expect(made.removed.slice(removedBefore)).toEqual([v3.id, v1.id])
+    expect(crewHas(made, v1.id)).toBe(false)
+    expect(notesOf(made, h.id).filter((r) => r.state === 'sent')).toHaveLength(0)
   })
 })

@@ -151,6 +151,11 @@ export interface StandinState {
    * nothing. Otherwise (and never with tracksOnly) every write must name the deployment it is for.
    */
   ignoresCrewKey: boolean
+  /**
+   * remove(id) of a version already swapped out takes off whichever version of its mark is live (§16.9 item 6), as a
+   * crew app may; off, such a remove answers `gone`, as before.
+   */
+  removeAnyVersion: boolean
   /** Crew-mates' marks in the made-up deployment (and hostile ones in mode hostile): on the dev page, and in tests that ask. */
   withMarks: boolean
   /** People (by key) whose name is no longer available at all: their items stay, shown with `by: { left: true }`. */
@@ -298,6 +303,7 @@ function defaults(now: number, withMarks: boolean): StandinState {
     mode: 'signal',
     tracksOnly: false,
     ignoresCrewKey: false,
+    removeAnyVersion: false,
     withMarks,
     nameGone: [],
     markTypes: [...STANDIN_MARK_TYPES],
@@ -912,7 +918,8 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
         // By id alone (§16.9 item 10): an earlier version kept for another deployment is stopped this way too.
         const item = state.items.find((i) => i.id === id)
         const queued = state.queue.find((q) => q.id === id && q.action === 'share')
-        if (!item && !queued) return refuse('gone', 'Stand-in: that isn’t shared.')
+        const anyVersion = state.removeAnyVersion && state.chains[String(id)] !== undefined
+        if (!item && !queued && !anyVersion) return refuse('gone', 'Stand-in: that isn’t shared.')
         // Only its maker takes an item off; a tree's condition is changed, never taken off by others.
         if (item && item.by.key !== state.me.key) return refuse('not-allowed', 'Stand-in: only its maker can take this off.')
         // A version of a mark: whichever version is live comes off, and every queued version is cancelled, never sent.

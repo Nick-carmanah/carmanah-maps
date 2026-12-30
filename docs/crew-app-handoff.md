@@ -2250,9 +2250,15 @@ page.
    its button showed (its sheet, or its row in "Shared by you"): all its
    versions, as for any mark (coming off together, the next older asked on
    `gone`, none of it going again by itself), never a separate share of the
-   same pin; a button whose share isn't among the pin's notes here any
-   more does nothing and says so (one on another deployment, that it can
-   only be stopped there). Deleting the pin: when its newest share is a
+   same pin; a sheet's Stop whose share isn't among the pin's notes here
+   any more does nothing and says so (one on another deployment, that it
+   can only be stopped there), while a row in "Shared by you" for a note on
+   another deployment, like deleting the pin there, asks `remove(id)` for
+   it by id. Whatever the page's notes say, it never asks `remove(id)` for
+   a mark's note older than a danger tree of the same pin that is stored
+   (a `remove` on any version takes off whichever is live): that Stop does
+   nothing and says why; only the tree's own Stop takes the tree off.
+   Deleting the pin: when its newest share is a
    danger tree, everything of it stays with the crew, as for any danger
    tree; otherwise each share whose newest version isn't a type that stays
    is stopped, and a danger tree's share beside it stays, with its note,
