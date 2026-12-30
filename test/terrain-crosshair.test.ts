@@ -22,6 +22,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { GeolocateControl, LngLat, Map as MlMap } from 'maplibre-gl'
 import type { Position } from 'geojson'
+import type { CrosshairSight } from '../src/map/ground-under-crosshair'
 
 // What jsdom lacks and MapLibre asks for (as test/locate-follow.test.ts).
 class StandInWorker {
@@ -112,9 +113,16 @@ const bank: HeightMap = (_lng, lat) => 600 + Math.min(100, Math.max(0, southOf(l
 const fin: HeightMap = (_lng, lat) => 600 + Math.max(0, 1000 - Math.abs(southOf(lat) - 1500) * Math.tan((73 * Math.PI) / 180))
 /** Ground rising northwards, 300 m a kilometre (17°), 1,000 m at HIGH. */
 const slope: HeightMap = (_lng, lat) => Math.max(0, 1000 - 0.3 * southOf(lat))
+/**
+ * HIGH at 600 m, and a bank 300 m high from 40 m south of it, at 60°, flat
+ * on top: from the south at the 3D tilt it hides HIGH; zoomed in close the
+ * camera, 330 m back, would be inside it.
+ */
+const steepBank: HeightMap = (_lng, lat) => 600 + Math.min(300, Math.max(0, southOf(lat) - 40) * Math.tan((60 * Math.PI) / 180))
 
 let maplibregl: typeof import('maplibre-gl')
 let mod: typeof import('../src/map/ground-under-crosshair')
+let hp: typeof import('../src/map/hidden-place')
 let watchLocate: typeof import('../src/map/locate').watchLocate
 let GoToView: typeof import('../src/map/go-to-view').GoToView
 let placeMark: typeof import('../src/lib/mark').placeMark
@@ -127,6 +135,7 @@ beforeAll(async () => {
   } as never
   maplibregl = (await import('maplibre-gl')).default
   mod = await import('../src/map/ground-under-crosshair')
+  hp = await import('../src/map/hidden-place')
   ;({ watchLocate } = await import('../src/map/locate'))
   ;({ GoToView } = await import('../src/map/go-to-view'))
   ;({ placeMark } = await import('../src/lib/mark'))
@@ -183,9 +192,14 @@ async function setup(opts: { before?: (map: MlMap) => void } = {}) {
   })
   current = map
   opts.before?.(map)
-  const undo = mod.keepCrosshairOnGround(map)
+  // In MapView's order: the readout first, then the camera.
   const readouts: Position[] = []
-  mod.watchCrosshair(map, (at) => readouts.push(at))
+  const sights: CrosshairSight[] = []
+  mod.watchCrosshair(map, (at, sight) => {
+    readouts.push(at)
+    sights.push(sight)
+  })
+  const undo = mod.keepCrosshairOnGround(map)
   let idles = 0
   map.on('idle', () => idles++)
   const control: GeolocateControl = new maplibregl.GeolocateControl({
@@ -240,6 +254,10 @@ async function setup(opts: { before?: (map: MlMap) => void } = {}) {
     middle: (): Position => [map.getCenter().lng, map.getCenter().lat],
     /** What the readout shows now (MapView: watchCrosshair, then formatCoord). */
     readout: () => readouts.at(-1)!,
+    /** What the line of sight meets, as the readout was last told. */
+    sight: () => sights.at(-1)!,
+    /** How many times the readout has been told. */
+    told: () => readouts.length,
     /** A pin dropped at the crosshair now: Mark, and Pin at the crosshair, with location off (useMark.tsx placeNow; MapView). */
     pin: () => placeMark({ crosshair: mod.crosshairGround(map), fix: null, ageMs: null, location: 'off' }).position,
     /** Metres on the ground to a pixel at the middle, at this zoom (MapLibre's 512 px world). */
@@ -571,6 +589,234 @@ describe('the flat map', () => {
   })
 })
 
+describe('3D, zoomed in close on a hidden place: the camera in the slope', () => {
+  it('the readout says it can’t tell, never the hidden place; a pin is the slope at the camera; zoomed out, the ground again', async () => {
+    const t = await setup()
+    t.ground.map = steepBank
+    await t.threeD()
+    t.ground.come = true
+    new GoToView().goTo(t.map, HIGH)
+    await t.settle()
+    // Hidden behind the bank: the readout is the bank.
+    t.onGround('zoom 13')
+    expect(apart(t.readout(), HIGH)).toBeGreaterThan(40)
+    for (let i = 0; i < 4; i++) {
+      t.map.zoomIn()
+      await t.settle()
+    }
+    const tr = t.map.transform
+    const cam = tr.getCameraLngLat()
+    // MapLibre has stood the camera on the bank (tilted it less), at the bank's height where it stands.
+    expect(t.map.getZoom()).toBeGreaterThan(16.5)
+    expect(t.map.getPitch()).toBeLessThan(PITCH)
+    expect(Math.abs(tr.getCameraAltitude() - steepBank(cam.lng, cam.lat) * 1.3)).toBeLessThan(0.5)
+    // Never the hidden place: the readout and a pin are where the line of sight meets the bank, at the camera…
+    expect(apart(t.readout(), HIGH)).toBeGreaterThan(100)
+    expect(apart(t.pin(), HIGH)).toBeGreaterThan(100)
+    expect(apart(t.readout(), [cam.lng, cam.lat])).toBeLessThan(2)
+    expect(apart(t.pin(), [cam.lng, cam.lat])).toBeLessThan(2)
+    // …and the readout is told it can't say where the crosshair is (MapView shows words, not a position).
+    expect(t.sight()).toMatchObject({ hidden: true, tooClose: true })
+    expect(hp.placeSeen(t.map, HIGH)).toBe('too-close')
+    t.map.zoomOut()
+    await t.settle()
+    expect(t.sight().tooClose).toBe(false)
+    t.onGround('zoomed out')
+  })
+})
+
+describe('as a move ends', () => {
+  it('in 3D the readout is the frame then drawn: the height set at once, though the place’s terrain came after the move’s last height', async () => {
+    const t = await setup()
+    await t.threeD()
+    new GoToView().goTo(t.map, HIGH)
+    // The terrain comes as the move's last frame is set (the middle at the place): after the move has worked out
+    // its last height, with none of its frames left to ease to it.
+    const comes = () => {
+      if (apart(t.middle(), HIGH) > 0.01) return
+      t.ground.come = true
+      t.map.off('move', comes)
+    }
+    t.map.on('move', comes)
+    let atEnd: Position | null = null
+    let upAtEnd = NaN
+    t.map.once('moveend', () => {
+      atEnd = t.readout()
+      upAtEnd = t.map.transform.elevation
+    })
+    await t.settle()
+    expect(upAtEnd).toBeCloseTo(hill(HIGH[0], HIGH[1]) * 1.3, 0)
+    expect(atEnd).toEqual(t.readout())
+    t.onGround()
+  })
+
+  it('on the flat map the readout is exact once the move ends, the last frame within 150 ms of the frame read before it', async () => {
+    const t = await setup()
+    t.map.easeTo({ center: offset(SEA, 2000) as [number, number], duration: 400 })
+    await t.settle()
+    const end = t.middle()
+    expect(t.readout()).toEqual(end)
+    // (What was read while moving was not where it ended.)
+    expect(apart(t.readout(), offset(SEA, 2000))).toBeLessThan(0.01)
+  })
+})
+
+describe('while the map moves', () => {
+  it('the readout is worked out at most every 150 ms, in 3D as on the flat map (not at each frame drawn)', async () => {
+    for (const threeD of [false, true]) {
+      const t = await setup()
+      if (threeD) {
+        await t.threeD()
+        t.ground.come = true
+        await t.wait(300)
+      }
+      const before = t.told()
+      t.map.easeTo({ center: offset(SEA, 5000, 3000) as [number, number], duration: 1500 })
+      await t.wait(1400)
+      expect(t.map.isMoving(), String(threeD)).toBe(true)
+      const during = t.told() - before
+      expect(during, `3D ${threeD}`).toBeGreaterThan(4)
+      expect(during, `3D ${threeD}`).toBeLessThanOrEqual(Math.ceil(1400 / 150) + 1)
+    }
+  })
+
+  it('an easeTo that turns, tilts or pads the map as it zooms about a point eases the camera to the ground where its middle ends', async () => {
+    const changes = [{ pitch: 30 }, { bearing: 60 }, { padding: { top: 250, bottom: 0, left: 0, right: 0 } }]
+    for (const change of changes) {
+      const t = await setup()
+      t.ground.map = slope
+      await t.threeD()
+      t.ground.come = true
+      new GoToView().goTo(t.map, HIGH)
+      await t.settle()
+      let last = NaN
+      const onMove = () => (last = t.map.transform.elevation)
+      t.map.on('move', onMove)
+      t.map.easeTo({ zoom: t.map.getZoom() + 1, around: t.map.unproject([120, 260]), duration: 400, ...change })
+      await t.settle()
+      t.map.off('move', onMove)
+      // The move's last frame is drawn at the height of the ground at the middle where it ended: nothing steps after.
+      const c = t.map.getCenter()
+      expect(Math.abs(last - slope(c.lng, c.lat) * 1.3), JSON.stringify(change)).toBeLessThan(1)
+    }
+  })
+})
+
+describe('the readout stopped (MapView gone)', () => {
+  it('tells nothing more: no move, no frame drawn, no terrain arriving', async () => {
+    const t = await setup()
+    t.ground.map = ridge
+    await t.threeD()
+    new GoToView().goTo(t.map, HIGH)
+    await t.settle()
+    const told: Position[] = []
+    const stop = mod.watchCrosshair(t.map, (at) => told.push(at))
+    expect(told).toHaveLength(1)
+    stop()
+    await t.terrainComes()
+    t.map.triggerRepaint()
+    await t.wait(200)
+    t.map.easeTo({ center: offset(HIGH, 500) as [number, number], duration: 300 })
+    await t.settle()
+    expect(told).toHaveLength(1)
+  })
+})
+
+describe('a place Go to sent the map to, in 3D (hidden-place.ts)', () => {
+  /** Go to, and how the place is seen from then on (as MapView watches it). */
+  const goToAndWatch = (t: Awaited<ReturnType<typeof setup>>, place: Position) => {
+    new GoToView().goTo(t.map, place)
+    const seen: string[] = []
+    const stop = hp.watchPlace(t.map, place, (s) => seen.push(s))
+    return { seen, stop }
+  }
+
+  it('behind a ridge: hidden; tilted less, in view; tilted again, hidden; turned to look from beyond it, in view; moved off it, and nothing more', async () => {
+    const t = await setup()
+    t.ground.map = ridge
+    await t.threeD()
+    t.ground.come = true
+    const { seen } = goToAndWatch(t, HIGH)
+    // Nothing while it is on its way.
+    await t.wait(200)
+    expect(seen).toEqual([])
+    await t.settle()
+    expect(seen).toEqual(['hidden'])
+    // The crosshair is on the ridge: the readout is the ridge, not the place.
+    expect(apart(t.readout(), HIGH)).toBeGreaterThan(100)
+    t.map.easeTo({ pitch: 20, duration: 300 })
+    await t.settle()
+    expect(seen.at(-1)).toBe('in-view')
+    t.map.easeTo({ pitch: PITCH, duration: 300 })
+    await t.settle()
+    expect(seen.at(-1)).toBe('hidden')
+    t.map.easeTo({ bearing: 180, duration: 300 })
+    await t.settle()
+    expect(seen.at(-1)).toBe('in-view')
+    t.map.easeTo({ bearing: 0, duration: 300 })
+    await t.settle()
+    expect(seen.at(-1)).toBe('hidden')
+    t.map.panBy([0, -150], { duration: 300 })
+    await t.settle()
+    expect(seen.at(-1)).toBe('moved-on')
+    // Moved on: nothing more is said of it, though the map comes back to it exactly.
+    const after = seen.length
+    t.map.jumpTo({ center: HIGH as [number, number] })
+    await t.wait(200)
+    t.map.easeTo({ pitch: 20, duration: 300 })
+    await t.settle()
+    expect(seen).toHaveLength(after)
+  })
+
+  it('on a hill, nothing in front of it: in view, never hidden', async () => {
+    const t = await setup()
+    await t.threeD()
+    t.ground.come = true
+    const { seen } = goToAndWatch(t, HIGH)
+    await t.settle()
+    t.map.zoomOut()
+    await t.settle()
+    expect(seen).toEqual(['in-view'])
+  })
+
+  it('its terrain arriving at rest hides it: in view while drawn flat, then hidden, with no move', async () => {
+    const t = await setup()
+    t.ground.map = ridge
+    await t.threeD()
+    const { seen } = goToAndWatch(t, HIGH)
+    await t.settle()
+    expect(seen).toEqual(['in-view'])
+    await t.terrainComes()
+    expect(seen).toEqual(['in-view', 'hidden'])
+    expect(t.map.isMoving()).toBe(false)
+  })
+
+  it('the flat map: in view, never hidden, the ridge there or not', async () => {
+    const t = await setup()
+    t.ground.map = ridge
+    t.ground.come = true
+    const { seen } = goToAndWatch(t, HIGH)
+    await t.settle()
+    t.map.zoomIn()
+    await t.settle()
+    expect(seen).toEqual(['in-view'])
+    expect(hp.placeSeen(t.map, HIGH)).toBe('in-view')
+  })
+
+  it('3D turned off while it is hidden: in view', async () => {
+    const t = await setup()
+    t.ground.map = ridge
+    await t.threeD()
+    t.ground.come = true
+    const { seen } = goToAndWatch(t, HIGH)
+    await t.settle()
+    t.map.setTerrain(null)
+    t.map.easeTo({ pitch: 0, duration: 500 })
+    await t.settle()
+    expect(seen).toEqual(['hidden', 'in-view'])
+  })
+})
+
 describe('keepCrosshairOnGround can’t break a move', () => {
   type Internals = { _updateElevation: (...a: unknown[]) => void; _requestedCameraState?: unknown; _elevationFreeze?: boolean; cameraHelper: object }
   const inside = (map: MlMap) => map as unknown as Internals
@@ -606,12 +852,32 @@ describe('keepCrosshairOnGround can’t break a move', () => {
     }
   })
 
-  it('on a MapLibre other than 5.24 it does nothing: the camera is MapLibre’s own', async () => {
-    const t = await setup({ before: (map) => void Object.defineProperty(map, 'version', { value: '6.12.0' }) })
-    expect(own(t.map, '_updateElevation')).toBe(false)
+  it('on a MapLibre other than 5.24 it does nothing, a 5.x after it included: the camera is MapLibre’s own', async () => {
+    for (const version of ['5.25.0', '6.12.0', undefined]) {
+      const t = await setup({ before: (map) => void Object.defineProperty(map, 'version', { value: version }) })
+      expect(own(t.map, '_updateElevation'), version).toBe(false)
+      expect(own(inside(t.map).cameraHelper, 'handleEaseTo'), version).toBe(false)
+      await t.threeD()
+      expect(inside(t.map)._elevationFreeze, version).toBe(true) // 5.24's own, left as it is
+    }
+  })
+
+  it('a camera helper for another projection (the globe) is not taken in: the end of a move is worked out on the flat world’s only', async () => {
+    const t = await setup()
+    t.map.setProjection({ type: 'globe' })
+    await t.wait(200)
     expect(own(inside(t.map).cameraHelper, 'handleEaseTo')).toBe(false)
-    await t.threeD()
-    expect(inside(t.map)._elevationFreeze).toBe(true) // 5.24's own, left as it is
+    t.map.setProjection({ type: 'mercator' })
+    await t.wait(200)
+    expect(own(inside(t.map).cameraHelper, 'handleEaseTo')).toBe(true)
+  })
+
+  it('the same helper heard of twice is taken in once: undone, it is MapLibre’s own again', async () => {
+    const t = await setup()
+    for (let i = 0; i < 2; i++) t.map.fire(new maplibregl.Event('projectiontransition', { newProjection: 'mercator' }))
+    expect(own(inside(t.map).cameraHelper, 'handleEaseTo')).toBe(true)
+    t.undo()
+    expect(own(inside(t.map).cameraHelper, 'handleEaseTo')).toBe(false)
   })
 
   it('takes in the camera helper MapLibre makes when the style loads, and its undo leaves the map as MapLibre made it', async () => {
@@ -637,9 +903,10 @@ describe('the app asks crosshairGround for the crosshair', () => {
     expect(buttons).toContain('map.easeTo({ pitch: on ? TERRAIN_PITCH : 0, duration: 500 })')
   })
 
-  it('MapView sets the map up as these tests do', () => {
+  it('MapView sets the map up as these tests do, in this order', () => {
     const view = src('src/map/MapView.tsx')
-    expect(view).toContain('const stopReadout = watchCrosshair(map, setCenter)')
+    expect(view.indexOf('const stopReadout = watchCrosshair(')).toBeLessThan(view.indexOf('const stopGround = keepCrosshairOnGround(map)'))
+    expect(view).toMatch(/const stopReadout = watchCrosshair\(map, \(at, sight\) => \{\n\s*setCenter\(at\)\n\s*setTooClose\(sight\.tooClose\)/)
     expect(view).toContain('const stopGround = keepCrosshairOnGround(map)')
   })
 

@@ -58,6 +58,7 @@ import OfflineMapsSheet from '../components/OfflineMapsSheet'
 import CoordSheet from '../components/CoordSheet'
 import LocationHelp from '../components/LocationHelp'
 import MapButtons from '../components/MapButtons'
+import HiddenPlaceNote from '../components/HiddenPlaceNote'
 import { Crosshair, SearchIcon } from '../components/icons'
 import { useBackLayer } from '../hooks/useBackLayer'
 import { searchPlaces } from '../lib/place-search'
@@ -66,6 +67,7 @@ import { LOCATION_HELP_LAYER, locateCanTurnOn, showBounds, stopFollowing, watchL
 import { GoToView } from './go-to-view'
 import { keepMapFilled } from './map-size'
 import { crosshairGround, keepCrosshairOnGround, watchCrosshair } from './ground-under-crosshair'
+import { TOO_CLOSE_READOUT } from './hidden-place'
 import { formatMB } from '../lib/packs/format'
 
 /** Where a small area comes from when there's no hosted pack for it. */
@@ -308,6 +310,10 @@ export default function MapView({
   // Coordinate readout, and "Go to a position" behind it. The format is the
   // Coordinates unit setting (DDM default — the BCWS field standard).
   const [center, setCenter] = useState<Position>(startPlace.center)
+  /** In 3D, the camera too close to the ground to read a position under the crosshair (ground-under-crosshair.ts). */
+  const [tooClose, setTooClose] = useState(false)
+  /** The last place Go to sent the map to: in 3D, a note says when nearer ground hides it (HiddenPlaceNote). */
+  const [wentTo, setWentTo] = useState<Position | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
 
   const cycleFormat = () => {
@@ -346,6 +352,7 @@ export default function MapView({
   const goTo = (position: Position, ring = true) => {
     markedRef.current = ring ? position : null
     setMark(markedRef.current)
+    setWentTo(position)
     setSearchOpen(false)
     const map = mapRef.current
     if (map) goToView.goTo(map, position)
@@ -537,7 +544,10 @@ export default function MapView({
     // final position by metres, and crews read locations off the crosshair.
     // In 3D, the ground drawn under the crosshair, again as each frame is
     // drawn at rest (ground-under-crosshair.ts).
-    const stopReadout = watchCrosshair(map, setCenter)
+    const stopReadout = watchCrosshair(map, (at, sight) => {
+      setCenter(at)
+      setTooClose(sight.tooClose)
+    })
     // …and kept, so a reload opens here (once it has settled, and when the page is hidden).
     const stopKeepingPlace = keepMapPlace(map)
     // In 3D, the readout and all that is done at the crosshair are the ground drawn under it.
@@ -812,13 +822,14 @@ export default function MapView({
       <div className="map-stage">
         <div ref={containerRef} className="map-view" />
         <Crosshair />
+        <HiddenPlaceNote map={readyMap} place={wentTo} ringLayer="coord-marker" />
         {/* Everything on the map is laid out together (phone-ui.css), so
             nothing can sit on top of anything else. */}
         <div className="map-chrome">
           <div className="coord-bar">
             <button className="coord-main" onClick={() => setSearchOpen(true)} title="Go to a position or a name">
               <SearchIcon />
-              <span className="coord-text">{formatCoord(center, coordFmt)}</span>
+              <span className="coord-text">{tooClose ? TOO_CLOSE_READOUT : formatCoord(center, coordFmt)}</span>
             </button>
             <button
               className="coord-format"

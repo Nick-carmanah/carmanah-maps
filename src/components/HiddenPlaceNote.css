@@ -1,0 +1,35 @@
+/* Go to's place hidden in 3D: one line under the coordinate bar, where the
+   position gone to is read (HiddenPlaceNote.tsx places it, and keeps it
+   off everything else on the map). Colours from src/theme.css only. */
+.hidden-place-note {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 6;
+  width: max-content;
+  padding: 6px 10px;
+  background: var(--chrome-bg);
+  border: var(--chrome-line-w) solid var(--chrome-line);
+  border-radius: 10px;
+  box-shadow: 0 1px 6px var(--shadow-45);
+  color: var(--chrome-text);
+  pointer-events: none;
+}
+
+.hidden-place-text {
+  display: block;
+  /* One line: where the longer words don't fit, the shorter (HiddenPlaceNote.tsx). */
+  font-size: calc(min(14px * var(--text-scale, 1), 16px) / var(--text-scale, 1));
+  font-weight: 650;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+/* Where it can't show whole and clear of everything, it waits unseen. */
+.hidden-place-text[hidden] {
+  display: none;
+}
+
+.hidden-place-note.waits {
+  visibility: hidden;
+}

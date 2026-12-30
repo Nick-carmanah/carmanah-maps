@@ -14,23 +14,56 @@ import type { Position } from 'geojson'
  * MapLibre, which puts the middle on that ground when the finger lifts; a
  * move the app makes keeps the middle where it was sent (Go to, Locate), so
  * the readout and everything done at the crosshair ask this, not the middle.
- *
- * It follows the line of sight from the camera through the middle over the
- * ground as drawn (the heights of the terrain tiles on screen, as MapLibre's
- * own pick of a point reads them, the stretch included), in steps no longer
- * than the ground could climb to meet it: some 50 to 100 heights read, well
- * under a millisecond. Within 2 px of the middle it is the middle, exactly,
- * so a place sent to reads back as it was typed, though the drawn ground
- * there can be a metre or two from the height MapLibre gives the middle.
- * Past the middle only when the line of sight passes over the ground there,
- * as while a move is under way (each frame's height is the middle's, eased).
+ * Zoomed in close on a steep slope the camera can stand in the slope itself
+ * (crosshairSight, `tooClose`): this is then the slope at the camera, never
+ * the middle behind it.
  */
 export function crosshairGround(map: MlMap): Position {
+  return crosshairSight(map).ground
+}
+
+/** What the line of sight through the crosshair meets (crosshairSight). */
+export interface CrosshairSight {
+  /** The ground under the crosshair, [lng, lat] (crosshairGround). */
+  ground: Position
+  /** In 3D, the map's middle is hidden: the line of sight meets nearer ground first, and the crosshair is drawn on it. */
+  hidden: boolean
+  /**
+   * In 3D, the line of sight meets the ground nearer the camera than MapLibre
+   * draws anything (its near plane): the camera stands on a slope, or in it
+   * (zoomed in close on a steep one, MapLibre lifts the camera only to the
+   * slope's own height and tilts it less). The slope is cut away there, and
+   * what shows through under the crosshair is whatever MapLibre's drawing
+   * happens to leave: at 50.1103, -118.1781 after Go to and four taps on +
+   * (zoom 16.9, tilted to 48°, the camera 0.1 m under the slope), the edge
+   * of a terrain tile 76 m on, seen from inside the slope (MapLibre's own
+   * pick of every row below the crosshair the same spot); at 51.3, -117.6
+   * at zoom 17.9, the hidden place itself. So the readout can't say where
+   * the crosshair is, and says so; `ground` is where the line of sight
+   * meets the slope, at the camera, never the middle behind it.
+   */
+  tooClose: boolean
+}
+
+/**
+ * The line of sight through the crosshair, from the camera to the middle, over
+ * the ground as drawn (the heights of the terrain tiles on screen, as
+ * MapLibre's own pick of a point reads them, the stretch included), in steps
+ * no longer than the ground could climb to meet it: some 50 to 100 heights
+ * read, well under a millisecond. Within 2 px of the middle it is the middle,
+ * exactly, so a place sent to reads back as it was typed, though the drawn
+ * ground there can be a metre or two from the height MapLibre gives the
+ * middle. Past the middle only when the line of sight passes over the ground
+ * there, as while a move is under way (each frame's height is the middle's,
+ * eased).
+ */
+export function crosshairSight(map: MlMap): CrosshairSight {
   const centre = map.getCenter()
   const at: Position = [centre.lng, centre.lat]
+  const middle: CrosshairSight = { ground: at, hidden: false, tooClose: false }
   // (A map with no 3D at all, as tests stand one in, is the flat map.)
   const terrain = map.getTerrain?.() ? map.terrain : null
-  if (!terrain) return at
+  if (!terrain) return middle
   const tr = map.transform
   const camera = tr.getCameraLngLat()
   const cameraUp = tr.getCameraAltitude()
@@ -42,8 +75,11 @@ export function crosshairGround(map: MlMap): Position {
   /** Camera to middle, along the ground, in metres. */
   const run = Math.hypot(mx - cx, my - cy) * metres
   // Looking straight down (or from below the middle: never, MapLibre keeps the camera above it).
-  if (run < 1 || cameraUp <= middleUp) return at
+  if (run < 1 || cameraUp <= middleUp) return middle
   const pixel = metres / (512 * 2 ** map.getZoom())
+  /** How far from the camera MapLibre starts drawing (its near plane), as a part of the way to the middle. */
+  const nearest = tr.nearZ / tr.cameraToCenterDistance
+  const near = Number.isFinite(nearest) && nearest > 0 && nearest < 1 ? nearest : NEAR_PART
   const drawn = terrain.tileManager.getRenderableTiles().filter(Boolean)
   const zoom = tr.tileZoom
   /** The ground's height as drawn at a point of the world: the terrain tile on screen there, else as MapLibre looks up the middle's. */
@@ -64,11 +100,15 @@ export function crosshairGround(map: MlMap): Position {
   const least = Math.max(0.25, pixel / 8) / run
   /** As far as the line could go: below the deepest sea floor. */
   const end = (cameraUp - LOWEST_M) / (cameraUp - middleUp)
-  /** The point the line meets the ground, `g` of the way: the middle itself within 2 px of it. */
-  const met = (g: number): Position => (Math.abs(1 - g) * run <= 2 * pixel ? at : position(lngLatOf(cx + g * (mx - cx), cy + g * (my - cy))))
+  /** Where the line meets the ground, `g` of the way: the middle itself within 2 px of it. */
+  const met = (g: number): CrosshairSight => {
+    if (Math.abs(1 - g) * run <= 2 * pixel) return middle
+    return { ground: position(lngLatOf(cx + g * (mx - cx), cy + g * (my - cy))), hidden: g < 1, tooClose: g < near }
+  }
   let f = 0
   let c = clearance(0)
-  if (c <= 0) return at
+  // The camera on the ground or under it: the line of sight meets it there.
+  if (c <= 0) return met(0)
   for (let i = 0; i < 2000; i++) {
     let next = f + Math.max(c / closing / run, least)
     // The middle itself is always looked at: the line meets the ground there, or very near.
@@ -89,7 +129,7 @@ export function crosshairGround(map: MlMap): Position {
     f = next
     c = ahead
   }
-  return at
+  return middle
 }
 
 /** The earth's girth at the equator, as MapLibre takes it, in metres. */
@@ -100,6 +140,8 @@ const MAX_RISE = Math.tan((75 * Math.PI) / 180)
 const LOWEST_M = -12_000
 /** A tile's own units across (MapLibre's EXTENT). */
 const EXTENT = 8192
+/** MapLibre's near plane as a part of the way from the camera to the middle (its height / 50, at its 36.87° field of view), if the transform doesn't say. */
+const NEAR_PART = (2 * Math.tan((36.87 / 2) * (Math.PI / 180))) / 50
 
 /** Web Mercator, the world 0 to 1 each way (MapLibre's MercatorCoordinate). */
 function mercator(lng: number, lat: number): [number, number] {
@@ -116,23 +158,25 @@ const position = (p: LngLat): Position => [p.lng, p.lat]
 
 /**
  * The crosshair's place for the coordinate readout, told to `onPlace` each
- * time it changes: while the map moves, at most every `everyMs` (the
- * readout keeps up without working out every frame); exactly once it stops;
- * and in 3D again each time a frame is drawn at rest, which is when the
- * height MapLibre gives the middle is put right after a move (the frame
- * after it ends) and when terrain arrives under the crosshair. Never waits
- * for every tile in view to answer (MapLibre's `idle`): on a weak signal the
- * streets may not for many seconds. Told once at the start. Returns a
- * function that stops it.
+ * time it changes (with what the line of sight meets, crosshairSight): while
+ * the map moves, at most every `everyMs` (the readout keeps up without
+ * working out every frame); exactly once it stops, from the height the next
+ * frame is drawn at (keepCrosshairOnGround sets it first); and in 3D again
+ * each time a frame is drawn at rest, which is when terrain arrives under the
+ * crosshair. Never waits for every tile in view to answer (MapLibre's
+ * `idle`): on a weak signal the streets may not for many seconds. Told once
+ * at the start. Returns a function that stops it.
  */
-export function watchCrosshair(map: MlMap, onPlace: (at: Position) => void, everyMs = 150): () => void {
+export function watchCrosshair(map: MlMap, onPlace: (at: Position, sight: CrosshairSight) => void, everyMs = 150): () => void {
   let told: Position | null = null
   let toldAt = -Infinity
   const tell = () => {
-    const at = crosshairGround(map)
-    if (told && told[0] === at[0] && told[1] === at[1]) return
-    told = at
-    onPlace(at)
+    const sight = crosshairSight(map)
+    const [lng, lat] = sight.ground
+    // (What else it meets follows from where, the camera being where it was.)
+    if (told && told[0] === lng && told[1] === lat) return
+    told = sight.ground
+    onPlace(sight.ground, sight)
   }
   const moving = () => {
     const now = performance.now()
@@ -140,20 +184,27 @@ export function watchCrosshair(map: MlMap, onPlace: (at: Position) => void, ever
     toldAt = now
     tell()
   }
+  const ended = () => {
+    settlers.get(map)?.()
+    tell()
+  }
   // The flat map changes only by moving: nothing is worked out at rest.
   const drawn = () => {
     if (map.getTerrain?.() && !map.isMoving()) tell()
   }
   map.on('move', moving)
-  map.on('moveend', tell)
+  map.on('moveend', ended)
   map.on('render', drawn)
   tell()
   return () => {
     map.off('move', moving)
-    map.off('moveend', tell)
+    map.off('moveend', ended)
     map.off('render', drawn)
   }
 }
+
+/** Each map's step at the end of a move (keepCrosshairOnGround), for the readout to take first, whichever listens first. */
+const settlers = new WeakMap<MlMap, () => void>()
 
 /**
  * In 3D, keeps the camera looking at the middle of the map at the height of
@@ -191,7 +242,11 @@ export function watchCrosshair(map: MlMap, onPlace: (at: Position) => void, ever
  * So, as #8543 does and #8514 asks: each frame's height goes into the camera
  * state the move is made from, an easeTo eases to the height of the ground
  * where its middle will end, and when the map comes to rest MapLibre is let
- * set the height again. A place whose terrain hasn't come is drawn flat (or
+ * set the height again, and the height is set at once, as MapLibre's next
+ * frame would before drawing it, so what reads the camera as the move ends
+ * (the readout) reads the frame that is drawn: the height a move eases to is
+ * the one it last looked up, and terrain that comes in its last moment is
+ * not in it. A place whose terrain hasn't come is drawn flat (or
  * from coarser terrain tiles already held) and the camera looks at it as
  * drawn, so what the readout says is still what the crosshair is over; when
  * its terrain comes, the camera rises with the ground. With no terrain for a
@@ -199,16 +254,21 @@ export function watchCrosshair(map: MlMap, onPlace: (at: Position) => void, ever
  * (A flight, flyTo, still eases to the place asked for: the app flies only
  * to put a place in the middle, Locate's first fix.)
  *
- * 2D is untouched: none of this runs without terrain. While a finger is on
- * the map MapLibre holds the height as it means to, and puts the middle back
- * on the ground when the finger lifts.
+ * The flat map is as it was: the height is set only in 3D. (An easeTo's end
+ * is worked out on the flat map too, once a move, and changes nothing there:
+ * MapLibre eases the height only with terrain.) While a finger is on the map
+ * MapLibre holds the height as it means to, and puts the middle back on the
+ * ground when the finger lifts.
  *
  * This reaches into MapLibre's camera where its API doesn't go, so it is
  * made for 5.24 only and does nothing on any other version (the map's own
  * `version`): package.json allows any 5.x, and an update would leave these
  * lines working on code they were not checked against, or doubling what a
- * fixed MapLibre does itself. test/maplibre-internals.test.ts fails on any
- * other installed version and on any change to the lines this relies on:
+ * fixed MapLibre does itself. On another version Go to and Locate in 3D can
+ * miss the place as before; the readout and everything done at the
+ * crosshair (crosshairGround) stay the ground under it.
+ * test/maplibre-internals.test.ts fails on any other installed version and
+ * on any change to the lines this relies on:
  * on an update, check MapLibre's own 3D (upstream #8543, #8514) and take
  * this out, rather than widen it. Nothing it adds can throw inside a frame:
  * a part MapLibre no longer has, or that fails, is left as MapLibre has it.
@@ -267,13 +327,31 @@ export function keepCrosshairOnGround(map: MlMap): () => void {
   const atRest = () => {
     if (!map.getTerrain() || map.isMoving() || m._elevationFreeze !== true) return
     m._elevationFreeze = false
-    // The next frame sets the height for the middle, from the terrain there now.
+    // Now, as MapLibre's next frame does before drawing it: the height for the middle, from the terrain there now.
+    heightNow(map)
     map.triggerRepaint()
   }
   map.on('moveend', atRest)
-  undo.push(() => map.off('moveend', atRest))
+  settlers.set(map, atRest)
+  undo.push(() => {
+    map.off('moveend', atRest)
+    if (settlers.get(map) === atRest) settlers.delete(map)
+  })
   return () => {
     for (const step of undo) step()
+  }
+}
+
+/** The middle's height set from the terrain there now, as MapLibre's frame does (its render): left as it is if that can't be done. */
+function heightNow(map: MlMap) {
+  try {
+    const tr = map.transform
+    const terrain = map.terrain
+    if (!terrain || !map.getCenterClampedToGround()) return
+    tr.setMinElevationForCurrentTile(terrain.getMinTileElevationForLngLatZoom(tr.center, tr.tileZoom))
+    tr.setElevation(terrain.getElevationForLngLatZoom(tr.center, tr.tileZoom))
+  } catch {
+    // MapLibre's next frame sets it.
   }
 }
 

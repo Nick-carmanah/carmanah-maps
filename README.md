@@ -15,11 +15,21 @@ workflows, built to pair with the Carmanah Wildfire crew platform
   nearer ground can hide the place (a ridge in front, or a slope falling away
   steeper than about 28°): the camera still looks at it, but the crosshair is
   drawn on the ground in front, and the readout and Mark give that ground,
-  not the typed position (Go to's ring is drawn faded at the crosshair, behind
-  it). A place with no terrain (no signal, not saved) is drawn flat, and the
-  readout is still the point under the crosshair
-  (`src/map/ground-under-crosshair.ts`;
-  [before and after](docs/phone-ui/3d-crosshair-ground.jpg)).
+  not the typed position. A line under the coordinate bar then says the
+  place is behind the slope in front, and to tilt less or turn the map; Go
+  to's ring isn't drawn meanwhile (it would sit on the crosshair). Nothing
+  moves by itself; the line goes as soon as the place shows or the map is
+  moved off it, and never shows on the flat map
+  (`src/components/HiddenPlaceNote.tsx`;
+  [before and after](docs/phone-ui/3d-hidden-place.jpg)). Zoomed in close
+  on a steep slope the camera can stand in the slope itself: the readout then
+  says "Too close: zoom out" rather than a position. A place with no terrain
+  (no signal, not saved) is drawn flat, and the readout is still the point
+  under the crosshair (`src/map/ground-under-crosshair.ts`;
+  [before and after](docs/phone-ui/3d-crosshair-ground.jpg)). The fix to
+  MapLibre's camera that puts the place under the crosshair is made for
+  MapLibre 5.24: on another version Go to and Locate in 3D can miss the place
+  as before, and the readout and pins stay the ground under the crosshair.
 - **KML / KMZ import** — "Import KML" button or drag-and-drop. Styles (colors,
   line widths) carry over from the KML. Tap any feature for its name/description.
 - **Fire QR codes** — "Scan fire QR" opens the camera; scanning a fire's QR code

@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
 /**
- * MapView's "Pin at the crosshair" (More > Pin at a place on the map) saves
- * where the crosshair is when it is tapped, not the readout as last taken:
- * in 3D the ground under the crosshair can change between the two (the frame
- * after a move puts the camera's height right; terrain arrives) and, on a
- * weak signal, nothing may tell the readout for a while
- * (src/map/ground-under-crosshair.ts, test/terrain-crosshair.test.ts).
+ * MapView and the crosshair in 3D. "Pin at the crosshair" (More > Pin at a
+ * place on the map) saves where the crosshair is when it is tapped, not the
+ * readout as last taken: in 3D the ground under the crosshair can change
+ * between the two (the frame after a move puts the camera's height right;
+ * terrain arrives) and, on a weak signal, nothing may tell the readout for a
+ * while (src/map/ground-under-crosshair.ts, test/terrain-crosshair.test.ts).
+ * The readout says so when the camera is too close to the ground to read a
+ * position; and the place Go to sends the map to is watched, for the note
+ * that says it is hidden (src/components/HiddenPlaceNote.tsx).
  * MapView on a stand-in for MapLibre, as test/mapview-locate.test.ts, with
- * the crosshair's ground stood in for.
+ * the crosshair's ground and the watch on the place stood in for.
  */
 import 'fake-indexeddb/auto'
 import { act, createElement } from 'react'
@@ -126,6 +129,10 @@ class FakeMap {
   getTerrain() {
     return null
   }
+  layout: [string, string, unknown][] = []
+  setLayoutProperty(id: string, key: string, value: unknown) {
+    this.layout.push([id, key, value])
+  }
   hasImage() {
     return false
   }
@@ -184,16 +191,29 @@ vi.mock('maplibre-gl', () => {
   return { default: lib, ...lib }
 })
 
+/** What the line of sight meets, as the readout is told it. */
+type Sight = { ground: number[]; hidden: boolean; tooClose: boolean }
 /** The ground under the crosshair, as crosshairGround finds it, and the readout MapView was last told. */
-const crosshair = vi.hoisted(() => ({ ground: [0, 0] as number[], tell: null as null | ((at: number[]) => void) }))
+const crosshair = vi.hoisted(() => ({ ground: [0, 0] as number[], tell: null as null | ((at: number[], sight: Sight) => void) }))
 vi.mock('../src/map/ground-under-crosshair', () => ({
   crosshairGround: vi.fn(() => crosshair.ground),
-  watchCrosshair: vi.fn((_map: unknown, onPlace: (at: number[]) => void) => {
+  crosshairSight: vi.fn(() => ({ ground: crosshair.ground, hidden: false, tooClose: false })),
+  watchCrosshair: vi.fn((_map: unknown, onPlace: (at: number[], sight: Sight) => void) => {
     crosshair.tell = onPlace
-    onPlace(crosshair.ground)
+    onPlace(crosshair.ground, { ground: crosshair.ground, hidden: false, tooClose: false })
     return () => {}
   }),
   keepCrosshairOnGround: vi.fn(() => () => {}),
+}))
+/** Each place the hidden-place note was asked to watch, and how to tell it how the last is seen. */
+const watched = vi.hoisted(() => ({ places: [] as number[][], tell: null as null | ((seen: string) => void) }))
+vi.mock('../src/map/hidden-place', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/map/hidden-place')>()),
+  watchPlace: vi.fn((_map: unknown, place: number[], onSeen: (seen: string) => void) => {
+    watched.places.push(place)
+    watched.tell = onSeen
+    return () => {}
+  }),
 }))
 
 const { default: MapView } = await import('../src/map/MapView')
@@ -265,7 +285,58 @@ describe('Pin at the crosshair', () => {
   it('the readout follows what it is told', () => {
     crosshair.ground = [-117.6, 51.3]
     render({ pinMode: true })
-    act(() => crosshair.tell!([-117.6, 51.29760280421969]))
+    const at = [-117.6, 51.29760280421969]
+    act(() => crosshair.tell!(at, { ground: at, hidden: true, tooClose: false }))
     expect(host.querySelector('.coord-text')?.textContent).toMatch(/51°17\.856'N/)
+  })
+})
+
+describe('the readout in 3D', () => {
+  it('the camera too close to the ground to read a position: it says so, and not where; a position again once it can', () => {
+    crosshair.ground = [-118.1781, 50.1103]
+    render()
+    const slope = [-118.1789, 50.1082]
+    act(() => crosshair.tell!(slope, { ground: slope, hidden: true, tooClose: true }))
+    const text = () => host.querySelector('.coord-text')?.textContent
+    expect(text()).toBe('Too close: zoom out')
+    act(() => crosshair.tell!(slope, { ground: slope, hidden: true, tooClose: false }))
+    expect(text()).toMatch(/50°06\.492'N 118°10\.734'W/)
+  })
+})
+
+describe('Go to’s place, hidden behind nearer ground', () => {
+  /** Opens Go to's sheet, types a position, and presses one of its buttons. */
+  async function goVia(action: 'Go to' | 'Drop pin' | 'Navigate', extra: Record<string, unknown> = {}) {
+    const map = render({ openSearchNonce: 1, ...extra })
+    act(() => map.emit('style.load'))
+    const input = host.querySelector<HTMLInputElement>('.coord-paste input')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '53.9 -122.7')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    act(() => void input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    await act(async () => new Promise((r) => setTimeout(r, 400)))
+    act(() => void [...host.querySelectorAll<HTMLButtonElement>('.dock-actions .btn')].find((b) => b.textContent?.trim() === action)!.click())
+    return map
+  }
+
+  it('Go to, Drop pin and Navigate from Go to’s sheet: the place gone to is watched', async () => {
+    for (const action of ['Go to', 'Drop pin', 'Navigate'] as const) {
+      watched.places = []
+      await goVia(action)
+      expect(watched.places.at(-1), action).toEqual([-122.7, 53.9])
+      await act(async () => root.unmount())
+      root = createRoot(host)
+    }
+  })
+
+  it('hidden: the note under the coordinate bar, and Go to’s ring not drawn; in view: no note, the ring drawn', async () => {
+    const map = await goVia('Go to')
+    act(() => watched.tell!('hidden'))
+    expect(host.querySelector('.hidden-place-note')?.textContent).toContain('Behind the slope in front: tilt less or turn the map')
+    expect(map.layout.at(-1)).toEqual(['coord-marker', 'visibility', 'none'])
+    act(() => watched.tell!('in-view'))
+    expect(host.querySelector('.hidden-place-note')).toBeNull()
+    expect(map.layout.at(-1)).toEqual(['coord-marker', 'visibility', 'visible'])
   })
 })
