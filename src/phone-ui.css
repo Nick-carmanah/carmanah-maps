@@ -5,9 +5,9 @@
 
    Everything on the map is one layout (.map-chrome): coordinate bar on top,
    a column of buttons that grows up from the bottom right corner, the scale
-   bar beside it, and a tool's bar underneath. Nothing is placed by hand, so
-   nothing can cover anything else at any size. The tool bar is under the map
-   (components/toolbar.css). */
+   bar beside it (with the quiet "not saved" line over it), and a tool's bar
+   underneath. Nothing is placed by hand, so nothing can cover anything else
+   at any size. The tool bar is under the map (components/toolbar.css). */
 
 /* ---- The map screen ---- */
 
@@ -250,10 +250,25 @@
 }
 
 /* ---- Scale bar and map credits, between the columns ---- */
-.map-foot {
+/* Left of the buttons, from the bottom up: the scale bar and credits, and over
+   them the quiet "not saved" line. It lies here, not under the buttons, so
+   coming or going it moves none of them: a tap aimed at Layers never lands
+   on its ✕. (12 apart: the credits' 44 px target reaches 12 above them.) */
+.map-left {
   flex: 1;
   min-width: 0;
-  align-self: flex-end;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.map-left .map-hint {
+  align-self: flex-start;
+}
+
+.map-foot {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
@@ -281,15 +296,15 @@
 
 /* The right-hand buttons are in two or more columns: keep out from under them
    (a short map, on its side with a note under it, takes three). */
-.map-rails.wrapped .map-foot {
+.map-rails.wrapped .map-left {
   padding-right: 64px;
 }
 
-.map-rails.cols-3 .map-foot {
+.map-rails.cols-3 .map-left {
   padding-right: 128px;
 }
 
-.map-rails.cols-4 .map-foot {
+.map-rails.cols-4 .map-left {
   padding-right: 192px;
 }
 
@@ -888,23 +903,23 @@
   }
 
   /* Keeping out from under the extra columns: a column is 44 and its gap 6. */
-  .map-rails.wrapped .map-foot {
+  .map-rails.wrapped .map-left {
     padding-right: 50px;
   }
 
-  .map-rails.cols-3 .map-foot {
+  .map-rails.cols-3 .map-left {
     padding-right: 100px;
   }
 
-  .map-rails.cols-4 .map-foot {
+  .map-rails.cols-4 .map-left {
     padding-right: 150px;
   }
 }
 
 /* Shorter still (under 300 px, the bars of an iPhone's Safari showing): the
-   map is under 190 px tall. The quiet "not saved" line would take what the
-   buttons need and reach the crosshair, so it waits for more room (on its
-   way back up, or the phone upright); Offline maps is on More. */
+   map is under 190 px tall. The quiet "not saved" line would reach the
+   crosshair, so it waits for more room (on its way back up, or the phone
+   upright); Offline maps is on More. */
 @media (max-height: 299px) and (min-width: 560px) {
   .map-hint {
     display: none;

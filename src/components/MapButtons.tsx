@@ -74,8 +74,9 @@ function MapButton({
  * corner, the most used (Layers, Locate) nearest the thumb, with the scale
  * bar and the map credits beside it. When the screen is too short for one
  * column (landscape, a tool open below) it wraps into two; nothing ever
- * overlaps (phone-ui.css). The tools themselves are on the bar under the map
- * (ToolBar.tsx).
+ * overlaps (phone-ui.css). A quiet note (`note`, the "not saved" line) lies
+ * over the scale bar, beside the buttons, so coming or going it moves none of
+ * them. The tools themselves are on the bar under the map (ToolBar.tsx).
  */
 export default function MapButtons({
   map,
@@ -84,6 +85,7 @@ export default function MapButtons({
   onLayers,
   compassSlot,
   footSlot,
+  note,
 }: {
   map: MlMap | null
   locate: LocateState
@@ -92,6 +94,8 @@ export default function MapButtons({
   /** Where MapView puts the compass, and the scale bar with the map credits. */
   compassSlot: Ref<HTMLDivElement>
   footSlot: Ref<HTMLDivElement>
+  /** Shown over the scale bar, beside the buttons: its coming and going moves no button. */
+  note?: ReactNode
 }) {
   const [terrain, setTerrain] = useState(false)
   const [zoomEnd, setZoomEnd] = useState<'in' | 'out' | null>(null)
@@ -137,7 +141,10 @@ export default function MapButtons({
 
   return (
     <div className={`map-rails${wrapped ? ' wrapped' : ''}${columns > 2 ? ` cols-${Math.min(columns, 4)}` : ''}`}>
-      <div className="map-foot" ref={footSlot} />
+      <div className="map-left">
+        {note}
+        <div className="map-foot" ref={footSlot} />
+      </div>
       <div className="map-rail right" ref={rightRef}>
         <MapButton name="layers" label="Layers" title="Layers" icon={<LayersIcon />} onClick={onLayers} />
         <MapButton

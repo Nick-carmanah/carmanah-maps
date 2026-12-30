@@ -824,6 +824,7 @@ export default function MapView({
             onLayers={onLayers}
             compassSlot={compassSlotRef}
             footSlot={footSlotRef}
+            note={hintShown && <UnsavedHint onSave={() => setOfflineOpen(true)} onClose={() => setHintClosed(true)} />}
           />
           {/* With the track banner up on a small phone, the note leaves the map's
               buttons less room and the credits less width, so credits opened in
@@ -843,12 +844,6 @@ export default function MapView({
               onRetry={canRetry ? basemapStatus.retry : undefined}
               retrying={basemapStatus.retrying}
               short={bannerUp}
-            />
-          )}
-          {hintShown && (
-            <UnsavedHint
-              onSave={() => setOfflineOpen(true)}
-              onClose={() => setHintClosed(true)}
             />
           )}
           {pinMode && (
