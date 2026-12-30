@@ -311,9 +311,12 @@ describe('review of da17044: a tree that replaces a plain share is one share', (
     expect(t).toMatchObject({ replaces: h0.id, state: silentT ? 'sending' : 'waiting' })
     return { made, tree, h0, t }
   }
+  /** Rows of the pin, none sent; or none at all, and then its sheet shares nothing (never passing on nothing to look at). */
   const nothingShared = (made: ReturnType<typeof setup>, feature: UserFeature) => {
-    for (const m of made.crew.mine().filter((x) => x.featureId === feature.id)) expect(m.state).not.toBe('sent')
+    const rows = made.crew.mine().filter((x) => x.featureId === feature.id)
     const view = made.crew.view(feature)
+    if (rows.length) for (const m of rows) expect(m.state).not.toBe('sent')
+    else expect(view.kind).toBe('none')
     if (view.kind === 'shared') expect(view.state).not.toBe('sent')
   }
   async function treeButton(made: ReturnType<typeof setup>, tree: UserFeature) {

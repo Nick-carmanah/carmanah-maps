@@ -1737,6 +1737,13 @@ none of them:
   and on a change (said until read), none tried again by itself; and a
   script that doesn't take the field yet, where the tap's own check keeps a
   tap after a change event from reaching the new deployment.
+- `test/crew-held-notes.test.ts` (jsdom, §16.9 item 6): a refused version
+  in the middle joining the versions on either side; a resend's Stop
+  keeping a first share not confirmed from going again by itself; a share
+  whose Stop wasn't confirmed staying on its sheet; a Stop for a note on
+  another deployment said as such; a new version letting go of its own
+  share's notes only; deleting a pin that holds a tree beside another share
+  saying the tree stays, here and on another deployment.
 - `test/crew-trees-stay.test.ts` (jsdom, §16.9 items 6 and 10): a danger
   tree given another type here and shared again stays with the crew when
   the pin's newer share is stopped (its remove answering gone, or failing)
@@ -2241,9 +2248,12 @@ page.
    versions, as for any mark (coming off together, the next older asked on
    `gone`, none of it going again by itself), never a separate share of the
    same pin; a button whose share isn't among the pin's notes here any
-   more does nothing and says so. Deleting the pin stops each share whose
-   newest version isn't a type that stays; the crew's tree, and the page's
-   note of it, stay. A row reads as its share: the tree's reads "Take off
+   more does nothing and says so (one on another deployment, that it can
+   only be stopped there). Deleting the pin: when its newest share is a
+   danger tree, everything of it stays with the crew, as for any danger
+   tree; otherwise each share whose newest version isn't a type that stays
+   is stopped, and a danger tree's share beside it stays, with its note,
+   and the page says so. A row reads as its share: the tree's reads "Take off
    for crew" whatever the pin's type is now. "The earlier version" is said
    only of a note in the same share. A pin that is a danger tree is
    as before: its own "Take it off for the crew" takes the tree off, and

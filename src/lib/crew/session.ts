@@ -117,6 +117,9 @@ const lowerFirstLetter = (text: string) => text.charAt(0).toLowerCase() + text.s
 const KEPT_MOVED = 'your deployment changed, so the rest weren’t shared: a kind kept shared holds on the deployment you switched it on for.'
 /** The person's own Share stopped because the crew app names another deployment than their confirm showed. */
 export const ANOTHER_DEPLOYMENT = 'the crew app now names another deployment than the one you were shown, so nothing more was sent. Open it again to see who would get them.'
+/** A Stop asked of a mark shared on another deployment than the one shown. */
+const STOP_ELSEWHERE =
+  'It was shared on another deployment than the one the crew app shows now, so it can’t be stopped from here: go back to that deployment to stop it.'
 /** No deployment named yet: a write always names one (§16.9 item 10), so nothing goes. */
 export const NO_DEPLOYMENT_YET = 'The crew app hasn’t said which deployment you’re on yet, so nothing was sent. Try again in a moment.'
 /** After a passing refusal (`unavailable`) of what goes by itself, the first wait before trying again, and the longest. */
@@ -2207,18 +2210,32 @@ export class CrewSession {
       if (rec.refused!.code) this.refusedCode.set(rec.featureId, rec.refused!.code)
       if (rec.refused!.code && FOR_ALL.includes(rec.refused!.code)) this.hold(rec.refused!.message, rec.refused!.code)
     }
-    if (nothingToReplace && rec.featureId) await this.dropVersionsOf(rec.featureId, rec.id)
+    if (nothingToReplace && rec.featureId) await this.dropVersionsOf(rec.featureId, rec.id, rec.id)
     // Shown refused by waiting(): remove(id) on it only clears that entry (by what the id is at that moment, §16.9), never a live version.
     this.setBusy(rec.id, true)
     try {
       const answer = await this.bridge.remove(rec.id)
-      if (answer.state === 'removed') await this.dropRecord(rec.id)
+      if (answer.state === 'removed') await this.dropRefused(rec)
     } catch (err) {
       // Not there any more: nothing to clear.
-      if (crewProblem(err) === 'gone') await this.dropRecord(rec.id)
+      if (crewProblem(err) === 'gone') await this.dropRefused(rec)
     } finally {
       this.setBusy(rec.id, false)
     }
+  }
+
+  /**
+   * A refused version's note goes. A later version that named it now names what it named, so the versions on either side
+   * stay one share (sharesOf): a refused version was never stored, so it is no part of the mark's versions (§16.9), and the
+   * same id sent again is one item to the crew app, whatever it names.
+   */
+  private async dropRefused(rec: ShareRecord): Promise<void> {
+    for (const r of this.snap.records.filter((x) => x.replaces === rec.id && x.id !== rec.id)) {
+      const { replaces: _named, ...rest } = r
+      void _named
+      await this.putRecord(rec.replaces ? { ...rest, replaces: rec.replaces } : rest).catch(() => {})
+    }
+    await this.dropRecord(rec.id)
   }
 
   /**
@@ -2231,8 +2248,12 @@ export class CrewSession {
       if (rec.state !== 'sent' || !rec.replaces) continue
       if (recordIsMark(rec)) {
         // A mark's new version is stored: the crew has exactly that one (§16.9). Every earlier version's note goes; nothing is asked.
+        // Of the same share only: a separate share of the same pin (the crew's tree beside it) keeps its note.
+        const pin = this.pinNotes(rec.featureId)
+        const share = new Set((sharesOf(pin, pin).find((g) => g.some((r) => r.id === rec.id)) ?? [rec]).map((r) => r.id))
         for (const old of this.snap.records) {
           if (old.id === rec.id || old.featureId !== rec.featureId || !recordIsMark(old) || old.sharedAt >= rec.sharedAt) continue
+          if (!share.has(old.id)) continue
           if (!this.onThisDeployment(old) || this.replacing.has(old.id) || this.snap.busy.has(old.id)) continue
           this.replacing.add(old.id)
           this.removedAt.set(old.id, this.epoch + 1)
@@ -2323,10 +2344,12 @@ export class CrewSession {
     // A share the app refused is said as such, not as shared.
     const mine = all.filter((r) => !r.refused)
     // The deployment shown first: a note for another one only when there is none for this one.
+    // Passed over: a note confirmed on its way off (`removing`), never one whose Stop wasn't confirmed (`stopping`): that
+    // one is shown, with Stop again, rather than another share of the same pin.
     const rec =
-      mine.find((r) => r.state !== 'removing' && r.state !== 'stopping' && this.onThisDeployment(r)) ??
+      mine.find((r) => r.state !== 'removing' && this.onThisDeployment(r)) ??
       mine.find((r) => this.onThisDeployment(r)) ??
-      mine.find((r) => r.state !== 'removing' && r.state !== 'stopping') ??
+      mine.find((r) => r.state !== 'removing') ??
       mine[0]
     const kind = kindOf(feature)
     const kept = item === 'mark' && kind && this.isKept(kind) ? this.snap.kept?.kept[kind] : undefined
@@ -2353,7 +2376,7 @@ export class CrewSession {
         ? server.items.some((i) => i.id === rec.id && i.state === 'sent')
         : null
     const refused = item === 'mark' ? this.snap.autoRefused.get(feature.id) : undefined
-    const sameShare = new Set((sharesOf(mine).find((g) => g.some((r) => r.id === rec.id)) ?? [rec]).map((r) => r.id))
+    const sameShare = new Set((sharesOf(mine, all).find((g) => g.some((r) => r.id === rec.id)) ?? [rec]).map((r) => r.id))
     return {
       kind: 'shared',
       ...its,
@@ -2418,8 +2441,13 @@ export class CrewSession {
     // Each mark note's share (sharesOf): its row reads as that share, a danger tree's as the tree whatever the pin is now.
     const newestOfShare = new Map<string, ShareRecord>()
     const byFeature = new Map<string, ShareRecord[]>()
-    for (const r of this.snap.records) if (recordIsMark(r) && !r.refused && r.featureId) byFeature.set(r.featureId, [...(byFeature.get(r.featureId) ?? []), r])
-    for (const notes of byFeature.values()) for (const g of sharesOf(notes)) for (const r of g) newestOfShare.set(r.id, g[0])
+    for (const r of this.snap.records) if (recordIsMark(r) && r.featureId) byFeature.set(r.featureId, [...(byFeature.get(r.featureId) ?? []), r])
+    for (const notes of byFeature.values())
+      for (const g of sharesOf(
+        notes.filter((r) => !r.refused),
+        notes,
+      ))
+        for (const r of g) newestOfShare.set(r.id, g[0])
     for (const rec of this.snap.records) {
       const feature = rec.featureId ? this.features.find((f) => f.id === rec.featureId) : undefined
       const shareNewest = newestOfShare.get(rec.id) ?? rec
@@ -2567,7 +2595,7 @@ export class CrewSession {
       if (!again) await this.dropRecord(id)
       if (problem === 'nothing-to-replace') {
         // What it named, and every version after it, is no longer shared: their notes go, and the plain share is offered.
-        await this.dropVersionsOf(feature.id)
+        await this.dropVersionsOf(feature.id, undefined, replacing)
         return { ok: false, message: NOTHING_TO_REPLACE, code: problem }
       }
       const message = (err as Error).message
@@ -2692,10 +2720,13 @@ export class CrewSession {
     // another type here and shared again is two). No button (the pin deleted): each share whose newest version isn't a
     // type that stays, so the crew's tree stays.
     const first = listed()
-    const shares = sharesOf(first)
+    const shares = sharesOf(first, this.pinNotes(featureId))
     let chosen: Set<string>
     if (opts.forId) {
       const share = shares.find((g) => g.some((r) => r.id === opts.forId))
+      // A note on another deployment than the one shown: stopped only there, said as such.
+      if (!share && this.snap.records.some((r) => r.id === opts.forId && !r.refused && !this.onThisDeployment(r)))
+        return { ok: false, removed: 0, waiting: 0, notConfirmed: 0, code: 'elsewhere', message: STOP_ELSEWHERE }
       // A stale sheet or row: what it showed isn't shared here any more. Nothing else is stopped in its place.
       if (!share) return { ok: false, removed: 0, waiting: 0, notConfirmed: 0, code: 'gone', message: 'It isn’t shared here any more.' }
       chosen = new Set(share.map((r) => r.id))
@@ -2714,12 +2745,15 @@ export class CrewSession {
         waiting: 0,
         notConfirmed: 0,
         code: elsewhere ? 'elsewhere' : 'gone',
-        message: elsewhere
-          ? 'It was shared on another deployment than the one the crew app shows now, so it can’t be stopped from here: go back to that deployment to stop it.'
-          : 'Nothing of it is shared on this deployment.',
+        message: elsewhere ? STOP_ELSEWHERE : 'Nothing of it is shared on this deployment.',
       }
     }
     if (opts.byPerson) for (const r of all) if (!r.stopAsked) await this.putRecord({ ...r, stopAsked: true }).catch(() => {})
+    // A separate share of the pin not confirmed (it may or may not have reached the crew; never a danger tree's): nothing of
+    // it goes again by itself either. Nothing is asked of it.
+    if (opts.byPerson)
+      for (const r of first)
+        if (!chosen.has(r.id) && r.state === 'sending' && !isStayingType(r.symbol) && !r.stopAsked) await this.putRecord({ ...r, stopAsked: true }).catch(() => {})
     const out = { ok: true, removed: 0, waiting: 0, notConfirmed: 0 } as { ok: boolean; removed: number; waiting: number; notConfirmed: number; message?: string; code?: string }
     // Left out of its kind only when what was stopped is the pin as it is now (its newest share, not one beside it).
     if (opts.byPerson && all[0] && chosen.has(first[0].id)) await this.except(featureId)
@@ -3659,11 +3693,22 @@ export class CrewSession {
    * (`nothing-to-replace`, or a Stop confirmed): their notes go. `but` is
    * one whose note goes its own way.
    */
-  private async dropVersionsOf(featureId: string, but?: string): Promise<void> {
-    for (const r of this.snap.records.filter((x) => x.featureId === featureId && x.id !== but && recordIsMark(x) && this.onThisDeployment(x))) {
+  private async dropVersionsOf(featureId: string, but?: string, of?: string): Promise<void> {
+    // Of the share `of` names (a version and every version linked to it), when it names one; a separate share of the same
+    // pin (the crew's tree beside it) keeps its note.
+    const pin = this.pinNotes(featureId)
+    const share = of ? new Set((sharesOf(pin, pin).find((g) => g.some((r) => r.id === of)) ?? []).map((r) => r.id)) : null
+    for (const r of this.snap.records.filter(
+      (x) => x.featureId === featureId && x.id !== but && recordIsMark(x) && this.onThisDeployment(x) && (!share || share.has(x.id)),
+    )) {
       this.removedAt.set(r.id, this.epoch + 1)
       await this.dropRecord(r.id)
     }
+  }
+
+  /** Every mark note of this pin on the deployment shown, refused ones included (they link versions into one share). */
+  private pinNotes(featureId: string): ShareRecord[] {
+    return this.snap.records.filter((r) => r.featureId === featureId && recordIsMark(r) && this.onThisDeployment(r))
   }
 
   /** A shared danger tree whose pin now has another type here. */
@@ -3696,6 +3741,13 @@ export class CrewSession {
         continue
       }
       await this.countStop(featureId, out)
+      // A danger tree's share beside the one stopped stays with the crew, and is said so.
+      const here = mine.filter((r) => r.featureId === featureId && this.onThisDeployment(r))
+      for (const g of sharesOf(here, this.pinNotes(featureId)))
+        if (isStayingType(g[0].symbol)) {
+          if (g[0].state === 'sent') out.stayed++
+          else if (isLive(g[0])) out.stayedPending++
+        }
     }
     // Shared on another deployment: per mark there too, by its newest version there; one by one (gone proves nothing there).
     const elsewhere = new Map<string, ShareRecord[]>()
@@ -3710,10 +3762,13 @@ export class CrewSession {
       }
       let one: StopOutcome = { ok: true, removed: true }
       // As here (stopMark): the newest isn't a type that stays, so a share of it whose newest version is (the crew's tree)
-      // stays with the crew.
-      for (const r of sharesOf(versions)
-        .filter((g) => !isStayingType(g[0].symbol))
-        .flat()) {
+      // stays with the crew, and is said so.
+      const shares = sharesOf(versions)
+      for (const g of shares.filter((x) => isStayingType(x[0].symbol))) {
+        if (g[0].state === 'sent') out.stayed++
+        else if (isLive(g[0])) out.stayedPending++
+      }
+      for (const r of shares.filter((g) => !isStayingType(g[0].symbol)).flat()) {
         const each = await this.stopSharing(r.id)
         if (!each.ok) one = each
         else if (!each.removed && one.ok) one = each
@@ -3969,17 +4024,19 @@ function newerRun(a: RunStamp, b: RunStamp): boolean {
  * or through others (§16.9: the crew app keeps such versions as one mark, its newest live); notes not linked are
  * separate shares (a danger tree given another type here and shared again is two).
  */
-function sharesOf(notes: readonly ShareRecord[]): ShareRecord[][] {
-  const held = new Set(notes.map((r) => r.id))
-  const parent = new Map(notes.map((r) => [r.id, r.id]))
+function sharesOf(notes: readonly ShareRecord[], links: readonly ShareRecord[] = notes): ShareRecord[][] {
+  // Linked through every note given in `links` (a refused version in the middle still joins the ones on either side).
+  const all = [...notes, ...links]
+  const held = new Set(all.map((r) => r.id))
+  const parent = new Map(all.map((r) => [r.id, r.id]))
   const root = (id: string): string => {
     let at = id
     while (parent.get(at) !== at) at = parent.get(at)!
     return at
   }
-  for (const r of notes) if (r.replaces && held.has(r.replaces)) parent.set(root(r.id), root(r.replaces))
+  for (const r of all) if (r.replaces && held.has(r.replaces)) parent.set(root(r.id), root(r.replaces))
   const groups = new Map<string, ShareRecord[]>()
-  for (const r of notes) groups.set(root(r.id), [...(groups.get(root(r.id)) ?? []), r])
+  for (const r of new Map(notes.map((n) => [n.id, n])).values()) groups.set(root(r.id), [...(groups.get(root(r.id)) ?? []), r])
   return [...groups.values()].map((g) => g.sort((a, b) => b.sharedAt - a.sharedAt))
 }
 
