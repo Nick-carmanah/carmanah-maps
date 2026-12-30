@@ -75,7 +75,7 @@ export function locationStatus(locate: LocateState, watching: boolean, denied: b
   if (watching && !denied) return 'on'
   if (locate === 'blocked') return 'blocked'
   // Locate was just tapped: its answer is on the way, and says more than an old refusal.
-  if (locate === 'waiting') return 'finding'
+  if (locate === 'waiting' || locate === 'waiting-away') return 'finding'
   return denied ? 'blocked' : 'off'
 }
 
