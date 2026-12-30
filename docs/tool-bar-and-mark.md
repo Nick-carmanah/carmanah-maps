@@ -107,7 +107,8 @@ One rule set, written at the top of `src/components/toolbar.css`:
    leave anything in it ending lower below its fold (a banner that already
    scrolls can keep its height while Resume drops to the row it doesn't
    show) keeps its width and lies over the buttons as before. A long place name doesn't
-   count: it is cut with "…" either way. The Mark sheet stands down the left too, in the bar's place,
+   count: it is cut with "…" either way. Weighing it leaves a banner the
+   person has scrolled (to reach Resume) where they left it. The Mark sheet stands down the left too, in the bar's place,
    and the map is the rest. A button there is never smaller than what it
    holds, so no label is cut: with little height (340 px or less: a phone's
    browser with its own bars showing) the buttons are the least a thumb
