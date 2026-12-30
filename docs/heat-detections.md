@@ -26,7 +26,8 @@ nothing on it that saves.
   by itself. The key comes in under the row as it is switched on, so the
   rows below it move: unlike Fire perimeters (always there, greyed while
   Live BC fires is off), it isn't kept while off, because off, the row says
-  nothing about what the phone holds, and the key does.
+  nothing about what is shown, and the key (its steps, since when the data
+  run, what was thinned) does.
 - **It says only what the phone holds.** When the phone has less than the 5
   days (the first days after the feed started, earlier days that didn't
   download, a day the job was down), the row says since when ("13 shown,

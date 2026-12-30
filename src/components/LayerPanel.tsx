@@ -182,8 +182,9 @@ export default function LayerPanel({
       {/* The rows under Live BC fires are always there, greyed while what they
           belong to is off: switching the fires or their perimeters on or off
           moves no other row, so a second quick tap lands on the row it was
-          aimed at. (The day buttons still come as days are kept, and Heat
-          detections' key as it is switched on: docs/daily-fire-data.md §5,
+          aimed at. (Later, the day buttons still come as days are kept, and
+          the fires' own line can re-wrap after a refresh; Heat detections'
+          key comes as it is switched on: docs/daily-fire-data.md §5,
           docs/heat-detections.md.) */}
       {!collapsed && (
         <div className={`layer-row sub-row${liveEnabled ? '' : ' off'}`}>
