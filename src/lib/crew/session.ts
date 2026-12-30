@@ -122,7 +122,7 @@ const TREE_STAYS =
   'Not stopped: a newer danger tree of this mark is with the crew (or on its way there), and stopping this could take that tree off too. If you mean to take the tree off, use that tree’s own Stop first; then this can be stopped.'
 
 /** A tree's version on its way answered gone (item 6: it isn't the live one): not said stopped, its note kept. */
-const TREE_ON_ITS_WAY = 'Stopping isn’t confirmed: this danger tree may still be on its way to the crew. Stop again in a moment.'
+const TREE_ON_ITS_WAY = 'Stopping isn’t confirmed: this danger tree may still be with the crew, or on its way there. Stop again in a moment.'
 
 /** A row with no note here whose Stop was answered gone: nothing was taken off, and the list is read again. */
 const STALE_ROW = 'Nothing was taken off: this row is no longer what the crew has. The crew’s list is read again.'
@@ -2355,6 +2355,15 @@ export class CrewSession {
         { id, featureId: rec?.featureId ?? '', sharedAt: rec?.sharedAt ?? listItem?.sharedAt ?? listItem?.madeAt ?? null },
       ],
     })
+    // A later version of the same mark that named this one now names what this one named, so the versions left stay one
+    // share (as when a refused version is cleared, dropRefused): an older one still live isn't cut off from the newer.
+    const now = this.snap.records.find((r) => r.id === id) ?? rec
+    if (now && recordIsMark(now))
+      for (const r of this.snap.records.filter((x) => x.replaces === id && x.id !== id)) {
+        const { replaces: _named, ...rest } = r
+        void _named
+        await this.putRecord(now.replaces ? { ...rest, replaces: now.replaces } : rest).catch(() => {})
+      }
     await this.dropRecord(id)
   }
 
@@ -2911,14 +2920,14 @@ export class CrewSession {
       const ofShare = () => versions().filter((r) => ids.has(r.id))
       let removed = 0
       let shareFailed: StopOne | null = null
-      // Only in the clean case: every note of the share names the deployment shown, and the share has no danger tree's
-      // version, or its newest is one (the tree's own Stop). Then a version not known stored (on its way, or not confirmed)
-      // answering `removed` may have been an entry the crew app refused, which `removed` only clears (§16.9 item 6), while
-      // an older version is still shared: the next older is asked too. Anywhere else, as before.
+      // A version not known stored (on its way, or not confirmed) answering `removed` says nothing of the older versions: it
+      // may have been an entry the crew app refused, which `removed` only clears, or one still held on the phone, which it
+      // only cancels (§16.9 item 6, §16.4), while an older version is still shared. So the next older is asked too: on a
+      // tree's own Stop (the share's newest version is a danger tree) always, whatever the deployment; on another share in
+      // the clean case only (every note naming the deployment shown, and no danger tree's version). Anywhere else, as before.
       const walks =
-        this.key !== undefined &&
-        share.every((r) => r.crewKey === this.key) &&
-        (!share.some((r) => isStayingType(r.symbol)) || isStayingType(share[0].symbol))
+        isStayingType(share[0].symbol) ||
+        (this.key !== undefined && share.every((r) => r.crewKey === this.key) && !share.some((r) => isStayingType(r.symbol)))
       // A tree's own Stop (the share's newest version is a danger tree) whose newest version isn't known stored (on its way,
       // or not confirmed), with a stored tree version below it (a moved tree whose new version is still queued): by item 6 a
       // tree comes off only by its own version's remove, so the stored one is asked first. On `removed` every version is off,

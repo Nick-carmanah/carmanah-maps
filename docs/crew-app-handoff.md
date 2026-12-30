@@ -1879,7 +1879,12 @@ none of them:
   arrived; that tree version asked first again when its own Stop wasn't
   confirmed, with the deployment not known yet); a version still held on
   the phone cancelled at once by its remove, the tree staying, and held
-  calls carried out in the order made; the stand-in deciding a queued remove when it
+  calls carried out in the order made; with the deployment not known yet,
+  T1 stored (its answer lost) and T2 held, the tree's own Stop from the
+  sheet or a row asking T1 too after T2 is cancelled, never said stopped
+  while T1 is live, and deleting the pin or the tree kind's Stop asking
+  nothing; a version let go as stopped keeping the ones on either side
+  one share; the stand-in deciding a queued remove when it
   goes, and naming the version actually replaced on a direct store too.
 - `test/crew-trees-stay.test.ts` (jsdom, §16.9 items 6 and 10): a danger
   tree given another type here and shared again stays with the crew when
@@ -2403,12 +2408,14 @@ page.
    of a version (live, or queued and not refused), `removed` means every
    version is off and `waiting` that every one is on its way off; asked of
    an entry `waiting()` shows as refused, `removed` means only that entry is
-   cleared (next). So in one case the page asks one more: when every note
-   of the share names the deployment shown, and the share has no danger
-   tree's version or its newest version is one (the tree's own Stop), a
-   version it doesn't know stored (on its way, or not confirmed) answering
-   `removed` is followed by the next older version, and the share is said
-   stopped only once that one answers `removed`, or `gone`. Everywhere else
+   cleared (next). So the page asks one more: on a tree's own Stop (the
+   share's newest version is a danger tree), whatever the deployment, and on
+   another share when every note of it names the deployment shown and it
+   has no danger tree's version, a version it doesn't know stored (on its
+   way, or not confirmed) answering `removed` (it may have been an entry
+   refused, or one still held and cancelled) is followed by the next older
+   version, and the share is said stopped only once that one answers
+   `removed`, or `gone`. Everywhere else
    Stop asks what it asked before.
    **`remove(id)` acts by what the id is at that moment**: on an entry
    `waiting()` shows as refused it only clears that entry and answers
@@ -2437,7 +2444,9 @@ page.
    crew's tree stays), the pin has two shares. Two notes of a pin are one
    share when one replaces the other, directly or through others (a mark
    moved, or given another type, follows as a new version naming the one
-   before); otherwise they are separate shares. A Stop acts on the share
+   before); otherwise they are separate shares. When a version's note goes,
+   a note that named it names what it named, so the versions left stay one
+   share. A Stop acts on the share
    its button showed (its sheet, or its row in "Shared by you"): all its
    versions, as for any mark (coming off together, the next older asked on
    `gone`, none of it going again by itself), never a separate share of the
