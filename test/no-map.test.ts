@@ -151,14 +151,26 @@ describe('what the map says', () => {
 
   it('the saved map still opening (the phone slow to read it): said as that, never "No map saved here" nor advice to save it; nothing once the map is drawn', () => {
     for (const cover of ['blank', 'loading'] as const) {
-      const n = mapNotice(input({ cover, center: INSIDE, opening: true }))!
+      const n = mapNotice(input({ cover, center: INSIDE, opening: 'map' }))!
       expect(n.kind).toBe('opening')
       expect(n.title).toBe('The saved map is still opening')
       expect(n.text).toBe('The phone is slow to read its saved maps. The map will show here as soon as they open.')
     }
-    expect(mapNotice(input({ cover: 'drawn', opening: true }))).toBeNull()
-    expect(mapNotice(input({ basemap: 'satellite', opening: true }))).toBeNull()
-    expect(mapNotice(input({ importedCovers: true, opening: true }))).toBeNull()
+    for (const opening of ['map', 'list'] as const) {
+      expect(mapNotice(input({ cover: 'drawn', opening }))).toBeNull()
+      expect(mapNotice(input({ basemap: 'satellite', opening }))).toBeNull()
+      expect(mapNotice(input({ importedCovers: true, opening }))).toBeNull()
+    }
+  })
+
+  it('while the list of saved maps is still being read, nothing is promised: whether one covers this place isn’t known yet', () => {
+    for (const center of [INSIDE, OUTSIDE]) {
+      const n = mapNotice(input({ cover: 'blank', center, opening: 'list' }))!
+      expect(n.kind).toBe('opening')
+      expect(n.title).toBe('Still looking through the saved maps')
+      expect(n.text).toBe("The phone is slow to read its saved maps, so it can't say yet whether one covers this place. If one does, it will show here.")
+      expect(n.text).not.toMatch(/No map|[Ss]ave an area|as soon as/)
+    }
   })
 
   it('one weak bar that never answers says so', () => {
@@ -296,12 +308,19 @@ describe('on the map', () => {
 
   it('the saved map still opening: the title and Offline maps, no Try again (it shows when it opens), and one line under the track banner', () => {
     const h = { onShowArea: vi.fn(), onZoomIn: vi.fn(), onOffline: vi.fn(), onRetry: vi.fn() }
-    const notice = mapNotice(input({ center: INSIDE, opening: true }))!
+    const notice = mapNotice(input({ center: INSIDE, opening: 'map' }))!
     act(() => root.render(createElement(NoMapCard, { notice, ...h })))
     expect(host.querySelector('[role=status]')!.textContent).toContain('The saved map is still opening.')
     expect([...host.querySelectorAll('.map-notice button')].map((b) => b.textContent)).toEqual(['Offline maps'])
     act(() => root.render(createElement(NoMapCard, { notice, ...h, short: true })))
     expect(host.querySelector('.map-notice-text')!.textContent).toBe('Saved map still opening.')
+    // The list of saved maps still being read: the same, in its own words.
+    const listing = mapNotice(input({ center: INSIDE, opening: 'list' }))!
+    act(() => root.render(createElement(NoMapCard, { notice: listing, ...h })))
+    expect(host.querySelector('[role=status]')!.textContent).toContain('Still looking through the saved maps.')
+    expect([...host.querySelectorAll('.map-notice button')].map((b) => b.textContent)).toEqual(['Offline maps'])
+    act(() => root.render(createElement(NoMapCard, { notice: listing, ...h, short: true })))
+    expect(host.querySelector('.map-notice-text')!.textContent).toBe('Still looking through saved maps.')
   })
 
   it('the quiet line: Save it opens Offline maps, ✕ puts it away', () => {

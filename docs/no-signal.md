@@ -16,9 +16,12 @@ starts the map again; signal coming back does the same by itself. Pins,
 tracks, imported maps and the blue dot carry on as usual. It isn't shown
 over an imported map, nor while the map is still loading (moving to a new
 place takes it back until that place's tiles have answered). When the phone
-is slow to read a saved map (10 s or more), the note says **The saved map is
-still opening** instead, with no advice to save it, and goes when the map
-shows; there is nothing to try again. A very coarse
+is slow to read a saved map (10 s or more with Maps in front), the note says
+**The saved map is still opening** instead, with no advice to save it, and
+goes when the map shows; there is nothing to try again. While it is still
+reading its list of saved maps, it can't know yet whether one covers the
+place, so it says **Still looking through the saved maps** and promises
+nothing. A very coarse
 map drawn in place (more than two zooms out, such as a saved area's
 zoom-6 tile seen at zoom 11) counts as no map. While a track's banner is up
 (recording, paused, or offered back after Maps closed), the note keeps to one
@@ -437,18 +440,40 @@ are those for the tiles in view.
   takes, the map protocol keeps the streets map's reads under way
   (`SavedReads` in `src/lib/packs/protocol.ts`, each from when the map
   asked for the tile, the wait for the list included, and ended when the
-  read ends or the map lets the tile go), and once one has been under way
-  10 s with the app in front (time put away doesn't count: coming back to
-  the front starts the 10 s again), the note says the saved map is still
-  opening, in place of "No map saved here". When the read ends, the tile
-  is drawn and the note goes. A read that never ends keeps that note up
-  for as long as it lasts. Before 10 s nothing is said, as for any tile on
-  its way.
+  read ends, with the tile, with nothing or with an error, or the map lets
+  the tile go), and once one has been under way 10 s with the app in
+  front, the note says the saved map is still opening, in place of "No map
+  saved here". Time put away doesn't count towards the 10 s: the note is
+  never put up while the page is hidden (a hidden page can go on running
+  its timers), and coming back to the front starts the 10 s again; a note
+  already up stays up through time away while its read lasts, so coming
+  back never shows a blank map with no word. While a read still waits for
+  the list of saved areas, nobody can know whether one covers the place,
+  so the note says "Still looking through the saved maps" and promises
+  nothing; once the list is read and a saved area's map is being read, it
+  says the saved map is still opening. The hook looks a task after the
+  reads change, so the list coming and the read then ending with nothing
+  (the place isn't saved after all) never shows the promise between. When
+  the read ends, the tile is drawn and the note goes once the map has
+  looked at what the read brought (its next look after a streets tile
+  answers or the map moves; 2 s at most), so where part of the view isn't
+  saved, "No map saved here" doesn't flash up (0.1 to 0.3 s in headless
+  Chrome) while MapLibre reads the tile. A read that never ends keeps the
+  note up for as long as it lasts. Before 10 s nothing is said, as for any
+  tile on its way.
 - The map's description offline (`savedTileJson()`) also waits for the
   list of saved areas and for a read from the phone's database, with no
-  limit: if those hang, no tile is ever asked for and nothing is said.
-  Elevation and the PDF export's check for a saved tile have no limit
-  either.
+  limit: if those hang, no tile is ever asked for and nothing is said. So
+  with the list of saved areas slow and no description kept from a visit
+  with signal, nothing is said until the list is read: no tile's read is
+  under way to count. Elevation and the PDF export's check for a saved
+  tile have no limit either.
+- After a minute or so of "still opening", the note could suggest closing
+  and opening the app again. Not done.
+- Not checked: a saved area removed while one of its reads is under way;
+  and the PDF export's own map (`src/map/print-render.ts`), whose streets
+  tiles go through the same protocol and so count in the same reads, which
+  could have the map's note say "still opening" for the export's reads.
 - Panning to new ground every few seconds while tiles hang keeps the map
   blank with no note for as long as it lasts (60 s in a headless Chrome
   run): each pan asks for new tiles, and they really are on their way.
