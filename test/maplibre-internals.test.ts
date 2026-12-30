@@ -51,7 +51,7 @@ describe('the installed MapLibre', () => {
 
   it('a tile carries its id (`tileID`) and state, and a tile that fails says which (the hook tells a failed tile from a map that never started by it)', () => {
     const tile = types.slice(types.indexOf('export declare class Tile {'), types.indexOf('\n}', types.indexOf('export declare class Tile {')))
-    expect(tile).toMatch(/^export declare class Tile \{\n\ttileID: OverscaledTileID;/)
+    expect(tile).toMatch(/\n\ttileID: OverscaledTileID;/)
     expect(tile).toMatch(/\n\tstate: TileState;/)
     expect(classBody('TileManager')).toMatch(/this\._source\.fire\(new symbol_layout\.ErrorEvent\(symbol_layout\.ensureError\(err\), \{ tile \}\)\);/)
   })

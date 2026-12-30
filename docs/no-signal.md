@@ -161,8 +161,9 @@ this is: the commit it was built from and that commit's date, e.g.
   view's centre has failed: Locate following moves the map at every fix,
   and new ground asked for at the edges (or, in 3D, far ground handed to
   another zoom) doesn't make "no map here" untrue. `map.isSourceLoaded` is
-  not the same thing: after any tile fails it says every tile has answered
-  until MapLibre next asks for a tile, others still on their way or not.
+  not the same thing: after any failure (a tile's, or the map's
+  description's) it says every tile has answered until MapLibre next asks
+  for a tile, others still on their way or not.
   It decides only where the list can't be read, or holds no streets tiles
   at all (streets hidden, or the map not started). What the hook says is
   kept in a store read with `useSyncExternalStore`, so a change made in
@@ -385,9 +386,16 @@ are those for the tiles in view.
   failed, nothing is said however long it takes: that waits for a time
   limit on saved-area reads.
 - In fast 3D travel these waits can follow one another, as each move asks
-  for new ground: in the review of this change, the longest stretch with
-  no note and nothing drawn was 18 to 21 s at 25 m/s, 30 to 40 s at
-  60 m/s, and up to 94 s when tiles took 12 to 19 s to fail.
+  for new ground. Measured in headless Chrome with MapLibre 5.24.2, moving
+  a tilted map at a steady speed over streets tiles that fail, the longest
+  stretch with no note and nothing drawn was 18 to 21 s at 25 m/s, 30 to
+  40 s at 60 m/s, and up to 94 s when tiles took 12 to 19 s to fail.
+- When the map's description comes after it failed to start, it holds no
+  tiles yet, so its tiles are asked for afresh and no note shows while
+  they load. Failed tiles MapLibre still holds when its description is
+  loaded again would become `expired`, and the note would stay until they
+  load, as it does through Try again (the app loads it again only when the
+  map never started).
 - Right after a move the note about the view before stays until MapLibre
   draws the new view: a frame, or, with the page in the background, until
   it is shown again.

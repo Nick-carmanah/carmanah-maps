@@ -56,8 +56,13 @@ class FakeMap implements StatusMap {
   emit(type: string, e: object = {}) {
     // MapLibre's tile manager hears its source's tile errors before the map passes them on.
     const ev = e as { sourceId?: string; tile?: unknown }
-    // (Its `_sourceErrored = this._source.loaded()`: false when the description itself failed, or is still loading.)
-    if (type === 'error' && ev.sourceId === 'openmaptiles') this.sourceErrored = !!ev.tile && this.sourceReady
+    // Its `_sourceErrored = this._source.loaded()`: true after any failure, the description's included (the
+    // source then pretends to have loaded, "so the source will be ignored"); false only for a tile failing
+    // while a description is being loaded again.
+    if (type === 'error' && ev.sourceId === 'openmaptiles') {
+      if (!ev.tile) this.sourceReady = true
+      this.sourceErrored = this.sourceReady
+    }
     for (const fn of [...(this.listeners.get(type) ?? [])]) fn(e as never)
   }
   /** How many tiles wide the view is, at its own zoom. */
@@ -73,7 +78,7 @@ class FakeMap implements StatusMap {
   getZoom() {
     return this.zoom
   }
-  /** The streets map's description (TileJSON) is loaded: MapLibre's `_source.loaded()`. */
+  /** The streets map's description (TileJSON) is loaded, or has failed: MapLibre's `_source.loaded()` (false while it loads). */
   sourceReady = true
   isSourceLoaded() {
     if (this.sourceErrored) return true
@@ -701,17 +706,19 @@ describe('"no map" is said only once every streets tile in view has answered', (
     expect(status.cover).toBe('loading')
   })
 
-  it('started again after going down where tiles had failed: no note once MapLibre draws, while it asks for them again', async () => {
+  // A guard only. In the app the map never holds tiles when its description comes after going down
+  // (setUrl is called only when it never started), and MapLibre reloading failed tiles it holds makes
+  // them 'expired', not 'loading': the note then stays until they load, as it does through Try again.
+  it('guard: when the description comes after going down, the hook looks again once MapLibre has drawn: a stand-in there asking for failed tiles afresh shows no note while they load', async () => {
     const here = await failHere()
     // Its description fails (no tile): down.
-    map.sourceReady = false
     await fire('error', { sourceId: 'openmaptiles', error: noAnswer })
     await wait(200)
     expect(status.down).toBe(true)
+    expect(map.isSourceLoaded()).toBe(true) // as MapLibre: a failed description sets _sourceErrored too
     await act(() => status.retry())
     expect(map.setUrl).toHaveBeenCalledTimes(1)
-    // Its description comes; MapLibre asks for the view's tiles again as it next draws.
-    map.sourceReady = true
+    // Its description comes; the stand-in asks for the view's tiles afresh as it next draws.
     map.next = () => {
       map.held!.openmaptiles = []
       map.loading.openmaptiles = [...here]
