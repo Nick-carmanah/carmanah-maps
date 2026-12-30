@@ -130,6 +130,29 @@ describe('keeping the view', () => {
     expect(writes).toHaveBeenCalledTimes(1)
   })
 
+  it('while moves keep coming (following, a fix every 0.9 s), writes at least every 30 s', async () => {
+    vi.useFakeTimers()
+    const { keepMapPlace, readMapPlace, prefs } = await pageLoad()
+    const writes = vi.spyOn(prefs, 'writeOwnerPref')
+    const map = fakeMap({ ...KAMLOOPS })
+    keepMapPlace(map)
+    let lng = KAMLOOPS.lng
+    const fixes = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        lng += 0.0001
+        map.moveTo(lng, KAMLOOPS.lat)
+        vi.advanceTimersByTime(900) // the next fix comes before a second's quiet
+      }
+    }
+    fixes(33) // 29.7 s
+    expect(writes).not.toHaveBeenCalled()
+    fixes(1) // the 30 s are up
+    expect(writes).toHaveBeenCalledTimes(1)
+    expect(readMapPlace().center[0]).toBeCloseTo(lng, 3)
+    fixes(34)
+    expect(writes).toHaveBeenCalledTimes(2)
+  })
+
   it('writes at once when the page is hidden (when iOS may discard it), only if the map moved', async () => {
     vi.useFakeTimers()
     const { keepMapPlace, readMapPlace, prefs } = await pageLoad()

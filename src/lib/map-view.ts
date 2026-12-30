@@ -57,8 +57,10 @@ export function saveMapPlace(place: MapPlace): void {
 /**
  * Keep the map's view as it settles: once a move has ended and the map has
  * stayed put for `quietMs` (not every frame, nor every fix while following),
- * and at once when the page is hidden, which is when iOS may discard it.
- * Returns a function that stops keeping it.
+ * at the latest `longestMs` after the first move not yet kept (following
+ * moves the map every second, and a page killed in the foreground has no
+ * "hidden" first), and at once when the page is hidden, which is when iOS
+ * may discard it. Returns a function that stops keeping it.
  */
 export function keepMapPlace(
   map: {
@@ -68,9 +70,12 @@ export function keepMapPlace(
     off(type: 'moveend', listener: () => void): unknown
   },
   quietMs = 1000,
+  longestMs = 30_000,
 ): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined
   let unsaved = false
+  /** When the first move not yet kept ended. */
+  let since = 0
   const save = () => {
     clearTimeout(timer)
     timer = undefined
@@ -80,9 +85,10 @@ export function keepMapPlace(
     saveMapPlace({ center: [c.lng, c.lat], zoom: map.getZoom() })
   }
   const moved = () => {
+    if (!unsaved) since = Date.now()
     unsaved = true
     clearTimeout(timer)
-    timer = setTimeout(save, quietMs)
+    timer = setTimeout(save, Math.max(0, Math.min(quietMs, since + longestMs - Date.now())))
   }
   const hidden = () => {
     if (document.visibilityState === 'hidden') save()
