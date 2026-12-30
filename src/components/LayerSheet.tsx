@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { DEFAULT_LINE_WIDTH, FEATURE_COLORS } from '../lib/features'
 import {
   ATTR_TYPES,
+  fieldNameProblem,
   layerTree,
   subtreeIds,
   type AttrField,
@@ -47,7 +48,27 @@ export default function LayerSheet({
 
   // Field names commit on blur, so values are renamed once, not per keystroke.
   const [names, setNames] = useState(layer.schema.map((f) => f.name))
+  /** Why the last name typed wasn't taken, once its box was left. */
+  const [refused, setRefused] = useState<string | null>(null)
   useEffect(() => setNames(layer.schema.map((f) => f.name)), [layer.id, layer.schema])
+  /**
+   * Why field `i` can't be renamed to what its box holds, or null: one of
+   * Avenza's two built-ins (fieldNameProblem), or another field's name. Said
+   * while it is typed, so it is seen even if the sheet is closed next.
+   */
+  const renameProblem = (i: number): string | null => {
+    const from = layer.schema[i]?.name
+    const to = (names[i] ?? '').trim()
+    // A field already called that keeps its name.
+    if (!to || to === from) return null
+    if (layer.schema.some((s, j) => j !== i && s.name === to)) {
+      return `This layer already has a field called “${to}”. Pick another name.`
+    }
+    return fieldNameProblem(to)
+  }
+  /** The field whose name is being typed. */
+  const [editing, setEditing] = useState<number | null>(null)
+  const nameProblem = (editing !== null ? renameProblem(editing) : null) ?? refused
 
   const blocked = subtreeIds(layers, layer.id)
   const parents = layerTree(layers).filter(({ layer: l }) => !blocked.has(l.id))
@@ -125,12 +146,19 @@ export default function LayerSheet({
                 <input
                   value={names[i] ?? ''}
                   placeholder="Attribute name"
-                  onChange={(e) => setNames((prev) => prev.map((n, j) => (j === i ? e.target.value : n)))}
+                  className={editing === i && renameProblem(i) ? 'invalid' : ''}
+                  onFocus={() => setEditing(i)}
+                  onChange={(e) => {
+                    setRefused(null)
+                    setNames((prev) => prev.map((n, j) => (j === i ? e.target.value : n)))
+                  }}
                   onBlur={() => {
+                    setEditing(null)
                     const to = (names[i] ?? '').trim()
-                    if (to && to !== f.name && !layer.schema.some((s) => s.name === to)) {
-                      onRenameField(layer.id, f.name, to)
-                    } else setNames(layer.schema.map((s) => s.name))
+                    const problem = renameProblem(i)
+                    if (problem) setRefused(problem)
+                    if (to && to !== f.name && !problem) onRenameField(layer.id, f.name, to)
+                    else setNames(layer.schema.map((s) => s.name))
                   }}
                 />
                 <select
@@ -144,7 +172,16 @@ export default function LayerSheet({
                   ))}
                 </select>
                 <button
-                  onClick={() => update({ schema: layer.schema.filter((_, j) => j !== i) })}
+                  onClick={(e) => {
+                    // Rows are kept by position: whatever has the focus here (this
+                    // button, after a tap in Chrome) would stand for the next field.
+                    const focused = document.activeElement
+                    if (focused instanceof HTMLElement && e.currentTarget.closest('.attr-section')?.contains(focused)) {
+                      focused.blur()
+                    }
+                    setRefused(null)
+                    update({ schema: layer.schema.filter((_, j) => j !== i) })
+                  }}
                   title="Remove attribute (values stay on features as extra fields)"
                 >
                   ✕
@@ -170,6 +207,7 @@ export default function LayerSheet({
               )}
             </div>
           ))}
+          {nameProblem && <div className="settings-hint error" role="alert">{nameProblem}</div>}
           <button
             className="btn small"
             onClick={() => {

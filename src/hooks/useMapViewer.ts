@@ -26,8 +26,12 @@ interface Library {
   readImage(map: LibraryMap): Promise<Blob | null>
 }
 
-/** Fit the map view to a map's extent (instant: it's a new map, not a pan). */
-export type FitMap = (bounds: LngLatBoundsLike, maxZoom: number) => void
+/**
+ * Fit the map view to a map's extent (instant: it's a new map, not a pan).
+ * `asked` false: the app's own fit (a map reopened at launch), not one the
+ * person asked for, so Locate goes on following if it is.
+ */
+export type FitMap = (bounds: LngLatBoundsLike, maxZoom: number, asked?: boolean) => void
 
 /**
  * Avenza's model: My Maps lists the base map and the person's maps; picking
@@ -51,10 +55,10 @@ export function useMapViewer(library: Library, fit: FitMap, notify: (message: st
 
   const current = choice.kind === 'map' ? (library.maps.find((m) => m.id === choice.id) ?? null) : null
 
-  const fitTo = useCallback((map: LibraryMap) => {
+  const fitTo = useCallback((map: LibraryMap, asked = true) => {
     const bounds = boundsOfPositions(map.corners)
     const maxZoom = map.raster.kind === 'tiles' ? map.raster.maxzoom : 18
-    if (bounds) fitRef.current(bounds, maxZoom)
+    if (bounds) fitRef.current(bounds, maxZoom, asked)
   }, [])
 
   // Once the maps have loaded: drop a remembered map that's gone, fit a reopened one.
@@ -68,7 +72,7 @@ export function useMapViewer(library: Library, fit: FitMap, notify: (message: st
     }
     if (pendingFit.current) {
       pendingFit.current = false
-      fitTo(current)
+      fitTo(current, false)
     }
   }, [library.ready, choice, current, ownerId, fitTo])
 
