@@ -5,6 +5,9 @@
 //   node scripts/packs/publish.ts --area samples/packs/area-bc         the BC-wide archives
 //   node scripts/packs/publish.ts --remove-pack <id>                   drop a pack from the catalog
 //
+// Satellite imagery is published by scripts/imagery/publish.ts, which reads,
+// changes and writes the catalog with the functions exported here.
+//
 // Add --to <folder> to publish into a local folder laid out like the bucket
 // (for scripts/packs/serve-local.ts) instead of R2. R2 uploads go through
 // upload.ts (rclone; no credentials here).
@@ -23,7 +26,7 @@ import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { emptyCatalog, parseCatalog, parseManifest, type Catalog } from '../../src/lib/packs/manifest.ts'
 import { objectHeaders } from './layout.ts'
-import { BUCKET, REMOTE, listFolder, uploadOne, type BucketFile } from './upload.ts'
+import { BUCKET, REMOTE, listFolder, remoteSize, uploadOne, type BucketFile } from './upload.ts'
 
 /** One entry of catalog.json as it is in the file, every field kept. */
 export type StoredEntry = Record<string, unknown>
@@ -40,6 +43,8 @@ export interface Target {
   /** catalog.json as it is there, or null when a listing shows there is none. Throws CatalogNotRead. */
   getCatalog(): StoredCatalog | null
   put(file: string, key: string): void
+  /** Size of the file at a key, or null when a listing shows there is none. Throws when it can't look. */
+  sizeOf(key: string): number | null
 }
 
 /**
@@ -68,17 +73,17 @@ function listIn(c: StoredCatalog, l: ListName): unknown {
 }
 
 /** A list's entries (catalogFrom has checked it is a list, or not there). */
-function entries(c: StoredCatalog, l: ListName): StoredEntry[] {
+export function entries(c: StoredCatalog, l: ListName): StoredEntry[] {
   return (listIn(c, l) as StoredEntry[] | undefined) ?? []
 }
 
-function setEntries(c: StoredCatalog, l: ListName, list: StoredEntry[]): void {
+export function setEntries(c: StoredCatalog, l: ListName, list: StoredEntry[]): void {
   if (l === 'packs') c.packs = list
   else c.sources = { ...(c.sources ?? {}), [l]: list }
 }
 
 /** Would the app read this entry, in this list? (parseCatalog leaves out one it can't.) */
-function readable(l: ListName, entry: unknown): boolean {
+export function readable(l: ListName, entry: unknown): boolean {
   const empty = emptyCatalog()
   const one = l === 'packs' ? { ...empty, packs: [entry] } : { ...empty, sources: { ...empty.sources, [l]: [entry] } }
   const read = parseCatalog(one)
@@ -148,6 +153,10 @@ export function localTarget(root: string): Target {
       copyFileSync(file, dest)
       console.log(`copied  ${key}`)
     },
+    sizeOf(key) {
+      const path = join(root, ...key.split('/'))
+      return existsSync(path) && statSync(path).isFile() ? statSync(path).size : null
+    },
   }
 }
 
@@ -183,6 +192,9 @@ export function r2Target(): Target {
     put(file, key) {
       uploadOne(file, key)
     },
+    sizeOf(key) {
+      return remoteSize(key)
+    },
   }
 }
 
@@ -191,7 +203,7 @@ export function r2Target(): Target {
  * stops the publish there, with nothing done. Null when there is none yet.
  * Only a check: it is read again right before it is changed (catalogToChange).
  */
-function checkCatalog(target: Target): StoredCatalog | null {
+export function checkCatalog(target: Target): StoredCatalog | null {
   try {
     return target.getCatalog()
   } catch (err) {
@@ -213,7 +225,7 @@ const UPLOADED_NOT_CHANGED = 'The files are uploaded, but catalog.json was not c
  * read found: a catalog that was there then and is gone now is not replaced
  * by a new one listing only this publish.
  */
-function catalogToChange(target: Target, before: StoredCatalog | null): StoredCatalog {
+export function catalogToChange(target: Target, before: StoredCatalog | null): StoredCatalog {
   let now: StoredCatalog | null
   try {
     now = target.getCatalog()
@@ -234,7 +246,7 @@ function catalogToChange(target: Target, before: StoredCatalog | null): StoredCa
   return freshCatalog()
 }
 
-function putCatalog(target: Target, catalog: StoredCatalog) {
+export function putCatalog(target: Target, catalog: StoredCatalog): void {
   catalog.updated = new Date().toISOString().replace(/\.\d+Z$/, 'Z')
   const file = join(tmpdir(), `catalog-${process.pid}.json`)
   writeFileSync(file, `${JSON.stringify(catalog, null, 2)}\n`)
