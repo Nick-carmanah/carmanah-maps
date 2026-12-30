@@ -78,6 +78,8 @@ export interface ProtocolDeps {
   fetch: typeof fetch
   getCache: (key: string) => Promise<unknown>
   setCache: (key: string, value: unknown) => Promise<void>
+  /** Where the streets map's saved-area reads under way are kept (tests give their own). */
+  reads?: SavedReads
 }
 
 const defaultDeps = (): ProtocolDeps => ({
@@ -119,6 +121,60 @@ export async function savedTileJson(deps: ProtocolDeps = defaultDeps()): Promise
   return tileJsonFromPacks(deps.registry) as { tiles?: string[] } | null
 }
 
+/**
+ * Reads of the streets map from the saved areas on the phone that are still
+ * under way, for "The saved map is still opening" (hooks/useBasemapStatus.ts).
+ * A read from the phone's storage has no time limit, and isn't given one:
+ * failing a saved tile by a clock lost it, as MapLibre never asks again for
+ * a tile it holds as failed, so a late read would never be drawn. Each read
+ * counts from when the map asked for the tile, so the wait for the list of
+ * saved areas (`registry.load()`) is part of it, and ends when the read does
+ * or when the map lets the tile go.
+ */
+export class SavedReads {
+  private reads = new Set<{ since: number }>()
+  private listeners = new Set<() => void>()
+
+  /** A read starts now; returns how to say it has ended (once). */
+  start(): () => void {
+    const read = { since: performance.now() }
+    this.reads.add(read)
+    this.notify()
+    let ended = false
+    return () => {
+      if (ended) return
+      ended = true
+      this.reads.delete(read)
+      this.notify()
+    }
+  }
+
+  /** How many reads are under way. */
+  get size(): number {
+    return this.reads.size
+  }
+
+  /** When the longest-running read still under way started (`performance.now()`), or null if none is. */
+  oldest(): number | null {
+    let oldest: number | null = null
+    for (const r of this.reads) oldest = oldest === null ? r.since : Math.min(oldest, r.since)
+    return oldest
+  }
+
+  /** Hear each read start and end. */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => void this.listeners.delete(listener)
+  }
+
+  private notify() {
+    for (const listener of [...this.listeners]) listener()
+  }
+}
+
+/** The streets map's saved-area reads under way, in this page. */
+export const savedReads = new SavedReads()
+
 /** The pack protocol: tiles from packs, then the network; the TileJSON with offline fallbacks. */
 export async function handlePackRequest(
   params: { url: string },
@@ -136,7 +192,16 @@ export async function handlePackRequest(
   if (!own || own.source !== source || own.z !== +z || own.x !== +x || own.y !== +y) {
     throw new Error(`bad pack tile fallback: ${fallback}`)
   }
-  const data = await deps.registry.tile(source as PackSource, +z, +x, +y)
+  // However long it takes: a late saved tile is drawn when it comes (see SavedReads).
+  const ended = source === 'basemap' ? (deps.reads ?? savedReads).start() : () => {}
+  abort.signal.addEventListener('abort', ended, { once: true })
+  let data: ArrayBuffer | null
+  try {
+    data = await deps.registry.tile(source as PackSource, +z, +x, +y)
+  } finally {
+    abort.signal.removeEventListener('abort', ended)
+    ended()
+  }
   if (data) return { data }
   // Fetched already, ahead of asking the map for it again (src/lib/tile-prefetch.ts).
   const ready = takePrefetched(fallback)

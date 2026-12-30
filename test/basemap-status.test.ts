@@ -11,10 +11,10 @@ import { act, createElement, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useBasemapStatus, useShownAfter, type BasemapStatus, type StatusMap } from '../src/hooks/useBasemapStatus'
-import { fetchWithin, forgetServers, FROM_CACHE_HEADER } from '../src/lib/net'
+import { fetchWithin, forgetServers, FROM_CACHE_HEADER, noteResumed } from '../src/lib/net'
 import { forgetPrefetched, takePrefetched } from '../src/lib/tile-prefetch'
-import { tileAt, viewTiles, type MapCover, type Tile } from '../src/lib/no-map'
-import { TILEJSON_URL } from '../src/lib/packs/protocol'
+import { mapNotice, tileAt, viewTiles, type MapCover, type Tile } from '../src/lib/no-map'
+import { savedReads, TILEJSON_URL } from '../src/lib/packs/protocol'
 
 ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -261,11 +261,16 @@ let renders = 0
 let map: FakeMap
 /** Every cover the hook has said, render by render. */
 let covers: MapCover[] = []
+/** Every "still opening" the hook has said, render by render. */
+let openings: boolean[] = []
+/** Saved-area reads the test started, to end them all afterwards. */
+let readsStarted: (() => void)[] = []
 
 function Probe({ m }: { m: FakeMap }) {
   status = useBasemapStatus()
   renders++
   covers.push(status.cover)
+  openings.push(status.opening)
   useEffect(() => status.attach(m), [m])
   return null
 }
@@ -296,9 +301,12 @@ beforeEach(() => {
   map = new FakeMap()
   renders = 0
   covers = []
+  openings = []
+  readsStarted = []
   act(() => root.render(createElement(Probe, { m: map })))
 })
 afterEach(async () => {
+  for (const ended of readsStarted) ended()
   await act(async () => root.unmount())
   host.remove()
   vi.useRealTimers()
@@ -1278,6 +1286,99 @@ describe('asking again on one bar', () => {
     await act(() => status.retry())
     await wait(100)
     expect(map.refreshed).toEqual([])
+  })
+})
+
+describe('the saved map still opening (a read from the phone that takes long)', () => {
+  /** A streets tile asked for from a saved area: its read is under way until `ended`. */
+  const readStarts = () => {
+    const ended = savedReads.start()
+    readsStarted.push(ended)
+    return ended
+  }
+  /** What the note would say now. */
+  const said = () =>
+    mapNotice({ basemap: 'streets', cover: status.cover, center: [map.center.lng, map.center.lat], zoom: map.zoom, importedCovers: false, saved: [], why: 'offline', opening: status.opening })
+
+  it('with no signal, standing still: nothing for 10 s, then "still opening" (never "No map saved here"); a read that ends at 12 s takes it back and the map is drawn', async () => {
+    const here = map.own()
+    map.held = { openmaptiles: [] }
+    map.loading = { openmaptiles: [...here] }
+    let ended!: () => void
+    await act(() => void (ended = readStarts()))
+    await wait(9_900)
+    expect(status.opening).toBe(false)
+    expect(said()).toBeNull()
+    await wait(200)
+    expect(status.opening).toBe(true)
+    expect(said()?.kind).toBe('opening')
+    expect(said()?.title).toBe('The saved map is still opening')
+    expect(said()?.text).not.toMatch(/No map|[Ss]ave an area/)
+    await wait(1_900)
+    await act(() => ended())
+    expect(status.opening).toBe(false)
+    for (const t of here) await act(() => map.load(t))
+    await wait(200)
+    expect(status.cover).toBe('drawn')
+    expect(said()).toBeNull()
+  })
+
+  it('while one tile of the view is still being read and the others have failed (not saved), "still opening" is said, not "No map saved here", even past the 20 s', async () => {
+    const [saved, ...rest] = map.own()
+    map.held = { openmaptiles: [] }
+    map.loading = { openmaptiles: [saved, ...rest] }
+    await act(() => void readStarts())
+    for (const t of rest) await act(() => map.fail(t))
+    await wait(25_000)
+    expect(status.cover).toBe('blank') // past its 20 s the read no longer holds "no map" back
+    expect(said()?.kind).toBe('opening')
+  })
+
+  it('a read that never ends: "still opening" from 10 s for as long as it lasts, and the map whenever it ends', async () => {
+    const here = map.own()
+    map.held = { openmaptiles: [] }
+    map.loading = { openmaptiles: [...here] }
+    let ended!: () => void
+    await act(() => void (ended = readStarts()))
+    await wait(120_000)
+    expect(status.opening).toBe(true)
+    await act(() => ended())
+    for (const t of here) await act(() => map.load(t))
+    await wait(200)
+    expect(status.opening).toBe(false)
+    expect(status.cover).toBe('drawn')
+  })
+
+  it('many tiles read at once: one note, gone when the last read ends', async () => {
+    const ends: (() => void)[] = []
+    await act(() => {
+      for (let i = 0; i < 12; i++) ends.push(readStarts())
+    })
+    await wait(10_100)
+    expect(status.opening).toBe(true)
+    await act(() => ends.slice(0, 11).forEach((e) => e()))
+    expect(status.opening).toBe(true)
+    await act(() => ends[11]())
+    expect(status.opening).toBe(false)
+  })
+
+  it('a read that has ended counts as ended, however late the look at the clock: never "still opening" for it', async () => {
+    let ended!: () => void
+    // Its end comes first in line at 10 s, ahead of the hook's own look.
+    setTimeout(() => ended(), 10_000)
+    await act(() => void (ended = readStarts()))
+    await wait(20_000)
+    expect(openings).not.toContain(true)
+  })
+
+  it('time the app spends put away doesn’t count: coming back to the front starts the 10 s again', async () => {
+    await act(() => void readStarts())
+    await wait(9_000)
+    noteResumed()
+    await wait(9_000)
+    expect(status.opening).toBe(false)
+    await wait(1_100)
+    expect(status.opening).toBe(true)
   })
 })
 
