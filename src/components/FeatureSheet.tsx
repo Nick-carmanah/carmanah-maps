@@ -227,13 +227,30 @@ function FeatureEditForm({
   const attributes = feature.attributes ?? []
   /** The field row being typed in: it stays where it is, whatever name it is given. */
   const [typingIn, setTypingIn] = useState<number | null>(null)
-  /** The name of that row's field when the row was entered: put back if the name typed can't be taken. */
+  /** The field's name when its name box was entered. A name typed that can't
+   * be taken is never stored: the pin keeps this one meanwhile, and it is
+   * what the box shows again when it is left. */
   const nameAtFocus = useRef('')
-  /** Why a name typed for a field was put back (fieldNameProblem). */
+  /** A name in a field's box that the pin doesn't take, and why. */
+  const [draft, setDraft] = useState<{ i: number; text: string; problem: string } | null>(null)
+  /** Why the last name typed wasn't taken, once its box was left. */
   const [refused, setRefused] = useState<string | null>(null)
-  const typed = typingIn !== null ? attributes[typingIn] : undefined
-  const nameProblem =
-    (typed && typed.k !== nameAtFocus.current ? fieldNameProblem(typed.k) : null) ?? refused
+  const nameProblem = draft?.problem ?? refused
+  /**
+   * Why field `i` can't be given `name`, or null. The name it had when its box
+   * was entered is always fine (a field keeps the name it has). Not one of
+   * Avenza's two built-ins (fieldNameProblem), and not a name another of the
+   * pin's fields has: two values under one name don't both survive a file.
+   */
+  const nameRefusal = (i: number, name: string): string | null => {
+    if (name === nameAtFocus.current) return null
+    const reserved = fieldNameProblem(name)
+    if (reserved) return reserved
+    if (name !== '' && attributes.some((a, j) => j !== i && a.k === name)) {
+      return `This pin already has a field called “${name}”. Pick another name.`
+    }
+    return null
+  }
   // The symbol the map draws: the pin's own, or the one standing in for an
   // Avenza built-in icon (the pin then still has no `symbol` of its own).
   const shownSymbol = displaySymbol(feature)
@@ -453,28 +470,31 @@ function FeatureEditForm({
             <div
               className="attr-row"
               key={i}
-              onFocus={() => {
-                if (typingIn !== i) nameAtFocus.current = a.k
-                setTypingIn(i)
-              }}
+              onFocus={() => setTypingIn(i)}
               onBlur={(e) => {
                 if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setTypingIn(null)
               }}
             >
               <input
-                value={a.k}
+                value={draft?.i === i ? draft.text : a.k}
                 placeholder="Field"
-                className={typingIn === i && a.k !== nameAtFocus.current && fieldNameProblem(a.k) ? 'invalid' : ''}
+                className={draft?.i === i ? 'invalid' : ''}
+                onFocus={() => {
+                  nameAtFocus.current = a.k
+                }}
                 onChange={(e) => {
+                  const text = e.target.value
+                  const problem = nameRefusal(i, text)
                   setRefused(null)
-                  setAttr(i, { k: e.target.value })
+                  setDraft(problem ? { i, text, problem } : null)
+                  // Stored as typed while it can be taken; meanwhile the name it had.
+                  const k = problem ? nameAtFocus.current : text
+                  if (k !== a.k) setAttr(i, { k })
                 }}
                 onBlur={() => {
-                  // A field already called that keeps its name; a new name can't be one of these.
-                  const problem = a.k !== nameAtFocus.current ? fieldNameProblem(a.k) : null
-                  if (!problem) return
-                  setRefused(problem)
-                  setAttr(i, { k: nameAtFocus.current })
+                  if (draft?.i !== i) return
+                  setRefused(draft.problem)
+                  setDraft(null)
                 }}
               />
               <input
@@ -483,8 +503,14 @@ function FeatureEditForm({
                 onChange={(e) => setAttr(i, { v: e.target.value })}
               />
               <button
+                // Safari doesn't focus a button it is tapped on: without this,
+                // the tap takes the focus out of the row, a row named like one
+                // of the layer's fields moves into it, and the tap lands on nothing.
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   setTypingIn(null)
+                  setDraft(null)
+                  setRefused(null)
                   update({ attributes: attributes.filter((_, j) => j !== i) })
                 }}
                 aria-label={`Remove the field ${a.k}`}

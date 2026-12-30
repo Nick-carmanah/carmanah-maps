@@ -24,7 +24,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import FeatureSheet from '../src/components/FeatureSheet'
 import LayerSheet from '../src/components/LayerSheet'
 import type { UserFeature } from '../src/lib/features'
+import { buildExport, type ExportFormat } from '../src/lib/export'
+import { parseImportedFile } from '../src/lib/importers'
 import { fieldNameProblem, newLayer, type Layer } from '../src/lib/layers'
+import { fakeImage } from './fixtures/layers'
 
 ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -55,6 +58,22 @@ function type(el: HTMLInputElement, text: string) {
 const focus = (el: HTMLElement) => act(() => el.focus())
 const blur = (el: HTMLElement) => act(() => el.blur())
 const alertText = () => host.querySelector('[role=alert]')?.textContent ?? null
+
+/**
+ * A tap on a button as a browser makes it: mousedown, which (unless the page
+ * prevents it) takes the focus away from the box being typed in, to the
+ * button in Chrome and to nowhere in Safari, which doesn't focus buttons; then
+ * the click, on the button if it is still there.
+ */
+function tap(button: HTMLButtonElement, browser: 'chrome' | 'safari') {
+  const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+  act(() => void button.dispatchEvent(down))
+  if (!down.defaultPrevented) {
+    if (browser === 'chrome') focus(button)
+    else act(() => (document.activeElement as HTMLElement | null)?.blur())
+  }
+  if (button.isConnected) act(() => button.click())
+}
 
 describe('fieldNameProblem', () => {
   it('names the two built-ins, in any case and with spaces around, and nothing else', () => {
@@ -129,6 +148,44 @@ describe('the layer sheet: renaming a field', () => {
     type(nameBox(0), 'Site notes')
     blur(nameBox(0))
     expect(onRenameField).toHaveBeenCalledWith(layer.id, 'Description', 'Site notes')
+  })
+
+  it('says why while the name is typed, so it is seen even if the sheet is closed next', () => {
+    const { nameBox } = openLayer([{ name: 'Crew', type: 'string' }])
+    focus(nameBox(0))
+    type(nameBox(0), 'Description')
+    expect(alertText()).toBe(fieldNameProblem('Description'))
+    expect(nameBox(0).className).toBe('invalid')
+    type(nameBox(0), 'Descriptions')
+    expect(alertText()).toBeNull()
+    expect(nameBox(0).className).toBe('')
+  })
+
+  it('another field’s name: refused with a sentence, not dropped without one', () => {
+    const { onRenameField, nameBox } = openLayer([
+      { name: 'Crew', type: 'string' },
+      { name: 'Hose m', type: 'integer' },
+    ])
+    focus(nameBox(1))
+    type(nameBox(1), 'Crew')
+    const why = 'This layer already has a field called “Crew”. Pick another name.'
+    expect(alertText()).toBe(why)
+    blur(nameBox(1))
+    expect(onRenameField).not.toHaveBeenCalled()
+    expect(nameBox(1).value).toBe('Hose m')
+    expect(alertText()).toBe(why)
+  })
+
+  it('the sentence goes when a field is removed', () => {
+    const { nameBox } = openLayer([{ name: 'Crew', type: 'string' }])
+    focus(nameBox(0))
+    type(nameBox(0), 'Description')
+    blur(nameBox(0))
+    expect(alertText()).not.toBeNull()
+    focus(nameBox(0))
+    type(nameBox(0), 'pdfmaps_photos')
+    tap(host.querySelector<HTMLButtonElement>('.schema-field button')!, 'chrome')
+    expect(alertText()).toBeNull()
   })
 })
 
@@ -295,6 +352,115 @@ describe('a pin’s fields, typed in by hand', () => {
     ])
   })
 
+  it('a name another of the pin’s fields has: refused, the typed value stays in view, nothing is stored twice', () => {
+    // The layer's Crew already says Alpha; a second Crew would leave one value behind in any file.
+    const layer = newLayer('Plot survey', { schema: [{ name: 'Crew', type: 'string' }] })
+    const pin = openPin(layer, [{ k: 'Crew', v: 'Alpha' }])
+    const { name, value } = pin.addField()
+    focus(name)
+    type(name, 'Crew')
+    const why = 'This pin already has a field called “Crew”. Pick another name.'
+    expect(alertText()).toBe(why)
+    expect(name.className).toBe('invalid')
+    focus(value)
+    type(value, 'Bravo')
+    blur(value)
+    // The row is still there, with the value typed and no name, and the sentence says why.
+    expect(value.isConnected).toBe(true)
+    expect(name.value).toBe('')
+    expect(alertText()).toBe(why)
+    expect(host.querySelector<HTMLInputElement>('.attr-section .attr-row input')!.value).toBe('Alpha')
+    expect(pin.now.feature.attributes).toEqual([
+      { k: 'Crew', v: 'Alpha' },
+      { k: '', v: 'Bravo' },
+    ])
+  })
+
+  it('two fields added by hand can’t share a name', () => {
+    const pin = openPin(newLayer('Plot survey'))
+    const first = pin.addField()
+    focus(first.name)
+    type(first.name, 'Hose m')
+    focus(first.value)
+    type(first.value, '30')
+    blur(first.value)
+    const second = pin.addField()
+    focus(second.name)
+    type(second.name, 'Hose m')
+    expect(alertText()).toBe('This pin already has a field called “Hose m”. Pick another name.')
+    blur(second.name)
+    expect(pin.now.feature.attributes!.map((a) => a.k)).toEqual(['Hose m', ''])
+  })
+
+  it('a refused name puts back the name the field had when its box was entered, not a blank', () => {
+    const pin = openPin(newLayer('Plot survey'))
+    const { name, value } = pin.addField()
+    focus(name)
+    type(name, 'Crew')
+    focus(value)
+    type(value, 'Avery')
+    focus(name)
+    for (const text of ['D', 'Descr', 'Descriptio', 'Description']) type(name, text)
+    blur(name)
+    expect(name.value).toBe('Crew')
+    expect(pin.now.feature.attributes).toEqual([{ k: 'Crew', v: 'Avery' }])
+    expect(alertText()).toBe(fieldNameProblem('Description'))
+  })
+
+  it('the same for a field the pin had when the form opened', () => {
+    const pin = openPin(newLayer('Plot survey'), [{ k: 'Hose m', v: '30' }])
+    const [name] = pin.handRows()[0].querySelectorAll('input')
+    focus(name)
+    type(name, 'PDFMAPS_photos')
+    blur(name)
+    expect(name.value).toBe('Hose m')
+    expect(pin.now.feature.attributes).toEqual([{ k: 'Hose m', v: '30' }])
+  })
+
+  it('a refused name is never stored, so closing the form mid-word (Android Back) leaves the name it had', () => {
+    const pin = openPin(newLayer('Plot survey'), [{ k: 'Crew', v: 'Avery' }, { k: 'Hose m', v: '30' }])
+    const [name] = pin.handRows()[0].querySelectorAll('input')
+    focus(name)
+    for (const text of ['Description', 'Hose m', 'pdfmaps_photos']) {
+      type(name, text)
+      // As typed, before the box is left: what the pin holds right now.
+      expect(pin.now.feature.attributes!.map((a) => a.k), text).toEqual(['Crew', 'Hose m'])
+    }
+    // The form closes without the box being left.
+    act(() => root.render(createElement('div')))
+    expect(pin.now.feature.attributes!.map((a) => a.k)).toEqual(['Crew', 'Hose m'])
+  })
+
+  it('removing a row clears what was said about its name', () => {
+    for (const browser of ['chrome', 'safari'] as const) {
+      const pin = openPin(newLayer('Plot survey'))
+      const { name } = pin.addField()
+      focus(name)
+      type(name, 'Description')
+      expect(alertText(), browser).not.toBeNull()
+      tap(pin.handRows()[0].querySelector('button')!, browser)
+      expect(alertText(), browser).toBeNull()
+      expect(pin.now.feature.attributes, browser).toEqual([])
+      act(() => root.render(createElement('div')))
+    }
+  })
+
+  it('Safari: ✕ on a row named like one of the layer’s empty fields removes the row', () => {
+    // Safari doesn't focus a button it is tapped on: its mousedown takes the
+    // focus out of the row (unless the page prevents that), then the click
+    // lands on whatever is still there.
+    const layer = newLayer('Plot survey', { schema: [{ name: 'Crew', type: 'string' }] })
+    for (const browser of ['safari', 'chrome'] as const) {
+      const pin = openPin(layer)
+      const { name } = pin.addField()
+      focus(name)
+      type(name, 'Crew')
+      tap(pin.handRows()[0].querySelector('button')!, browser)
+      expect(pin.now.feature.attributes, browser).toEqual([])
+      act(() => root.render(createElement('div')))
+    }
+  })
+
   it('a layer that already has a “Description” field: its value is still entered and kept', () => {
     const layer = newLayer('Plot survey', { schema: [{ name: 'Description', type: 'string' }] })
     const pin = openPin(layer)
@@ -302,5 +468,54 @@ describe('a pin’s fields, typed in by hand', () => {
     const box = host.querySelector<HTMLInputElement>('.attr-section .attr-row input')!
     type(box, 'Burnt stump')
     expect(pin.now.feature.attributes).toEqual([{ k: 'Description', v: 'Burnt stump' }])
+  })
+})
+
+describe('a field that already has one of those names, in a file (docs/avenza-layers.md)', () => {
+  /** A pin whose layer has a field `name` holding "Kept", sent as `format` and opened again. */
+  async function roundTrip(name: string, format: ExportFormat, opts: { notes?: string; photo?: boolean } = {}) {
+    const layer = newLayer('Plot survey', { schema: [{ name, type: 'string' }] })
+    const pin: UserFeature = {
+      id: 'pin-1',
+      kind: 'pin',
+      name: 'Hydrant 1',
+      notes: opts.notes ?? '',
+      color: '#e11d1d',
+      coordinates: [-121.3, 51.2],
+      layerId: layer.id,
+      createdAt: T0,
+      updatedAt: T0,
+      attributes: [{ k: name, v: 'Kept' }],
+    }
+    const file = await buildExport(
+      { layers: [layer], features: [pin], photos: opts.photo ? new Map([[pin.id, [fakeImage('jpeg', 'hydrant')]]]) : undefined },
+      { format, layerIds: [layer.id], includePhotos: !!opts.photo, tracksAsLines: false, docName: 'Plot survey' },
+    )
+    const back = await parseImportedFile(new File([file.content], file.filename, { type: file.mime }))
+    return { notes: back.features[0].notes, attributes: back.features[0].attributes ?? [] }
+  }
+
+  it('a CSV keeps the value, under its own name', async () => {
+    for (const name of ['Description', 'description', 'pdfmaps_photos']) {
+      expect(await roundTrip(name, 'csv'), name).toEqual({ notes: '', attributes: [{ k: name, v: 'Kept' }] })
+    }
+  })
+
+  it('a KML or KMZ: a “Description” value (any case) becomes the notes of a pin with none, and stays a field beside notes', async () => {
+    for (const format of ['kml', 'kmz'] as const) {
+      for (const name of ['Description', 'description']) {
+        expect(await roundTrip(name, format), `${name} ${format}`).toEqual({ notes: 'Kept', attributes: [] })
+      }
+      expect(await roundTrip('Description', format, { notes: 'Hydrant leaks' })).toEqual({
+        notes: 'Hydrant leaks',
+        attributes: [{ k: 'Description', v: 'Kept' }],
+      })
+    }
+  })
+
+  it('a KML or KMZ: a “pdfmaps_photos” value is lost, unless the pin’s photos go with it in a KMZ', async () => {
+    expect(await roundTrip('pdfmaps_photos', 'kml')).toEqual({ notes: '', attributes: [] })
+    expect(await roundTrip('pdfmaps_photos', 'kmz')).toEqual({ notes: '', attributes: [] })
+    expect((await roundTrip('pdfmaps_photos', 'kmz', { photo: true })).attributes).toEqual([{ k: 'pdfmaps_photos', v: 'Kept' }])
   })
 })

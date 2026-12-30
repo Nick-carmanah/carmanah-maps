@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { UserFeature } from '../lib/features'
-import { layerTree, subtreeIds, type Layer } from '../lib/layers'
+import { isFormField, layerTree, subtreeIds, type Layer } from '../lib/layers'
 import { exportSelection, type ExportFormat, type ExportOptions } from '../lib/export'
 import { qrSendFormatFor } from '../lib/qr/send'
 
@@ -63,16 +63,28 @@ export default function ExportSheet({
   const goingIds = new Set(going.layers.map((l) => l.id))
   const roots = going.tree.filter(({ depth }) => depth === 0)
   const docName = roots.length === 1 ? roots[0].layer.name : 'Carmanah Maps export'
-  /** What a ticked row says when it won't be in the file the Share button makes. */
-  const rowNote = (id: string): string | null => {
-    if (!chosen.has(id)) return null
+  /**
+   * What a ticked row says when what the layer itself holds (the features it
+   * counts, and its fields) won't all be in the file the Share button makes.
+   * Its sublayers' rows speak for theirs. Send by QR is always KML or KMZ.
+   */
+  const rowNote = (layer: Layer): string | null => {
+    if (!chosen.has(layer.id)) return null
     // Nothing in it: it stays on this phone, whatever the format.
-    if (!goingIds.has(id)) return 'empty, not sent'
-    const within = subtreeIds(going.layers, id)
-    const carried = going.features.some((f) => within.has(f.layerId) && (format !== 'csv' || f.kind === 'pin'))
-    // A CSV holds placemarks only and a GPX no forms (Send by QR still sends them).
-    if (!carried && (format === 'csv' || format === 'gpx')) return `not in a ${format.toUpperCase()}`
-    // Only a form (fields, no features yet) ticked: no file has a feature to go with it.
+    if (!goingIds.has(layer.id)) return 'empty, not sent'
+    const own = going.features.filter((f) => f.layerId === layer.id)
+    const fields = layer.schema.some((f) => isFormField(f.name))
+    if (format === 'csv') {
+      // Placemarks only, and a layer's fields are columns only with its own placemarks.
+      const pins = own.filter((f) => f.kind === 'pin').length
+      if (!pins && (own.length || fields)) return 'not in a CSV'
+      if (pins < own.length) return 'lines and areas not in a CSV'
+    }
+    if (format === 'gpx' && fields) {
+      // Every feature, no fields.
+      return own.length ? 'fields not in a GPX' : 'not in a GPX'
+    }
+    // Only forms (fields, no features yet) ticked: no file has a feature to go with them.
     if (!going.features.length) return 'sent only along with features'
     return null
   }
@@ -101,7 +113,7 @@ export default function ExportSheet({
               <input type="checkbox" checked={chosen.has(layer.id)} onChange={() => toggle(layer.id)} />
               {layer.name}
               <span className="meta"> · {features.filter((f) => f.layerId === layer.id).length}</span>
-              {rowNote(layer.id) && <span className="meta"> · {rowNote(layer.id)}</span>}
+              {rowNote(layer) && <span className="meta"> · {rowNote(layer)}</span>}
             </label>
           ))}
         </div>

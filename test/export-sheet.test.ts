@@ -153,7 +153,8 @@ describe('rows that won’t be in a CSV or a GPX say so', () => {
   }
   const pick = (format: string) =>
     click([...host.querySelectorAll<HTMLButtonElement>('.units-toggle button')].find((b) => b.textContent === format)!)
-  const note = (name: string) => /· (empty, not sent|not in a \w+|sent only along with features)/.exec(row(name).textContent ?? '')?.[1] ?? null
+  /** The row's note: what follows its count. */
+  const note = (name: string) => row(name).querySelectorAll('.meta')[1]?.textContent?.replace(/^ · /, '') ?? null
 
   it('KMZ (and KML): every ticked row goes, the form with the features', () => {
     const { layers, features } = more()
@@ -196,6 +197,38 @@ describe('rows that won’t be in a CSV or a GPX say so', () => {
     expect(button('Pick at least one layer with features').disabled).toBe(true)
     pick('CSV')
     expect(note('Plot survey')).toBe('not in a CSV')
+  })
+
+  it('CSV: a parent with a line of its own says so, though its sublayer’s placemark goes', () => {
+    const { pins, lines, features } = more()
+    const child = { ...pins, parentId: lines.id }
+    open([lines, child], features, [lines.id, child.id])
+    pick('CSV')
+    expect([note('Fire edge'), note('Water')]).toEqual(['not in a CSV', null])
+  })
+
+  it('CSV: a layer of placemarks and lines says its lines and areas stay out', () => {
+    const { pins, features } = more()
+    const mixed: UserFeature[] = [...features.filter((f) => f.layerId === pins.id), { ...features[1], id: 'line-in-water', layerId: pins.id }]
+    open([pins], mixed, [pins.id])
+    pick('CSV')
+    expect(note('Water')).toBe('lines and areas not in a CSV')
+    pick('KML')
+    expect(note('Water')).toBeNull()
+  })
+
+  it('GPX: a layer’s fields never go, with its features or without', () => {
+    const { pins, lines, features } = more()
+    // A form whose sublayer has the lines; and placemarks in a layer with a field.
+    const form = newLayer('Division A', { order: 0, schema: [{ name: 'Crew', type: 'string' }] })
+    const under = { ...lines, parentId: form.id }
+    const water = { ...pins, schema: [{ name: 'Litres', type: 'integer' as const }] }
+    open([form, under, water], features, [form.id, under.id, water.id])
+    pick('GPX')
+    expect([note('Division A'), note('Fire edge'), note('Water')]).toEqual(['not in a GPX', null, 'fields not in a GPX'])
+    pick('CSV')
+    // The form's fields aren't columns without placemarks of its own; Water's are.
+    expect([note('Division A'), note('Fire edge'), note('Water')]).toEqual(['not in a CSV', 'not in a CSV', null])
   })
 
   it('a row not ticked says nothing, whatever the format', () => {
