@@ -40,6 +40,7 @@ import {
 import { registerSatelliteProtocol } from './satellite-protocol'
 import { fillInMapWorkers } from '../lib/old-safari'
 import { pickTap, tapKind } from './tap-target'
+import { firePopupNode, liveFirePopupContent } from './fire-popup'
 import type { HeatSet } from '../lib/heat/format'
 import { addHeatLayers, HEAT_TAP_LAYERS, HEAT_TAP_SLOP_PX, setHeatData, updateHeatSquares } from './heat-layers'
 import { registerPackProtocol } from '../lib/packs/protocol'
@@ -412,7 +413,7 @@ export default function MapView({
   useEffect(() => {
     if (!containerRef.current) return
     // Offline packs first, then the network (src/lib/packs/protocol.ts).
-    fillInMapWorkers(maplibregl)
+    fillInMapWorkers(maplibregl, (m) => onNotifyRef.current(m, true))
     registerPackProtocol(maplibregl)
     // Every other outside tile, within the app's time limit (src/lib/outside-tiles.ts).
     registerNetProtocol(maplibregl)
@@ -608,12 +609,8 @@ export default function MapView({
         if (Number.isInteger(index)) onOpenHeatRef.current?.(index)
         return
       }
-      const { name, description } = liveFirePopupContent(rendered.properties ?? {})
-      const html = `<div style="max-width:240px;color:#111">
-        ${name ? `<strong>${escapeHtml(String(name))}</strong>` : ''}
-        ${description ? `<div style="margin-top:4px;font-size:12px">${escapeHtml(String(description)).slice(0, 500)}</div>` : ''}
-      </div>`
-      new Popup({ closeButton: true }).setLngLat(e.lngLat).setHTML(html).addTo(map)
+      // Set as text, never as markup: src/map/fire-popup.ts.
+      new Popup({ closeButton: true }).setLngLat(e.lngLat).setDOMContent(firePopupNode(liveFirePopupContent(rendered.properties ?? {}))).addTo(map)
     })
 
     return () => {
@@ -1135,24 +1132,6 @@ function setLiveFireData(map: MlMap, data: LiveFires | null) {
   }
 }
 
-function liveFirePopupContent(props: Record<string, unknown>): {
-  name: string
-  description: string
-} {
-  const sizeHa = props.CURRENT_SIZE ?? props.FIRE_SIZE_HECTARES
-  const parts = [
-    props.FIRE_STATUS && `Status: ${props.FIRE_STATUS}`,
-    sizeHa != null &&
-      `Size: ${getUnitSettings().area === 'ha' ? `${sizeHa} ha` : formatArea(Number(sizeHa) * 10_000)}`,
-    props.FIRE_CAUSE && `Cause: ${props.FIRE_CAUSE}`,
-    props.GEOGRAPHIC_DESCRIPTION,
-  ].filter(Boolean)
-  return {
-    name: String(props.INCIDENT_NAME ?? props.FIRE_NUMBER ?? 'Fire'),
-    description: parts.join(' · '),
-  }
-}
-
 function addUserFeatureLayers(map: MlMap) {
   map.addSource('user-features', { type: 'geojson', data: EMPTY_FC })
   map.addLayer({
@@ -1499,14 +1478,6 @@ function addMeasureLayers(map: MlMap) {
       'circle-stroke-color': '#1a1a1a',
     },
   })
-}
-
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
 }
 
 /** The quiet "not saved" line waits for the map to stay still this long. */

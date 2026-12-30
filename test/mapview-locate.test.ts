@@ -182,15 +182,16 @@ vi.mock('maplibre-gl', () => {
   return { default: lib, ...lib }
 })
 
-const locate = vi.hoisted(() => ({ stopped: true, on: true }))
+const locate = vi.hoisted(() => ({ stopped: true, moves: 0, tapMoves: 0 }))
 vi.mock('../src/map/locate', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/map/locate')>()
   return {
     ...real,
     stopFollowing: vi.fn(() => locate.stopped),
     followAgain: vi.fn(),
-    tapLocate: vi.fn(),
-    locateIsOn: vi.fn(() => locate.on),
+    // A tap that brings the map to you moves it: locate.tapMoves times.
+    tapLocate: vi.fn(() => void (locate.moves += locate.tapMoves)),
+    locateMoves: vi.fn(() => locate.moves),
     showBounds: vi.fn(real.showBounds),
   }
 })
@@ -239,7 +240,8 @@ beforeEach(() => {
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
   locate.stopped = true
-  locate.on = true
+  locate.moves = 0
+  locate.tapMoves = 1
   vi.mocked(stopFollowing).mockClear()
   vi.mocked(followAgain).mockClear()
   vi.mocked(tapLocate).mockClear()
@@ -322,11 +324,11 @@ describe('MapView: Go to’s preview and Locate', () => {
     expect(fits).toEqual([{ geolocateSource: true }, undefined])
   })
 
-  it('a tap on Locate that turned it off (stop looking) while the preview is up: Close puts the view back', async () => {
+  it('a tap on Locate that didn’t bring the map to you (it stopped looking) while the preview is up: Close puts the view back', async () => {
+    locate.tapMoves = 0
     const map = render({ openSearchNonce: 1 })
     await preview(map)
     act(() => void host.querySelector<HTMLButtonElement>('[data-ctl=locate]')!.click())
-    locate.on = false
     map.moves = []
     act(() => void button('Close').click())
     expect(map.moves).toEqual([['jumpTo', { center: { lng: -122, lat: 54.1 }, zoom: 12 }]])
@@ -361,6 +363,27 @@ describe('MapView: Go to’s preview and Locate', () => {
       }
       act(() => control.fire('error', { code: 3, message: 'Timeout expired' }))
       expect(onNotify.mock.calls.at(-1)?.[0], fixFirst ? 'after a fix' : 'before any').toMatch(new RegExp(`^${says}`))
+    }
+  })
+
+  it('the Locate button says "no position yet" when the first wait runs out, and "now" once a position has come', async () => {
+    for (const [fixFirst, says] of [
+      [false, 'No GPS position yet. Tap to stop looking'],
+      [true, 'No GPS position now. Tap to stop looking'],
+    ] as const) {
+      await act(async () => root.unmount())
+      root = createRoot(host)
+      FakeControl.all = []
+      render()
+      const control = FakeControl.all.find((c) => c.listeners.has('geolocate'))!
+      act(() => control.fire('trackuserlocationstart', {}))
+      if (fixFirst) {
+        act(() => control.fire('geolocate', { coords: { longitude: -122, latitude: 54.1, accuracy: 5 }, timestamp: Date.now() }))
+      }
+      act(() => control.fire('error', { code: 3, message: 'Timeout expired' }))
+      const button = host.querySelector<HTMLButtonElement>('[data-ctl=locate]')!
+      expect(button.dataset.state).toBe('lost')
+      expect(button.title, fixFirst ? 'after a fix' : 'before any').toBe(says)
     }
   })
 

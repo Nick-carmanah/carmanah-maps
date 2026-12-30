@@ -56,6 +56,16 @@ describe('the installed MapLibre', () => {
     expect(classBody('TileManager')).toMatch(/this\._source\.fire\(new symbol_layout\.ErrorEvent\(symbol_layout\.ensureError\(err\), \{ tile \}\)\);/)
   })
 
+  it('a tile is one object while held: a tile asked for afresh is a new one, its load is heard with it, and loading again never makes it "loading" (the hook keys its 20 s wait and "has loaded" on it)', () => {
+    const tm = classBody('TileManager')
+    expect(tm).toMatch(/\n {4}getTileByID\(id\) \{\s*return this\._inViewTiles\.getTileById\(id\);/)
+    expect(tm).toMatch(/tile = new Tile\(tileID, this\._source\.tileSize \* tileID\.overscaleFactor\(\)\);/)
+    expect(tm).toMatch(/this\._source\.fire\(new symbol_layout\.Event\('data', \{ dataType: 'source', tile, coord: tile\.tileID \}\)\);/)
+    expect(tm).toMatch(/if \(tile\.state !== 'loading'\) \{\s*tile\.state = state;/)
+    // Loading the source again makes every tile that hasn't failed 'reloading', one with nothing in it included.
+    expect(tm).toMatch(/else if \(tile\.state !== 'errored'\) \{\s*this\._reloadTile\(id, 'reloading'\);/)
+  })
+
   it('a tile is in one of six states; only "loading" is on its way (the hook counts any other name as answered, so a new one can’t keep "No map" from being said)', () => {
     expect(types).toMatch(/type TileState = "loading" \| "loaded" \| "reloading" \| "unloaded" \| "errored" \| "expired";/)
   })

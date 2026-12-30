@@ -965,3 +965,15 @@ html.keyboard-short .topbar {
 html.keyboard-short .app .feature-sheet {
   max-height: 100%;
 }
+
+/* A live fire's popup (src/map/fire-popup.ts): its look lives here, never in
+   the popup's own markup, which the page's Content-Security-Policy keeps
+   free of inline styles. */
+.fire-popup {
+  max-width: 240px;
+  color: var(--toast-text);
+}
+.fire-popup-text {
+  margin-top: 4px;
+  font-size: 12px;
+}

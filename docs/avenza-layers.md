@@ -59,9 +59,11 @@ holds (the other row removed, or the field it clashed with emptied).
 A pin can hold one name more than once (from a file, or from before). Each
 entry then shows: a layer field's box is the first one and changes only
 that one; every later one has a row of its own saying "This pin has "Crew"
-more than once: a KML or KMZ keeps only the first. Rename or remove one."
-(KML writes a layer field's first value only, and a reader keeps the first
-of two `Data` with one name; a CSV has a column for each.)
+more than once: another app may show only one of them. Rename or remove
+one." This app's files keep every value: a KML or KMZ writes a layer
+field's first value in its `<SchemaData>` and any other under that name as
+a `<Data>`, and the reader keeps every value under one name (the same value
+twice is one); a CSV has a column for each.
 
 A value with no name is kept on the phone, but exported files leave it out.
 Once its row is left, the pin's form says so: "No exported file has a place
@@ -177,7 +179,9 @@ columns fixed; `;`/tab delimiters; other columns become attributes with
 inferred types. Headers are trimmed, and a name that comes again gets " (2)",
 " (3)"… (`Crew`, `Crew (2)`), so two columns of one name (this app writes a
 column per value when a pin has a name twice, and "Crew" and "Crew " are one
-name trimmed) arrive as two fields, each value in view. Our own pre-layers CSV (`kind,measurement,attributes`) is
+name trimmed) arrive as two fields, each value in view. A column with no
+header keeps its values as "Column 5" (its place; "Column 5 (2)" if a
+column is really headed "Column 5"); an empty one makes no field. Our own pre-layers CSV (`kind,measurement,attributes`) is
 read too. Shapefile: DBF types become the schema.
 
 Where an import shows (`importDestination`, `src/lib/library/viewer.ts`):

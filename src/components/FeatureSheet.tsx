@@ -532,14 +532,14 @@ function FeatureEditForm({
             if (listed.has(a.k) && first && typingIn !== key) return null
             // Kept on the phone, but files leave out a value with no name: every
             // file one with none at all, a CSV one whose name is only spaces.
-            // And of one name twice, a KML or KMZ keeps the first.
+            // And one name twice: this app's files keep both, another app may not.
             const hint =
               a.k.trim() === '' && a.v.trim() !== '' && typingIn !== key
                 ? a.k === ''
                   ? 'No exported file has a place for a value with no name. Give this field a name.'
                   : 'A CSV has no place for a value whose field name is only spaces. Give this field a name.'
                 : a.k.trim() !== '' && !first
-                  ? `This pin has “${a.k}” more than once: a KML or KMZ keeps only the first. Rename or remove one.`
+                  ? `This pin has “${a.k}” more than once: another app may show only one of them. Rename or remove one.`
                   : null
             return (
               <Fragment key={key}>

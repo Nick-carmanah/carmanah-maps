@@ -1130,10 +1130,10 @@ describe('src/sunlight.css', () => {
     )
     expect(found).toEqual([])
 
-    // The same for styles written from script: style="…" in a string of HTML, element.style, and variables set on the page.
+    // The same for styles written from script: style="…" in a string of HTML (which the page's
+    // Content-Security-Policy refuses anyway: a live fire's pop-up is styled in phone-ui.css),
+    // element.style, and variables set on the page.
     const FROM_SCRIPT: Record<string, string> = {
-      // MapLibre's own pop-up for a live fire: its stylesheet makes it white in both looks, and this is the text on it (18:1).
-      'src/map/MapView.tsx: style="max-width:240px;color:#111"': 'on MapLibre’s white pop-up, the same in both looks',
       // Never seen: a probe that measures the phone's text size, and the box a copy is made from.
       "src/lib/text-scale.ts: .style.cssText = 'position:absolute;visibility:hidden;font-size:100px;line-height:1;padding:0;border:0'": 'hidden',
       "src/lib/clipboard.ts: .style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px'": 'hidden',

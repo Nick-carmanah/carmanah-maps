@@ -19,6 +19,7 @@
  */
 import 'fake-indexeddb/auto'
 import { act, createElement, useState } from 'react'
+import { strToU8 } from 'fflate'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import FeatureSheet from '../src/components/FeatureSheet'
@@ -27,6 +28,7 @@ import type { UserFeature } from '../src/lib/features'
 import { parseCsv } from '../src/lib/csv'
 import { buildExport, type ExportFormat } from '../src/lib/export'
 import { parseCsvText, parseImportedFile } from '../src/lib/importers'
+import { parseKmlBytes } from '../src/lib/kml'
 import { fieldNameProblem, newLayer, renameAttribute, renameClashes, type Layer } from '../src/lib/layers'
 import { fakeImage } from './fixtures/layers'
 
@@ -954,7 +956,7 @@ describe('a pin’s fields, typed in by hand', () => {
       { k: 'Crew', v: 'Avery' },
       { k: 'Crew', v: 'Bravo' },
     ])
-    const twice = 'This pin has “Crew” more than once: a KML or KMZ keeps only the first. Rename or remove one.'
+    const twice = 'This pin has “Crew” more than once: another app may show only one of them. Rename or remove one.'
     const box = () => host.querySelector<HTMLInputElement>('.attr-section .attr-row input')!
     expect(pin.labels()).toEqual(['Crew'])
     expect(box().value).toBe('Avery')
@@ -985,7 +987,7 @@ describe('a pin’s fields, typed in by hand', () => {
       ['Hose m', '45'],
     ])
     const hints = () => [...host.querySelectorAll('.attr-section .settings-hint')].map((h) => h.textContent)
-    expect(hints()).toEqual(['This pin has “Hose m” more than once: a KML or KMZ keeps only the first. Rename or remove one.'])
+    expect(hints()).toEqual(['This pin has “Hose m” more than once: another app may show only one of them. Rename or remove one.'])
     const [name] = pin.handRows()[1].querySelectorAll('input')
     focus(name)
     type(name, 'Hose m 2')
@@ -1143,9 +1145,15 @@ describe('a CSV of names that differ only by spaces around them', () => {
   })
 })
 
-describe('a name a pin has twice, in a KML or KMZ (what the form says of it)', () => {
-  it('only the first value arrives, for a layer field and for a field of the pin’s own', async () => {
+describe('a name a pin has twice, in a KML or KMZ', () => {
+  it('both values travel and arrive, for a layer field and for a field of the pin’s own', async () => {
     const layer = newLayer('Plot survey', { schema: [{ name: 'Crew', type: 'string' }] })
+    const attributes = [
+      { k: 'Crew', v: 'Avery' },
+      { k: 'Crew', v: 'Bravo' },
+      { k: 'Hose m', v: '30' },
+      { k: 'Hose m', v: '45' },
+    ]
     const pin: UserFeature = {
       id: 'Pin 1',
       kind: 'pin',
@@ -1156,12 +1164,7 @@ describe('a name a pin has twice, in a KML or KMZ (what the form says of it)', (
       layerId: layer.id,
       createdAt: T0,
       updatedAt: T0,
-      attributes: [
-        { k: 'Crew', v: 'Avery' },
-        { k: 'Crew', v: 'Bravo' },
-        { k: 'Hose m', v: '30' },
-        { k: 'Hose m', v: '45' },
-      ],
+      attributes,
     }
     for (const format of ['kml', 'kmz'] as const) {
       const file = await buildExport(
@@ -1171,9 +1174,73 @@ describe('a name a pin has twice, in a KML or KMZ (what the form says of it)', (
       const back = await parseImportedFile(new File([file.content], file.filename, { type: file.mime }))
       expect(back.features[0].attributes, format).toEqual([
         { k: 'Crew', v: 'Avery' },
+        { k: 'Crew', v: 'Bravo' },
         { k: 'Hose m', v: '30' },
+        { k: 'Hose m', v: '45' },
       ])
+      expect(back.layers[0].schema.map((f) => f.name), format).toEqual(['Crew'])
     }
+  })
+
+  it('a KML from another app with a name twice: both values arrive; the same value twice is one', () => {
+    const kml = `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+  <Schema id="s0"><SimpleField type="string" name="Crew"/></Schema>
+  <Folder><name>Hydrants</name>
+    <Placemark><name>Hydrant 1</name>
+      <ExtendedData>
+        <SchemaData schemaUrl="#s0"><SimpleData name="Crew">Avery</SimpleData></SchemaData>
+        <Data name="Crew"><value>Bravo</value></Data>
+        <Data name="Hose m"><value>30</value></Data>
+        <Data name="Hose m"><value>45</value></Data>
+        <Data name="Pump"><value>Mk3</value></Data>
+        <Data name="Pump"><value>Mk3</value></Data>
+      </ExtendedData>
+      <Point><coordinates>-121.3,51.2</coordinates></Point>
+    </Placemark>
+  </Folder>
+</Document></kml>`
+    const r = parseKmlBytes(strToU8(kml), { fileName: 'Hydrants.kml', format: 'kml' })
+    expect(r.features[0].attributes).toEqual([
+      { k: 'Crew', v: 'Avery' },
+      { k: 'Crew', v: 'Bravo' },
+      { k: 'Hose m', v: '30' },
+      { k: 'Hose m', v: '45' },
+      { k: 'Pump', v: 'Mk3' },
+    ])
+  })
+})
+
+describe('a CSV column with no header', () => {
+  it('keeps its values, under “Column” and its place', () => {
+    const r = parseCsvText(['Name,Latitude,Longitude,,Crew,', 'P,51.2,-121.3,A,Avery,B', 'Q,51.3,-121.4,,Bravo,'].join('\n'), {
+      fileName: 'points.csv',
+    })
+    expect(r.features.map((f) => f.attributes)).toEqual([
+      [
+        { k: 'Column 4', v: 'A' },
+        { k: 'Crew', v: 'Avery' },
+        { k: 'Column 6', v: 'B' },
+      ],
+      [{ k: 'Crew', v: 'Bravo' }],
+    ])
+    expect(r.layers[0].schema.map((f) => f.name)).toEqual(['Column 4', 'Crew', 'Column 6'])
+  })
+
+  it('an empty column with no header (a trailing comma) makes no field', () => {
+    const r = parseCsvText(['Name,Latitude,Longitude,Crew,', 'P,51.2,-121.3,Avery,', 'Q,51.3,-121.4,Bravo,'].join('\n'), {
+      fileName: 'points.csv',
+    })
+    expect(r.layers[0].schema.map((f) => f.name)).toEqual(['Crew'])
+    expect(r.features.map((f) => f.attributes)).toEqual([[{ k: 'Crew', v: 'Avery' }], [{ k: 'Crew', v: 'Bravo' }]])
+  })
+
+  it('a column really headed “Column 4” keeps that name; the one with none gets “(2)”', () => {
+    const r = parseCsvText(['Name,Latitude,Longitude,,Column 4', 'P,51.2,-121.3,A,B'].join('\n'), { fileName: 'points.csv' })
+    expect(r.features[0].attributes).toEqual([
+      { k: 'Column 4 (2)', v: 'A' },
+      { k: 'Column 4', v: 'B' },
+    ])
   })
 })
 

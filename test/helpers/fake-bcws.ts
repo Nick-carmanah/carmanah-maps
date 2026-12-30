@@ -11,7 +11,7 @@
  *  - 'http-500'    every request fails with 500
  *  - 'changing'    the first count is one off (a layer updated between count and pages)
  */
-import type { LonLat } from '../../src/lib/packs/area'
+import type { LonLat } from '../../src/lib/packs/area.ts'
 
 export interface FakeFire {
   number: string
@@ -22,6 +22,8 @@ export interface FakeFire {
   /** Outer ring, open or closed; none = no perimeter. */
   ring?: LonLat[]
   ha?: number
+  /** More fields for its point, or other values for the usual ones. */
+  extra?: Record<string, unknown>
 }
 
 export type Trouble = 'error-json' | 'empty' | 'gone' | 'http-500' | 'changing'
@@ -82,6 +84,7 @@ export function fakeBcws(initial: FakeFire[], opts: { trouble?: Trouble } = {}) 
       IGNITION_DATE: 1_790_000_000_000,
       FIRE_OF_NOTE_IND: 'N',
       FIRE_URL: 'https://example.test/not-kept',
+      ...f.extra,
     },
   })
   const perimeterFeature = (f: FakeFire, i: number) => {
