@@ -125,6 +125,32 @@ function followWithoutZooming(control: GeolocateControl, map: MlMap): void {
   }
 }
 
+/** Each map's Locate control (watchLocate), for stopFollowing. */
+const controls = new WeakMap<MlMap, GeolocateControl>()
+
+/**
+ * Stop following, as moving the map by hand does: the dot keeps showing
+ * where you are, the button says the map was moved away, and one tap on it
+ * follows again. Call it just before the app moves the map to show
+ * something the person asked for (an import, a position, a saved area, a
+ * feature or map chosen from a list).
+ *
+ * MapLibre keeps following through any move that zooms (a pinch must not
+ * stop it), and fitBounds always zooms, so on its own the next fix pulled
+ * the map straight back to you. This is MapLibre's own step for a move by
+ * hand (GeolocateControl._onMoveStart, 5.24), without its "not while
+ * zooming". Nothing else changes: a track records from its own watch.
+ */
+export function stopFollowing(map: MlMap): void {
+  const control = controls.get(map)
+  if (control?._watchState !== 'ACTIVE_LOCK') return
+  control._watchState = 'BACKGROUND'
+  control._geolocateButton?.classList.add('maplibregl-ctrl-geolocate-background')
+  control._geolocateButton?.classList.remove('maplibregl-ctrl-geolocate-active')
+  control.fire('trackuserlocationend')
+  control.fire('userlocationlostfocus')
+}
+
 /**
  * Put the control on the map (its own button stays out of the page), have it
  * follow without zooming, and report its state from now on.
@@ -160,5 +186,6 @@ export function watchLocate(
     onError(e.code ?? 2)
   })
   followWithoutZooming(control, map)
+  controls.set(map, control)
   control.onAdd(map)
 }

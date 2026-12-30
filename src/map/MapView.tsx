@@ -59,7 +59,7 @@ import { Crosshair, SearchIcon } from '../components/icons'
 import { useBackLayer } from '../hooks/useBackLayer'
 import { searchPlaces } from '../lib/place-search'
 import { fixFromPosition, noteFix, retryPosition } from '../lib/position'
-import { LOCATION_HELP_LAYER, locateCanTurnOn, watchLocate, type LocateState } from './locate'
+import { LOCATION_HELP_LAYER, locateCanTurnOn, stopFollowing, watchLocate, type LocateState } from './locate'
 import { formatMB } from '../lib/packs/format'
 
 /** Where a small area comes from when there's no hosted pack for it. */
@@ -319,6 +319,8 @@ export default function MapView({
     const map = mapRef.current
     if (!map) return
     viewBeforeRef.current ??= { center: map.getCenter(), zoom: map.getZoom() }
+    // Every move the app makes to show something asked for stops following, as a drag does (locate.ts).
+    stopFollowing(map)
     setMark(position)
     const box = map.getContainer().getBoundingClientRect()
     const covered = Math.max(0, Math.min(box.height, sheetBottom - box.top))
@@ -337,7 +339,9 @@ export default function MapView({
     viewBeforeRef.current = null
     setSearchOpen(false)
     const map = mapRef.current
-    map?.easeTo({ center: position as [number, number], zoom: Math.max(map.getZoom(), 13), duration: 400 })
+    if (!map) return
+    stopFollowing(map)
+    map.easeTo({ center: position as [number, number], zoom: Math.max(map.getZoom(), 13), duration: 400 })
   }
 
   const closeSearch = () => {
@@ -635,6 +639,7 @@ export default function MapView({
           ? boundsOf(featuresToGeoJSON([feature]))
           : null)
     if (bounds) {
+      stopFollowing(map)
       map.fitBounds(bounds, {
         padding: focusRequest.instant ? 24 : 60,
         maxZoom: focusRequest.maxZoom ?? 14,
@@ -811,7 +816,12 @@ export default function MapView({
           {notice && !(bannerUp && creditsOpen) && (
             <NoMapCard
               notice={notice}
-              onShowArea={([w, s, e, n]) => mapRef.current?.fitBounds([[w, s], [e, n]], { padding: 40, duration: 800 })}
+              onShowArea={([w, s, e, n]) => {
+                const map = mapRef.current
+                if (!map) return
+                stopFollowing(map)
+                map.fitBounds([[w, s], [e, n]], { padding: 40, duration: 800 })
+              }}
               onZoomIn={(z) => mapRef.current?.easeTo({ zoom: z + 0.5, duration: 600 })}
               onOffline={() => setOfflineOpen(true)}
               onRetry={canRetry ? basemapStatus.retry : undefined}

@@ -96,6 +96,7 @@ const east = (m: number) => m / (111_320 * Math.cos((START.lat * Math.PI) / 180)
 
 let maplibregl: typeof import('maplibre-gl')
 let watchLocate: typeof import('../src/map/locate').watchLocate
+let stopFollowing: typeof import('../src/map/locate').stopFollowing
 
 beforeAll(async () => {
   // MapLibre reads the clock when it loads: the test's clock from the start.
@@ -104,7 +105,7 @@ beforeAll(async () => {
     return type.startsWith('webgl') ? fakeGl(this) : null
   } as never
   maplibregl = (await import('maplibre-gl')).default
-  ;({ watchLocate } = await import('../src/map/locate'))
+  ;({ watchLocate, stopFollowing } = await import('../src/map/locate'))
 })
 
 afterAll(() => {
@@ -349,6 +350,109 @@ describe('Locate, moved by hand', () => {
     await t.wait(6 * SECOND)
     expect(t.state()).toBe('following')
     expect(t.map.getZoom()).toBeCloseTo(15, 6)
+    expect(t.off(next)).toBeLessThan(0.5)
+  })
+})
+
+/**
+ * The app moving the map to show something the person asked for (an imported
+ * file, Go to a position, Show on a saved offline area, a feature or a map
+ * chosen from a list): MapView calls stopFollowing, then fits or eases. Seen
+ * on an iPhone: with Locate following, an import moved the map to what came
+ * in and the next fix pulled it straight back, the button still "following".
+ */
+describe('Showing something the person asked for', () => {
+  const FAR: Fix = { lng: START.lng + east(20_000), lat: START.lat + north(15_000) }
+  const farBox = (): [[number, number], [number, number]] => [
+    [FAR.lng - 0.01, FAR.lat - 0.01],
+    [FAR.lng + 0.01, FAR.lat + 0.01],
+  ]
+  const dotAt = (t: Awaited<ReturnType<typeof setup>>, to: Fix) =>
+    t.control._userLocationDotMarker.getLngLat().distanceTo(new maplibregl.LngLat(to.lng, to.lat))
+
+  it('MapLibre alone keeps following through a fit, so the next fix pulls the map back (why stopFollowing is needed)', async () => {
+    const t = await setup()
+    await t.locate()
+    t.map.fitBounds(farBox(), { padding: 60, maxZoom: 14, duration: 800 })
+    await t.wait(2 * SECOND)
+    expect(t.state()).toBe('following')
+    t.fix(START)
+    await t.wait(SECOND)
+    expect(t.off(START)).toBeLessThan(0.5)
+  })
+
+  it('stops following, as a drag does: the map stays on what was shown, the dot keeps moving, one tap follows again', async () => {
+    const t = await setup()
+    await t.locate()
+    // As MapView's focus request does (an import, a feature or layer from a list).
+    stopFollowing(t.map)
+    t.map.fitBounds(farBox(), { padding: 60, maxZoom: 14, duration: 800 })
+    await t.wait(2 * SECOND)
+    expect(t.state()).toBe('showing')
+    expect(t.control._watchState).toBe('BACKGROUND')
+    expect(t.off(FAR)).toBeLessThan(50)
+    const shown = t.centre()
+    let at = START
+    for (let i = 1; i <= 3; i++) {
+      at = { lng: START.lng, lat: START.lat + north(10 * i) }
+      t.fix(at)
+      await t.wait(SECOND)
+      expect(t.centre()).toEqual(shown)
+      expect(dotAt(t, at)).toBeLessThan(0.5)
+    }
+    expect(t.state()).toBe('showing')
+    // One tap on Locate: back to you, following again.
+    t.control.trigger()
+    await t.wait(6 * SECOND)
+    expect(t.state()).toBe('following')
+    expect(t.off(at)).toBeLessThan(0.5)
+    const next = { lng: START.lng, lat: START.lat + north(60) }
+    t.fix(next)
+    await t.wait(SECOND)
+    expect(t.off(next)).toBeLessThan(0.5)
+  })
+
+  it('Go to a position (an ease at the same zoom) and a map opened at once (an instant fit) stop it too', async () => {
+    for (const move of [
+      (map: MlMap) => map.easeTo({ center: [FAR.lng, FAR.lat], zoom: Math.max(map.getZoom(), 13), duration: 400 }),
+      (map: MlMap) => map.fitBounds(farBox(), { padding: 24, maxZoom: 18, duration: 0 }),
+    ]) {
+      const t = await setup()
+      await t.locate()
+      stopFollowing(t.map)
+      move(t.map)
+      await t.wait(SECOND)
+      expect(t.state()).toBe('showing')
+      t.fix({ lng: START.lng, lat: START.lat + north(10) })
+      await t.wait(SECOND)
+      expect(t.off(FAR)).toBeLessThan(50)
+    }
+  })
+
+  it('changes nothing when the map isn’t following: Locate off, or the map already moved away', async () => {
+    const off = await setup()
+    stopFollowing(off.map)
+    expect(off.state()).toBeUndefined()
+    expect(off.control._watchState).toBe('OFF')
+
+    const away = await setup()
+    await away.locate()
+    stopFollowing(away.map)
+    const states = away.state()
+    stopFollowing(away.map) // a second show: already away
+    expect(away.state()).toBe(states)
+    expect(away.control._watchState).toBe('BACKGROUND')
+  })
+
+  it('the zoom buttons still keep following', async () => {
+    const t = await setup()
+    await t.locate()
+    t.map.zoomIn()
+    await t.wait(SECOND)
+    expect(t.state()).toBe('following')
+    const next = { lng: START.lng, lat: START.lat + north(30) }
+    t.fix(next)
+    await t.wait(SECOND)
     expect(t.off(next)).toBeLessThan(0.5)
   })
 })

@@ -17,6 +17,7 @@ import { packRegistry } from '../lib/packs/registry'
 import { formatMB } from '../lib/packs/format'
 import { formatArea } from '../lib/units'
 import { lowerFirst, plainError } from '../lib/plain-errors'
+import { stopFollowing } from '../map/locate'
 
 /**
  * Offline maps: the packs saved on this phone, and "Download this fire":
@@ -368,7 +369,11 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
   }
 
   const showOnMap = (bbox: Bbox) => {
-    map?.fitBounds([bbox[0], bbox[1], bbox[2], bbox[3]], { padding: 30, duration: 600 })
+    if (map) {
+      // Showing it stops following, as a drag does (map/locate.ts).
+      stopFollowing(map)
+      map.fitBounds([bbox[0], bbox[1], bbox[2], bbox[3]], { padding: 30, duration: 600 })
+    }
     onClose()
   }
 
