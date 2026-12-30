@@ -115,7 +115,8 @@ crew needs it; nobody has to build a pack first. Ready-made packs under
 }
 ```
 
-URLs are relative to the catalog. Nobody edits it by hand: the pack
+URLs are relative to the catalog. Nobody edits it by hand, except to
+repair it ([§6](#6-publishing-packs), "To put it right"): the pack
 publish writes and updates it ([§6](#6-publishing-packs)), and the
 satellite imagery publish adds and takes out `sources.imagery` entries
 ([§6.1](#61-publishing-satellite-imagery)).
@@ -399,7 +400,8 @@ between would be lost when your copy goes up.
 
 - Publish named one entry or list: download the file, put that part right,
   upload it with `node scripts/packs/upload.ts <file> catalog.json`, then
-  publish again.
+  publish again. (This repair, and putting back a copy below, are the only
+  times `catalog.json` is changed by hand.)
 - It should list nothing yet: delete it and publish again.
 - **catalog.json is missing** (it was there, and now isn't): put the last
   copy back if you have one (one you downloaded for a repair, say), with
@@ -443,7 +445,8 @@ node scripts/imagery/publish.ts samples/bucket/imagery/s2-quarterly/bc/2026-q3.p
 It checks the file and the entry the build wrote for it, uploads the file,
 checks the bucket has it at its size, reads `catalog.json` again (and stops
 if anything changed it since the first read), then changes only that
-entry, in place of the one for the same area and product. A bucket with no
+entry, in place of the one for the same area and product (every one, should
+there be more than one: the dry run shows each). A bucket with no
 `catalog.json`, one that can't be read whole, or one that doesn't list the
 base map and terrain stops it before anything is uploaded: imagery is never
 put into a new catalog. The build's `samples/bucket/catalog.json` is never
@@ -459,8 +462,9 @@ Then check it from outside (§5):
 npm run packs:check -- https://pub-XXXX.r2.dev/ --key imagery/s2-quarterly/bc/2026-q3.pmtiles
 ```
 
-With `--key`, the check also says whether `catalog.json` lists the file
-and at the size the bucket serves. Every step, what each prints, and what
+With `--key`, the check also checks that `catalog.json` lists the file at
+the size the bucket serves: for an `imagery/…` key, a file it doesn't list
+(or no `catalog.json` at all) fails. Every step, what each prints, and what
 to do when it stops: [scripts/imagery/README.md](../scripts/imagery/README.md),
 "Publish".
 

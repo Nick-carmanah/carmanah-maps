@@ -319,8 +319,12 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const { values } = parseArgs({
     options: { pack: { type: 'string' }, area: { type: 'string' }, 'remove-pack': { type: 'string' }, to: { type: 'string' } },
   })
+  if (values.to !== undefined && !values.to.trim()) {
+    console.error('--to was given an empty value (an unset variable?). Nothing was published.')
+    process.exit(2)
+  }
   try {
-    const target = values.to ? localTarget(values.to) : r2Target()
+    const target = values.to !== undefined ? localTarget(values.to) : r2Target()
     if (values.pack) publishPack(target, values.pack)
     else if (values.area) publishArea(target, values.area)
     else if (values['remove-pack']) removePack(target, values['remove-pack'])

@@ -30,6 +30,10 @@
 //   5. Only the entry for the same area and product (or this file) changes,
 //      in place, or is added at the end; `updated` is set. Every other key and
 //      entry is written back as it was. It is then read back and checked.
+//      (Should the catalog list more than one entry there, the dry run shows
+//      each: all of them make way for the one.)
+// Stopped after the upload, running the same command again is safe: the
+// file is skipped, and catalog.json is changed only if it still needs it.
 //
 // The catalog.json beside the build is only read, never uploaded: the
 // bucket's lists the maps as they really are, and that one doesn't.
@@ -81,8 +85,8 @@ export interface ImageryPlan {
   key: string
   /** catalog.json as it was read, before any change. */
   catalog: StoredCatalog
-  /** The entry it has now for the same area and product (or this file), or null. */
-  before: StoredEntry | null
+  /** The entries it has now that go: for the same area and product (or this file); usually none or one. */
+  before: StoredEntry[]
   /** The entry it has after: the build's, or null when it is taken out. */
   after: StoredEntry | null
   /** A publish: the size of the file already at the key, or null when it isn't there yet. */
@@ -93,6 +97,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const mb = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`
 const message = (err: unknown) => (err as Error).message.replace(/\.$/, '')
+const SAFE_AGAIN = 'Running the same command again is safe: it skips the file, and changes catalog.json only if it still needs it.'
 /** A path as people read it: from the current folder when it is inside it, else whole. */
 const shown = (p: string) => {
   const r = relative(process.cwd(), p)
@@ -223,6 +228,22 @@ function catalogForImagery(target: Target): StoredCatalog {
   return catalog
 }
 
+/**
+ * What to say of a file already at an imagery key at another size: whether
+ * catalog.json lists it decides whether deleting it is safe.
+ */
+function atOtherSize(target: Target, catalog: StoredCatalog, key: string, there: number, bytes: number): string {
+  const live = entries(catalog, 'imagery').some((e) => e.url === key)
+  return (
+    `${key} is in ${target.describe} at ${there} bytes, not this file's ${bytes}, and a file there is never replaced. ` +
+    (live
+      ? `catalog.json lists that file: it is live, so don't delete it. Publish this build under a new period instead. ` +
+        `(To replace it after all: take its entry out first, --remove ${key}, point the app's VITE_SATELLITE_PMTILES_URL away from it, and only then delete it.)`
+      : `catalog.json doesn't list it, so it is a broken or unfinished upload, unless the app's VITE_SATELLITE_PMTILES_URL points at it: ` +
+        `delete it (R2 → carmanah-maps → Objects), then run this again.`)
+  )
+}
+
 /** What a publish of this build would do: reads only. */
 export function planImagery(target: Target, build: Build): ImageryPlan {
   const catalog = catalogForImagery(target)
@@ -233,16 +254,13 @@ export function planImagery(target: Target, build: Build): ImageryPlan {
     throw new Error(`Couldn't see whether ${build.key} is in ${target.describe} yet (${message(err)}). Nothing was published. Run it again.`)
   }
   if (there !== null && there !== build.bytes) {
-    throw new Error(
-      `${build.key} is already in ${target.describe} at ${there} bytes, not this file's ${build.bytes}. A file there is never replaced: ` +
-        `if it is a broken upload, delete it (R2 → carmanah-maps → Objects) and run this again; if it is another build, publish this one under a new period. Nothing was published.`,
-    )
+    throw new Error(`${atOtherSize(target, catalog, build.key, there, build.bytes)} Nothing was published.`)
   }
-  const before = entries(catalog, 'imagery').find((e) => sameSlot(e, build.entry)) ?? null
+  const before = entries(catalog, 'imagery').filter((e) => sameSlot(e, build.entry))
   return { target: target.describe, key: build.key, catalog, before, after: build.entry, there }
 }
 
-/** sources.imagery with the build's entry in place of the one it replaces (or at the end). */
+/** sources.imagery with the build's entry in place of the ones it replaces (at the first's place), or at the end. */
 function imageryWith(list: StoredEntry[], entry: StoredEntry): StoredEntry[] {
   const at = list.findIndex((e) => sameSlot(e, entry))
   if (at < 0) return [...list, entry]
@@ -255,16 +273,31 @@ function readBack(target: Target, key: string, entry: StoredEntry | null): void 
   try {
     after = target.getCatalog()
   } catch (err) {
-    throw new Error(`catalog.json in ${target.describe} was written, but couldn't be read back to check it (${message(err)}). Run the dry run again to see where it stands.`)
+    throw new Error(
+      `catalog.json in ${target.describe} was written, but couldn't be read back to check it (${message(err)}). ` +
+        `The dry run (the same command without --publish) shows where it stands. ${SAFE_AGAIN}`,
+    )
   }
   const listed = after ? entries(after, 'imagery').filter((e) => e.url === key) : []
   if (entry ? !(listed.length === 1 && same(listed[0], entry)) : listed.length) {
     throw new Error(
       `catalog.json in ${target.describe} was written, but read back it ${entry ? `doesn't list ${key} as written` : `still lists ${key}`}: ` +
-        `something else wrote it at the same moment. Run the dry run again to see where it stands.`,
+        `something else may have written it at the same moment. The dry run (the same command without --publish) shows where it stands. ${SAFE_AGAIN}`,
     )
   }
   console.log(`checked catalog.json read back: ${entry ? `sources.imagery lists ${key}` : `${key} is no longer listed`}`)
+}
+
+/** Write catalog.json; a write that fails may or may not have gone through, and says so. */
+function writeCatalog(target: Target, catalog: StoredCatalog): void {
+  try {
+    putCatalog(target, catalog)
+  } catch (err) {
+    throw new Error(
+      `Writing catalog.json in ${target.describe} stopped: ${message(err)}. It may or may not have been written: ` +
+        `the dry run (the same command without --publish) shows which. ${SAFE_AGAIN}`,
+    )
+  }
 }
 
 /** Publish a checked build: the file first, then its entry in the bucket's catalog.json. */
@@ -275,8 +308,8 @@ export function publishImagery(target: Target, build: Build, plan: ImageryPlan =
     } catch (err) {
       // upload.ts checks the size in the bucket after it uploads: a short or missing upload stops there.
       throw new Error(
-        `Uploading ${build.key} stopped: ${message(err)}. catalog.json was not changed. Run it again; if it then says the file ` +
-          `is already there at another size, delete that file (R2 → carmanah-maps → Objects) first.`,
+        `Uploading ${build.key} stopped: ${message(err)}. catalog.json was not changed. ` +
+          `Run the dry run (the same command without --publish): it says what is at ${build.key} now, and whether it may be deleted.`,
       )
     }
   } else {
@@ -292,8 +325,7 @@ export function publishImagery(target: Target, build: Build, plan: ImageryPlan =
     throw new Error(
       there === null
         ? `${build.key} isn't in ${target.describe} after the upload. catalog.json was not changed. Run it again.`
-        : `${build.key} is in ${target.describe} at ${there} bytes after the upload, not ${build.bytes}. catalog.json was not changed. ` +
-            `Delete that file (R2 → carmanah-maps → Objects), then run this again.`,
+        : `After the upload: ${atOtherSize(target, plan.catalog, build.key, there, build.bytes)} catalog.json was not changed.`,
     )
   }
   console.log(`checked ${build.key} is in ${target.describe}: ${there} bytes, as built`)
@@ -307,12 +339,12 @@ export function publishImagery(target: Target, build: Build, plan: ImageryPlan =
         `Run the same command again: the file is skipped, and the dry run shows the catalog as it is now.`,
     )
   }
-  if (same(plan.before, build.entry)) {
+  if (plan.before.length === 1 && same(plan.before[0], build.entry)) {
     console.log(`catalog.json already lists ${build.key} as built: not changed`)
     return
   }
   setEntries(now, 'imagery', imageryWith(entries(now, 'imagery'), build.entry))
-  putCatalog(target, now)
+  writeCatalog(target, now)
   readBack(target, build.key, build.entry)
 }
 
@@ -322,8 +354,8 @@ export function planRemoval(target: Target, key: string): ImageryPlan {
     throw new Error(`${key} isn't an imagery file's key in the bucket: imagery/<product>/<area>/<period>.pmtiles. Nothing was changed.`)
   }
   const catalog = catalogForImagery(target)
-  const before = entries(catalog, 'imagery').find((e) => e.url === key) ?? null
-  if (!before) throw new Error(`catalog.json in ${target.describe} lists no imagery entry for ${key}: there is nothing to take out. Nothing was changed.`)
+  const before = entries(catalog, 'imagery').filter((e) => e.url === key)
+  if (!before.length) throw new Error(`catalog.json in ${target.describe} lists no imagery entry for ${key}: there is nothing to take out. Nothing was changed.`)
   return { target: target.describe, key, catalog, before, after: null }
 }
 
@@ -335,7 +367,7 @@ export function planRemoval(target: Target, key: string): ImageryPlan {
 export function removeImagery(target: Target, plan: ImageryPlan): void {
   const catalog = structuredClone(plan.catalog)
   setEntries(catalog, 'imagery', entries(catalog, 'imagery').filter((e) => e.url !== plan.key))
-  putCatalog(target, catalog)
+  writeCatalog(target, catalog)
   readBack(target, plan.key, null)
 }
 
@@ -343,7 +375,9 @@ export function removeImagery(target: Target, plan: ImageryPlan): void {
 export function describePlan(plan: ImageryPlan, file?: string): string[] {
   const c = plan.catalog
   const count = (l: 'basemap' | 'terrain' | 'imagery' | 'packs') => entries(c, l).length
-  const block = (e: StoredEntry | null) => (e ? JSON.stringify(e, null, 2).split('\n').map((l) => `      ${l}`) : ['      none'])
+  const block = (list: StoredEntry[]) =>
+    list.length ? list.flatMap((e) => JSON.stringify(e, null, 2).split('\n').map((l) => `      ${l}`)) : ['      none']
+  const unchanged = plan.after !== null && plan.before.length === 1 && same(plan.before[0], plan.after)
   const lines = [`Target: ${plan.target}`]
   if (file !== undefined) {
     const headers = objectHeaders(plan.key)
@@ -359,11 +393,11 @@ export function describePlan(plan: ImageryPlan, file?: string): string[] {
   lines.push(
     `  catalog.json: read whole; lists ${count('basemap')} base map, ${count('terrain')} terrain, ${count('imagery')} imagery and ${count('packs')} pack entries; updated ${JSON.stringify(c.updated)}`,
     `  Its sources.imagery entry for ${which}:`,
-    '    before:',
+    plan.before.length > 1 ? `    before: ${plan.before.length} entries, every one of them goes:` : '    before:',
     ...block(plan.before),
     '    after:',
-    ...block(plan.after),
-    same(plan.before, plan.after)
+    ...block(plan.after ? [plan.after] : []),
+    unchanged
       ? '  catalog.json already lists it so: it is not changed.'
       : '  Nothing else in catalog.json changes, apart from "updated".',
   )
@@ -391,22 +425,29 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     usage()
   }
   const { values, positionals } = parsed!
+  // An empty value (an unset shell variable, say) is never taken as "not given": --to "" would be the real bucket.
+  for (const name of ['to', 'remove'] as const) {
+    if (values[name] !== undefined && !values[name].trim()) {
+      console.error(`--${name} was given an empty value (an unset variable?). Nothing was published.`)
+      process.exit(2)
+    }
+  }
   if (values.publish && values['dry-run']) usage()
-  if (values.remove ? positionals.length : positionals.length !== 1) usage()
+  if (values.remove !== undefined ? positionals.length : positionals.length !== 1) usage()
   const doIt = !!values.publish
   try {
-    const target = values.to ? localTarget(resolve(values.to)) : r2Target()
-    if (!values.to) checkRemote()
+    const target = values.to !== undefined ? localTarget(resolve(values.to)) : r2Target()
+    if (values.to === undefined) checkRemote()
     let plan: ImageryPlan
     let build: Build | undefined
-    if (values.remove) {
+    if (values.remove !== undefined) {
       console.log(`${doIt ? 'Taking out' : 'Dry run: taking out'} the satellite imagery entry for ${values.remove}\n`)
       plan = planRemoval(target, values.remove)
     } else {
       console.log(`${doIt ? 'Publishing' : 'Dry run: publishing'} satellite imagery ${positionals[0]}\n`)
       build = await checkBuild(positionals[0])
       console.log(`Checked ${shown(build.file)}\n  ${build.summary}\n  matches its entry in ${shown(join(build.root, 'catalog.json'))} (sources.imagery): name, size, zooms, bounds, format, credit\n`)
-      if (values.to && resolve(values.to) === build.root) {
+      if (values.to !== undefined && resolve(values.to) === build.root) {
         throw new Error(`${values.to} is the folder the build wrote to: there is nothing to publish into it. Publish to the bucket (no --to), or to another folder. Nothing was published.`)
       }
       plan = planImagery(target, build)
@@ -424,7 +465,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
           ? `\nPublished ${plan.key} to ${target.describe}.`
           : `\nTook ${plan.key} out of catalog.json in ${target.describe}. The file itself is still there; delete it in the dashboard once nothing points at it.`,
       )
-      if (!values.to) {
+      if (values.to === undefined) {
         console.log(`Check it from outside, as phones see it:\n  npm run packs:check -- <the bucket's public address> --key ${plan.key}`)
       }
     }

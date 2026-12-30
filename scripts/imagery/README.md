@@ -226,7 +226,8 @@ and changes nothing.
    Every line `ok` (byte ranges, the ETag, the year-long cache header, CORS
    from every app origin, a real PMTiles file, and
    `listed in catalog.json (sources.imagery), at the size it lists`), then
-   `All checks passed.`
+   `All checks passed.` An imagery file `catalog.json` doesn't list, lists
+   at another size, or no `catalog.json` at all, is a `FAIL`.
 
 4. **Point the app at the file** with `VITE_SATELLITE_PMTILES_URL`, its
    public URL. The map reads the file from this setting, not from
@@ -258,24 +259,41 @@ Before anything is uploaded, it stops, with nothing changed, unless:
   base map and terrain the app needs. With no `catalog.json` at all it
   stops: imagery is never put into a new catalog;
 - nothing is at the file's key in the bucket yet, or the same size is (it
-  is then skipped). A file there is never replaced.
+  is then skipped). A file there is never replaced: see below for what to
+  do when one is there at another size.
 
 Then it uploads the file and checks the bucket has it at its size. It reads
 `catalog.json` again; if it isn't what it read the first time (a pack
 publish, say, ran meanwhile), it stops. Only then does it change
 `catalog.json`: the entry for the same area and product is replaced in its
 place (or the new one goes at the end of `sources.imagery`), `updated` is
-set, and every other key and entry is written back as it was. It reads the
+set, and every other key and entry is written back as it was. (Should
+`catalog.json` list more than one entry for that area and product, the
+dry run shows every one under "before": all of them make way for the
+one.) It reads the
 file back to check. (R2, through rclone, can't write a file only if it is
 unchanged, so a write in the second or two between the last read and the
 write isn't seen: run one publish at a time.)
 
-**If it stops after the upload,** the file is up and `catalog.json` wasn't
-changed. Run the same command again: it skips the file and finishes. If it
-says the file is already in the bucket at another size, that upload is
-broken: delete it (**R2 → carmanah-maps → Objects**), then run it again.
-If it says `catalog.json` can't be read, see
+**If it stops after the upload,** the file is up. If it stopped before
+writing `catalog.json`, it says `catalog.json was not changed`, and it
+wasn't. If it stopped while writing it or reading it back, it may or may
+not have been written: the dry run (the same command without `--publish`)
+shows which. Either way, running the same command again is safe: it skips
+the file, and changes `catalog.json` only if it still needs it. If it says
+`catalog.json` can't be read, see
 [docs/hosting-r2.md](../../docs/hosting-r2.md) §6 before anything else.
+
+**If it says the file is already in the bucket at another size,** what to
+do depends on whether `catalog.json` lists that file, and it says which:
+
+- **Not listed:** a broken or unfinished upload. Delete it (**R2 →
+  carmanah-maps → Objects**), then run the command again. (Unless the app's
+  `VITE_SATELLITE_PMTILES_URL` points at it: then it is in use.)
+- **Listed:** that file is live, so **don't delete it**: phones read it.
+  Publish this build under a new period instead. To replace it after all,
+  take its entry out first (below), point `VITE_SATELLITE_PMTILES_URL`
+  away from it and deploy, and only then delete it.
 
 **`samples/bucket/catalog.json` is never uploaded**, by this tool under any
 flag, or by hand. It lists this build and not the base map, terrain or
@@ -295,8 +313,9 @@ node scripts/imagery/publish.ts --remove imagery/s2-quarterly/bc/2026-q3.pmtiles
 node scripts/imagery/publish.ts --remove imagery/s2-quarterly/bc/2026-q3.pmtiles --publish
 ```
 
-The same checks of the bucket's `catalog.json`; only that entry goes, and
-it prints `checked catalog.json read back: … is no longer listed`. The
+The same checks of the bucket's `catalog.json`; only that file's entry goes
+(every one, should it be listed twice: the dry run shows each), and it
+prints `checked catalog.json read back: … is no longer listed`. The
 file stays in the bucket. The map still shows it while
 `VITE_SATELLITE_PMTILES_URL` points at it: point that at the previous
 quarter's file (or empty it, for Esri online only) and deploy, then delete

@@ -508,6 +508,16 @@ describe('from the command line, as the docs run it: plain node, which only stri
     expect(readdirSync(tmp)).toEqual([])
   })
 
+  it('publish.ts --to "" (an unset variable): refused, never taken as the bucket', () => {
+    for (const to of ['--to=', '--to= ']) {
+      const r = node('publish.ts', '--area', area(), to)
+      expect(r.status, to).toBe(2)
+      expect(r.stderr).toContain('--to was given an empty value (an unset variable?). Nothing was published.')
+    }
+    expect(calls()).toEqual([])
+    expect(existsSync(inBucket('catalog.json'))).toBe(false)
+  })
+
   it('publish.ts --area to the bucket, and upload.ts <file> <key>, through rclone', () => {
     const r = node('publish.ts', '--area', area())
     expect(r.stderr).not.toMatch(/ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX|SyntaxError/)
