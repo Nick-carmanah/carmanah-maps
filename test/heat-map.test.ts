@@ -499,6 +499,8 @@ describe('on a map, as time passes', () => {
 
 describe('a tap', () => {
   const hits = (...layerIds: string[]) => layerIds.map((id) => ({ layer: { id } }))
+  /** Found beside the finger, `px` away (the map's square around a tap found them: in reach). */
+  const nearby = (hs: { layer: { id: string } }[], px = 8) => hs.map((hit) => ({ hit, px }))
   const opened = (...layerIds: string[]) => pickTapTarget(hits(...layerIds))?.layer.id
 
   it('opens a heat detection’s details', () => {
@@ -521,7 +523,7 @@ describe('a tap', () => {
 
   describe('a finger’s width off a heat mark', () => {
     /** What opens for a tap with `under` under the finger and a heat mark beside it. */
-    const beside = (...under: string[]) => pickTap(hits(...under), () => hits('heat-pt'))?.layer.id
+    const beside = (...under: string[]) => pickTap(hits(...under), () => nearby(hits('heat-pt')))?.layer.id
     /** The same with no heat mark within the allowance. */
     const noHeatNear = (...under: string[]) => pickTap(hits(...under), () => [])?.layer.id
 
@@ -578,7 +580,7 @@ describe('a tap', () => {
       let asked = 0
       const near = () => {
         asked++
-        return hits('heat-pt')
+        return nearby(hits('heat-pt'))
       }
       pickTap(hits('uf-line'), near)
       pickTap(hits('ref-sym'), near)
@@ -588,7 +590,7 @@ describe('a tap', () => {
     })
     it('is how the map takes a tap', () => {
       const view = readFileSync(join(import.meta.dirname, '../src/map/MapView.tsx'), 'utf8')
-      expect(view).toContain('pickTap(map.queryRenderedFeatures(e.point), () => heatNear(map, e.point))')
+      expect(view).toContain('pickTap(map.queryRenderedFeatures(e.point), () => nearTap(map, e.point, { heatOnly: planningRouteRef.current, shapeOf }))')
     })
   })
 })
