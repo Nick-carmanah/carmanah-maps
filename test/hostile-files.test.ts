@@ -445,6 +445,21 @@ describe('a file made to be slow to read', () => {
       expect(withoutDocumentType('')).toBeNull()
     })
 
+    it('takes as the first element only a "<" and a character XML lets a name start with', async () => {
+      const { withoutDocumentType } = await import('../src/lib/kml')
+      // Signs, spaces, marks, surrogates and non-characters that lie between XML's ranges.
+      const notNameStarts = ['\ufeff', '\u00d7', '\u00f7', '\u2028', '\u2029', '\ufffe', '\uffff', '\ud800', '\udc00', '\u037e', '\u2000', '\u200b', '\u3000', '\ufdd0', '\u00b7', '\u0300', '-', '.', '9']
+      for (const c of notNameStarts) {
+        for (const after of ['!DOCTYPE kml [<!ENTITY e "X">]><kml/>', '?xml version="1.0"?><kml/>', '!-- x --><kml/>', 'kml/>']) {
+          expect(withoutDocumentType(`${DECL}\n<${c}${after}`), `U+${c.charCodeAt(0).toString(16).padStart(4, '0')} before ${after.slice(0, 9)}`).toBeNull()
+        }
+      }
+      // Names in other scripts, and a letter beyond U+FFFF, are elements as XML says.
+      for (const name of ['kml', '_k', ':k', 'é', 'Ωmega', 'карта', '地図', 'ᚠ', '\u{10000}x', 'k\u00b7']) {
+        expect(withoutDocumentType(`${DECL}\n<${name}/>`), name).toBe(`\n<${name}/>`)
+      }
+    })
+
     it('drops the declaration, so an encoding it names never reaches the parser', async () => {
       const { withoutDocumentType } = await import('../src/lib/kml')
       for (const encoding of ['UTF-16BE', 'UTF-16LE', 'UTF-7', 'ISO-2022-JP', 'utf-8']) {

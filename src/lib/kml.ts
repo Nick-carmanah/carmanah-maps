@@ -178,7 +178,7 @@ export function withoutDocumentType(text: string): string | null {
         } else j++
       }
       i = j + 1
-    } else if (c === '<' && isNameStart(text[i + 1])) {
+    } else if (c === '<' && isNameStartAt(text, i + 1)) {
       kept.push(text.slice(i))
       return kept.join('')
     } else {
@@ -188,10 +188,28 @@ export function withoutDocumentType(text: string): string | null {
   return null
 }
 
-/** Can an XML name start with this character (ASCII letters, "_", ":", and the letters past U+00BF)? */
-function isNameStart(c: string | undefined): boolean {
-  if (!c) return false
-  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '_' || c === ':' || c.charCodeAt(0) >= 0xc0
+/**
+ * XML 1.0's NameStartChar ranges (§2.3), as [first, last] code points:
+ * ":", "_", ASCII letters, and the letters and ideographs beyond, not the
+ * signs, spaces, surrogates and non-characters between them.
+ */
+const NAME_START: readonly [number, number][] = [
+  [0x3a, 0x3a], [0x41, 0x5a], [0x5f, 0x5f], [0x61, 0x7a],
+  [0xc0, 0xd6], [0xd8, 0xf6], [0xf8, 0x2ff], [0x370, 0x37d], [0x37f, 0x1fff],
+  [0x200c, 0x200d], [0x2070, 0x218f], [0x2c00, 0x2fef], [0x3001, 0xd7ff],
+  [0xf900, 0xfdcf], [0xfdf0, 0xfffd], [0x10000, 0xeffff],
+]
+
+/**
+ * Does the character at `at` start an XML name, by XML 1.0's own ranges (a
+ * letter beyond U+FFFF as its surrogate pair)? A byte-order mark is left out
+ * although the ranges hold it: the walk drops one everywhere else in the
+ * prolog, and a parser may skip it here too.
+ */
+function isNameStartAt(text: string, at: number): boolean {
+  const code = text.codePointAt(at)
+  if (code === undefined || code === 0xfeff) return false
+  return NAME_START.some(([first, last]) => code >= first && code <= last)
 }
 
 /**
