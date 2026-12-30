@@ -317,11 +317,14 @@ differ by platform (`src/lib/import-accept.ts`, `test/import-accept.test.ts`):
   would be greyed out. With no `accept` every file can be picked. Still to
   check on a real phone, in a browser and in the crew app: a `.kml` and a
   `.kmz` from Google Drive and from a messaging app.
-- **The camera refused.** The scanner's message says where the switch is:
-  on the website, the button beside the web address (and the browser's own
-  camera permission in the phone's Settings, once the phone has stopped
-  asking); in the crew app, the phone's Settings under Carmanah
-  (`cameraErrorMessage`, src/lib/qr/scan.ts).
+- **The camera refused.** The scanner's message says where the switch is
+  (`cameraOffMessage`, src/lib/qr/scan.ts): in a browser tab, the button
+  beside the web address (and the browser's own camera permission in the
+  phone's Settings, once the phone has stopped asking); added to the home
+  screen, where there is no address bar, the browser's Site settings (on an
+  iPhone, Settings, then Safari, then Camera); in the crew app, the phone's
+  Settings under Carmanah (on Android: Apps, Carmanah, Permissions, as for
+  location).
 - Not yet verified on a real iPhone, or inside the Capacitor app on either
   platform.
 

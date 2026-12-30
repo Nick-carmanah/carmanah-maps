@@ -7,6 +7,7 @@
  */
 import jsQR, { type QRCode } from 'jsqr'
 import { EMBEDDED } from '../embedded'
+import { phoneKind } from '../import-accept'
 
 /**
  * A 3×3 box blur of the picture's brightness, as grey RGBA. jsQR reads one
@@ -155,18 +156,59 @@ export function trackScale(rect: ScanRect, version: number): number {
   return Math.min(1, want / Math.max(rect.width, rect.height))
 }
 
+/** Where the camera's switch is for this page. */
+export interface CameraPlace {
+  /** In the crew app: the switch is the app's own, in the phone's Settings. */
+  embedded: boolean
+  /** Opened from the home screen (display-mode: standalone): no address bar to tap. */
+  standalone: boolean
+  phone: 'ios' | 'android' | null
+}
+
+/** This page's place: the build, the phone, and how the page was opened. */
+export function cameraPlace(): CameraPlace {
+  const nav = typeof navigator === 'undefined' ? null : (navigator as Navigator & { standalone?: boolean })
+  const standalone =
+    (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches) || nav?.standalone === true
+  return {
+    embedded: EMBEDDED,
+    standalone,
+    phone: nav ? phoneKind({ userAgent: nav.userAgent ?? '', maxTouchPoints: nav.maxTouchPoints }) : null,
+  }
+}
+
 /**
- * What to tell someone when the camera won't start. `embedded`: in the crew
- * app, where the switch is the app's own in the phone's settings; on the
- * website it is the browser's setting for this site, and the browser's own in
- * the phone's settings when the phone has stopped asking.
+ * The camera was refused: where to turn it back on. A browser stops asking
+ * once refused, so the switch has to be named: the crew app's in the phone's
+ * Settings (as for location, src/lib/location-help.ts); on the website, the
+ * browser's setting for the site, and the browser's own in the phone's
+ * Settings when the phone has stopped asking it.
  */
-export function cameraErrorMessage(err: unknown, embedded = EMBEDDED): string {
+export function cameraOffMessage({ embedded, standalone, phone }: CameraPlace): string {
+  if (embedded && phone === 'ios') {
+    return 'Camera access is off. Open the iPhone’s Settings, then Carmanah, and turn on Camera. Then try again.'
+  }
+  if (embedded) {
+    return 'Camera access is off. Open the phone’s Settings, then Apps, then Carmanah, then Permissions, then Camera, and choose Allow only while using the app. Then try again.'
+  }
+  const browserToo = phone ? ' If it is allowed there, allow the camera for the browser itself in the phone’s Settings.' : ''
+  if (standalone && phone === 'ios') {
+    // A web app on the home screen uses Safari's camera setting.
+    return 'Camera access is off. Open the iPhone’s Settings, then Safari, then Camera, and choose Ask or Allow. Then try again.'
+  }
+  if (standalone) {
+    return `Camera access is off for Carmanah Maps. Open the browser it was added from, then its Settings, then Site settings, then Camera, and allow this site.${browserToo} Then try again.`
+  }
+  return phone
+    ? `Camera access is off for this site. Tap the button beside the web address and allow the camera.${browserToo} Then try again.`
+    : 'Camera access is off for this site. Click the button beside the web address and allow the camera. Then try again.'
+}
+
+/** What to tell someone when the camera won't start. */
+export function cameraErrorMessage(err: unknown, place: CameraPlace = cameraPlace()): string {
   const name = (err as { name?: string } | null)?.name ?? ''
   if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') {
-    return embedded
-      ? 'Camera access is off. Open the phone’s Settings, then Carmanah, and allow the camera. Then try again.'
-      : 'Camera access is off for this site. Tap the button beside the web address and allow the camera. If it is allowed there, allow the camera for the browser itself in the phone’s Settings. Then try again.'
+    return cameraOffMessage(place)
   }
   if (name === 'NotFoundError' || name === 'OverconstrainedError' || name === 'DevicesNotFoundError') {
     return 'No camera found on this device.'

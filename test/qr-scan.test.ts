@@ -2,7 +2,7 @@
  * The scanner's reading helpers (src/lib/qr/scan.ts) and the sender's
  * settings and messages (src/lib/qr/send.ts).
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import jsQR from 'jsqr'
 import { encodeQr, qrByteCapacity, qrToPixels } from '../src/lib/qr/encode'
 import {
@@ -10,6 +10,7 @@ import {
   SEARCH_PIXELS,
   SEARCH_SIDE,
   cameraErrorMessage,
+  cameraPlace,
   centreRect,
   detailScale,
   readQr,
@@ -17,6 +18,7 @@ import {
   smoothPixels,
   trackRect,
   trackScale,
+  type CameraPlace,
 } from '../src/lib/qr/scan'
 import {
   QR_SEND_DEFAULTS,
@@ -212,18 +214,67 @@ describe('camera errors', () => {
     expect(cameraErrorMessage(null)).toMatch(/Camera unavailable/)
   })
 
-  it('camera refused: on the website, the browser’s setting for the site (then the browser’s own); in the crew app, the phone’s Settings', () => {
-    for (const name of ['NotAllowedError', 'SecurityError', 'PermissionDeniedError']) {
-      const site = cameraErrorMessage({ name }, false)
-      expect(site, name).toMatch(/^Camera access is off for this site\. Tap the button beside the web address and allow the camera\./)
-      expect(site, name).toMatch(/for the browser itself in the phone’s Settings/)
-      expect(site, name).not.toMatch(/Carmanah/)
-      const app = cameraErrorMessage({ name }, true)
-      expect(app, name).toMatch(/^Camera access is off\. Open the phone’s Settings, then Carmanah, and allow the camera\./)
-      expect(app, name).not.toMatch(/web address|browser|site/)
-    }
-    // The website build is not the crew app's.
-    expect(cameraErrorMessage({ name: 'NotAllowedError' })).toBe(cameraErrorMessage({ name: 'NotAllowedError' }, false))
+  describe('camera refused: where its switch is, said for where the page is', () => {
+    const REFUSED = ['NotAllowedError', 'SecurityError', 'PermissionDeniedError']
+    const say = (place: CameraPlace) => REFUSED.map((name) => cameraErrorMessage({ name }, place))
+    const each = (place: CameraPlace, check: (said: string) => void) => say(place).forEach(check)
+
+    it('crew app on an iPhone: the iPhone’s Settings, then Carmanah', () => {
+      each({ embedded: true, standalone: false, phone: 'ios' }, (said) => {
+        expect(said).toBe('Camera access is off. Open the iPhone’s Settings, then Carmanah, and turn on Camera. Then try again.')
+      })
+    })
+
+    it('crew app on Android: Settings, Apps, Carmanah, Permissions, as for location', () => {
+      each({ embedded: true, standalone: false, phone: 'android' }, (said) => {
+        expect(said).toMatch(/^Camera access is off\. Open the phone’s Settings, then Apps, then Carmanah, then Permissions, then Camera/)
+        expect(said).not.toMatch(/web address|browser|site/)
+      })
+    })
+
+    it('website in a browser tab: the button beside the web address, then the browser’s own permission', () => {
+      for (const phone of ['ios', 'android'] as const) {
+        each({ embedded: false, standalone: false, phone }, (said) => {
+          expect(said).toMatch(/^Camera access is off for this site\. Tap the button beside the web address and allow the camera\./)
+          expect(said).toMatch(/allow the camera for the browser itself in the phone’s Settings/)
+          expect(said).not.toMatch(/Carmanah/)
+        })
+      }
+      each({ embedded: false, standalone: false, phone: null }, (said) => {
+        expect(said).toBe('Camera access is off for this site. Click the button beside the web address and allow the camera. Then try again.')
+      })
+    })
+
+    it('website added to the home screen: no address bar, so never "beside the web address"', () => {
+      each({ embedded: false, standalone: true, phone: 'ios' }, (said) => {
+        expect(said).toBe('Camera access is off. Open the iPhone’s Settings, then Safari, then Camera, and choose Ask or Allow. Then try again.')
+      })
+      each({ embedded: false, standalone: true, phone: 'android' }, (said) => {
+        expect(said).toMatch(/^Camera access is off for Carmanah Maps\. Open the browser it was added from, then its Settings, then Site settings, then Camera, and allow this site\./)
+        expect(said).toMatch(/for the browser itself in the phone’s Settings/)
+      })
+      for (const phone of ['ios', 'android', null] as const) {
+        each({ embedded: false, standalone: true, phone }, (said) => expect(said).not.toMatch(/web address/))
+      }
+    })
+
+    it('reads the place from the page: the website build, the phone, and whether it was opened from the home screen', () => {
+      const ANDROID = 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Mobile Safari/537.36'
+      const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1'
+      try {
+        vi.stubGlobal('navigator', { userAgent: ANDROID, maxTouchPoints: 5 })
+        vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(display-mode: standalone)' }))
+        expect(cameraPlace()).toEqual({ embedded: false, standalone: true, phone: 'android' })
+        vi.stubGlobal('matchMedia', () => ({ matches: false }))
+        expect(cameraPlace()).toEqual({ embedded: false, standalone: false, phone: 'android' })
+        // iOS before display-mode was reported: navigator.standalone.
+        vi.stubGlobal('navigator', { userAgent: IPHONE, maxTouchPoints: 5, standalone: true })
+        expect(cameraPlace()).toEqual({ embedded: false, standalone: true, phone: 'ios' })
+        expect(cameraErrorMessage({ name: 'NotAllowedError' })).toMatch(/then Safari, then Camera/)
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    })
   })
 })
 
