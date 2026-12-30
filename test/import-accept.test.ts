@@ -1,7 +1,8 @@
 /**
  * The import picker's `accept` attribute per platform (src/lib/import-accept.ts).
- * The iPhone rule was verified in iOS Safari; the Android rule is reasoned from
- * Chrome's and Capacitor's source and still needs a real-phone test
+ * The iPhone rule was verified in iOS Safari; the Android rule on an Android
+ * 16 emulator in Chrome 133 (no camera question, every map file pickable),
+ * and for the crew app's web view it is reasoned from Capacitor's source
  * (docs/avenza-layers.md, "File pickers on phones"). User-agent strings are
  * the ones those browsers and web views really send.
  */
@@ -63,10 +64,52 @@ describe('importAccept', () => {
     expect(importAccept({ userAgent: UA.ipadCapacitorDesktop, maxTouchPoints: 5 })).toBe(IOS)
   })
 
-  it('sends no accept at all on Android (browser and Capacitor web view)', () => {
+  it('on Android (browser and Capacitor web view): broad types, then the extensions', () => {
     for (const ua of [UA.androidChrome, UA.androidWebView, UA.androidTablet, UA.androidFirefox, UA.samsungInternet]) {
-      expect(importAccept({ userAgent: ua, maxTouchPoints: 5 }), ua).toBeUndefined()
+      expect(importAccept({ userAgent: ua, maxTouchPoints: 5 }), ua).toBe(`application/*,text/*,${IMPORT_EXTENSIONS}`)
     }
+  })
+
+  describe('Android: the picker opens without asking for the camera, and every map file can be picked', () => {
+    const accept = importAccept({ userAgent: UA.androidChrome, maxTouchPoints: 5 }).split(',')
+    const types = accept.filter((t) => t.includes('/'))
+
+    it('names no picture, sound or video type, so Chrome does not ask for the camera first', () => {
+      // Chrome asks before its picker when accept is empty, is */*, or names
+      // image/ or video/ (SelectFileDialog.java); with no accept it asked every time.
+      expect(accept.length).toBeGreaterThan(0)
+      for (const t of types) expect(t, t).not.toMatch(/^(image|video|audio)\/|^\*\/\*$/)
+    })
+
+    it('still names every extension the app imports', () => {
+      expect(accept.filter((t) => t.startsWith('.')).join(',')).toBe(IMPORT_EXTENSIONS)
+    })
+
+    // What a file provider may say a map file is: Downloads, Drive, a messaging app.
+    // A picker that filters by type (the crew app's web view) must still let each through.
+    const REPORTED = [
+      'application/vnd.google-earth.kml+xml',
+      'application/vnd.google-earth.kmz',
+      'application/octet-stream', // no extension, or one Android has no type for (.gpx, .geojson)
+      'text/xml', // a KML from some providers
+      'application/xml',
+      'text/plain',
+      'application/gpx+xml',
+      'application/zip',
+      'application/x-zip-compressed',
+      'application/x-qgis', // .shp on Android
+      'text/csv',
+      'text/comma-separated-values',
+      'application/geo+json',
+      'application/json',
+      'application/pdf',
+    ]
+    const matches = (pattern: string, type: string) =>
+      pattern.endsWith('/*') ? type.startsWith(pattern.slice(0, -1)) : pattern === type
+
+    it.each(REPORTED)('a file reported as %s can be picked', (type) => {
+      expect(types.some((p) => matches(p, type))).toBe(true)
+    })
   })
 
   it('keeps the plain extension list on a computer, a real Mac included', () => {

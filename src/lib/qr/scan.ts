@@ -6,6 +6,7 @@
  * functions.
  */
 import jsQR, { type QRCode } from 'jsqr'
+import { EMBEDDED } from '../embedded'
 
 /**
  * A 3×3 box blur of the picture's brightness, as grey RGBA. jsQR reads one
@@ -154,11 +155,18 @@ export function trackScale(rect: ScanRect, version: number): number {
   return Math.min(1, want / Math.max(rect.width, rect.height))
 }
 
-/** What to tell someone when the camera won't start. */
-export function cameraErrorMessage(err: unknown): string {
+/**
+ * What to tell someone when the camera won't start. `embedded`: in the crew
+ * app, where the switch is the app's own in the phone's settings; on the
+ * website it is the browser's setting for this site, and the browser's own in
+ * the phone's settings when the phone has stopped asking.
+ */
+export function cameraErrorMessage(err: unknown, embedded = EMBEDDED): string {
   const name = (err as { name?: string } | null)?.name ?? ''
   if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') {
-    return 'Camera access is off. Allow the camera for Carmanah Maps in the phone’s settings, then try again.'
+    return embedded
+      ? 'Camera access is off. Open the phone’s Settings, then Carmanah, and allow the camera. Then try again.'
+      : 'Camera access is off for this site. Tap the button beside the web address and allow the camera. If it is allowed there, allow the camera for the browser itself in the phone’s Settings. Then try again.'
   }
   if (name === 'NotFoundError' || name === 'OverconstrainedError' || name === 'DevicesNotFoundError') {
     return 'No camera found on this device.'

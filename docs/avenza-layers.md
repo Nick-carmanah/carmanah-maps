@@ -283,7 +283,7 @@ differ by platform (`src/lib/import-accept.ts`, `test/import-accept.test.ts`):
 | Platform | `accept` | Status |
 |---|---|---|
 | iPhone, iPad | the extension list + `application/octet-stream` | **Verified** in iOS Safari (simulator) |
-| Android | none | **Reasoned, needs a real-phone test** |
+| Android | `application/*,text/*` + the extension list | **Verified** in Chrome 133 (Android 16 emulator); crew app's web view reasoned |
 | Anything else | `.kml,.kmz,.gpx,.zip,.shp,.csv,.geojson,.json,.pdf` | As before |
 
 - **iPhone and iPad.** With only the extension list, every `.kml`, `.kmz`
@@ -292,12 +292,29 @@ differ by platform (`src/lib/import-accept.ts`, `test/import-accept.test.ts`):
   Adding `application/octet-stream` goes straight to Files and makes every
   file selectable. An iPad that asks for desktop sites says it is a Mac, so
   it is told apart by `navigator.maxTouchPoints > 1`.
-- **Android.** Not tested here (no Android SDK on the build machine). Both
-  Chrome and Capacitor's `BridgeWebChromeClient` turn the extensions into a
-  strict MIME filter, and a KML whose file provider reports another type
-  (`application/octet-stream`, `text/xml`) is then greyed out. Sending no
-  `accept` at all shows every file. To check on a real phone: a `.kml` and a
-  `.kmz` from Downloads, from Google Drive and from a messaging app.
+- **Android.** No `accept` at all (as before) made Chrome ask "Allow Chrome
+  to take pictures and record video?" before the picker every time: it
+  offers the camera as a source whenever `accept` is empty or names pictures
+  or video. Refused twice, Android stops asking, and Scan QR can then only
+  say the camera is off. Now: `application/*,text/*` and then the
+  extensions. No picture or video type, so no camera question. The broad
+  types are for a picker that filters by type, as Capacitor's
+  `BridgeWebChromeClient` does (the extensions become MIME types, unknown
+  ones are dropped): a KML whose provider reports `application/octet-stream`
+  or `text/xml` stays pickable. Chrome turns an extension Android has no type
+  for (`.gpx`, `.geojson`) into `application/octet-stream` and then filters
+  nothing. Checked on an Android 16 emulator in Chrome 133 with a page trying
+  each value: with none, the camera question; with this one, none, and all
+  of a `.kml`, `.kmz`, `.gpx`, `.geojson`, `.json`, `.csv`, `.zip`, `.shp`,
+  `.pdf`, a KML with no extension, one named `.xml` (`text/xml`) and one
+  named `.txt` could be picked from Downloads. Still to check on a real
+  phone and in the crew app: a `.kml` and a `.kmz` from Google Drive and
+  from a messaging app.
+- **The camera refused.** The scanner's message says where the switch is:
+  on the website, the button beside the web address (and the browser's own
+  camera permission in the phone's Settings, once the phone has stopped
+  asking); in the crew app, the phone's Settings under Carmanah
+  (`cameraErrorMessage`, src/lib/qr/scan.ts).
 - Not yet verified on a real iPhone, or inside the Capacitor app on either
   platform.
 

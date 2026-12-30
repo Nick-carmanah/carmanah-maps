@@ -203,13 +203,27 @@ describe('looking for a code in the whole picture', () => {
 
 describe('camera errors', () => {
   it('says what to do', () => {
-    expect(cameraErrorMessage({ name: 'NotAllowedError' })).toMatch(/Allow the camera/)
+    expect(cameraErrorMessage({ name: 'NotAllowedError' })).toMatch(/allow the camera/)
     expect(cameraErrorMessage({ name: 'NotFoundError' })).toMatch(/No camera/)
     expect(cameraErrorMessage({ name: 'NotReadableError' })).toMatch(/busy/)
     expect(cameraErrorMessage({ name: 'NoCameraApi' })).toMatch(/can’t use the camera/)
     expect(cameraErrorMessage({ name: 'ScanStopped' })).toMatch(/stopped unexpectedly/)
     expect(cameraErrorMessage(new Error('odd'))).toMatch(/Camera unavailable/)
     expect(cameraErrorMessage(null)).toMatch(/Camera unavailable/)
+  })
+
+  it('camera refused: on the website, the browser’s setting for the site (then the browser’s own); in the crew app, the phone’s Settings', () => {
+    for (const name of ['NotAllowedError', 'SecurityError', 'PermissionDeniedError']) {
+      const site = cameraErrorMessage({ name }, false)
+      expect(site, name).toMatch(/^Camera access is off for this site\. Tap the button beside the web address and allow the camera\./)
+      expect(site, name).toMatch(/for the browser itself in the phone’s Settings/)
+      expect(site, name).not.toMatch(/Carmanah/)
+      const app = cameraErrorMessage({ name }, true)
+      expect(app, name).toMatch(/^Camera access is off\. Open the phone’s Settings, then Carmanah, and allow the camera\./)
+      expect(app, name).not.toMatch(/web address|browser|site/)
+    }
+    // The website build is not the crew app's.
+    expect(cameraErrorMessage({ name: 'NotAllowedError' })).toBe(cameraErrorMessage({ name: 'NotAllowedError' }, false))
   })
 })
 
