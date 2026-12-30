@@ -142,13 +142,17 @@ this is: the commit it was built from and that commit's date, e.g.
   so a state MapLibre may add or rename later can't keep the note from
   being said. A tile it let go of and asks for again hasn't answered,
   whatever happened to it before. Once another of the view's tiles has
-  failed, a tile on its way for 20 s (counted from when it was asked for
-  this time) no longer holds the note back: network tiles fail at the 8 s
-  limit, but a read from a saved area waits on the phone's storage with
-  none. "No map" means an own tile in view has failed (at any zoom) and
-  nothing is drawn: a tile drawn for one zoom stays a map when the same
-  server tile, asked for another, fails (past zoom 14, the one for 14
-  under the one for 15).
+  failed, a tile on its way for 20 s (counted from when it was first seen
+  on its way; each tile MapLibre asks for afresh is a new one to it, so
+  one let go of and asked for again starts afresh) no longer holds the
+  note back: network tiles fail at the 8 s limit, but a read from a saved
+  area waits on the phone's storage with none. "No map" means an own tile
+  in view has failed (at any zoom) and nothing is drawn. MapLibre also
+  draws a tile it is loading again (`expired`, `reloading`), even a
+  failed one with nothing in it, so a drawn tile counts as a map when it
+  is `loaded` or was heard to load (its `sourcedata` event): past zoom
+  14, the one drawn for 14 stays a map when the same server tile fails
+  for 15, and through Try again or its cache time running out.
   MapLibre takes up a new view's tiles as it next draws, a frame after a
   move without animation has ended (Locate following, closing Go to after
   a preview, any move with Reduce Motion), so its list at `moveend` is
