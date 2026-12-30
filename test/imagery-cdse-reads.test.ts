@@ -243,8 +243,11 @@ describe('a Copernicus band file is read with each request signed in its headers
     await Promise.all([1, 2].map((i) => read(band('slow'), { Range: `bytes=${i}-${i + 9}` }).then(() => answeredAt.push(Date.now()))))
     expect(signed).toHaveLength(2)
     for (const s of signed) expect(Math.abs(s.date - s.at)).toBeLessThan(20)
-    expect(signed[1].date).toBeGreaterThanOrEqual(answeredAt[0] - 5)
+    // Signed once the first was answered (the server takes 60 ms): the slot is given back just before the
+    // caller hears of the answer, so this is measured from the first signature, not from the caller.
+    expect(signed[1].date - signed[0].date).toBeGreaterThanOrEqual(55)
     expect(signed[1].date - askedAt).toBeGreaterThanOrEqual(55)
+    expect(answeredAt).toHaveLength(2)
     // A request retried is signed again, each time with the time of that try: 100 ms, then 200 ms later.
     signed.length = 0
     await read(band('busy'), { Range: 'bytes=0-9' })

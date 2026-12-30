@@ -264,9 +264,10 @@ The pack tools upload with a key that can only touch this one bucket.
 3. **Token name:** `carmanah-maps upload (Nick's Mac)`.
 4. **Permissions:** **Object Read & Write**.
 5. **Specify bucket(s):** **Apply to specific buckets only** → `carmanah-maps`.
-6. **TTL:** **Forever**, or a year with a reminder set. A key that never
-   lapses has to be deleted by hand if it leaks (§7); a year's key stops
-   uploads from this Mac the day it lapses.
+6. **TTL:** **Forever**, or a year with a reminder set. Either has to be
+   deleted by hand if it leaks (§7). The difference: a Forever key never
+   stops working by itself; a year's key stops uploads from this Mac the
+   day it lapses.
 7. **Create Account API Token**.
 8. The next page shows an **Access Key ID**, a **Secret Access Key** and the
    **S3 endpoint** `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`. The secret
@@ -453,10 +454,14 @@ there be more than one: the dry run shows each). A bucket with no
 base map and terrain stops it before anything is uploaded: imagery is never
 put into a new catalog. The build's `samples/bucket/catalog.json` is never
 uploaded. `--remove imagery/<product>/<area>/<period>.pmtiles` takes an
-entry back out the same way (a dry run first; `--publish` to do it). R2,
-through rclone, can't write a file only if it is unchanged, so a write in
-the second or two between the last read and the write isn't seen: run one
-publish at a time.
+entry back out the same way (a dry run first; `--publish` to do it).
+**Never start a second publish until the first has ended:** R2, through
+rclone, can't write anything only if nothing else has meanwhile. An upload
+checks the name is free when it begins and then sends the whole file, so
+another build of the same period published meanwhile can have its file
+replaced by this one's under the same name (the publish then stops and
+says what to check), and a `catalog.json` written in the second or two
+before this one's write isn't seen.
 
 Then check it from outside (§5):
 
@@ -551,9 +556,10 @@ A key of its own, so it can be cancelled without touching the Mac's.
 3. **Token name:** `carmanah-maps daily fire data (GitHub)`.
 4. **Permissions:** **Object Read & Write**.
 5. **Specify bucket(s):** **Apply to specific buckets only** → `carmanah-maps`.
-6. **TTL:** **Forever**, or a year with a reminder set. A key that never
-   lapses has to be deleted by hand if it leaks (§9.7); a year's key stops
-   the daily fire data the day it lapses.
+6. **TTL:** **Forever**, or a year with a reminder set. Either has to be
+   deleted by hand if it leaks (§9.7). The difference: a Forever key never
+   stops working by itself; a year's key stops the daily fire data the day
+   it lapses.
 7. **Create Account API Token**. Keep the page open: it shows the **Access
    Key ID**, the **Secret Access Key** (once only) and the **S3 endpoint**.
 

@@ -38,7 +38,7 @@ const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** What a publish that stopped once its file was up says to do next. */
 const PUBLISH_NEXT =
-  /Look at the dry run \(the same command without --publish\) before anything else\. If it ends "catalog\.json already lists it so: it is not changed\.", the publish is done \(its "before" is this build's entry, bytes and all, not only its name\)\. If it shows none, or the entry your first dry run showed there, run the same command again: the file is skipped, and the entry goes in\. If it shows an entry for another build that your first dry run didn't show, another publish wrote catalog\.json meanwhile: don't run this again until you have decided which build should be listed, since a run would replace that entry\.$/
+  /Look at the dry run \(the same command without --publish\) before anything else\. If it shows "catalog\.json already lists it so: it is not changed\.", the publish is done \(this build's entry, bytes and all, and its file there\)\. If it shows none, or the entry your first dry run showed there, run the same command again: the file is skipped, and the entry goes in\. If it shows an entry for another build that your first dry run didn't show, another publish wrote catalog\.json meanwhile: don't run this again until you have decided which build should be listed, since a run would replace that entry\.$/
 /** What a removal whose write or read-back went wrong says to do next. */
 const REMOVE_NEXT =
   /Run the same --remove command again: if it says there is nothing to take out, the entry is gone and nothing more is needed; otherwise it takes it out\.$/
@@ -384,13 +384,34 @@ describe('a publish', () => {
     expect(catalogOf(b).sources.imagery).toEqual([m.entry, YUKON])
   })
 
+  it('"already lists it so" only when the entry is this build’s and its file is there; a missing file is said', () => {
+    const m = made()
+    const LISTED_SO = 'catalog.json already lists it so: it is not changed.'
+    // This build's entry listed, its file gone: not done.
+    let b = bucket(live([{ ...m.entry }, YUKON]))
+    let dry = cli([m.file, '--to', b])
+    expect(dry.status).toBe(0)
+    expect(dry.stdout).toContain(`File:  upload ${KEY}`)
+    expect(dry.stdout).not.toContain(LISTED_SO)
+    expect(dry.stdout).toContain('catalog.json already lists it so, but its file is not there: phones have no file until the publish puts it back.')
+    // Another build's entry in the slot (the quarter before), its file there or not: not "listed so" either.
+    rmSync(b, { recursive: true })
+    b = bucket(live([PREVIOUS, YUKON]))
+    dry = cli([m.file, '--to', b])
+    expect(dry.stdout).not.toMatch(/already lists it so/)
+    expect(dry.stdout).toContain('Nothing else in catalog.json changes, apart from "updated".')
+    // Published, file and entry: done.
+    expect(cli([m.file, '--publish', '--to', b]).status).toBe(0)
+    expect(cli([m.file, '--to', b]).stdout).toContain(LISTED_SO)
+  }, CLI_RUNS_TIMEOUT)
+
   it('run again once published: the file is skipped and catalog.json isn’t written', () => {
     const m = made()
     const b = bucket(live())
     expect(cli([m.file, '--publish', '--to', b]).status).toBe(0)
     const before = snapshot(b)
     const dry = cli([m.file, '--to', b])
-    expect(dry.stdout).toContain(`${KEY} is already there at this file's size: skipped`)
+    expect(dry.stdout).toContain(`${KEY} is already there at this file's size (${m.entry.bytes} bytes): skipped`)
     expect(dry.stdout).toContain('catalog.json already lists it so: it is not changed.')
     const r = cli([m.file, '--publish', '--to', b])
     expect(r.status).toBe(0)
@@ -466,7 +487,7 @@ describe('refusals: nothing is uploaded, and catalog.json stays as it was', () =
         `^${esc(KEY)} is in .* at 28 bytes, not this file's \\d+, and a file there is never replaced\\. catalog\\.json doesn't list it\\. ` +
           `It is either a broken or unfinished upload, or an earlier build whose entry a newer one replaced, kept on purpose \\(app builds made while it was listed have its address built in\\)\\. ` +
           // With --to, the folder the run used, never the real bucket.
-          `Only if it was never published and no app build in use points at it \\(VITE_SATELLITE_PMTILES_URL\\), delete ${esc(join(b, KEY))} and run this again\\. ` +
+          `Only if it was never published, no app build in use points at it \\(VITE_SATELLITE_PMTILES_URL\\) and no other publish is running \\(its file may be up and not yet listed\\), delete ${esc(join(b, KEY))} and run this again\\. ` +
           `Otherwise leave it, and ${REVISE} Nothing was published\\.$`,
         'm',
       ),
@@ -532,6 +553,23 @@ describe('refusals: nothing is uploaded, and catalog.json stays as it was', () =
     }
     expect(outputKey({ source: 'cdse', area: 'bc', quarter: '2026-Q3', revision: readBuildArgs([], '/repo').revision }).key).toBe(KEY)
     for (const bad of ['1', '100', 'x', '']) expect(() => readBuildArgs(['--revision', bad], '/repo'), bad).toThrow(/--revision is a whole number from 2 to 99/)
+    // Every default, as the build has always had them (a resumed build must name and find its work as before).
+    expect({ ...readBuildArgs([], '/repo') }).toEqual({
+      source: 'cdse',
+      area: 'bc',
+      quarter: 'latest',
+      'fill-quarters': '1',
+      dates: '2026-07-01T00:00:00Z/2026-09-30T23:59:59Z',
+      'max-cloud': '5',
+      'max-zoom': '13',
+      format: 'webp',
+      quality: '80',
+      out: join('/repo', 'samples/bucket'),
+      'cache-mb': '1500',
+      resume: false,
+      estimate: false,
+      'tile-kb': '10',
+    })
     // build-satellite.ts takes its arguments and its file's name from these two, --revision passed on: nothing else names the file.
     const build = readFileSync(join(ROOT, 'scripts/imagery/build-satellite.ts'), 'utf8')
     expect(build).toMatch(/const args = readBuildArgs\(process\.argv\.slice\(2\), REPO\)/)
@@ -604,6 +642,37 @@ describe('refusals after the upload: catalog.json stays as it was', () => {
       expect(said, what).not.toMatch(/Delete it|delete it \(|broken upload, never published|--remove/)
       expect(readFileSync(join(b, 'catalog.json')).equals(before), what).toBe(true)
     }
+  })
+
+  it('the other build lands and is listed while this one uploads, and this upload replaces its bytes: it says so, what to check, and never to run again', async () => {
+    const mine = made({ out: 'mine' })
+    const theirs = made({ out: 'theirs', credit: `${CREDIT} (another build of the same quarter)` })
+    const build = await checkBuild(mine.file)
+    const b = bucket(live())
+    const plan = planImagery(localTarget(b), build)
+    expect(plan.there).toBeNull()
+    // As rclone copyto does: the name was free when it began; the other's file and entry land; then this upload's bytes go over it.
+    const overlap = withPut(b, (file, key) => {
+      mkdirSync(dirname(join(b, key)), { recursive: true })
+      writeFileSync(join(b, key), readFileSync(theirs.file))
+      writeFileSync(join(b, 'catalog.json'), asWritten(live([YUKON, theirs.entry])))
+      writeFileSync(join(b, key), readFileSync(file))
+    })
+    const said = errorOf(() => publishImagery(overlap, build, plan))
+    expect(said).toBe(
+      `catalog.json in ${b} now lists ${KEY} for another build (${theirs.entry.bytes} bytes), published while this one was uploading under the same name. ` +
+        `This upload may have replaced that build's file: the name was free when it began, and an upload doesn't stop for a file that lands meanwhile. ` +
+        `catalog.json was not changed by this run. Don't run this again. Check: the dry run (the same command without --publish) shows the size of the file at ${KEY}; ` +
+        `if it isn't the ${theirs.entry.bytes} bytes catalog.json lists, that entry no longer matches its file and phones would read this build's bytes as that build. ` +
+        `Then take the entry out (node scripts/imagery/publish.ts --remove ${KEY} --to ${b}, a dry run first, then the same with --publish) and publish one of the two builds again under a new name ` +
+        `(--revision): this name has been served with two files. Never start a second publish until the first has ended.`,
+    )
+    // As it says: the bucket lists theirs and holds this build's bytes; the dry run shows the size.
+    expect(catalogOf(b).sources.imagery).toEqual([YUKON, theirs.entry])
+    expect(statSync(join(b, KEY)).size).toBe(mine.entry.bytes)
+    const dry = cli([mine.file, '--to', b]).stdout
+    expect(dry).toContain(`File:  ${KEY} is already there at this file's size (${mine.entry.bytes} bytes): skipped`)
+    expect(dry).toMatch(new RegExp(` {4}before:\\n[^]*"bytes": ${theirs.entry.bytes},[^]* {4}after:`))
   })
 
   it('two builds of one period published at overlapping times: the other is listed while this one uploads; this one never says to delete the live file', async () => {
@@ -710,7 +779,7 @@ describe('failures while looking, writing or reading back: it says what may have
       },
     })
     expect(() => publishImagery(afterUpload, build)).toThrow(
-      new RegExp(`^Couldn't see whether ${esc(KEY)} is in .* after the upload \\(made-up failure\\)\\. catalog\\.json was not changed\\. Run it again\\.$`),
+      new RegExp(`^Couldn't see whether ${esc(KEY)} is in .* after the upload \\(made-up failure\\)\\. catalog\\.json was not changed\\. Run the dry run \\(the same command without --publish\\) before anything else`),
     )
     expect(readFileSync(join(b, 'catalog.json'), 'utf8')).toBe(asWritten(live()))
     publishImagery(localTarget(b), build)
@@ -895,6 +964,31 @@ describe('against the bucket, through rclone (the stand-in), as the owner runs i
       STANDIN_FAIL: '',
       TMPDIR: mkdtempSync(join(dir, 'tmp-')),
     }
+  })
+
+  it('after a publish it suggests the check from outside; after a removal it doesn’t (the file is no longer listed), and says never to reuse the name', () => {
+    const m = made()
+    const published = cli([m.file, '--publish'], env)
+    expect(published.status).toBe(0)
+    expect(published.stdout).toContain(`npm run packs:check -- <the bucket's public address> --key ${KEY}`)
+    const removed = cli(['--remove', KEY, '--publish'], env)
+    expect(removed.status).toBe(0)
+    expect(removed.stdout).not.toContain('packs:check')
+    expect(removed.stdout).toContain(
+      'Never publish another build under this name, even once the file is deleted: phones and caches may keep the old one as unchanging for a year. ' +
+        'A fixed build goes up under a new name (build-satellite.ts --revision).',
+    )
+  })
+
+  it('another build listed under this name during the upload, through rclone: the advice names the bucket, no --to', () => {
+    const m = made()
+    const meanwhile = join(dir, 'meanwhile-catalog.json')
+    writeFileSync(meanwhile, asWritten(live([YUKON, { ...m.entry, bytes: 999 }])))
+    const r = cli([m.file, '--publish'], { ...env, STANDIN_MEANWHILE: meanwhile })
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain(`catalog.json in ${WHERE} now lists ${KEY} for another build (999 bytes), published while this one was uploading under the same name.`)
+    expect(r.stderr).toContain(`(node scripts/imagery/publish.ts --remove ${KEY}, a dry run first, then the same with --publish)`)
+    expect(r.stderr).not.toContain('--to')
   })
 
   it('a dry run only reads; then --publish uploads the file, then the catalog, and never the build’s own catalog.json', () => {
