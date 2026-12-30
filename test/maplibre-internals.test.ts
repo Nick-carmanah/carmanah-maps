@@ -148,4 +148,53 @@ describe('the installed MapLibre', () => {
     // A move marked as its own, or any zoom, doesn't stop following; a pan by hand does, and says so.
     expect(gc).toMatch(/if \(!event\.geolocateSource && this\._watchState === 'ACTIVE_LOCK' && !fromResize && !this\._map\.isZooming\(\)\) \{[\s\S]{0,600}?this\.fire\(new symbol_layout\.Event\('trackuserlocationend'\)\)/)
   })
+
+  it('is 5.24: map/ground-under-crosshair.ts reaches into its camera and is made for it alone (on an update, check MapLibre’s own 3D, upstream #8543 and #8514, and take that out rather than widen it)', () => {
+    const { version } = JSON.parse(readFileSync(join(DIST, '..', 'package.json'), 'utf8')) as { version: string }
+    expect(version, 'keepCrosshairOnGround does nothing on another MapLibre: see its comment').toMatch(/^5\.24\./)
+    expect(classBody('Map')).toMatch(/get version\(\) \{\s*return version(\$1)?;/)
+  })
+
+  it('in 3D its animated moves set each frame from the camera state asked for, ease to the place asked for, and leave the height frozen when they end (what map/ground-under-crosshair.ts makes up for: upstream #8543, #8514)', () => {
+    const camera = classBody('Camera')
+    // easeTo and flyTo: the frame's height is worked out on `transform`, then the frame is set from the state asked for…
+    const frame = /if \(this\.terrain && !options\.freezeElevation\)\s*this\._updateElevation\(k\);\s*this\._applyUpdatedTransform\(tr\);/g
+    expect(camera.match(frame)).toHaveLength(2)
+    expect(camera).toMatch(/_applyUpdatedTransform\(tr\) \{[\s\S]*?this\.transform\.apply\(finalTransform, false\);/)
+    expect(camera).toMatch(/_getTransformForUpdate\(\) \{[\s\S]{0,200}?this\._requestedCameraState \|\| \(this\._requestedCameraState = this\.transform\.clone\(\)\);/)
+    expect(camera).toMatch(/this\.on\('moveend', \(\) => \{\s*delete this\._requestedCameraState;/)
+    expect(camera).toMatch(/_updateElevation\(k\) \{[\s\S]{0,1200}?this\.transform\.setElevation\(/)
+    expect(camera).toMatch(/_updateElevation\(k\) \{[\s\S]{0,400}?this\.transform\.setMinElevationForCurrentTile\(/)
+    // …the requested state takes the height by these two setters (copied into it each frame)…
+    const transform = classBody('MercatorTransform')
+    for (const setter of ['setElevation(elevation)', 'setMinElevationForCurrentTile(elevation)']) expect(transform).toContain(`\n    ${setter} {`)
+    // …easeTo eases to the ground of the place its helper names, the place asked for…
+    expect(camera).toMatch(/const easeHandler = this\.cameraHelper\.handleEaseTo\(tr, \{\s*bearing,\s*pitch,\s*roll,\s*padding,\s*around,\s*aroundPoint,\s*offsetAsPoint,\s*offset: options\.offset,\s*zoom: options\.zoom,\s*center: options\.center,\s*\}\);/)
+    expect(camera).toMatch(/this\._prepareElevation\(easeHandler\.elevationCenter\);/)
+    const helper = classBody('MercatorCameraHelper')
+    expect(helper).toMatch(/handleEaseTo\(tr, options\) \{[\s\S]{0,4000}?elevationCenter: center,/)
+    // …and where its middle will end is worked out from the transform as upstream does.
+    for (const part of ['clone()', 'setLocationAtPoint(lnglat, point)', 'screenPointToLocation(p, terrain)', 'setZoom(zoom)', 'setRoll(roll)', 'setPitch(pitch)', 'setBearing(bearing)', 'setPadding(padding)']) {
+      expect(transform, part).toContain(`\n    ${part} {`)
+    }
+    expect(transform).toMatch(/get centerPoint\(\) \{/)
+    expect(transform).toMatch(/this\.applyConstrain = \(lngLat, zoom\) => \{/)
+    // Each style load makes a new camera helper, and says so ('projectiontransition').
+    expect(classBody('Style')).toMatch(/this\.map\.migrateProjection\(projectionObjects\.transform, projectionObjects\.cameraHelper\);/)
+    expect(camera).toMatch(/migrateProjection\(newTransform, newCameraHelper\) \{[\s\S]{0,200}?this\.cameraHelper = newCameraHelper;/)
+    expect(classBody('Map')).toMatch(/migrateProjection\(newTransform, newCameraHelper\) \{[\s\S]{0,300}?this\.fire\(new symbol_layout\.Event\('projectiontransition', \{\s*newProjection: this\.style\.projection\.name,/)
+    // The height is frozen for the move, and let go only by a move made with freezeElevation (a finger's fling).
+    expect(camera).toMatch(/_prepareElevation\(center\) \{[\s\S]{0,300}?this\._elevationFreeze = true;/)
+    expect(camera.match(/if \(this\.terrain && options\.freezeElevation\)\s*this\._finalizeElevation\(\);/g)).toHaveLength(2)
+    // While it is not frozen, each frame puts the middle on the ground, from the terrain there.
+    expect(classBody('Map')).toMatch(/if \(!this\._elevationFreeze && this\._centerClampedToGround\) \{\s*this\.transform\.setElevation\(this\.terrain\.getElevationForLngLatZoom\(this\.transform\.center, this\.transform\.tileZoom\)\);/)
+    // A finger on the map freezes it and lets it go, the middle put on the ground under the crosshair.
+    expect(classBody('HandlerManager')).toMatch(/this\._map\._elevationFreeze = false;\s*this\._terrainMovement = false;/)
+    // crosshairGround reads the terrain tiles on screen and their heights as the pick of a point does.
+    expect(types).toMatch(/getRenderableTiles\(\): Tile\[\];/)
+    expect(types).toMatch(/getElevation\(tileID: OverscaledTileID, x: number, y: number, extent\?: number\): number;/)
+    expect(types).toMatch(/getCameraLngLat\(\): LngLat;/)
+    expect(types).toMatch(/getCameraAltitude\(\): number;/)
+    expect(classBody('Terrain')).toMatch(/this\.getElevation\(tile\.tileID, x, y, coordsSize\)/)
+  })
 })

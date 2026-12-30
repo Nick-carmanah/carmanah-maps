@@ -9,7 +9,17 @@ workflows, built to pair with the Carmanah Wildfire crew platform
 - **Map engine** — MapLibre GL JS with an OpenStreetMap-style vector basemap
   (OpenFreeMap "Liberty", recoloured to match the standard OSM map) under
   terrain hillshade, full **3D terrain** toggle (mountain icon) using AWS open
-  elevation tiles.
+  elevation tiles. In 3D the coordinate readout, Mark and everything done at
+  the crosshair are the ground drawn under it, and Go to and Locate end with
+  the place under the crosshair once its terrain has come. At the 3D tilt
+  nearer ground can hide the place (a ridge in front, or a slope falling away
+  steeper than about 28°): the camera still looks at it, but the crosshair is
+  drawn on the ground in front, and the readout and Mark give that ground,
+  not the typed position (Go to's ring is drawn faded at the crosshair, behind
+  it). A place with no terrain (no signal, not saved) is drawn flat, and the
+  readout is still the point under the crosshair
+  (`src/map/ground-under-crosshair.ts`;
+  [before and after](docs/phone-ui/3d-crosshair-ground.jpg)).
 - **KML / KMZ import** — "Import KML" button or drag-and-drop. Styles (colors,
   line widths) carry over from the KML. Tap any feature for its name/description.
 - **Fire QR codes** — "Scan fire QR" opens the camera; scanning a fire's QR code

@@ -36,6 +36,7 @@ import { closeLayers, useBackLayer, useLayerOpens } from './useBackLayer'
 import { useNow } from './useGpsFix'
 import { useUnitSettings } from './useUnitSettings'
 import { lowerFirst, plainError } from '../lib/plain-errors'
+import { crosshairGround } from '../map/ground-under-crosshair'
 
 export interface MarkDeps {
   map: MlMap | null
@@ -105,8 +106,7 @@ function showItsLayer(d: MarkDeps, layerId: string) {
 const convention = () => (conventionActive() ? buildConventionName : undefined)
 
 function crosshairNow(map: MlMap | null): Position | null {
-  const c = map?.getCenter()
-  return c ? [c.lng, c.lat] : null
+  return map ? crosshairGround(map) : null
 }
 
 /** Where a pin marked this instant would go. */

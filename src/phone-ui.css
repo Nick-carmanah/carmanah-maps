@@ -534,6 +534,19 @@
   padding: 8px 10px;
 }
 
+/* On its side, the map is short and the buttons wrap into two or three
+   columns that reach up beside the banner: it ends 8 px short of them all
+   (MapButtons.tsx sets the room the columns take, --map-rail-room, and only
+   where that costs the banners nothing they hold: src/lib/rail-room.ts; the
+   notch stays in env()). Upright, a second column is short, at the foot of
+   the map, and the banner keeps the width it has always had. (Wider than
+   480 px: a phone upright with its keyboard up can be wider than tall.) */
+@media (orientation: landscape) and (min-width: 480px) {
+  .app .track-chip {
+    right: calc(var(--map-rail-room, 72px) + env(safe-area-inset-right));
+  }
+}
+
 .track-chip .readout {
   display: block;
   font-size: 15px;
