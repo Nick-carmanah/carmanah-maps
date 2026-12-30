@@ -65,7 +65,7 @@ import { fixFromPosition, noteFix, retryPosition } from '../lib/position'
 import { LOCATION_HELP_LAYER, locateCanTurnOn, showBounds, stopFollowing, watchLocate, type LocateState } from './locate'
 import { GoToView } from './go-to-view'
 import { keepMapFilled } from './map-size'
-import { crosshairGround, keepCrosshairOnGround } from './ground-under-crosshair'
+import { crosshairGround, keepCrosshairOnGround, watchCrosshair } from './ground-under-crosshair'
 import { formatMB } from '../lib/packs/format'
 
 /** Where a small area comes from when there's no hosted pack for it. */
@@ -535,21 +535,9 @@ export default function MapView({
     // Center readout for the coordinate bar: throttled while moving, then
     // exact once the map stops — the last throttled update can trail the
     // final position by metres, and crews read locations off the crosshair.
-    // In 3D, the ground drawn under the crosshair (ground-under-crosshair.ts).
-    const updateCenter = () => {
-      const c = crosshairGround(map)
-      setCenter((was) => (was[0] === c[0] && was[1] === c[1] ? was : c))
-    }
-    let lastCenterUpdate = 0
-    map.on('move', () => {
-      const now = performance.now()
-      if (now - lastCenterUpdate < 150) return
-      lastCenterUpdate = now
-      updateCenter()
-    })
-    map.on('moveend', updateCenter)
-    // Terrain arriving can change what the crosshair is over without moving the map.
-    map.on('idle', updateCenter)
+    // In 3D, the ground drawn under the crosshair, again as each frame is
+    // drawn at rest (ground-under-crosshair.ts).
+    const stopReadout = watchCrosshair(map, setCenter)
     // …and kept, so a reload opens here (once it has settled, and when the page is hidden).
     const stopKeepingPlace = keepMapPlace(map)
     // In 3D, the readout and all that is done at the crosshair are the ground drawn under it.
@@ -640,6 +628,7 @@ export default function MapView({
       for (const control of [credits, scale, compass, geolocate]) control.onRemove()
       geolocateRef.current = null
       stopKeepingPlace()
+      stopReadout()
       stopGround()
       stopFilling()
       map.remove()
@@ -876,7 +865,8 @@ export default function MapView({
                 <button className="btn" onClick={onCancelPin}>
                   Cancel
                 </button>
-                <button className="btn primary" onClick={() => onDropPin(center)}>
+                {/* Where the crosshair is now: the readout can be a frame behind (ground-under-crosshair.ts). */}
+                <button className="btn primary" onClick={() => onDropPin(mapRef.current ? crosshairGround(mapRef.current) : center)}>
                   Pin at the crosshair
                 </button>
               </div>
