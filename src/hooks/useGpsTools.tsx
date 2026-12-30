@@ -12,6 +12,7 @@ import { getUnitSettings } from '../lib/units'
 import { writeBatch } from '../lib/store'
 import { useBackLayer } from './useBackLayer'
 import { lowerFirst, plainError } from '../lib/plain-errors'
+import { crosshairGround } from '../map/ground-under-crosshair'
 
 export interface ToolEntry {
   icon: string
@@ -97,9 +98,8 @@ export function useGpsTools(deps: GpsToolsDeps): { tools: ToolEntry[]; view: Rea
       icon: '🌐',
       label: 'View crosshair in Google Maps',
       action: () => {
-        const c = deps.map?.getCenter()
-        if (!c) return
-        const at: Position = [c.lng, c.lat]
+        if (!deps.map) return
+        const at: Position = crosshairGround(deps.map)
         if (openInGoogleMaps(at) === 'offline') {
           deps.notify(
             `Google Maps needs signal. Crosshair: ${formatCoord(at, getUnitSettings().coords)}`,
