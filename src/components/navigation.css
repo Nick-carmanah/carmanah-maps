@@ -124,16 +124,11 @@
 }
 
 /* On its side: clear of every column of the map's buttons, as the recording
-   banner is (phone-ui.css), but never narrower than what it holds: with no
-   signal and no saved map, the "No map saved here" card makes the map so short
-   that the buttons take five columns, and the distance would slide under End.
-   There the panel keeps the width its figures, End and route buttons need
-   (225 to 280 px), and lies over the nearest column instead. On its side that
-   is always less than the width it had before (from 416 px). */
+   banner is (phone-ui.css), where that costs it nothing it holds (MapButtons.tsx
+   leaves the room unset otherwise: src/lib/rail-room.ts). */
 @media (orientation: landscape) and (min-width: 480px) {
   .nav-panel {
     right: calc(var(--map-rail-room, 72px) + env(safe-area-inset-right));
-    min-width: min-content;
   }
 }
 

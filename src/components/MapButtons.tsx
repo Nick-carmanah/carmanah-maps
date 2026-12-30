@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref 
 import type { Map as MlMap } from 'maplibre-gl'
 import { locateHadFix, type LocateState } from '../map/locate'
 import { NOTE_KEEPS_OFF, noteMayShow, wordsSpill } from '../lib/map-note'
+import { BANNERS, bannerShape, roomFits } from '../lib/rail-room'
 import { LayersIcon, LocateIcon, MinusIcon, PlusIcon, TerrainIcon } from './icons'
 
 const LOCATE_LABEL: Record<LocateState, string> = {
@@ -119,12 +120,16 @@ export default function MapButtons({
   // The right-hand buttons wrapped into more columns: what is between the
   // columns keeps clear of them, however many there are (a short map, on its
   // side with a note under it, takes three). (A container query would need iOS 16.)
-  // So do the banners that hang from the top of the map, the recording banner
+  // So may the banners that hang from the top of the map, the recording banner
   // and the navigation panel, which are not inside this, with the phone on its
   // side: the room the columns take (their width, the 8 px beside the edge and
   // 8 px before the banner; not the notch, which the CSS adds, so turning the
-  // phone round needs no new measure) is set on the root (--map-rail-room), as
-  // the navigation panel sets its foot (NavPanel.tsx); one column leaves it unset.
+  // phone round needs no new measure) is set on each banner (--map-rail-room,
+  // which its CSS reads on its side), and only where it costs that banner
+  // nothing it holds (src/lib/rail-room.ts): each time the columns, a banner or
+  // what is in one change, each is weighed with and without the room, in the
+  // next frame (set from a ResizeObserver, the banners' own observers would
+  // miss the change that frame). One column leaves it unset.
   const rightRef = useRef<HTMLDivElement>(null)
   const [columns, setColumns] = useState(1)
   const wrapped = columns > 1
@@ -132,21 +137,50 @@ export default function MapButtons({
     const rail = rightRef.current
     if (!rail) return
     const root = rail.ownerDocument.documentElement
+    const page = rail.closest('.app') ?? rail.ownerDocument.body
+    let room = ''
+    let frame = 0
+    const banners = () => [...page.querySelectorAll<HTMLElement>(BANNERS)]
+    const settle = () => {
+      frame = 0
+      for (const banner of banners()) {
+        banner.style.removeProperty('--map-rail-room')
+        if (!room || banner.offsetWidth === 0) continue
+        const without = bannerShape(banner)
+        banner.style.setProperty('--map-rail-room', room)
+        if (!roomFits(without, bannerShape(banner))) banner.style.removeProperty('--map-rail-room')
+      }
+    }
+    const later = () => {
+      if (!frame) frame = requestAnimationFrame(settle)
+    }
     const watcher = new ResizeObserver(() => {
       const shown = [...rail.children].filter((c): c is HTMLElement => (c as HTMLElement).offsetWidth > 0)
       const count = Math.max(1, new Set(shown.map((c) => c.offsetLeft)).size)
       setColumns(count)
-      if (count > 1) {
-        const boxes = shown.map((c) => c.getBoundingClientRect())
-        const span = Math.max(...boxes.map((b) => b.right)) - Math.min(...boxes.map((b) => b.left))
-        root.style.setProperty('--map-rail-room', `${Math.ceil(span + 16)}px`)
-      } else root.style.removeProperty('--map-rail-room')
+      const boxes = shown.map((c) => c.getBoundingClientRect())
+      const span = Math.max(...boxes.map((b) => b.right)) - Math.min(...boxes.map((b) => b.left))
+      room = count > 1 ? `${Math.ceil(span + 16)}px` : ''
+      later()
     })
     // The buttons too: one that comes or goes (the compass) can start or end a column.
     for (const el of [rail, ...rail.children]) watcher.observe(el)
+    // A banner came or went, or what is in one changed (a figure, a line, a button, its
+    // name); and the root's text size or look, which can make one wrap differently.
+    const inBanner = (node: Node) => !!(node instanceof Element ? node : node.parentElement)?.closest(BANNERS)
+    const holdsBanner = (node: Node) => node instanceof Element && (node.matches(BANNERS) || !!node.querySelector(BANNERS))
+    const changed = new MutationObserver((records) => {
+      if (records.some((r) => inBanner(r.target) || [...r.addedNodes, ...r.removedNodes].some(holdsBanner))) later()
+    })
+    changed.observe(page, { childList: true, subtree: true, characterData: true })
+    const rootChanged = new MutationObserver(later)
+    rootChanged.observe(root, { attributes: true, attributeFilter: ['style', 'class'] })
     return () => {
       watcher.disconnect()
-      root.style.removeProperty('--map-rail-room')
+      changed.disconnect()
+      rootChanged.disconnect()
+      cancelAnimationFrame(frame)
+      for (const banner of banners()) banner.style.removeProperty('--map-rail-room')
     }
   }, [])
 
