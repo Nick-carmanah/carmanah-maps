@@ -367,8 +367,13 @@ When the bucket exists, set the repository variable `PAGES_FEEDS` to
 
 `.github/workflows/daily-feeds.yml`: hourly and by hand, nothing else; reads
 the repository and nothing more (`permissions: contents: read`); actions
-pinned as the other workflows pin them; `npm ci --ignore-scripts`. The R2
-secrets reach rclone only, as its own environment variables, in one step;
+pinned as the other workflows pin them; `npm ci --ignore-scripts`. rclone
+is pinned too: the version the Mac uses, from rclone's GitHub release,
+checked against its published SHA-256 before it is installed (Ubuntu's own
+rclone, 1.60.1, made every upload log a failed first try against R2: it
+followed each upload with a HEAD naming the object's version id, which R2
+answers "501 NotImplemented"). So an `ERROR` line in the log is a real one.
+The R2 secrets reach rclone only, as its own environment variables, in one step;
 nothing prints them. The job never prints a URL (a publisher's key could be
 in one), and anything fetched that it prints is made one line with no
 GitHub workflow commands in it. It runs only once the repository variable
