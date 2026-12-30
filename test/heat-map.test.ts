@@ -16,7 +16,6 @@ import {
   ageStep,
   agoText,
   confidenceText,
-  detectionNotes,
   frpText,
   HEAT_CREDIT,
   HEAT_NOTE,
@@ -124,14 +123,6 @@ describe('one detection, in plain words', () => {
     expect(confidenceText('low')).toMatch(/may be something else/)
     expect(confidenceText(null)).toBe('Not given by this source')
     expect([frpText(57.6), frpText(4.44), frpText(null)]).toEqual(['58 MW', '4.4 MW', null])
-  })
-
-  it('writes the notes of a pin made from it: what, when, by which satellite, and that the fire is inside the square', () => {
-    const notes = detectionNotes(det({ t: Date.UTC(2026, 6, 20, 9, 48) }), 'nasa-firms', metres)
-    expect(notes).toContain('Satellite heat detection (NASA FIRMS), seen 2026-07-20 09:48 UTC by VIIRS on NOAA-20.')
-    expect(notes).toContain('Heat somewhere inside this square')
-    expect(notes).toContain('Confidence: nominal.')
-    expect(notes).toContain('Fire radiative power: 12 MW.')
   })
 })
 

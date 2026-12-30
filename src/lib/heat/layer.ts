@@ -121,18 +121,6 @@ export function frpText(frp: number | null): string | null {
   return `${frp < 10 ? frp.toFixed(1) : Math.round(frp)} MW`
 }
 
-/** What a pin made from a detection says in its notes. */
-export function detectionNotes(d: HeatDetection, source: HeatSourceId, distance: (m: number) => string): string {
-  const lines = [
-    `Satellite heat detection (${SOURCE_NAME[source]}), seen ${new Date(d.t).toISOString().slice(0, 16).replace('T', ' ')} UTC by ${satelliteText(d)}.`,
-    squareText(d, distance),
-    `Confidence: ${d.conf ?? 'not given'}.`,
-  ]
-  const frp = frpText(d.frp)
-  if (frp) lines.push(`Fire radiative power: ${frp}.`)
-  return lines.join('\n')
-}
-
 // ---- The source and its credit --------------------------------------------------------
 
 export const SOURCE_NAME: Record<HeatSourceId, string> = {

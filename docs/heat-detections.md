@@ -10,9 +10,11 @@ beside Live fires.
 |---|---|---|
 | ![The Heat detections row in Layers, its key and its note](heat-detections/layers-key.jpg) | ![Heat squares on the streets map](heat-detections/squares-up-close.jpg) | ![What a tapped detection says](heat-detections/tapped-detection.jpg) |
 
-The pictures are NASA's own public detections from 26 December 2026 on the
-streets map. The squares by the Peace River at Taylor sit on a gas plant:
-not every heat detection is a wildfire.
+The first two pictures are NASA's own public detections from 26 December
+2026 on the streets map. The squares by the Peace River at Taylor sit on a
+gas plant: not every heat detection is a wildfire. The third is a made-up
+detection on the streets map (29 December 2026), as the card is now, with
+nothing on it that saves.
 
 ## What a crew member sees
 
@@ -53,9 +55,8 @@ not every heat detection is a wildfire.
 - **Tap one**: when it was seen
   (local time and "x hours ago"), which satellite, how sure it is, how much
   heat, and one plain line: "Heat somewhere inside this square, about 380 m
-  by 590 m. The mark is the square's middle, not the fire." Navigate, Add to
-  route, and **Mark as a hotspot**, which saves a Hotspot pin of your own at
-  the square's middle with all of that in its notes, and opens it to change.
+  by 590 m. The mark is the square's middle, not the fire." Navigate and Add
+  to route.
   A tap within about 14 px of a mark counts, for gloves. It opens the mark
   unless something under the finger is itself something you aim at: one of
   your own lines (a saved track included) or an area's drawn edge, one of your
@@ -64,6 +65,13 @@ not every heat detection is a wildfire.
   One of your own lines beside the finger counts too (within 22 px of it),
   but never before a heat mark: with a mark and a line both beside the
   finger, the mark opens, as it did before lines had a reach.
+- **A heat square can't be turned into a hotspot.** Nothing on the card
+  saves a pin (Nick, 2026-12-29: in a front, a pin for every detection
+  would bury the map, and a square's middle can be a couple of hundred
+  metres from the heat, hours old). A crew member who finds the heat marks
+  it with **Mark → Hotspot**, where they stand. Hotspot pins made from a
+  square by an earlier version (it had a "Mark as a hotspot" button) stay
+  as they are: ordinary pins of their own, changed by nothing.
 - **Send this area as a map** prints the detections on the map as the screen
   shows them, with a line in the credits: "Heat detections: NASA FIRMS, as of
   … UTC. Each square is the satellite pixel that saw heat. Not for tactical
@@ -283,7 +291,7 @@ Shown in the map's corner while the layer is on, the way the others are
 | `src/hooks/useHeatDetections.ts` | The switch, the feed (`useFeed`, read only while the layer is on), the kept days put together, ↻, re-ageing as the clock moves. |
 | `src/map/heat-layers.ts` | The map's layers: marks, squares made only for what is in view, the credit on the sources. |
 | `src/map/tap-target.ts` | What a tap opens. Heat comes after the person's own pins, built-in pins and a fire's point, and before the person's own lines and areas, so a detection inside a drawn area opens. A fire's point now also wins over a drawn area, as a built-in pin does. A tap a finger's width off a heat mark opens it unless a line, an area's edge, a pin or a fire's point is under the finger (`pickTap`); one of the person's own lines a finger's width off counts too, but a heat mark beside the finger opens before it. |
-| `src/components/HeatLayerRow.tsx`, `HeatSheet.tsx`, `HeatDetections.css` | The row and key in Layers, and the card. |
+| `src/components/HeatLayerRow.tsx`, `HeatSheet.tsx`, `HeatDetections.css` | The row and key in Layers, and the card. The card saves nothing: `test/heat-sheet.test.ts` lists every button on it. |
 | `src/theme.css` | `--heat-h12`, `--heat-h24`, `--heat-d2`, `--heat-d5`, `--heat-edge`, `--heat-halo`: the same in both looks, since the map under them doesn't change. test/theme.test.ts checks each mark shows over satellite, streets, forest and a white GeoPDF. |
 
 ### The file
