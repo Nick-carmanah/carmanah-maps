@@ -1551,16 +1551,16 @@ describe('#81 narrowed: a tree below a non-tree newest version, outside the clea
 
 /**
  * What main's page code does in each case, recorded by running these same cases on it (d90b4ac); the three “queued” rows
- * recorded again on main 3012db0 with the stand-in under §16.9 item 6's changed term and §16.4's (V2, still held on the
- * phone, is cancelled there and answered removed, while the tree V1 stays live).
+ * recorded again on main 3012db0 with the stand-in under §16.9 item 6's terms as the crew app answered them (V2, a hotspot
+ * held naming the live tree V1, answers gone at once; main's page then asks V1 through V1 itself, which takes it off).
  */
 const FROM_MAIN: Record<string, unknown> = {
   "refused, sheet": {"calls":["V2"],"result":{"ok":true,"removed":2,"waiting":0,"notConfirmed":0,"held":0,"others":0},"notes":[],"v1Live":true},
   "refused, row": {"calls":["V2"],"result":{"ok":true,"removed":true},"notes":[],"v1Live":true},
   "refused, delete": {"calls":["V2"],"result":{"stopped":1,"waiting":0,"notConfirmed":0,"stayed":0,"stayedPending":0},"words":"Deleted, and stopped sharing it with the crew.","notes":[],"v1Live":true},
-  "queued, sheet": {"calls":["V2"],"result":{"ok":true,"removed":2,"waiting":0,"notConfirmed":0,"held":0,"others":0},"notes":[],"v1Live":true},
-  "queued, row": {"calls":["V2"],"result":{"ok":true,"removed":true},"notes":[],"v1Live":true},
-  "queued, delete": {"calls":["V2"],"result":{"stopped":1,"waiting":0,"notConfirmed":0,"stayed":0,"stayedPending":0},"words":"Deleted, and stopped sharing it with the crew.","notes":[],"v1Live":true},
+  "queued, sheet": {"calls":["V2","V1"],"result":{"ok":true,"removed":2,"waiting":0,"notConfirmed":0,"held":0,"others":0},"notes":[],"v1Live":false},
+  "queued, row": {"calls":["V2","V1"],"result":{"ok":true,"removed":true},"notes":[],"v1Live":false},
+  "queued, delete": {"calls":["V2","V1"],"result":{"stopped":1,"waiting":0,"notConfirmed":0,"stayed":0,"stayedPending":0},"words":"Deleted, and stopped sharing it with the crew.","notes":[],"v1Live":false},
   "stored-waiting, sheet": {"calls":["V2"],"result":{"ok":true,"removed":2,"waiting":0,"notConfirmed":0,"held":0,"others":0},"notes":[],"v1Live":false},
   "stored-waiting, row": {"calls":["V2"],"result":{"ok":true,"removed":true},"notes":[],"v1Live":false},
   "stored-waiting, delete": {"calls":["V2"],"result":{"stopped":1,"waiting":0,"notConfirmed":0,"stayed":0,"stayedPending":0},"words":"Deleted, and stopped sharing it with the crew.","notes":[],"v1Live":false},
@@ -2160,27 +2160,6 @@ async function treeReplacedElsewhere() {
 }
 
 describe('§16.9 item 6, changed: a type that stays comes off only by remove(id) of that very version, by its maker', () => {
-  it('the stand-in: remove of an older version while a danger tree is live answers gone and takes nothing off; of a version still held on the phone, cancels it there at once (removed), the tree staying; of the tree itself, removed', async () => {
-    const { made, v1, t } = await treeReplacedElsewhere()
-    const raw = made.raw as unknown as { share: (i: unknown) => Promise<unknown>; remove: (id: unknown) => Promise<unknown> }
-    expect(await raw.share(t)).toMatchObject({ state: 'sent' })
-    expect(crewHas(made, t.id)).toBe(true)
-    await expect(raw.remove(v1.id)).rejects.toMatchObject({ code: 'gone' })
-    expect(crewHas(made, t.id)).toBe(true)
-    // A version naming the tree, held on the phone and never sent: cancelled at once, and nothing else taken off.
-    made.standin.setMode('no-signal')
-    const t2 = { ...t, id: '00000000-0000-4000-8000-00000000ff0c', replaces: t.id }
-    expect(await raw.share(t2)).toMatchObject({ state: 'waiting' })
-    expect(await raw.remove(t2.id)).toMatchObject({ state: 'removed' })
-    expect(made.standin.state.queue.some((q) => q.id === t2.id)).toBe(false)
-    await expect(raw.remove(t2.id)).rejects.toMatchObject({ code: 'gone' })
-    made.standin.setMode('signal')
-    made.standin.sendWaiting()
-    expect(crewHas(made, t2.id)).toBe(false)
-    expect(crewHas(made, t.id)).toBe(true)
-    expect(await raw.remove(t.id)).toMatchObject({ state: 'removed' })
-    expect(crewHas(made, t.id)).toBe(false)
-  })
 
   it('the stand-in: held calls go in the order they were made: remove(V1) held, then V2 naming it: V1 comes off first, and V2 is never stored', async () => {
     let h = pin('h1')
@@ -2294,62 +2273,6 @@ async function movedTreeQueued() {
   return { made, t, t1, t2 }
 }
 
-describe('#89: a tree’s own Stop with its new version still queued asks the stored version first', () => {
-  it('T1 refused: only T1 asked, every note kept, not said stopped; with signal T2 goes, and Stop again takes the tree off', async () => {
-    const { made, t, t1, t2 } = await movedTreeQueued()
-    made.removeAs.set(t1.id, () => Promise.reject({ code: 'unavailable', message: 'Stand-in: not now.' }))
-    const before = made.removed.length
-    expect(await made.crew.stopMark(t.id, { byPerson: true, forId: t2.id })).toMatchObject({ ok: false })
-    expect(made.removed.slice(before)).toEqual([t1.id])
-    expect(made.store.records.get(t2.id)).toMatchObject({ state: 'waiting' })
-    expect(made.store.records.get(t1.id)).toMatchObject({ state: 'sent' })
-    made.removeAs.delete(t1.id)
-    made.standin.setMode('signal')
-    made.standin.sendWaiting()
-    expect(crewHas(made, t2.id)).toBe(true)
-    expect(await made.crew.stopMark(t.id, { byPerson: true, forId: t2.id })).toMatchObject({ ok: true })
-    expect(crewHas(made, t1.id) || crewHas(made, t2.id)).toBe(false)
-  })
-
-  it('T1 unanswered: only T1 asked, T2’s note kept, not said stopped', async () => {
-    const { made, t, t1, t2 } = await movedTreeQueued()
-    made.removeAs.set(t1.id, never)
-    const before = made.removed.length
-    const stopping = made.crew.stopMark(t.id, { byPerson: true, forId: t2.id })
-    await vi.advanceTimersByTimeAsync(11_000)
-    expect(await stopping).toMatchObject({ ok: false })
-    expect(made.removed.slice(before)).toEqual([t1.id])
-    expect(made.store.records.get(t2.id)).toMatchObject({ state: 'waiting' })
-  })
-
-  it('T1 answering: one ask takes the tree off and cancels T2; with signal nothing goes to the crew', async () => {
-    const { made, t, t1, t2 } = await movedTreeQueued()
-    made.standin.setMode('signal')
-    const before = made.removed.length
-    expect(await made.crew.stopMark(t.id, { byPerson: true, forId: t2.id })).toMatchObject({ ok: true, waiting: 0 })
-    expect(made.removed.slice(before)).toEqual([t1.id])
-    expect(notesOf(made, t.id)).toEqual([])
-    made.standin.sendWaiting()
-    expect(crewHas(made, t1.id) || crewHas(made, t2.id)).toBe(false)
-  })
-
-  it('no stored tree note to ask first (T1 not confirmed): T2, still held on the phone, is cancelled there (removed) and its note goes; T1 refused: its note kept, nothing said stopped', async () => {
-    const { made, t, t1, t2 } = await movedTreeQueued()
-    made.crew.stop()
-    const page = made.reopen([{ ...t1, state: 'sending' }, { ...t2 }], [t])
-    await page.crew.start()
-    await vi.advanceTimersByTimeAsync(5_000)
-    made.removeAs.set(t1.id, () => Promise.reject({ code: 'unavailable', message: 'Stand-in: not now.' }))
-    const before = made.removed.length
-    const out = await page.crew.stopMark(t.id, { byPerson: true, forId: t2.id })
-    expect(out).toMatchObject({ ok: false })
-    expect(made.removed.slice(before)).toEqual([t2.id, t1.id])
-    expect(made.standin.state.queue.some((q) => q.id === t2.id)).toBe(false)
-    expect(page.store.records.has(t2.id)).toBe(false)
-    expect(page.store.records.has(t1.id)).toBe(true)
-    expect(crewHas(made, t1.id)).toBe(true)
-  })
-})
 
 describe('#89: the stand-in decides a queued remove by item 6 when the queue goes', () => {
   async function queuedRemoveThenSwap(type: string) {
@@ -2408,96 +2331,6 @@ describe('#89: item 9 on a direct store', () => {
   })
 })
 
-describe('#89: the newest version of a tree’s share, on its way, keeps its note on every tap', () => {
-  it('three taps, T1 never answering: T2’s note is held each time, nothing is said stopped; with signal T2 goes, and a fourth tap takes it off', async () => {
-    const { made, t, t1, t2 } = await movedTreeQueued()
-    made.removeAs.set(t1.id, never)
-    for (const tap of [1, 2, 3]) {
-      const stopping = made.crew.stopMark(t.id, { byPerson: true, forId: t2.id })
-      await vi.advanceTimersByTimeAsync(11_000)
-      expect(await stopping, `tap ${tap}`).toMatchObject({ ok: false })
-      expect(made.store.records.has(t2.id), `tap ${tap}`).toBe(true)
-      expect(made.standin.state.queue.some((q) => q.id === t2.id && !q.refused)).toBe(true)
-    }
-    made.removeAs.delete(t1.id)
-    made.standin.setMode('signal')
-    made.standin.sendWaiting()
-    expect(crewHas(made, t2.id)).toBe(true)
-    expect(await made.crew.stopMark(t.id, { byPerson: true, forId: t2.id })).toMatchObject({ ok: true })
-    expect(crewHas(made, t1.id) || crewHas(made, t2.id)).toBe(false)
-  })
-
-  it('two taps, T1 not confirmed and refused: nothing is said stopped either time; T2 is cancelled on the phone, never left held without its note; T1’s note kept', async () => {
-    const { made, t, t1, t2 } = await movedTreeQueued()
-    made.crew.stop()
-    const page = made.reopen([{ ...t1, state: 'sending' }, { ...t2 }], [t])
-    await page.crew.start()
-    await vi.advanceTimersByTimeAsync(5_000)
-    made.removeAs.set(t1.id, () => Promise.reject({ code: 'unavailable', message: 'Stand-in: not now.' }))
-    for (const tap of [1, 2]) {
-      expect(await page.crew.stopMark(t.id, { byPerson: true, forId: t2.id }), `tap ${tap}`).toMatchObject({ ok: false })
-      const held = made.standin.state.queue.some((q) => q.id === t2.id && !q.refused)
-      expect(!held || page.store.records.has(t2.id), `tap ${tap}`).toBe(true)
-      expect(page.store.records.has(t1.id), `tap ${tap}`).toBe(true)
-    }
-    expect(crewHas(made, t1.id)).toBe(true)
-  })
-
-  it('outside the clean case (the deployment not known yet), T1’s first Stop not confirmed and T2 still held: a Stop asks T1 first again, leaves T2 alone, and says nothing stopped', async () => {
-    const { made, t, t1, t2 } = await movedTreeQueued()
-    made.crew.stop()
-    // No status() or list() answer yet: the deployment shown isn't known.
-    made.raw.status = () => never()
-    made.raw.list = () => never()
-    made.raw.waiting = () => never()
-    const page = made.reopen([{ ...t1, state: 'stopping' }, { ...t2 }], [t])
-    await page.crew.start()
-    await vi.advanceTimersByTimeAsync(5_000)
-    expect(page.crew.deployment).toBeUndefined()
-    made.removeAs.set(t1.id, never)
-    const before = made.removed.length
-    const stopping = page.crew.stopMark(t.id, { byPerson: true, forId: t2.id })
-    await vi.advanceTimersByTimeAsync(11_000)
-    expect(await stopping).toMatchObject({ ok: false })
-    expect(made.removed.slice(before)).toEqual([t1.id])
-    expect(page.store.records.has(t1.id)).toBe(true)
-    expect(page.store.records.get(t2.id)).toMatchObject({ state: 'waiting' })
-    expect(made.standin.state.queue.some((q) => q.id === t2.id && !q.refused)).toBe(true)
-  })
-
-  it('a lone danger tree whose share got no answer (it never arrived), answered gone: its note kept, and the words say it may still be on its way', async () => {
-    const tree = pin('t1', 'danger-tree')
-    const made = await started(setup(), [tree])
-    made.raw.share = () => never()
-    const first = made.crew.share(tree, undefined, undefined, A)
-    await vi.advanceTimersByTimeAsync(11_000)
-    expect(await first).toMatchObject({ ok: true, state: 'sending' })
-    const t = notesOf(made, tree.id)[0]
-    expect(await made.crew.stopMark(tree.id, { byPerson: true, forId: t.id })).toMatchObject({
-      ok: false,
-      message: 'Stopping isn’t confirmed: this danger tree may still be with the crew, or on its way there. Stop again in a moment.',
-    })
-    expect(made.store.records.get(t.id)).toMatchObject({ state: 'stopping' })
-  })
-
-  it('stored-first only while the newest isn’t stored: T2 stored and noted so, T1’s note still beside it: one ask, of T2, as before', async () => {
-    const { made, t, t1, t2 } = await movedTreeQueued()
-    made.standin.setMode('signal')
-    made.standin.sendWaiting()
-    expect(crewHas(made, t2.id)).toBe(true)
-    made.crew.stop()
-    // No waiting() or list() answer yet: T1's note is still beside T2's.
-    made.raw.waiting = () => never()
-    made.raw.list = () => never()
-    const page = made.reopen([{ ...t1 }, { ...t2, state: 'sent' }], [t])
-    await page.crew.start()
-    await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS + 1_000)
-    expect(page.store.records.has(t1.id)).toBe(true)
-    const before = made.removed.length
-    expect(await page.crew.stopMark(t.id, { byPerson: true, forId: t2.id })).toMatchObject({ ok: true })
-    expect(made.removed.slice(before)).toEqual([t2.id])
-  })
-})
 
 // ---- #89, part A: a tree's own Stop walks on whatever the deployment ----
 
@@ -2530,93 +2363,7 @@ async function storedAnswerLostThenMoved(statusAfterMs?: number) {
   return { made, page, tree, t1, t2 }
 }
 
-describe('#89, part A: T1 stored (answer lost), T2 held, the deployment not known yet: no Stop says stopped while T1 is live', () => {
-  for (const statusAfterMs of [undefined, 8_000])
-    for (const entry of ['sheet', 'row'] as const)
-      it(`from the ${entry}, status() ${statusAfterMs === undefined ? 'never answering' : 'answering after 8 s'}: T2 cancelled, T1 asked too; on its way off, never said stopped; with signal both are off`, async () => {
-        const { made, page, tree, t1, t2 } = await storedAnswerLostThenMoved(statusAfterMs)
-        const before = made.removed.length
-        const out = entry === 'sheet' ? await page.crew.stopMark(tree.id, { byPerson: true, forId: t2.id }) : await page.crew.stopShare(t2.id)
-        expect(made.removed.slice(before)).toEqual([t2.id, t1.id])
-        if (entry === 'sheet') expect(out).toMatchObject({ ok: true, waiting: 2 })
-        else expect(out).toMatchObject({ ok: true, removed: false })
-        expect(page.store.records.get(t1.id)).toMatchObject({ state: 'removing' })
-        expect(crewHas(made, t1.id)).toBe(true)
-        made.standin.setMode('signal')
-        made.standin.sendWaiting()
-        expect(crewHas(made, t1.id) || crewHas(made, t2.id)).toBe(false)
-      })
 
-  it('deleting the pin, and the tree kind’s Stop: nothing asked, both notes kept, the tree said to stay', async () => {
-    const { made, page, tree, t1, t2 } = await storedAnswerLostThenMoved()
-    const before = made.removed.length
-    expect(await page.crew.stopKind('m:danger-tree')).toMatchObject({ stopped: 0, notConfirmed: 0 })
-    page.crew.setFeatures([], [])
-    const out = await page.crew.deleted([tree.id])
-    expect(out).toMatchObject({ stopped: 0, notConfirmed: 0 })
-    expect(deletedMarkWords(out) ?? '').not.toContain('stopped sharing')
-    expect(made.removed.length).toBe(before)
-    expect(page.store.records.has(t1.id) && page.store.records.has(t2.id)).toBe(true)
-  })
-})
-
-describe('#89, part A: the four conditions pinned', () => {
-  it('the keep rule holds for a note being stopped: a lone tree that never arrived, two taps answered gone, its note kept both times', async () => {
-    const tree = pin('t1', 'danger-tree')
-    const made = await started(setup(), [tree])
-    made.raw.share = () => never()
-    const first = made.crew.share(tree, undefined, undefined, A)
-    await vi.advanceTimersByTimeAsync(11_000)
-    await first
-    const t = notesOf(made, tree.id)[0]
-    for (const tap of [1, 2]) {
-      expect(await made.crew.stopMark(tree.id, { byPerson: true, forId: t.id }), `tap ${tap}`).toMatchObject({ ok: false })
-      expect(made.store.records.get(t.id), `tap ${tap}`).toMatchObject({ state: 'stopping' })
-    }
-  })
-
-  it('the keep rule holds for a note whose remove is held: answered gone later, its note kept', async () => {
-    const tree = pin('t1', 'danger-tree')
-    const made = await started(setup(), [tree])
-    expect((await made.crew.share(tree, undefined, undefined, A)).ok).toBe(true)
-    const t = notesOf(made, tree.id)[0]
-    made.standin.setMode('no-signal')
-    expect(await made.crew.stopMark(tree.id, { byPerson: true, forId: t.id })).toMatchObject({ ok: true, waiting: 1 })
-    expect(made.store.records.get(t.id)).toMatchObject({ state: 'removing' })
-    // The held remove went; this page hasn't read so yet.
-    made.raw.waiting = () => never()
-    made.raw.list = () => never()
-    made.standin.setMode('signal')
-    made.standin.sendWaiting()
-    expect(crewHas(made, t.id)).toBe(false)
-    expect(await made.crew.stopMark(tree.id, { byPerson: true, forId: t.id })).toMatchObject({ ok: false })
-    expect(made.store.records.get(t.id)).toMatchObject({ state: 'stopping' })
-  })
-
-  it('stored-first counts a tree version whose remove is held: the second tap with no signal asks T1 alone again', async () => {
-    const { made, t, t1, t2 } = await movedTreeQueued()
-    expect(await made.crew.stopMark(t.id, { byPerson: true, forId: t2.id })).toMatchObject({ ok: true })
-    expect(made.store.records.get(t1.id)).toMatchObject({ state: 'removing' })
-    const before = made.removed.length
-    expect(await made.crew.stopMark(t.id, { byPerson: true, forId: t2.id })).toMatchObject({ ok: true })
-    expect(made.removed.slice(before)).toEqual([t1.id])
-  })
-
-  it('the stand-in: a version cancelled while still held is no part of the mark: a new version naming it is refused nothing-to-replace', async () => {
-    const { made, v1, t } = await treeReplacedElsewhere()
-    const raw = made.raw as unknown as { share: (i: unknown) => Promise<unknown>; remove: (id: unknown) => Promise<unknown> }
-    expect(await raw.share(t)).toMatchObject({ state: 'sent' })
-    void v1
-    made.standin.setMode('no-signal')
-    const t2 = { ...t, id: '00000000-0000-4000-8000-00000000ff1a', replaces: t.id }
-    expect(await raw.share(t2)).toMatchObject({ state: 'waiting' })
-    expect(await raw.remove(t2.id)).toMatchObject({ state: 'removed' })
-    made.standin.setMode('signal')
-    const t3 = { ...t, id: '00000000-0000-4000-8000-00000000ff1b', replaces: t2.id }
-    await expect(raw.share(t3)).rejects.toMatchObject({ code: 'nothing-to-replace' })
-    expect(crewHas(made, t.id)).toBe(true)
-  })
-})
 
 describe('#89, part A: a version let go as stopped keeps the versions on either side one share', () => {
   it('T1 stored (answer lost), two moves offline (T3 held, T2 no longer); a Stop with T3 refused: T2 answers gone and goes, T3 now names T1; the next Stop reaches T1, so nothing is said stopped while it is live', async () => {
@@ -2659,5 +2406,289 @@ describe('#89, part A: a version let go as stopped keeps the versions on either 
     const out = await made.crew.stopShare(t3)
     if (out.ok && out.removed) expect(crewHas(made, t1.id)).toBe(false)
     expect(crewHas(made, t1.id)).toBe(false)
+  })
+})
+
+// ---- §16.9 item 6, as the crew app answered: remove(id) is a Stop of the mark ----
+
+/** A pin of `type` shared on A (V1, stored); `item(type, replaces?)` builds another version of that mark as the page sends it. */
+async function markForTerms(type: string) {
+  const h = pin('h1', type)
+  const made = await started(setup(), [h])
+  const sent: Record<string, unknown>[] = []
+  const passOn = made.raw.share
+  made.raw.share = (it: unknown) => {
+    sent.push(JSON.parse(JSON.stringify(it)))
+    return passOn(it)
+  }
+  expect((await made.crew.share(h, undefined, undefined, A)).ok).toBe(true)
+  const v1 = notesOf(made, h.id)[0]
+  made.crew.stop()
+  const first = sent[0] as { geojson: { properties: Record<string, unknown> } }
+  let n = 0
+  const item = (t: string, replaces?: string) => ({
+    ...first,
+    id: `00000000-0000-4000-8000-0000000002${String(++n).padStart(2, '0')}`,
+    ...(replaces ? { replaces } : {}),
+    geojson: { ...first.geojson, properties: { ...first.geojson.properties, type: t } },
+  })
+  const raw = made.raw as unknown as { share: (i: unknown) => Promise<unknown>; remove: (id: unknown) => Promise<unknown>; waiting: () => Promise<{ id: string; action: string }[]> }
+  /** Another phone of theirs stores a version of type `t` in place of the live one. */
+  const elsewhere = (t: string) => {
+    const live = made.standin.state.items.find((i) => made.standin.state.chains[i.id] === made.standin.state.chains[v1.id])!
+    const geojson = live.geojson as { properties: Record<string, unknown> }
+    const next = { ...live, id: '00000000-0000-4000-8000-0000000002ff', replaces: live.id, geojson: { ...geojson, properties: { ...geojson.properties, type: t } } }
+    made.standin.state.items = [...made.standin.state.items.filter((i) => i !== live), next]
+    made.standin.state.chains = { ...made.standin.state.chains, [next.id]: made.standin.state.chains[v1.id] }
+    return next
+  }
+  const heldShares = () => made.standin.state.queue.filter((q) => q.action === 'share' && !q.refused)
+  return { made, h, v1, item, raw, elsewhere, heldShares }
+}
+
+describe('§16.9 item 6, as the crew app answered: remove(id) is a Stop of the mark (the stand-in)', () => {
+  it('2: V1 a hotspot, V2 held naming it; remove(V2) with signal: V2 cancelled, V1 taken off, removed', async () => {
+    const { made, v1, item, raw, heldShares } = await markForTerms('hotspot')
+    made.standin.setMode('no-signal')
+    const v2 = item('hotspot', v1.id)
+    expect(await raw.share(v2)).toMatchObject({ state: 'waiting' })
+    made.standin.setMode('signal')
+    expect(await raw.remove(v2.id)).toMatchObject({ id: v2.id, state: 'removed' })
+    expect(heldShares()).toEqual([])
+    made.standin.sendWaiting()
+    expect(crewHas(made, v1.id) || crewHas(made, v2.id)).toBe(false)
+  })
+
+  it('2, 6: with no signal: waiting, the take-off held under the id asked (V2, never V1); V1 comes off when it goes', async () => {
+    const { made, v1, item, raw, heldShares } = await markForTerms('hotspot')
+    made.standin.setMode('no-signal')
+    const v2 = item('hotspot', v1.id)
+    await raw.share(v2)
+    expect(await raw.remove(v2.id)).toMatchObject({ id: v2.id, state: 'waiting' })
+    const waiting = await raw.waiting()
+    expect(waiting.some((e) => e.id === v2.id && e.action === 'remove')).toBe(true)
+    expect(waiting.some((e) => e.id === v1.id)).toBe(false)
+    expect(heldShares()).toEqual([])
+    expect(crewHas(made, v1.id)).toBe(true)
+    made.standin.setMode('signal')
+    made.standin.sendWaiting()
+    expect(crewHas(made, v1.id) || crewHas(made, v2.id)).toBe(false)
+  })
+
+  it('3: a new mark held, never sent (it names nothing): cancelled, removed at once', async () => {
+    const { made, item, raw, heldShares } = await markForTerms('hotspot')
+    made.standin.setMode('no-signal')
+    const fresh = item('hotspot')
+    expect(await raw.share(fresh)).toMatchObject({ state: 'waiting' })
+    expect(await raw.remove(fresh.id)).toMatchObject({ state: 'removed' })
+    expect(heldShares()).toEqual([])
+  })
+
+  it('4: remove(V3) with V2 and V3 held cancels every held version and takes V1 off; remove(V1) while V2 is held cancels V2 too', async () => {
+    const first = await markForTerms('hotspot')
+    first.made.standin.setMode('no-signal')
+    const v2 = first.item('hotspot', first.v1.id)
+    await first.raw.share(v2)
+    const v3 = first.item('hotspot', v2.id)
+    await first.raw.share(v3)
+    first.made.standin.setMode('signal')
+    expect(await first.raw.remove(v3.id)).toMatchObject({ state: 'removed' })
+    expect(first.heldShares()).toEqual([])
+    first.made.standin.sendWaiting()
+    expect([first.v1.id, v2.id, v3.id].some((id) => crewHas(first.made, id))).toBe(false)
+    const second = await markForTerms('hotspot')
+    second.made.standin.setMode('no-signal')
+    const w2 = second.item('hotspot', second.v1.id)
+    await second.raw.share(w2)
+    second.made.standin.setMode('signal')
+    expect(await second.raw.remove(second.v1.id)).toMatchObject({ state: 'removed' })
+    expect(second.heldShares()).toEqual([])
+    second.made.standin.sendWaiting()
+    expect(crewHas(second.made, second.v1.id) || crewHas(second.made, w2.id)).toBe(false)
+  })
+
+  it('7: a hotspot edited offline, its take-off held: when it goes, whichever version is live then comes off (another phone changed it meanwhile)', async () => {
+    const { made, v1, item, raw, elsewhere } = await markForTerms('hotspot')
+    made.standin.setMode('no-signal')
+    const v2 = item('hotspot', v1.id)
+    await raw.share(v2)
+    expect(await raw.remove(v2.id)).toMatchObject({ state: 'waiting' })
+    const theirs = elsewhere('hotspot')
+    made.standin.setMode('signal')
+    made.standin.sendWaiting()
+    expect(crewHas(made, theirs.id)).toBe(false)
+  })
+
+  it('8, 11: a tree moved offline: remove(T2) takes T1 off (removed); with another phone’s newer tree stored before the held take-off goes, nothing comes off', async () => {
+    const one = await markForTerms('danger-tree')
+    one.made.standin.setMode('no-signal')
+    const t2 = one.item('danger-tree', one.v1.id)
+    await one.raw.share(t2)
+    one.made.standin.setMode('signal')
+    expect(await one.raw.remove(t2.id)).toMatchObject({ state: 'removed' })
+    one.made.standin.sendWaiting()
+    expect(crewHas(one.made, one.v1.id) || crewHas(one.made, t2.id)).toBe(false)
+    const two = await markForTerms('danger-tree')
+    two.made.standin.setMode('no-signal')
+    const u2 = two.item('danger-tree', two.v1.id)
+    await two.raw.share(u2)
+    expect(await two.raw.remove(u2.id)).toMatchObject({ state: 'waiting' })
+    const theirs = two.elsewhere('danger-tree')
+    two.made.standin.setMode('signal')
+    two.made.standin.sendWaiting()
+    expect(crewHas(two.made, theirs.id)).toBe(true)
+  })
+
+  it('8: an older version while a tree is live: gone, nothing comes off', async () => {
+    const { made, v1, raw, elsewhere } = await markForTerms('hotspot')
+    const tree = elsewhere('danger-tree')
+    await expect(raw.remove(v1.id)).rejects.toMatchObject({ code: 'gone' })
+    expect(crewHas(made, tree.id)).toBe(true)
+  })
+
+  it('9: V1 a tree, V2 a hotspot held naming it: with signal gone at once, V2 cancelled, the tree stays; with no signal waiting, and nothing comes off when it goes', async () => {
+    const one = await markForTerms('danger-tree')
+    one.made.standin.setMode('no-signal')
+    const v2 = one.item('hotspot', one.v1.id)
+    await one.raw.share(v2)
+    one.made.standin.setMode('signal')
+    await expect(one.raw.remove(v2.id)).rejects.toMatchObject({ code: 'gone' })
+    expect(one.heldShares()).toEqual([])
+    one.made.standin.sendWaiting()
+    expect(crewHas(one.made, one.v1.id)).toBe(true)
+    expect(crewHas(one.made, v2.id)).toBe(false)
+    const two = await markForTerms('danger-tree')
+    two.made.standin.setMode('no-signal')
+    const w2 = two.item('hotspot', two.v1.id)
+    await two.raw.share(w2)
+    expect(await two.raw.remove(w2.id)).toMatchObject({ state: 'waiting' })
+    expect(two.heldShares()).toEqual([])
+    two.made.standin.setMode('signal')
+    two.made.standin.sendWaiting()
+    expect(crewHas(two.made, two.v1.id)).toBe(true)
+    expect(crewHas(two.made, w2.id)).toBe(false)
+  })
+
+  it('10: V1 a hotspot, V2 a tree held naming it: V2 cancelled and V1 taken off: removed with signal; waiting, then off, with none', async () => {
+    const one = await markForTerms('hotspot')
+    one.made.standin.setMode('no-signal')
+    const t2 = one.item('danger-tree', one.v1.id)
+    await one.raw.share(t2)
+    one.made.standin.setMode('signal')
+    expect(await one.raw.remove(t2.id)).toMatchObject({ state: 'removed' })
+    expect(crewHas(one.made, one.v1.id)).toBe(false)
+    const two = await markForTerms('hotspot')
+    two.made.standin.setMode('no-signal')
+    const u2 = two.item('danger-tree', two.v1.id)
+    await two.raw.share(u2)
+    expect(await two.raw.remove(u2.id)).toMatchObject({ state: 'waiting' })
+    two.made.standin.setMode('signal')
+    two.made.standin.sendWaiting()
+    expect(crewHas(two.made, two.v1.id) || crewHas(two.made, u2.id)).toBe(false)
+  })
+
+  it('a held version cancelled is no part of the mark from then on: a new version naming it is refused nothing-to-replace', async () => {
+    const { made, v1, item, raw } = await markForTerms('danger-tree')
+    made.standin.setMode('no-signal')
+    const v2 = item('hotspot', v1.id)
+    await raw.share(v2)
+    made.standin.setMode('signal')
+    await expect(raw.remove(v2.id)).rejects.toMatchObject({ code: 'gone' })
+    await expect(raw.share(item('hotspot', v2.id))).rejects.toMatchObject({ code: 'nothing-to-replace' })
+    expect(crewHas(made, v1.id)).toBe(true)
+  })
+})
+
+describe('#89, the page under the crew app’s terms', () => {
+  it('a tree moved offline (T2 held), Stop with no signal: one call, of T2; on its way off, never said taken off; T1’s note stays on its way off after waiting() is read; with signal both come off, and the notes go', async () => {
+    const { made, t, t1, t2 } = await movedTreeQueued()
+    const before = made.removed.length
+    expect(await made.crew.stopMark(t.id, { byPerson: true, forId: t2.id })).toMatchObject({ ok: true, waiting: 2 })
+    expect(made.removed.slice(before)).toEqual([t2.id])
+    await vi.advanceTimersByTimeAsync(2 * STATUS_EVERY_MS)
+    expect(made.store.records.get(t1.id)).toMatchObject({ state: 'removing' })
+    made.standin.setMode('signal')
+    made.standin.sendWaiting()
+    expect(crewHas(made, t1.id) || crewHas(made, t2.id)).toBe(false)
+    await askNow(made)
+    expect(notesOf(made, t.id)).toEqual([])
+  })
+
+  it('the same with signal: T2 asked first and answers removed; both off, said so', async () => {
+    const { made, t, t1, t2 } = await movedTreeQueued()
+    made.standin.setMode('signal')
+    const before = made.removed.length
+    expect(await made.crew.stopMark(t.id, { byPerson: true, forId: t2.id })).toMatchObject({ ok: true, waiting: 0 })
+    expect(made.removed[before]).toBe(t2.id)
+    expect(crewHas(made, t1.id) || crewHas(made, t2.id)).toBe(false)
+    expect(notesOf(made, t.id)).toEqual([])
+  })
+
+  for (const statusAfterMs of [undefined, 8_000])
+    for (const signal of [false, true])
+      it(`the road (T1 stored with its answer lost, T2 held), status() ${statusAfterMs === undefined ? 'never answering' : 'answering after 8 s'}, ${signal ? 'with' : 'with no'} signal: never said taken off while a version is live; the crew ends with neither`, async () => {
+        const { made, page, tree, t1, t2 } = await storedAnswerLostThenMoved(statusAfterMs)
+        if (signal) made.standin.setMode('signal')
+        const before = made.removed.length
+        const out = await page.crew.stopMark(tree.id, { byPerson: true, forId: t2.id })
+        expect(made.removed[before]).toBe(t2.id)
+        const saidOff = out.ok && !out.waiting
+        if (saidOff) expect(crewHas(made, t1.id) || crewHas(made, t2.id)).toBe(false)
+        if (!signal) expect(out).toMatchObject({ ok: true, waiting: 2 })
+        made.standin.setMode('signal')
+        made.standin.sendWaiting()
+        expect(crewHas(made, t1.id) || crewHas(made, t2.id)).toBe(false)
+      })
+
+  it('deleting the pin, and the tree kind’s Stop, on that road: nothing asked, both notes kept, the tree said to stay', async () => {
+    const { made, page, tree, t1, t2 } = await storedAnswerLostThenMoved()
+    const before = made.removed.length
+    expect(await page.crew.stopKind('m:danger-tree')).toMatchObject({ stopped: 0, notConfirmed: 0 })
+    page.crew.setFeatures([], [])
+    const out = await page.crew.deleted([tree.id])
+    expect(out).toMatchObject({ stopped: 0, notConfirmed: 0 })
+    expect(deletedMarkWords(out) ?? '').not.toContain('stopped sharing')
+    expect(made.removed.length).toBe(before)
+    expect(page.store.records.has(t1.id) && page.store.records.has(t2.id)).toBe(true)
+  })
+
+  it('a refused newest version not read yet, the deployment not known: its remove only clears it (removed), so T1 is asked too and comes off: why a tree’s own Stop walks on whatever the deployment', async () => {
+    const { made, t, t1, t2 } = await movedTreeQueued()
+    made.standin.state.queue = made.standin.state.queue.map((q) => (q.id === t2.id ? { ...q, refused: { code: 'not-valid', message: 'Stand-in: not valid.' } } : q))
+    made.crew.stop()
+    const waiting = made.raw.waiting
+    made.raw.waiting = () => (waiting() as Promise<{ refused?: unknown }[]>).then((entries) => entries.filter((e) => !e.refused))
+    made.raw.status = () => never()
+    made.raw.list = () => never()
+    const page = made.reopen([{ ...t1 }, { ...t2 }], [t])
+    await page.crew.start()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(page.crew.deployment).toBeUndefined()
+    made.standin.setMode('signal')
+    const before = made.removed.length
+    const out = await page.crew.stopMark(t.id, { byPerson: true, forId: t2.id })
+    expect(made.removed.slice(before)).toEqual([t2.id, t1.id])
+    expect(crewHas(made, t1.id)).toBe(false)
+    expect(out).toMatchObject({ ok: true })
+  })
+
+  it('9 on the page (older notes: V1 a tree, V2 a hotspot held naming it), the hotspot’s Stop with no signal: on its way, then nothing comes off when it goes; never said taken off, and the tree’s note stays', async () => {
+    const { made, h, v1, item, raw } = await markForTerms('danger-tree')
+    made.standin.setMode('no-signal')
+    const v2item = item('hotspot', v1.id)
+    await raw.share(v2item)
+    const hot: UserFeature = { ...h, symbol: 'hotspot' }
+    const v2: ShareRecord = { ...v1, id: v2item.id, symbol: 'hotspot', sharedAt: v1.sharedAt + 1_000, state: 'waiting', replaces: v1.id, fingerprint: markFingerprint(hot) }
+    const page = made.reopen([{ ...v1 }, v2], [hot])
+    await page.crew.start()
+    await vi.advanceTimersByTimeAsync(5_000)
+    const out = await page.crew.stopMark(h.id, { byPerson: true, forId: v2.id })
+    expect(out).toMatchObject({ ok: true, waiting: 2 })
+    made.standin.setMode('signal')
+    made.standin.sendWaiting()
+    expect(crewHas(made, v1.id)).toBe(true)
+    await listCame(page)
+    expect(page.store.records.has(v1.id)).toBe(true)
+    expect(page.crew.state.stopped.some((x) => x.id === v1.id)).toBe(false)
   })
 })

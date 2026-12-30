@@ -138,6 +138,10 @@ interface Queued {
   change?: { item: string; state: 'danger' | 'safe'; waitedMs: number | null; by: Person }
   /** A mark's new version: the one it takes off as it is stored. */
   replaces?: string
+  /** A mark's held version: the stored version it rests on (the live one of the mark when it was held), if any. */
+  base?: string
+  /** A held remove of a mark (§16.9 item 6): decided when it goes, as things stand then. */
+  takeOff?: { chain: string; asked: string; held: { type: string; base?: string } | null }
   /** The deployment it was taken for (§16.9 item 10): it goes there only, however late. */
   crewKey?: string
 }
@@ -665,6 +669,12 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
     void _key
     return rest
   }
+  /** The live (stored) version of a mark, if any. */
+  const liveOf = (chain: string | undefined) =>
+    chain === undefined ? undefined : state.items.find((i) => i.kind === 'mark' && state.chains[i.id] === chain)
+  /** A live danger tree comes off through that very version, or a held tree version newer than it naming it (§16.9 item 6). */
+  const treeOff = (live: ServerItem, asked: string, held: { type: string; base?: string } | null) =>
+    live.id === asked || (!!held && STANDIN_STAYING.includes(held.type) && held.base === live.id)
   const sendWaiting = () => {
     /** Taken for another deployment than the one held now: it stays, and goes once that one is held again. */
     const elsewhere = (q: Queued) => !!q.crewKey && q.crewKey !== state.crewKey
@@ -688,12 +698,17 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
         const live = chain === undefined ? undefined : state.items.find((i) => i.kind === 'mark' && i.id !== q.id && state.chains[i.id] === chain)
         state.items = [...state.items.filter((i) => i.id !== q.id && i !== live), { ...q.item, ...(live ? { replaces: live.id } : {}) }]
       }
-      if (q.action === 'remove') {
-        // Decided when it goes (§16.9 item 6): a type that stays, live by then as another version of the mark, isn't taken
-        // off by it; it goes from the queue with nothing taken off.
+      if (q.action === 'remove' && q.takeOff) {
+        // A mark's: decided when it goes, as things stand then (§16.9 item 6): whichever version is live comes off, but a
+        // danger tree only through that very version or a held tree version naming it; else nothing comes off (gone).
+        const { chain, asked, held } = q.takeOff
+        const live = liveOf(chain)
+        if (live && (!STANDIN_STAYING.includes(typeOf(live)) || treeOff(live, asked, held))) {
+          state.items = state.items.filter((i) => i !== live)
+          state.stoppedChains = [...state.stoppedChains, chain]
+        }
+      } else if (q.action === 'remove') {
         const chain = state.chains[q.id]
-        const live = chain === undefined ? undefined : state.items.find((i) => i.kind === 'mark' && state.chains[i.id] === chain)
-        if (live && live.id !== q.id && STANDIN_STAYING.includes(typeOf(live))) continue
         state.items = state.items.filter((i) => i.id !== q.id && !(chain !== undefined && state.chains[i.id] === chain))
       }
     }
@@ -814,7 +829,8 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
     }
     // A queued version of the same mark that hasn't started going is skipped: this one takes its place.
     if (chain !== undefined) state.queue = state.queue.filter((q) => !(q.action === 'share' && q.item && !q.refused && state.chains[q.id] === chain))
-    queue({ id: it.id, kind: it.kind, action: 'share', since: iso(now()), item: shared, ...(it.replaces ? { replaces: it.replaces } : {}) })
+    const base = liveOf(chain)?.id
+    queue({ id: it.id, kind: it.kind, action: 'share', since: iso(now()), item: shared, ...(it.replaces ? { replaces: it.replaces } : {}), ...(base ? { base } : {}) })
     return { id: it.id, state: 'waiting' }
   }
 
@@ -942,34 +958,43 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
         // refused entry is no part of the mark (§16.9 item 6): it stays until remove(id) clears it.
         const chain = state.chains[String(id)]
         if (chain !== undefined && !queued?.refused) {
-          const live = state.items.find((i) => i.kind === 'mark' && state.chains[i.id] === chain)
-          // A type that stays comes off only by remove(id) of that very version, by its maker (§16.9 item 6).
-          if (live && live.id !== String(id) && STANDIN_STAYING.includes(typeOf(live))) {
-            // A share still held on this phone, never sent (§16.4): cancelled there at once, and removed; nothing else is
-            // taken off, and nothing is held for it. Being no part of the mark from then on, a later remove of it is gone.
-            if (queued && !queued.refused) {
-              state.queue = state.queue.filter((q) => q !== queued)
-              const { [String(id)]: _cancelled, ...rest } = state.chains
-              void _cancelled
-              state.chains = rest
-              save()
-              return { id: String(id), state: 'removed' }
-            }
-            // Any other version of the mark (an older one) while the tree is live: gone; nothing taken off or cancelled.
-            return refuse('gone', 'Stand-in: that isn’t the live version of the mark.')
+          // A Stop of the mark, whichever of its versions the id names (§16.9 item 6). Its outcome is told under the id asked.
+          const asked = String(id)
+          const held = queued ? { type: typeOf(queued.item!), ...(queued.base ? { base: queued.base } : {}) } : null
+          const live = liveOf(chain)
+          const cancel = (ids: string[]) => {
+            state.queue = state.queue.filter((q) => !(q.action === 'share' && ids.includes(q.id)))
+            // Never sent: no part of the mark from then on (a later remove of it is gone; a version naming it, nothing to replace).
+            state.chains = Object.fromEntries(Object.entries(state.chains).filter(([k]) => !ids.includes(k)))
           }
-          const ofMark = (q: Queued) => q.action === 'share' && !!q.item && !q.refused && state.chains[q.id] === chain
-          const hadQueued = state.queue.some(ofMark)
-          if (!live && !hadQueued) return refuse('gone', 'Stand-in: that isn’t shared.')
-          state.queue = state.queue.filter((q) => !ofMark(q))
-          state.stoppedChains = [...state.stoppedChains, chain]
-          if (!live || sends()) {
-            if (live) state.items = state.items.filter((i) => i !== live)
+          // A danger tree with the crew comes off only through that very version, or a held tree version newer than it
+          // naming it, by its maker. Through any other version (an older one, or a held one of a type that doesn't stay): that
+          // version is cancelled if held, nothing stored comes off, and the answer is gone (at once when the script can tell,
+          // which the stand-in can with signal; else waiting, and gone when it goes).
+          if (live && STANDIN_STAYING.includes(typeOf(live)) && !treeOff(live, asked, held)) {
+            if (queued) cancel([asked])
+            save()
+            if (sends() || !queued) return refuse('gone', 'Stand-in: that isn’t the live version of the mark.')
+            queue({ id: asked, kind: 'mark', action: 'remove', since: iso(now()), takeOff: { chain, asked, held } })
+            return { id: asked, state: 'waiting' }
+          }
+          // Every version of the mark held on this phone is cancelled at the call, and the take-off of the stored one is asked.
+          const heldOfMark = state.queue.filter((q) => q.action === 'share' && !!q.item && !q.refused && state.chains[q.id] === chain).map((q) => q.id)
+          cancel(heldOfMark)
+          if (!live) {
+            save()
+            // Nothing stored: a held one that named nothing (a new mark never sent) is cancelled, removed; else already off, gone.
+            return heldOfMark.length ? { id: asked, state: 'removed' } : refuse('gone', 'Stand-in: that isn’t shared.')
+          }
+          if (sends()) {
+            state.items = state.items.filter((i) => i !== live)
+            state.stoppedChains = [...state.stoppedChains, chain]
             changed()
-            return { id: String(id), state: 'removed' }
+            return { id: asked, state: 'removed' }
           }
-          queue({ id: live.id, kind: 'mark', action: 'remove', since: iso(now()) })
-          return { id: String(id), state: 'waiting' }
+          // No signal: the take-off is held, under the id asked, and decided when it goes.
+          queue({ id: asked, kind: 'mark', action: 'remove', since: iso(now()), takeOff: { chain, asked, held } })
+          return { id: asked, state: 'waiting' }
         }
         if (queued) {
           // Never sent: taken off the queue. A refused one is no part of its mark from then on (§16.9 item 6): a later
