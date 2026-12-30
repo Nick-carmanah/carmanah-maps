@@ -209,9 +209,9 @@ time its layer is on, then kept in memory.
   perimeter, and your own pin on the same spot still wins
   (`src/map/tap-target.ts`). Beside the finger: a heat detection first,
   then, on the flat map, a pin (a built-in one too) whose drawn mark is
-  within 8 px of the finger, then the nearest line; with 3D hills on, only
-  the heat detection, the nearest (of several squares, before, the first
-  listed). While planning a route, a tap within 20 px
+  within 8 px of the finger, then the nearest line; with 3D hills on, and
+  where too much is beside the finger to measure, only the heat detection,
+  the nearest (of several squares, before, the first listed). While planning a route, a tap within 20 px
   of a built-in pin adds it to the route, as before.
 - Tapping a pin opens its details in the pin sheet's read view
   ([pin-sheet.md](pin-sheet.md)), with nothing that edits: name, coordinates

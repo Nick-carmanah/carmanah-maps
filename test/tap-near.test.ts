@@ -6,7 +6,10 @@
  * do), that with 3D terrain on only heat is looked for (a line hidden behind
  * a ridge beside the finger never opens), that a place behind the camera on
  * a tilted flat map is not measured where the map would draw it (mirrored),
- * and, with pickTap (tap-target.ts), what a tap then opens.
+ * that near the top of a steep view only the drawn ground round the finger
+ * is measured (counted in the camera's depths asked), that the work is
+ * bounded (past REACH_WORK, the tap opens what main opens), and, with
+ * pickTap (tap-target.ts), what a tap then opens.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -15,7 +18,7 @@ import type { Map as MlMap } from 'maplibre-gl'
 import type { Geometry, Position } from 'geojson'
 import { GROUND_AROUND_PX, nearTap, ownShapeOf } from '../src/map/tap-near'
 import { featureGeometry, type UserFeature } from '../src/lib/features'
-import { LINE_REACH_PX, PIN_REACH_PX, pickTap, type TapHit } from '../src/map/tap-target'
+import { aheadOf, HIT_WORK, LINE_REACH_PX, nearPx, PIN_REACH_PX, pickTap, PLACE_WORK, REACH_WORK, type TapHit } from '../src/map/tap-target'
 import { HEAT_TAP_LAYERS, HEAT_TAP_SLOP_PX } from '../src/map/heat-layers'
 import { CREW_LAYERS, CREW_MARK_LAYERS } from '../src/map/crew-layer'
 import { REFERENCE_LAYERS } from '../src/map/reference-layers'
@@ -44,8 +47,16 @@ class StandIn {
   asked: { layers: string[]; box: Box }[] = []
   hidden = new Set<string>()
   terrain: object | null = null
-  /** How many times the map was asked where a place is on the screen. */
+  /** How many times the map was asked where a place is on the screen, and how far it is from the camera. */
   projected = 0
+  depths = 0
+  /** The camera looks up the screen (north), at the middle of the screen. */
+  getCenter() {
+    return { lng: lon0, lat: lat0 }
+  }
+  getBearing() {
+    return 0
+  }
   constructor(
     public layers: string[],
     public features: Feature[],
@@ -66,7 +77,7 @@ class StandIn {
     return this.terrain
   }
   get transform() {
-    return this.depth ? { lngLatToCameraDepth: (ll: LngLat, elevation: number) => this.depth!(ll, elevation) } : {}
+    return this.depth ? { lngLatToCameraDepth: (ll: LngLat, elevation: number) => (this.depths++, this.depth!(ll, elevation)) } : {}
   }
   project(ll: LngLat) {
     this.projected++
@@ -232,7 +243,7 @@ describe('everything near is measured, nearest wins', () => {
     expect(opens(draped, { x: 0, y: 0 })).toBe('nearest')
   })
 
-  it('a long day’s track (5,000 fixes): only the corners on the ground round the finger are put on the screen, each once, and it opens', () => {
+  it('a long day’s track (5,000 fixes): only the corners on the ground round the finger are put on the screen, and it opens', () => {
     const longDay = lineAt(
       'uf-line',
       'long day',
@@ -241,13 +252,31 @@ describe('everything near is measured, nearest wins', () => {
     const map = new StandIn(ALL_LAYERS, [longDay])
     const i = 2500
     expect(opens(map, { x: i * 2.6 - 6500, y: 100 + 30 * Math.sin(i / 50) + 15 })).toBe('long day')
-    // The ground box is ±30 px: about 25 corners 2.6 px apart, and the box's own four corners checked.
+    // The ground box is ±30 px: about 25 corners 2.6 px apart (one shared by two pieces put on the screen once), and
+    // the box's own four corners checked.
     expect(map.projected).toBeLessThan(60)
-    // With no ground to go by (near the horizon), every corner, each once.
+    // None of the square round the finger drawn (here the map never puts its ground back on the same pixel): nothing
+    // there is within reach, and nothing is measured.
     const noGround = new StandIn(ALL_LAYERS, [longDay])
     noGround.ground = ({ x, y }) => flatBack({ x: x * 3, y })
-    expect(opens(noGround, { x: i * 2.6 - 6500, y: 100 + 30 * Math.sin(i / 50) + 15 })).toBe('long day')
-    expect(noGround.projected).toBe(5000 + 1) // the one corner of the round-trip check that failed
+    expect(opens(noGround, { x: i * 2.6 - 6500, y: 100 + 30 * Math.sin(i / 50) + 15 })).toBeUndefined()
+    expect(noGround.projected).toBe(4) // the square's four corners, checked
+  })
+
+  it('a track zoomed out, its fixes a fiftieth of a pixel apart: measured with a few places a pixel, to within a quarter pixel, never passing over a corner that stands out', () => {
+    // 5,000 fixes along y = 100 with a gentle wiggle, and one fix 5 px towards the finger.
+    const corners = Array.from({ length: 5000 }, (_, i) => [i * 0.02 - 50, 100 + 0.5 * Math.sin(i / 40) + (i === 2500 ? 5 : 0)] as [number, number])
+    const dense = lineAt('uf-line', 'dense', corners)
+    const map = new StandIn(ALL_LAYERS, [dense])
+    const finger = { x: 0, y: 115 }
+    const near = nearTap(asMap(map), finger)
+    expect(near.map((n) => (n.hit as unknown as Feature).name)).toEqual(['dense'])
+    // Every corner on the screen, to compare: the spike, about 10 px from the finger, less half the line's width.
+    const exact = nearPx(dense, finger, (p) => flat({ lng: p[0]!, lat: p[1]! }))
+    expect(exact).toBeCloseTo(finger.y - corners[2500]![1] - 1.5, 6)
+    expect(Math.abs(near[0]!.px - exact)).toBeLessThan(0.25)
+    // About 3,000 of the fixes lie on the ground round the finger; a few hundred are put on the screen.
+    expect(map.projected).toBeLessThan(600)
   })
 
   it('a tangled track and a short line beside it: the nearer, the tangle', () => {
@@ -294,11 +323,6 @@ describe('one of the person’s areas, as the map gives it, cut to its tiles', (
     const map = new StandIn(ALL_LAYERS, [found])
     expect(opens(map, { x: 3010, y: 0 }, [], false, (id) => (id === 'big' ? big : undefined))).toBe('big')
     expect(map.projected).toBeLessThan(1000) // about 190 corners near the finger, each side on its own: not 50,000
-    // Where the map's screen-to-ground answer doesn't come back (near the horizon): the pieces' own box, all of it here.
-    const horizon = new StandIn(ALL_LAYERS, [found])
-    horizon.ground = ({ x, y }) => flatBack({ x: x * 3, y })
-    expect(opens(horizon, { x: 3010, y: 0 }, [], false, (id) => (id === 'big' ? big : undefined))).toBe('big')
-    expect(horizon.projected).toBeGreaterThan(40000)
   })
 
   it('an area with a hole: beside the hole’s edge it opens; in the middle of the hole, nothing', () => {
@@ -385,33 +409,62 @@ describe('the person’s own lines, measured to their own shapes', () => {
     expect(shapeOf('nope')).toBeUndefined()
     expect(shapeOf('a')).toBe(shapeOf('a'))
     expect(ownShapeOf(features)('b')).toBe(shapeOf('b'))
+    // Of two with the same id, the last (ids are unique today).
+    const twice = [features[0]!, { ...features[0]!, coordinates: [at(0, 9), at(10, 9)] }] as UserFeature[]
+    expect(ownShapeOf(twice)('a')).toEqual(featureGeometry(twice[1]!))
+  })
+
+  it('ownShapeOf keeps an area’s holes: from inside a hole, beside its edge, the area opens', () => {
+    const at = (x: number, y: number) => lngLatAt(x, y)
+    const island = {
+      id: 'island',
+      kind: 'area',
+      coordinates: [at(-300, -300), at(300, -300), at(300, 300), at(-300, 300)],
+      holes: [[at(-100, -100), at(100, -100), at(100, 100), at(-100, 100)]],
+    } as unknown as UserFeature
+    const shapeOf = ownShapeOf([island])
+    expect((shapeOf('island') as { coordinates: unknown[] }).coordinates).toHaveLength(2)
+    const found: Feature = { name: 'island', layer: { id: 'uf-line' }, geometry: shapeOf('island')!, properties: { id: 'island', width: 3 } }
+    expect(opens(new StandIn(ALL_LAYERS, [found]), { x: 90, y: 0 }, [], false, shapeOf)).toBe('island') // 10 px from the hole's edge
+  })
+
+  it('ownShapeOf after a change: the new shape, never the one before (the list and the feature are new objects whenever one changes)', () => {
+    const at = (x: number, y: number) => lngLatAt(x, y)
+    const before = [{ id: 'moved', kind: 'line', coordinates: [at(-100, 0), at(100, 0)] }] as unknown as UserFeature[]
+    expect(ownShapeOf(before)('moved')).toEqual(featureGeometry(before[0]!))
+    const after = [{ ...before[0]!, coordinates: [at(-100, 60), at(100, 60)] }] as UserFeature[]
+    const shapeOf = ownShapeOf(after)
+    expect(shapeOf('moved')).toEqual(featureGeometry(after[0]!))
+    // On the map: beside where it is now, it opens; beside where it was, nothing.
+    const drawn = lineAt('uf-line', 'moved', [[-100, 60], [100, 60]])
+    expect(opens(new StandIn(ALL_LAYERS, [drawn]), { x: 0, y: 70 }, [], false, shapeOf)).toBe('moved')
+    expect(opens(new StandIn(ALL_LAYERS, [drawn]), { x: 0, y: 10 }, [], false, shapeOf)).toBeUndefined()
   })
 })
 
 describe('a tilted flat map: measured where the map draws it', () => {
-  it('a corner behind the camera, which the map would draw mirrored under the finger, is not measured there', () => {
-    // Camera looking north: south of the screen's foot (y > 300) is behind it. The map would put those places mirrored, up the screen.
-    const behind = (ll: LngLat) => flat(ll).y > 300
+  it('a corner behind the camera inside the ground box, which the map would draw mirrored under the finger, is not measured there', () => {
+    // Camera looking north-west: past the line x + y = 400 (south-east of it) is behind it. The map would put those
+    // places mirrored across that line, back on the screen.
+    const behind = (ll: LngLat) => flat(ll).x + flat(ll).y > 400
     const mirrored = (ll: LngLat) => {
       const p = flat(ll)
-      return behind(ll) ? { x: p.x, y: 600 - p.y } : p
+      return behind(ll) ? { x: 400 - p.y, y: 400 - p.x } : p
     }
-    // From far to the side, in view, to well behind the camera: mirrored, its far end lands on the finger.
-    const long = lineAt('uf-line', 'long', [[-300, 0], [200, 705]])
-    const finger = { x: 200, y: -105 }
-    // Near the horizon (no ground box to cut it to) and nothing known to be behind the camera: it would open, measured mirrored.
-    const noGround = ({ x, y }: Px) => flatBack({ x: x * 3, y })
-    const wrong = new StandIn(ALL_LAYERS, [long], mirrored)
-    wrong.ground = noGround
-    expect(opens(wrong, finger)).toBe('long')
+    const depth = (ll: LngLat) => (behind(ll) ? 1.004 : 0.97)
+    // The finger near that line: the drawn part of the square round it is all but its south-east corner, and the box
+    // round that part holds the corner too. A short line in that corner, wholly behind the camera: mirrored, it lies
+    // under the finger.
+    const finger = { x: 190, y: 190 }
+    const hidden = lineAt('uf-line', 'behind', [[200, 205], [215, 215]])
+    const facingNorthWest = (m: StandIn) => Object.assign(m, { getBearing: () => -45 })
+    // Measured where the map would put it, with nothing known to be behind the camera: it would open.
+    expect(opens(facingNorthWest(new StandIn(ALL_LAYERS, [hidden], mirrored, () => 0.97)), finger)).toBe('behind')
     // The camera's depth: not measured there.
-    const guarded = new StandIn(ALL_LAYERS, [long], mirrored, (ll) => (behind(ll) ? 1.004 : 0.97))
-    guarded.ground = noGround
-    expect(opens(guarded, finger)).toBeUndefined()
-    // Beside the part in front of the camera, it still opens.
-    expect(opens(guarded, { x: -300 + 10, y: 0 })).toBe('long')
-    // With the ground box (most taps), the far part is cut away before anything is put on the screen.
-    expect(opens(new StandIn(ALL_LAYERS, [long], mirrored, (ll) => (behind(ll) ? 1.004 : 0.97)), finger)).toBeUndefined()
+    expect(opens(facingNorthWest(new StandIn(ALL_LAYERS, [hidden], mirrored, depth)), finger)).toBeUndefined()
+    // A line from in front of the camera to behind it: measured up to where it stops being drawn, and in reach.
+    const across = lineAt('uf-line', 'across', [[170, 200], [215, 215]])
+    expect(opens(facingNorthWest(new StandIn(ALL_LAYERS, [across], mirrored, depth)), { x: 175, y: 190 })).toBe('across')
   })
 
   /**
@@ -435,20 +488,60 @@ describe('a tilted flat map: measured where the map draws it', () => {
     const shapes = (id: string) => (id === 'long area' ? shape : undefined)
     const map = new StandIn(ALL_LAYERS, [edge, road], flat, tilted)
     expect(opens(map, finger, [inside], false, shapes)).toBe('long area')
-    // Near the horizon (no ground box), found along the side: the same.
-    const noGround = new StandIn(ALL_LAYERS, [edge, road], flat, tilted)
-    noGround.ground = ({ x, y }) => flatBack({ x: x * 3, y })
-    expect(opens(noGround, finger, [inside], false, shapes)).toBe('long area')
   })
 
-  it('a long straight line through the view (a road, a bearing line: neither end drawn) opens from beside it', () => {
+  it('a long straight line through the view (a road, a bearing line: neither end drawn) opens from beside it, measured by its part round the finger', () => {
     const through = lineAt('uf-line', 'bearing line', [[100, -2000], [100, 2000]])
-    expect(opens(new StandIn(ALL_LAYERS, [through], flat, tilted), { x: 110, y: 0 })).toBe('bearing line')
-    const noGround = new StandIn(ALL_LAYERS, [through], flat, tilted)
-    noGround.ground = ({ x, y }) => flatBack({ x: x * 3, y })
-    expect(opens(noGround, { x: 110, y: 0 })).toBe('bearing line')
+    const map = new StandIn(ALL_LAYERS, [through], flat, tilted)
+    expect(opens(map, { x: 110, y: 0 })).toBe('bearing line')
+    // The square's four corners, then the two ends of the line's part on the ground round the finger: nothing found by
+    // halving the piece to where it stops being drawn (which the cut to that ground makes needless).
+    expect(map.depths).toBe(4 + 2)
     // Wholly past the far limit: nothing.
     expect(opens(new StandIn(ALL_LAYERS, [lineAt('uf-line', 'far', [[0, -900], [200, -800]])], flat, tilted), { x: 110, y: -850 })).toBeUndefined()
+  })
+
+  it('with no ground box to cut to, a piece with one end behind the camera and the other past the far limit is measured where it is drawn; both on one side, not at all', () => {
+    // Measured as tap-target.ts does it for a piece (nearPx), with the camera looking north: the drawn part lies
+    // level with the map's middle (y = 0), found in one try.
+    const map = new StandIn(ALL_LAYERS, [])
+    const project = (p: Position) => (map.projected++, tilted({ lng: p[0]!, lat: p[1]! }) > 1 ? null : flat({ lng: p[0]!, lat: p[1]! }))
+    const ahead = aheadOf({ lng: lon0, lat: lat0 }, 0)
+    const through = lineAt('uf-line', 'through', [[100, 2000], [100, -2000]])
+    expect(nearPx(through, { x: 110, y: 0 }, project, { ahead })).toBeCloseTo(10 - 1.5, 3)
+    // Behind the camera to past the far limit: its two ends, one place in the middle, then 24 halvings each way.
+    expect(map.projected).toBe(2 + 1 + 24 + 24)
+    // Both ends past the far limit, or both behind the camera: none of it drawn, and nothing more put on the screen.
+    map.projected = 0
+    expect(nearPx(lineAt('uf-line', 'far', [[100, -2000], [100, -400]]), { x: 110, y: -350 }, project, { ahead })).toBe(Infinity)
+    expect(nearPx(lineAt('uf-line', 'behind', [[100, 400], [100, 2000]]), { x: 110, y: 350 }, project, { ahead })).toBe(Infinity)
+    expect(map.projected).toBe(2 + 2)
+  })
+
+  /**
+   * Near the top of a view tilted 70°: up the screen past y = -300 is past
+   * the map's far limit, the ground squeezed ever thinner towards the horizon
+   * (200 px of ground to a pixel there), as a steep camera sees it.
+   */
+  const steep = (m: StandIn) => {
+    m.place = (ll) => {
+      const p = flat(ll)
+      return p.y < -300 ? { x: p.x, y: -300 - (-300 - p.y) / 200 } : p
+    }
+    m.ground = ({ x, y }) => flatBack(y < -300 ? { x, y: -300 - 200 * (-300 - y) } : { x, y })
+    return m
+  }
+
+  it('near the top of a view tilted 70°: a tap beside a long track still opens it, measured in a few hundred depths, not hundreds of thousands (da2169f: a freeze)', () => {
+    // A track of 5,000 corners running up the screen from y = 250 to far past the far limit, the finger 12 px beside it
+    // near the top: the square round the finger reaches 20 px past the far limit, where the map's ground lies 4,000 px
+    // of ground further on.
+    const long = lineAt('uf-line', 'long track', Array.from({ length: 5000 }, (_, i) => [12 + (i % 2 ? 1 : -1), 250 - i] as [number, number]))
+    const map = steep(new StandIn(ALL_LAYERS, [long], undefined, tilted))
+    expect(opens(map, { x: 0, y: -290 })).toBe('long track')
+    // The square: four corners, and its two sides that run out of what is drawn halved 20 times each. Then the ten or
+    // so corners of the track on the drawn ground round the finger.
+    expect(map.depths).toBeLessThan(120)
   })
 
   it('should the installed MapLibre lose the camera depth: only heat, nothing measured where it may land mirrored', () => {
@@ -457,6 +550,55 @@ describe('a tilted flat map: measured where the map draws it', () => {
     const noHeat = new StandIn(ALL_LAYERS, [TRACK], flat, null)
     expect(opens(noHeat, FINGER)).toBeUndefined()
     expect(noHeat.asked.map((a) => a.layers)).toEqual([[...HEAT_TAP_LAYERS]])
+  })
+})
+
+describe('a hard bound on the work round one tap (REACH_WORK): past it, as main', () => {
+  /**
+   * A track knotted tight round the finger: `n` corners, in rows of 120 a third of a pixel apart (so none is passed
+   * over as within a quarter pixel of the last), all within 20 px of the finger, each put on the screen once.
+   */
+  const knot = (n: number) => {
+    const rows = Math.ceil(n / 120)
+    return lineAt('uf-line', 'knot', Array.from({ length: n }, (_, i) => [-20 + (i % 120) / 3, -20 + (Math.floor(i / 120) * 40) / rows] as [number, number]))
+  }
+  /** The most corners of it that fit, with a pin beside the finger measured and put on the screen too, and alone. */
+  const most = Math.floor((REACH_WORK - 2 * HIT_WORK - PLACE_WORK) / (1 + PLACE_WORK))
+  const mostAlone = Math.floor((REACH_WORK - HIT_WORK) / (1 + PLACE_WORK))
+  const pin = pinAt('uf-pts', 'pin', 0, 12, 9) // 3 px past its drawn edge, nearer than any line beside it
+  const finger = { x: 0, y: 0 }
+
+  it('just under it, the reach: the pin beside the finger, or with no pin the knot; each corner looked at counted 1, each line or pin HIT_WORK, each place put on the screen PLACE_WORK', () => {
+    const work = { left: REACH_WORK }
+    const near = nearTap(asMap(new StandIn(ALL_LAYERS, [knot(most), pin])), finger, { work })
+    expect((pickTap<TapHit>([], () => near) as Feature | undefined)?.name).toBe('pin')
+    expect(REACH_WORK - work.left).toBe(2 * HIT_WORK + PLACE_WORK + most * (1 + PLACE_WORK))
+    expect(opens(new StandIn(ALL_LAYERS, [knot(mostAlone)]), finger)).toBe('knot')
+  })
+
+  it('just over it, the tap opens what main opens: what is under the finger, or a heat mark beside it; nothing found so far, not the pin', () => {
+    // One corner more than fits, with the pin and without it.
+    expect(opens(new StandIn(ALL_LAYERS, [knot(most + 1), pin]), finger)).toBeUndefined()
+    const over = knot(mostAlone + 1)
+    expect(opens(new StandIn(ALL_LAYERS, [over, pin]), finger)).toBeUndefined()
+    expect(opens(new StandIn(ALL_LAYERS, [over]), finger)).toBeUndefined()
+    expect(opens(new StandIn(ALL_LAYERS, [over, pin, heatAt('heat', 9, 0)]), finger)).toBe('heat')
+    const inside: Feature = { ...lineAt('uf-fill', 'area', [[-50, -50], [50, 50]]) }
+    expect(opens(new StandIn(ALL_LAYERS, [over, pin]), finger, [inside])).toBe('area')
+    // Right on the knot, its own hit opens it, as always.
+    expect(opens(new StandIn(ALL_LAYERS, [over, pin]), finger, [over])).toBe('knot')
+  })
+
+  it('an outline counts its every side looked at: a 50,000-corner area, wholly beside the finger, is measured; 5 million corners give the reach up', () => {
+    const ring = (n: number, r: number): Geometry => ({
+      type: 'Polygon',
+      coordinates: [Array.from({ length: n + 1 }, (_, i) => lngLatAt(r * Math.cos((2 * Math.PI * i) / n), r * Math.sin((2 * Math.PI * i) / n)))],
+    })
+    const found = (shape: Geometry): Feature => ({ name: 'big', layer: { id: 'uf-line' }, geometry: shape, properties: { id: 'big', width: 3 } })
+    const fifty = ring(50_000, 3000)
+    expect(opens(new StandIn(ALL_LAYERS, [found(fifty)]), { x: 3010, y: 0 }, [], false, () => fifty)).toBe('big')
+    const huge = ring(5_000_000, 3000)
+    expect(opens(new StandIn(ALL_LAYERS, [found(huge)]), { x: 3010, y: 0 }, [], false, () => huge)).toBeUndefined()
   })
 })
 

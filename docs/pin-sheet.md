@@ -27,7 +27,9 @@ feature's read view.
 
 A line or a recorded track opens from beside it too, not only from its few
 drawn pixels: on the flat map, a tap within 22 px of its drawn edge (a 44 px
-finger touching it) opens it. That counts for everything of your own drawn
+finger touching it) opens it (for a line up to 16 px wide, the widest the
+app draws being 8; a wider one, which only an imported file can set,
+reaches less far past its edge). That counts for everything of your own drawn
 as a line, imported lines, tracks and areas' edges included, and for
 crew-mates' shared tracks. Something right under the finger still wins (a
 pin, a fire's point or its drawn perimeter, a heat mark, another line).
@@ -47,9 +49,13 @@ drawn).
 With 3D hills on, and while planning a route, a tap opens what it is right
 on, or the nearest heat mark beside it: in 3D a line behind a ridge can lie
 beside the finger on the screen though the ridge hides it, so only what the
-finger is on opens. A double tap to zoom beside a line opens it on the first
-tap, as a double tap right on a pin or line always has. The whole rule is
-at the top of `src/map/tap-target.ts`.
+finger is on opens. The same where there is too much beside the finger to
+measure (thousands of lines meeting there, tens of thousands of corners
+within reach of it): the work for one tap is counted, and past a set amount
+the tap opens what is right under the finger, or a heat mark beside it, as
+before lines had a reach. A double tap to zoom beside a line opens it on the
+first tap, as a double tap right on a pin or line always has. The whole rule
+is at the top of `src/map/tap-target.ts`.
 
 ## The read view (`src/components/FeatureReadView.tsx`)
 

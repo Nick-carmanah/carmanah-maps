@@ -32,7 +32,6 @@ import {
   CREW_TRACK_LAYER,
   isPinLayer,
   LINE_REACH_PX,
-  groundBoxOf,
   nearPx,
   outlineNear,
   OWN_LINE_LAYER,
@@ -453,16 +452,20 @@ describe('an area the map gives cut to its tiles', () => {
     expect(tap(between, [], [asFound])).toBe('horseshoe')
   })
 
-  it('its whole outline as the app drew it, the sides where the map found pieces: the gap is open ground, the arms in reach', () => {
-    const near = outlineNear(U, groundBoxOf([PIECE]))
+  it('its whole outline as the app drew it, the sides on the ground round the finger: the gap is open ground, the arms in reach', () => {
+    // The ground round the finger, here the tile's part, x 0 to 300 and y 200 to 300 (these places are pixels).
+    const near = outlineNear(U, { west: -1, east: 301, south: 199, north: 301 })
     expect(near.type).toBe('MultiLineString')
     const measured: Hit = { ...asFound, geometry: near }
     expect(nearPx(measured, between, at())).toBe(50 - 1.5)
     expect(nearPx(measured, { x: 115, y: 250 }, at())).toBe(15 - 1.5) // beside the left arm's inner side
     // Only the sides where the map found pieces: not the bottom, far from this tile.
-    const sides = (near as { coordinates: Position[][] }).coordinates
-    expect(sides.some(([a, b]) => a![1] === 0 && b![1] === 0)).toBe(false)
+    const runs = (near as { coordinates: Position[][] }).coordinates
+    const sides = runs.flatMap((run) => run.slice(1).map((b, i) => [run[i]!, b] as const))
+    expect(sides.some(([a, b]) => a[1] === 0 && b[1] === 0)).toBe(false)
     expect(sides.length).toBeGreaterThan(0)
+    // Sides next to each other go as one run: the arms' outer sides and tips, each a run of corners.
+    expect(runs.length).toBeLessThan(sides.length)
   })
 })
 

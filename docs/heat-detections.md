@@ -73,7 +73,8 @@ nothing on it that saves.
   your areas near its edge too. Of many marks beside the finger, the
   nearest, a square measured to its nearest side (before, of several
   squares beside the finger, the first the map listed opened). With 3D hills
-  on, only heat counts beside the finger.
+  on, and where too much is beside the finger to measure (thousands of lines
+  meeting there), only heat counts beside the finger.
 - **A heat square can't be turned into a hotspot.** Nothing on the card
   saves a pin (Nick, 2026-12-29: in a front, a pin for every detection
   would bury the map, and a square's middle can be a couple of hundred
