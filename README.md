@@ -10,6 +10,13 @@ workflows, built to pair with the Carmanah Wildfire crew platform
   (OpenFreeMap "Liberty", recoloured to match the standard OSM map) under
   terrain hillshade, full **3D terrain** toggle (mountain icon) using AWS open
   elevation tiles.
+- **Contour lines** — Layers → Contour lines draws lines of equal height on
+  the base map (streets or satellite, flat or 3D): thin lines, a heavier
+  labelled one every fifth, in metres or feet with the Altitude setting. The
+  step follows the zoom (500 m at zoom 10 down to 20 m from zoom 14; 2,000 ft
+  down to 100 ft). Made on the phone from the terrain tiles the map already
+  uses, so they draw with no signal wherever terrain is saved, and nowhere
+  else: [docs/contour-lines.md](docs/contour-lines.md).
 - **KML / KMZ import** — "Import KML" button or drag-and-drop. Styles (colors,
   line widths) carry over from the KML. Tap any feature for its name/description.
 - **Fire QR codes** — "Scan fire QR" opens the camera; scanning a fire's QR code

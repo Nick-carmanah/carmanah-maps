@@ -44,6 +44,7 @@ import { nearTap, ownShapeOf } from './tap-near'
 import { firePopupNode, liveFirePopupContent } from './fire-popup'
 import type { HeatSet } from '../lib/heat/format'
 import { addHeatLayers, setHeatData, updateHeatSquares } from './heat-layers'
+import { contourMapDeps, stopContours, syncContours } from './contour-layers'
 import { registerPackProtocol } from '../lib/packs/protocol'
 import { mapTransformRequest, registerNetProtocol } from '../lib/outside-tiles'
 import { netFailure } from '../lib/net'
@@ -72,6 +73,9 @@ const SMALL_SOURCES: SmallSources = {
   tileJsonUrl: TILEJSON_URL,
   terrainUrl: (z, x, y) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`,
 }
+
+/** What contour lines need of MapLibre and the page (src/map/contour-layers.ts). */
+const CONTOUR_DEPS = contourMapDeps(maplibregl)
 
 /** Running inside the crew app (packs on the phone's file system)? */
 const hasNativeFiles = () => !!nativeCapacitor()
@@ -112,6 +116,8 @@ interface MapViewProps {
   hiddenLayerIds: Set<string>
   /** UTM grid overlay on/off. */
   showGrid: boolean
+  /** Contour lines on/off (src/map/contour-layers.ts). */
+  showContours?: boolean
   /** Live GPS track being recorded (empty when not recording). The recorder
    * adds to it in place, so `trackVersion` says when to look again. */
   trackPoints: readonly { position: Position }[]
@@ -173,6 +179,7 @@ export default function MapView({
   userFeatures,
   hiddenLayerIds,
   showGrid,
+  showContours = false,
   trackPoints,
   trackBreaks,
   trackVersion,
@@ -234,6 +241,8 @@ export default function MapView({
   hiddenLayerIdsRef.current = hiddenLayerIds
   const showGridRef = useRef(showGrid)
   showGridRef.current = showGrid
+  const showContoursRef = useRef(showContours)
+  showContoursRef.current = showContours
   const basemapRef = useRef(basemap)
   basemapRef.current = basemap
   const pinModeRef = useRef(pinMode)
@@ -567,6 +576,7 @@ export default function MapView({
       addEarlierEdgeLayers(map)
       setEarlierEdge(map, earlierEdgeRef.current)
       addHeatLayers(map)
+      syncContours(map, { on: showContoursRef.current, unit: getUnitSettings().altitude, basemap: basemapRef.current }, CONTOUR_DEPS)
       addUserFeatureLayers(map)
       addFenceLayers(map)
       addTrackLayers(map)
@@ -626,6 +636,7 @@ export default function MapView({
 
     return () => {
       loadedRef.current = false
+      stopContours(map)
       detachStatus()
       onMapReadyRef.current?.(null)
       setReadyMap(null)
@@ -743,6 +754,13 @@ export default function MapView({
     const fences = map.getSource('fences') as maplibregl.GeoJSONSource | undefined
     fences?.setData(fenceShapes(userFeatures.filter((f) => !hiddenLayerIds.has(f.layerId))))
   }, [userFeatures, hiddenLayerIds])
+
+  // Contour lines: on the base map that is showing, in the Altitude setting's unit.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !loadedRef.current) return
+    syncContours(map, { on: showContours, unit: units.altitude, basemap }, CONTOUR_DEPS)
+  }, [showContours, units.altitude, basemap])
 
   // Grid toggle, and UTM ↔ BC Albers grid with the coordinate setting.
   useEffect(() => {

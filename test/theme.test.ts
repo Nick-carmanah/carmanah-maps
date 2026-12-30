@@ -365,6 +365,11 @@ const ON_THE_MAP: { name: string; fill: string; edges: string[] }[] = [
   { name: 'a heat detection, 12 to 24 hours', fill: '--heat-h24', edges: ['--heat-edge', '--heat-halo'] },
   { name: 'a heat detection, 1 to 2 days', fill: '--heat-d2', edges: ['--heat-edge', '--heat-halo'] },
   { name: 'a heat detection, 2 to 5 days', fill: '--heat-d5', edges: ['--heat-edge', '--heat-halo'] },
+  // Contour lines (src/map/contour-layers.ts). Over satellite: a light line on a dark casing, so one of
+  // the two shows whatever is under it. The heights written along them have a halo, on either base map.
+  { name: 'a contour line over satellite', fill: '--contour-sat-line', edges: ['--contour-sat-casing'] },
+  { name: 'a contour line’s height over satellite', fill: '--contour-sat-text', edges: ['--contour-sat-halo'] },
+  { name: 'a contour line’s height on the streets map', fill: '--contour-text', edges: ['--contour-halo'] },
 ]
 
 /**
@@ -393,6 +398,14 @@ const NOT_CHECKED: Record<string, string[]> = {
   'the dot at the middle of the crosshair (the cross itself is checked)': ['--crosshair-dot'],
   'under the phone’s own clock: the phone writes on it, not the app': ['--status-bar-bg'],
   'the back of the pointer, under its own edge': ['--nav-pointer-line'],
+  // Drawn on the streets map only, never over satellite or an imported map: held to 3:1 against that map's
+  // ground in test/contours-switch.test.ts, which knows the line's opacity too.
+  'the brown contour line of the streets map, checked against that map alone': ['--contour-line'],
+}
+
+/** Colours no stylesheet uses: the map's code reads them for its own layers (getComputedStyle). */
+const READ_BY_THE_MAP: Record<string, string[]> = {
+  'map/contour-layers.ts': ['--contour-line', '--contour-text', '--contour-halo', '--contour-sat-line', '--contour-sat-casing', '--contour-sat-text', '--contour-sat-halo'],
 }
 
 /** Fills that hold a shape, a bar or a picture, never words. Each is checked as a line against what it sits on. */
@@ -851,6 +864,16 @@ describe('colours come from src/theme.css', () => {
 
   it('has no variable that nothing uses', () => {
     const used = new Set(sheets.flatMap((sheet) => [...code(read(sheet)).matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1])))
+    // The map's own layers can't read a stylesheet: their code reads the variable off the page
+    // instead. Each of these is used by that file and by no stylesheet, and the file must name it.
+    for (const [file, names] of Object.entries(READ_BY_THE_MAP)) {
+      const source = readFileSync(join(SRC, file), 'utf8')
+      for (const name of names) {
+        expect(source, `${file} reads ${name}`).toContain(`read('${name}'`)
+        expect(used.has(name), `${name} is used by a stylesheet after all: take it off READ_BY_THE_MAP`).toBe(false)
+        used.add(name)
+      }
+    }
     expect(Object.keys(PALETTE.dark).filter((name) => !used.has(name))).toEqual([])
   })
 

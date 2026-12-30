@@ -1,0 +1,5 @@
+/* The Contour lines row in Layers. Its colours are theme.css's. */
+
+.layer-panel .layer-row .meta.contour-warn {
+  color: var(--warn-text);
+}

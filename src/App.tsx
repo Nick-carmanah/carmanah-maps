@@ -16,6 +16,8 @@ import ReferenceLayers from './components/ReferenceLayers'
 import ReferencePinSheet from './components/ReferencePinSheet'
 import HeatSheet from './components/HeatSheet'
 import HeatLayerRow from './components/HeatLayerRow'
+import ContourLayerRow from './components/ContourLayerRow'
+import { readContoursOn, writeContoursOn } from './lib/contours/status'
 import { useHeatDetections } from './hooks/useHeatDetections'
 import UnitsSettings from './components/UnitsSettings'
 import MyMaps, { CurrentMapSection } from './components/MapsLibrary'
@@ -259,6 +261,8 @@ export default function App() {
   // Every number on screen follows these; re-render when one changes.
   useUnitSettings()
   const [gridOn, setGridOn] = useState(() => localStorage.getItem('carmanah-grid') === '1')
+  // Contour lines: off until someone turns them on, then remembered (src/lib/contours/status.ts).
+  const [contoursOn, setContoursOn] = useState(readContoursOn)
   // The tool bar under the map, and the two sheets it opens itself (Go to is navTools').
   const [barSheet, setBarSheet] = useState<'more' | 'track' | null>(null)
   const download = useDownloadStatus()
@@ -1139,6 +1143,13 @@ export default function App() {
     [handleExport],
   )
 
+  const handleToggleContours = useCallback(() => {
+    setContoursOn((prev) => {
+      writeContoursOn(!prev)
+      return !prev
+    })
+  }, [])
+
   const handleToggleGrid = useCallback(() => {
     setGridOn((prev) => {
       localStorage.setItem('carmanah-grid', prev ? '0' : '1')
@@ -1268,6 +1279,7 @@ export default function App() {
           userFeatures={userFeatures}
           hiddenLayerIds={hiddenLayers}
           showGrid={gridOn}
+          showContours={contoursOn}
           trackPoints={track.points}
           trackBreaks={track.starts}
           trackVersion={track.version}
@@ -1380,6 +1392,14 @@ export default function App() {
                     onRefresh={heat.refresh}
                   />
                 )
+              }
+              contours={
+                <ContourLayerRow
+                  enabled={contoursOn}
+                  onToggle={handleToggleContours}
+                  map={mainMap}
+                  basemap={viewer.basemapShown ? shownBasemap : 'none'}
+                />
               }
               gridOn={gridOn}
               onToggleGrid={handleToggleGrid}

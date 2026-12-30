@@ -62,6 +62,19 @@
   --heat-edge: #111;
   --heat-halo: #fff;
 
+  /* Contour lines (docs/contour-lines.md). The same in both looks: the map
+     under them doesn't change. Brown on the light streets map, the colour
+     contours have on a paper map. On satellite, a light line on a dark
+     casing, so it shows over dark forest and over snow alike; the heights
+     are written the same way. The map reads these (src/map/contour-layers.ts). */
+  --contour-line: #7a4a21;
+  --contour-text: #5b3413;
+  --contour-halo: #fffaf0;
+  --contour-sat-line: #fff3c4;
+  --contour-sat-casing: #1a1206;
+  --contour-sat-text: #fffbe6;
+  --contour-sat-halo: #1a1206;
+
   /* The QR code that is sent: black on white with its quiet margin, always. */
   --qr-paper: #fff;
   --qr-text: #444;
