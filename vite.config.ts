@@ -87,7 +87,7 @@ export default defineConfig(({ mode }) => {
       crewStandinGuard(),
       // Built-in layers (build/reference.ts). Before the two below: each lists
       // the build's files, after this one has taken out what this build must
-      // not ship (the sample pack; in the website build, private local packs).
+      // not ship (the sample pack, and in every build public/reference/local/).
       referencePacks(),
       notices.plugin(),
       // The page's Content-Security-Policy, written into index.html last of all: build/csp.ts.

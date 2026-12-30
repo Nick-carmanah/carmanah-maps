@@ -280,7 +280,7 @@ notes say so (a new plugin call or a new file type, §6 and §11).
   `removeAllListeners()`, Capacitor 8.x), so on the maps page the App
   plugin has no `backButton` listener and takes its default. Don't add a
   listener from native code that outlives the page. Read in Capacitor's
-  source, not yet tried on an Android phone.
+  source, not yet tried in an Android web view (§8).
 - **Android's font size setting** makes text in a web view bigger. The page
   allows for it (up to 2×), so please leave the web view's text zoom alone.
 - **The page needs its whole bottom edge.** The map's tool bar (Mark,
@@ -560,8 +560,9 @@ the compass button or on Go/Start. To check in the store app:
   "Offline maps" saves a fire's perimeter plus a buffer into
   `Library/NoCloud/maps/_packs/`. The packs are shared by everyone on the
   phone and stay when a person is removed. Whole fires need the bucket
-  ([hosting-r2.md](hosting-r2.md)) and the build setting
-  `VITE_PACKS_URL=<bucket URL> npm run build:embedded`. Without it, only
+  ([hosting-r2.md](hosting-r2.md); its address is in §3.3 there) and the
+  build setting `VITE_PACKS_URL=<bucket URL> npm run build:embedded`.
+  Without it, only
   areas up to 3,000 tiles can be saved. Labels and map icons are bundled,
   and the person's own data and imported maps are on the phone (§6), so
   none of them need signal.
@@ -569,11 +570,11 @@ the compass button or on Go/Start. To check in the store app:
   suspends the app and carry on when it's back, or at the next start.
   Downloading in the background would need `@capacitor/file-transfer`
   (a crew-app change; not needed for Phase 0).
-- **Nothing of the maps page has been run on Android yet**, on an emulator or
-  a phone. The tools are on the build Mac: the Android SDK (platform 36,
-  Android 16), three emulators (`carmanah-play-pixel9`,
-  `carmanah-test-pixel9`, `carmanah-shots-1080x1920`) and Android Studio's
-  Java. An emulator run is the next step, then a phone.
+- **Not yet run in an Android app.** The public test site has been run in
+  Chrome on an Android emulator. Nothing of the maps page has been run in an
+  Android web view inside an app, and nothing on a physical Android phone, so
+  your app's web view will be the first. The build Mac has the Android SDK
+  (platform 36, Android 16), emulators and Android Studio's Java.
 - **Old Android web views**: below Android System WebView 86 the page shows
   a message instead of the map (§14).
 - **Carmanah isn't offered for files from other apps yet** (AirDrop,
@@ -639,7 +640,7 @@ pins the crew app's versions: Capacitor 8.6.0, Filesystem 8.1.5, Share
 Not proved here:
 
 - AirDrop: the simulator has none.
-- Quick Share and anything else on Android: not run.
+- Quick Share, and anything else in an Android app: not run (§8).
 - "Open in Avenza": not installed in the simulator.
 - Memory and speed for very large files on a real phone.
 - The KMZ, GPX, CSV and map-original shares. They use the same function, and
@@ -674,8 +675,8 @@ How each line below was checked:
 - **To verify on a device**: not written down there, or it depends on what
   the sending app does.
 
-Nothing in this section has been run on a phone, and nothing on Android at
-all. The iPhone half was run in the iOS simulator as far as it goes without
+Nothing in this section has been run on a phone, and none of it on
+Android. The iPhone half was run in the iOS simulator as far as it goes without
 the share sheet, AirDrop or WhatsApp (§11.8). The page's half is covered by
 unit tests with stand-ins for the plugins (`test/receive-files.test.ts`,
 `test/receive-files-import.test.ts`), and was run in a desktop browser by

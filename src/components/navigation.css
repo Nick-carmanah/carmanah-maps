@@ -123,6 +123,15 @@
   box-shadow: 0 2px 10px var(--shadow-45);
 }
 
+/* On its side: clear of every column of the map's buttons, as the recording
+   banner is (phone-ui.css), where that costs it nothing it holds (MapButtons.tsx
+   leaves the room unset otherwise: src/lib/rail-room.ts). */
+@media (orientation: landscape) and (min-width: 480px) {
+  .nav-panel {
+    right: calc(var(--map-rail-room, 72px) + env(safe-area-inset-right));
+  }
+}
+
 .nav-panel.finished {
   border-color: var(--nav-line-done);
 }

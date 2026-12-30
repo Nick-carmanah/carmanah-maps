@@ -318,7 +318,9 @@ website: the service worker keeps serving them.
 VITE_PACKS_URL=https://pub-XXXX.r2.dev/ npm run build:embedded
 ```
 
-Unset (as today), the app offers small areas only.
+Unset, the app offers small areas only. The test site is built with it set
+to the bucket's custom domain, `https://data.carmanahmaps.com/`
+([hosting-r2.md §3.3](hosting-r2.md#33-public-read-access)).
 
 ### Verified (2026-11-18)
 
