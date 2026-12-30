@@ -2332,7 +2332,10 @@ page.
    A shared danger tree given another type is not sent at all (the page
    behaviour above), and no new version names a danger tree it isn't a
    version of: neither a tree from a version that isn't one, nor the tree
-   of a separate share beside the one changed. Nothing carries over to a new place: a tree moved
+   of a separate share beside the one changed. When the pin is a danger
+   tree and no note of the changed share is here (it is on another
+   deployment, or its note went), its new version names the pin's newest
+   tree here, as before. Nothing carries over to a new place: a tree moved
    starts as a danger tree, and a change of a tree never follows to its new
    version (item 7).
 4. **`shareMany(items)`**: up to 100 items in one call, each with its own id.

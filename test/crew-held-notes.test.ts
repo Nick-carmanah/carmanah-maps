@@ -2018,3 +2018,23 @@ describe('lock 1: no loop between share and shareChanged', () => {
     expect(sent.some((i) => i.replaces === t.id)).toBe(false)
   })
 })
+
+describe('lock 1: a danger tree pin, no note of the changed share here', () => {
+  it('a hotspot shared on A; on B the pin shared as a tree (T), then moved; shareChanged on A’s note, pinned to B: a version naming T, so the crew has one tree, as main', async () => {
+    let h = pin('h1')
+    const made = await started(setup(), [h])
+    const sent = itemsSent(made)
+    expect((await made.crew.share(h, undefined, undefined, A)).ok).toBe(true)
+    const hs = notesOf(made, h.id)[0]
+    await moveTo(made, B)
+    expect((await made.crew.share({ ...h, symbol: 'danger-tree' }, undefined, undefined, B)).ok).toBe(true)
+    const t = notesOf(made, h.id).find((r) => r.crewKey === B)!
+    expect(t).toMatchObject({ symbol: 'danger-tree', state: 'sent' })
+    h = moved({ ...h, symbol: 'danger-tree' }, 0.002)
+    expect(await made.crew.shareChanged(h, hs, B)).toMatchObject({ ok: true, state: 'sent' })
+    const last = sent[sent.length - 1]
+    expect(last.replaces).toBe(t.id)
+    expect(crewHas(made, t.id)).toBe(false)
+    expect(crewHas(made, last.id)).toBe(true)
+  })
+})

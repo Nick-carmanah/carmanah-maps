@@ -2699,6 +2699,7 @@ export class CrewSession {
       const own = this.snap.records
         .filter((r) => r.featureId === feature.id && recordIsMark(r) && !r.refused && this.onThisDeployment(r) && this.oneShare(old, r))
         .sort((a, b) => b.sharedAt - a.sharedAt)[0]
+      if (!own && isStayingType(markSymbol(feature))) return this.share(feature, undefined, named.id, pinned)
       if (!own || (isStayingType(own.symbol) && !isStayingType(markSymbol(feature)))) return this.share(feature, undefined, undefined, pinned, true)
       return this.share(feature, undefined, own.id, pinned)
     }
