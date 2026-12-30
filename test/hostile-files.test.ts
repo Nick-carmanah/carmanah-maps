@@ -138,6 +138,7 @@ async function drawEverything(result: ImportResult): Promise<string> {
           layer,
           layers: result.layers,
           featureCount: result.features.filter((f) => f.layerId === layer.id).length,
+          ownFeatures: result.features.filter((f) => f.layerId === layer.id),
           onChange: noop,
           onRenameField: noop,
           onDelete: noop,
