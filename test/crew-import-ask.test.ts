@@ -181,7 +181,8 @@ describe('every way a mark comes in from outside is marked as brought in; one ma
     // Every writer of features in the app: if one is added, it is decided here whether what it saves is brought in.
     const app = read('src/App.tsx')
     expect(app.match(/commitImport\(/g)).toHaveLength(1)
-    expect(app.match(/saveFeature\(|\(opts\.write \?\? saveFeature\)/g)?.length).toBe(5)
+    // Four since a heat square stopped making a hotspot pin (Nick, 2026-12-29).
+    expect(app.match(/saveFeature\(|\(opts\.write \?\? saveFeature\)/g)?.length).toBe(4)
     expect(read('src/hooks/useGpsTools.tsx')).toMatch(/plotPhotos\([\s\S]*writeBatch\(\{ features: plot\.features/)
     expect(read('src/lib/plot-photos.ts')).toMatch(/importedAt: now/)
     expect(read('src/lib/reference-layers.ts')).toMatch(/importedAt: now/)

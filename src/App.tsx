@@ -17,9 +17,6 @@ import ReferencePinSheet from './components/ReferencePinSheet'
 import HeatSheet from './components/HeatSheet'
 import HeatLayerRow from './components/HeatLayerRow'
 import { useHeatDetections } from './hooks/useHeatDetections'
-import { detectionNotes } from './lib/heat/layer'
-import type { HeatDetection, HeatSourceId } from './lib/heat/format'
-import { markedPin, markTypes, PLAIN_PIN } from './lib/mark'
 import UnitsSettings from './components/UnitsSettings'
 import MyMaps, { CurrentMapSection } from './components/MapsLibrary'
 import { ImportChip, PagePicker } from './components/PagePicker'
@@ -840,46 +837,6 @@ export default function App() {
     },
     [referencePack, ensureLayer, showToast],
   )
-  /** "Mark as a hotspot" is saving: a second tap (a double tap, a glove) saves no second pin. */
-  const markingHeat = useRef(false)
-  const [heatMarking, setHeatMarking] = useState(false)
-  /** "Mark as a hotspot": a pin of the person's own at the middle of a heat detection's square. */
-  const markHeat = async (d: HeatDetection, source: HeatSourceId) => {
-    if (markingHeat.current) return
-    markingHeat.current = true
-    setHeatMarking(true)
-    try {
-      const type = markTypes().find((t) => t.key === 'hotspot') ?? PLAIN_PIN
-      const layerId = ensureLayer(type.layer)
-      const pin = markedPin({
-        id: newId(),
-        position: [d.lon, d.lat],
-        type,
-        layer: layersRef.current.find((l) => l.id === layerId),
-        layerId,
-        taken: userFeaturesRef.current.map((f) => f.name),
-        convention: conventionActive() ? buildConventionName : undefined,
-        now: Date.now(),
-      })
-      pin.notes = detectionNotes(d, source, (m) => formatDistance(m))
-      try {
-        await saveFeature(pin)
-      } catch {
-        showToast(couldNotSave('pin'), true)
-        return
-      }
-      setUserFeatures((prev) => [...prev, pin])
-      setHeatOpen(null)
-      // Like any pin just made, it opens in the form: there to be changed.
-      openInEditId.current = pin.id
-      setEditingId(pin.id)
-      showToast(`Saved "${pin.name}" in "${type.layer}", at the middle of the square.`)
-    } finally {
-      markingHeat.current = false
-      setHeatMarking(false)
-    }
-  }
-
   /** A built-in pin's sheet closes when its layer is switched off. */
   const closeReferencePin = () => setEditingId((cur) => (isReferenceId(cur) ? null : cur))
 
@@ -1713,8 +1670,6 @@ export default function App() {
                 setHeatOpen(null)
                 navTools.goToPoint('Heat detection', position)
               }}
-              marking={heatMarking}
-              onMark={() => void markHeat(d, set.source)}
               onClose={() => setHeatOpen(null)}
             />
           )
