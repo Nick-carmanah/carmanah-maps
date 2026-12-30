@@ -147,12 +147,8 @@ this is: the commit it was built from and that commit's date, e.g.
   on its way; each tile MapLibre asks for afresh is a new one to it, so
   one let go of and asked for again starts afresh) no longer holds the
   note back: network tiles fail at the 8 s limit, but one whose server
-  keeps sending to others can wait up to 90 s. A tile read from a saved
-  area on the phone has 10 s (`PACK_TILE_READ_MS` in
-  `src/lib/packs/protocol.ts`; the phone's storage has no limit of its
-  own, and time the app spends put away doesn't count): past it the tile
-  is looked for as if it weren't saved, on the network, and with no
-  signal it fails, which the note can speak for. "No map" means an own
+  keeps sending to others can wait up to 90 s, and a read from a saved
+  area on the phone has no limit (see "Not yet"). "No map" means an own
   tile in view has failed (at any zoom) and nothing is drawn. MapLibre
   also draws a tile it is loading again (`expired` after Try again's
   refresh, `reloading` when the source is loaded again), even a failed
@@ -403,8 +399,22 @@ are those for the tiles in view.
   slowly and keeps the 8 s limit from running out, the note can show while
   one of them is still coming. With every tile on its way and none
   failed, nothing is said until they answer or fail: network tiles at the
-  8 s limit (up to 90 s while their server keeps sending to others), a
-  saved area's at 10 s.
+  8 s limit (up to 90 s while their server keeps sending to others).
+- A tile read from a saved area on the phone has no time limit: the
+  phone's storage has none, and the first tile also waits for the list of
+  saved areas to be read (`registry.load()`: opening storage and reading
+  every saved area's `pack.json`, many calls one after another, over the
+  native bridge in the crew app). A read that never ends leaves the map
+  blank with nothing said. Failing such a read by a clock was tried and
+  is wrong: a slow saved map then stays blank, as MapLibre never asks
+  again for a tile that failed. What is wanted is the note saying the
+  saved map isn't open yet while the read goes on, and the map drawing
+  when it ends.
+- The map's description offline (`savedTileJson()`) also waits for the
+  list of saved areas and for a read from the phone's database, with no
+  limit: if those hang, no tile is ever asked for and nothing is said.
+  Elevation and the PDF export's check for a saved tile have no limit
+  either.
 - Panning to new ground every few seconds while tiles hang keeps the map
   blank with no note for as long as it lasts (60 s in a headless Chrome
   run): each pan asks for new tiles, and they really are on their way.
