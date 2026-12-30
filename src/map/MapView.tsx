@@ -47,6 +47,7 @@ import { mapTransformRequest, registerNetProtocol } from '../lib/outside-tiles'
 import { netFailure } from '../lib/net'
 import { packRegistry } from '../lib/packs/registry'
 import { mapNotice, unsavedHint, type SavedArea } from '../lib/no-map'
+import { keepMapPlace, readMapPlace } from '../lib/map-view'
 import { useBasemapStatus, useShownAfter, type StatusMap } from '../hooks/useBasemapStatus'
 import { NoMapCard, UnsavedHint } from '../components/MapNotice'
 import { packDownloads, type SmallSources } from '../lib/packs/manager'
@@ -59,7 +60,8 @@ import { Crosshair, SearchIcon } from '../components/icons'
 import { useBackLayer } from '../hooks/useBackLayer'
 import { searchPlaces } from '../lib/place-search'
 import { fixFromPosition, noteFix, retryPosition } from '../lib/position'
-import { LOCATION_HELP_LAYER, locateCanTurnOn, watchLocate, type LocateState } from './locate'
+import { followAgain, LOCATION_HELP_LAYER, locateCanTurnOn, stopFollowing, watchLocate, type LocateState } from './locate'
+import { keepMapFilled } from './map-size'
 import { formatMB } from '../lib/packs/format'
 
 /** Where a small area comes from when there's no hosted pack for it. */
@@ -286,9 +288,12 @@ export default function MapView({
     if (openSearchNonce > 0) setSearchOpen(true)
   }, [openSearchNonce])
 
+  // The map opens where this person last had it (lib/map-view.ts); the very first time, on Victoria.
+  const [startPlace] = useState(readMapPlace)
+
   // Coordinate readout, and "Go to a position" behind it. The format is the
   // Coordinates unit setting (DDM default — the BCWS field standard).
-  const [center, setCenter] = useState<Position>([-123.37, 48.43])
+  const [center, setCenter] = useState<Position>(startPlace.center)
   const [searchOpen, setSearchOpen] = useState(false)
 
   const cycleFormat = () => {
@@ -303,7 +308,7 @@ export default function MapView({
 
   /** The ring on the last position gone to, and the view to go back to if the sheet is just closed. */
   const markedRef = useRef<Position | null>(null)
-  const viewBeforeRef = useRef<{ center: maplibregl.LngLat; zoom: number } | null>(null)
+  const viewBeforeRef = useRef<{ center: maplibregl.LngLat; zoom: number; following: boolean } | null>(null)
 
   const setMark = (position: Position | null) => {
     const source = mapRef.current?.getSource('coord-marker') as maplibregl.GeoJSONSource | undefined
@@ -318,7 +323,10 @@ export default function MapView({
   const previewPosition = (position: Position, sheetBottom: number) => {
     const map = mapRef.current
     if (!map) return
-    viewBeforeRef.current ??= { center: map.getCenter(), zoom: map.getZoom() }
+    const before = (viewBeforeRef.current ??= { center: map.getCenter(), zoom: map.getZoom(), following: false })
+    // Every move the app makes to show something asked for stops following, as a drag does (locate.ts),
+    // or the next fix pulls the preview away. Closed without going, it follows again (closeSearch).
+    if (stopFollowing(map)) before.following = true
     setMark(position)
     const box = map.getContainer().getBoundingClientRect()
     const covered = Math.max(0, Math.min(box.height, sheetBottom - box.top))
@@ -337,7 +345,9 @@ export default function MapView({
     viewBeforeRef.current = null
     setSearchOpen(false)
     const map = mapRef.current
-    map?.easeTo({ center: position as [number, number], zoom: Math.max(map.getZoom(), 13), duration: 400 })
+    if (!map) return
+    stopFollowing(map)
+    map.easeTo({ center: position as [number, number], zoom: Math.max(map.getZoom(), 13), duration: 400 })
   }
 
   const closeSearch = () => {
@@ -346,7 +356,11 @@ export default function MapView({
     if (!before) return
     viewBeforeRef.current = null
     setMark(markedRef.current)
-    mapRef.current?.jumpTo(before)
+    const map = mapRef.current
+    if (!map) return
+    map.jumpTo({ center: before.center, zoom: before.zoom })
+    // Following when the first preview stopped it: following again, as a tap on Locate does.
+    if (before.following) followAgain(map)
   }
 
   const onLocate = () => geolocateRef.current?.trigger()
@@ -418,12 +432,15 @@ export default function MapView({
       container: containerRef.current,
       style: MAP_STYLE,
       transformRequest: mapTransformRequest,
-      center: [-123.37, 48.43], // Victoria, BC — replaced by geolocation when granted
-      zoom: 6,
+      // Where it was. An import, a ?kml= link or a map reopened at launch moves it from there.
+      center: startPlace.center,
+      zoom: startPlace.zoom,
       maxPitch: 70,
       attributionControl: false,
     })
     mapRef.current = map
+    // The canvas fills the map's box from the first moment (map-size.ts): the crosshair is its middle.
+    const stopFilling = keepMapFilled(map)
     onMapReadyRef.current?.(map)
     // Dev console access (harmless in prod, handy for debugging in the field too)
     ;(window as unknown as Record<string, unknown>).__map = map
@@ -524,6 +541,8 @@ export default function MapView({
       updateCenter()
     })
     map.on('moveend', updateCenter)
+    // …and kept, so a reload opens here (once it has settled, and when the page is hidden).
+    const stopKeepingPlace = keepMapPlace(map)
 
     // UTM grid follows the view.
     map.on('moveend', () => updateGrid(map, showGridRef.current))
@@ -608,6 +627,8 @@ export default function MapView({
       creditsWatch.disconnect()
       for (const control of [credits, scale, compass, geolocate]) control.onRemove()
       geolocateRef.current = null
+      stopKeepingPlace()
+      stopFilling()
       map.remove()
       mapRef.current = null
       scaleRef.current = null
@@ -635,6 +656,7 @@ export default function MapView({
           ? boundsOf(featuresToGeoJSON([feature]))
           : null)
     if (bounds) {
+      stopFollowing(map)
       map.fitBounds(bounds, {
         padding: focusRequest.instant ? 24 : 60,
         maxZoom: focusRequest.maxZoom ?? 14,
@@ -811,7 +833,12 @@ export default function MapView({
           {notice && !(bannerUp && creditsOpen) && (
             <NoMapCard
               notice={notice}
-              onShowArea={([w, s, e, n]) => mapRef.current?.fitBounds([[w, s], [e, n]], { padding: 40, duration: 800 })}
+              onShowArea={([w, s, e, n]) => {
+                const map = mapRef.current
+                if (!map) return
+                stopFollowing(map)
+                map.fitBounds([[w, s], [e, n]], { padding: 40, duration: 800 })
+              }}
               onZoomIn={(z) => mapRef.current?.easeTo({ zoom: z + 0.5, duration: 600 })}
               onOffline={() => setOfflineOpen(true)}
               onRetry={canRetry ? basemapStatus.retry : undefined}

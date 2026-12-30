@@ -1025,10 +1025,12 @@ describe('src/sunlight.css', () => {
       .flatMap((sheet) => rules(read(sheet)).map((rule) => ({ sheet, rule })))
       // (The two small pictures of a base map in My Maps are gradients of their own colours: FIXED_COLOURS.)
       .filter(({ sheet, rule }) => rule.decls.some(([, v]) => /gradient\(/.test(v)) && !FIXED_COLOURS.some((f) => f.sheet === sheet && f.selector === rule.selector))
-    // Upright (the bar is under a sheet's foot) and on its side (under its left edge).
+    // Upright (the bar is under a sheet's foot), on its side (under its left edge), and on its side with
+    // little height (the bar in two columns, wider under the left edge).
     expect(feet.map(({ sheet, rule }) => `${sheet} ${[...rule.within, rule.selector].join(' ')}`)).toEqual([
       'components/toolbar.css .app :is(.tool-sheet, .feature-sheet, .layer-panel, .offline-sheet)',
       'components/toolbar.css @media (max-height: 480px) and (min-width: 560px) .app :is(.tool-sheet, .feature-sheet, .layer-panel, .offline-sheet)',
+      'components/toolbar.css @media (max-height: 299px) and (min-width: 560px) .app :is(.tool-sheet, .feature-sheet, .layer-panel, .offline-sheet)',
     ])
     for (const { rule } of feet) {
       const [property, value] = rule.decls.find(([, v]) => /gradient\(/.test(v))!

@@ -522,8 +522,14 @@ export function featuresToCsv(input: ExportInput, opts: ExportOptions): string {
 
 // ---------- One call for the UI ----------
 
+/** "2026-12-29": the phone's own date, as a person reads it (toISOString's is UTC's: the next day by evening in BC). */
+export function localDay(d: Date = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
 export async function buildExport(input: ExportInput, opts: ExportOptions): Promise<ExportFile> {
-  const stamp = new Date().toISOString().slice(0, 10)
+  const stamp = localDay()
   const base = `${asciiSlug(opts.docName, 'carmanah-maps').toLowerCase().replace(/_/g, '-')}-${stamp}`
   switch (opts.format) {
     case 'kmz':
@@ -628,7 +634,8 @@ export async function shareNatively(file: File): Promise<'shared' | 'cancelled' 
 }
 
 /** Share via the OS share sheet when available (AirDrop to Avenza on
- * iPhone), otherwise download. In the store app: its own share sheet. */
+ * iPhone), otherwise download. In the store app: its own share sheet.
+ * Closing the share sheet is a cancel: nothing is downloaded. */
 export async function shareOrDownload(
   filename: string,
   mime: string,
@@ -641,8 +648,13 @@ export async function shareOrDownload(
     try {
       await navigator.share({ files: [file], title: filename })
       return 'shared'
-    } catch {
-      // fall through to download (user cancelled or share failed)
+    } catch (err) {
+      // Only AbortError is the person closing the sheet. Every other failure
+      // downloads instead: NotAllowedError when the tap's permission lapsed
+      // while the file was made (photos in a KMZ), and Chrome on Android,
+      // whose canShare says yes to a KMZ, KML or GPX and whose share then
+      // answers "NotAllowedError: Permission denied" every time.
+      if ((err as { name?: unknown } | null)?.name === 'AbortError') return 'cancelled'
     }
   }
   const url = URL.createObjectURL(file)

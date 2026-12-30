@@ -52,7 +52,25 @@ class StandInWorker {
 
 // What jsdom lacks and MapLibre asks for.
 vi.stubGlobal('ResizeObserverEntry', class {})
-vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+/** Every ResizeObserver made (MapLibre's own, map-size.ts's), in order: a test answers them by hand. */
+let resizeObservers: { callback: ResizeObserverCallback; target?: Element; off: boolean }[] = []
+vi.stubGlobal(
+  'ResizeObserver',
+  class {
+    me: (typeof resizeObservers)[number]
+    constructor(callback: ResizeObserverCallback) {
+      this.me = { callback, off: false }
+      resizeObservers.push(this.me)
+    }
+    observe(target: Element) {
+      this.me.target = target
+    }
+    unobserve() {}
+    disconnect() {
+      this.me.off = true
+    }
+  },
+)
 vi.stubGlobal('Worker', StandInWorker)
 vi.stubGlobal('ImageData', class { constructor(public data: unknown, public width = 0, public height = 0) {} })
 vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }))
@@ -96,6 +114,9 @@ const east = (m: number) => m / (111_320 * Math.cos((START.lat * Math.PI) / 180)
 
 let maplibregl: typeof import('maplibre-gl')
 let watchLocate: typeof import('../src/map/locate').watchLocate
+let keepMapFilled: typeof import('../src/map/map-size').keepMapFilled
+let stopFollowing: typeof import('../src/map/locate').stopFollowing
+let followAgain: typeof import('../src/map/locate').followAgain
 
 beforeAll(async () => {
   // MapLibre reads the clock when it loads: the test's clock from the start.
@@ -104,7 +125,8 @@ beforeAll(async () => {
     return type.startsWith('webgl') ? fakeGl(this) : null
   } as never
   maplibregl = (await import('maplibre-gl')).default
-  ;({ watchLocate } = await import('../src/map/locate'))
+  ;({ watchLocate, stopFollowing, followAgain } = await import('../src/map/locate'))
+  ;({ keepMapFilled } = await import('../src/map/map-size'))
 })
 
 afterAll(() => {
@@ -119,21 +141,24 @@ beforeEach(() => {
   asked = []
   cancelled = []
   loads.clear()
+  resizeObservers = []
 })
 
 /** A phone-sized map as MapView makes it, its Locate control as MapView makes it, and a GPS the test drives. */
 async function setup() {
   let watch: PositionCallback | null = null
+  let fail: PositionErrorCallback | null = null
   Object.defineProperty(navigator, 'geolocation', {
     configurable: true,
     value: {
-      watchPosition: (ok: PositionCallback) => ((watch = ok), 1),
+      watchPosition: (ok: PositionCallback, err?: PositionErrorCallback) => ((watch = ok), (fail = err ?? null), 1),
       clearWatch: () => {},
     },
   })
   const container = document.createElement('div')
-  Object.defineProperty(container, 'clientWidth', { value: 390 })
-  Object.defineProperty(container, 'clientHeight', { value: 700 })
+  const box = { width: 390, height: 700 }
+  Object.defineProperty(container, 'clientWidth', { get: () => box.width })
+  Object.defineProperty(container, 'clientHeight', { get: () => box.height })
   document.body.append(container)
   const map = new maplibregl.Map({
     container,
@@ -157,10 +182,19 @@ async function setup() {
   const t = {
     map,
     control,
+    /** The map's box: change it, then answer the observers. */
+    box,
     state: () => states.at(-1),
     /** A position from the phone. */
     fix: ({ lng, lat, accuracy = 5 }: Fix) =>
       watch!({ coords: { longitude: lng, latitude: lat, accuracy }, timestamp: Date.now() } as GeolocationPosition),
+    /**
+     * The GPS loses you (under trees, indoors). A phone says so as "position
+     * unavailable" or by its timeout; MapLibre treats both alike, but it ignores
+     * a timeout once it counts more than one watch, and its count (module-wide)
+     * runs on from one test's map to the next here.
+     */
+    lose: () => fail!({ code: 2, message: 'Position unavailable', PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 } as GeolocationPositionError),
     wait: (ms: number) => vi.advanceTimersByTimeAsync(ms),
     centre: () => map.getCenter(),
     /** Metres from the middle of the map to a place. */
@@ -349,6 +383,357 @@ describe('Locate, moved by hand', () => {
     await t.wait(6 * SECOND)
     expect(t.state()).toBe('following')
     expect(t.map.getZoom()).toBeCloseTo(15, 6)
+    expect(t.off(next)).toBeLessThan(0.5)
+  })
+})
+
+/**
+ * The app moving the map to show something the person asked for (an imported
+ * file, Go to a position, Show on a saved offline area, a feature or a map
+ * chosen from a list): MapView calls stopFollowing, then fits or eases. Seen
+ * on an iPhone: with Locate following, an import moved the map to what came
+ * in and the next fix pulled it straight back, the button still "following".
+ */
+describe('Showing something the person asked for', () => {
+  const FAR: Fix = { lng: START.lng + east(20_000), lat: START.lat + north(15_000) }
+  const farBox = (): [[number, number], [number, number]] => [
+    [FAR.lng - 0.01, FAR.lat - 0.01],
+    [FAR.lng + 0.01, FAR.lat + 0.01],
+  ]
+  const dotAt = (t: Awaited<ReturnType<typeof setup>>, to: Fix) =>
+    t.control._userLocationDotMarker.getLngLat().distanceTo(new maplibregl.LngLat(to.lng, to.lat))
+
+  it('MapLibre alone keeps following through a fit, so the next fix pulls the map back (why stopFollowing is needed)', async () => {
+    const t = await setup()
+    await t.locate()
+    t.map.fitBounds(farBox(), { padding: 60, maxZoom: 14, duration: 800 })
+    await t.wait(2 * SECOND)
+    expect(t.state()).toBe('following')
+    t.fix(START)
+    await t.wait(SECOND)
+    expect(t.off(START)).toBeLessThan(0.5)
+  })
+
+  it('stops following, as a drag does: the map stays on what was shown, the dot keeps moving, one tap follows again', async () => {
+    const t = await setup()
+    await t.locate()
+    // As MapView's focus request does (an import, a feature or layer from a list).
+    stopFollowing(t.map)
+    t.map.fitBounds(farBox(), { padding: 60, maxZoom: 14, duration: 800 })
+    await t.wait(2 * SECOND)
+    expect(t.state()).toBe('showing')
+    expect(t.control._watchState).toBe('BACKGROUND')
+    expect(t.off(FAR)).toBeLessThan(50)
+    const shown = t.centre()
+    let at = START
+    for (let i = 1; i <= 3; i++) {
+      at = { lng: START.lng, lat: START.lat + north(10 * i) }
+      t.fix(at)
+      await t.wait(SECOND)
+      expect(t.centre()).toEqual(shown)
+      expect(dotAt(t, at)).toBeLessThan(0.5)
+    }
+    expect(t.state()).toBe('showing')
+    // One tap on Locate: back to you, following again.
+    t.control.trigger()
+    await t.wait(6 * SECOND)
+    expect(t.state()).toBe('following')
+    expect(t.off(at)).toBeLessThan(0.5)
+    const next = { lng: START.lng, lat: START.lat + north(60) }
+    t.fix(next)
+    await t.wait(SECOND)
+    expect(t.off(next)).toBeLessThan(0.5)
+  })
+
+  /** Go to and its preview, as MapView makes them: to at least zoom 13, so from further out they zoom. */
+  const goTo = (map: MlMap) =>
+    map.easeTo({ center: [FAR.lng, FAR.lat], zoom: Math.max(map.getZoom(), 13), duration: 400 })
+  const preview = (map: MlMap) =>
+    map.easeTo({ center: [FAR.lng, FAR.lat], zoom: Math.max(map.getZoom(), 13), offset: [0, 200], duration: 300 })
+
+  it('MapLibre alone keeps following through Go to from further out than 13 (a zooming move), so the next fix pulls the map back', async () => {
+    const t = await setup()
+    await t.locate()
+    t.map.zoomTo(10, { duration: 0 }) // the zoom buttons: following goes on
+    await t.wait(SECOND)
+    goTo(t.map)
+    await t.wait(SECOND)
+    expect(t.map.getZoom()).toBeCloseTo(13, 6)
+    expect(t.state()).toBe('following')
+    t.fix(START)
+    await t.wait(SECOND)
+    expect(t.off(START)).toBeLessThan(0.5)
+  })
+
+  for (const [name, move, zoomedOut] of [
+    ['Go to from zoom 10 (it zooms in to 13)', goTo, true],
+    ['Go to at zoom 15 (no zoom)', goTo, false],
+    ['the preview of a typed position from zoom 10', preview, true],
+    ['a map opened at once (an instant fit)', (map: MlMap) => map.fitBounds(farBox(), { padding: 24, maxZoom: 18, duration: 0 }), false],
+  ] as const) {
+    it(`${name} stops it too`, async () => {
+      const t = await setup()
+      await t.locate()
+      if (zoomedOut) {
+        t.map.zoomTo(10, { duration: 0 })
+        await t.wait(SECOND)
+        expect(t.state()).toBe('following')
+      }
+      const zoomBefore = t.map.getZoom()
+      stopFollowing(t.map)
+      move(t.map)
+      await t.wait(SECOND)
+      if (zoomedOut) expect(t.map.getZoom()).not.toBeCloseTo(zoomBefore, 1)
+      expect(t.state()).toBe('showing')
+      const shown = t.centre()
+      t.fix({ lng: START.lng, lat: START.lat + north(10) })
+      await t.wait(SECOND)
+      expect(t.centre()).toEqual(shown)
+      expect(t.off(START)).toBeGreaterThan(10_000)
+    })
+  }
+
+  it('the GPS lost while following: a show stops it, the next fix only moves the dot, one tap follows again', async () => {
+    const t = await setup()
+    await t.locate()
+    t.lose()
+    await t.wait(100)
+    expect(t.state()).toBe('lost')
+    expect(t.control._watchState).toBe('ACTIVE_ERROR')
+    expect(stopFollowing(t.map)).toBe(true)
+    t.map.fitBounds(farBox(), { padding: 60, maxZoom: 14, duration: 800 })
+    await t.wait(2 * SECOND)
+    // No fix, moved away: not "showing", which would claim one.
+    expect(t.state()).toBe('lost-away')
+    expect(t.control._watchState).toBe('BACKGROUND_ERROR')
+    const shown = t.centre()
+    const at = { lng: START.lng, lat: START.lat + north(20) }
+    t.fix(at)
+    await t.wait(SECOND)
+    expect(t.centre()).toEqual(shown)
+    expect(dotAt(t, at)).toBeLessThan(0.5)
+    expect(t.state()).toBe('showing')
+    t.control.trigger()
+    await t.wait(6 * SECOND)
+    expect(t.state()).toBe('following')
+    expect(t.off(at)).toBeLessThan(0.5)
+  })
+
+  it('still finding you: a show stops it, the first fix shows the dot without moving the map, one tap follows', async () => {
+    const t = await setup()
+    t.control.trigger()
+    await t.wait(100)
+    expect(t.state()).toBe('waiting')
+    expect(stopFollowing(t.map)).toBe(true)
+    goTo(t.map)
+    await t.wait(SECOND)
+    expect(t.state()).toBe('lost-away')
+    const shown = t.centre()
+    t.fix(START)
+    await t.wait(SECOND)
+    expect(t.centre()).toEqual(shown)
+    expect(dotAt(t, START)).toBeLessThan(0.5)
+    expect(t.state()).toBe('showing')
+    t.control.trigger()
+    await t.wait(6 * SECOND)
+    expect(t.state()).toBe('following')
+    expect(t.off(START)).toBeLessThan(0.5)
+    expect(t.map.getZoom()).toBeCloseTo(15, 6)
+  })
+
+  it('still finding you, then the wait runs out after the show: still no fix and away; a fix only moves the dot', async () => {
+    const t = await setup()
+    t.control.trigger()
+    await t.wait(100)
+    stopFollowing(t.map)
+    goTo(t.map)
+    await t.wait(SECOND)
+    t.lose()
+    await t.wait(100)
+    expect(t.state()).toBe('lost-away')
+    const shown = t.centre()
+    t.fix(START)
+    await t.wait(SECOND)
+    expect(t.centre()).toEqual(shown)
+    expect(t.state()).toBe('showing')
+  })
+
+  it('changes nothing when the map isn’t following: Locate off, or the map already moved away', async () => {
+    const off = await setup()
+    expect(stopFollowing(off.map)).toBe(false)
+    expect(off.state()).toBeUndefined()
+    expect(off.control._watchState).toBe('OFF')
+
+    const away = await setup()
+    await away.locate()
+    stopFollowing(away.map)
+    const states = away.state()
+    expect(stopFollowing(away.map)).toBe(false) // a second show: already away
+    expect(away.state()).toBe(states)
+    expect(away.control._watchState).toBe('BACKGROUND')
+  })
+
+  it('the zoom buttons still keep following', async () => {
+    const t = await setup()
+    await t.locate()
+    t.map.zoomIn()
+    await t.wait(SECOND)
+    expect(t.state()).toBe('following')
+    const next = { lng: START.lng, lat: START.lat + north(30) }
+    t.fix(next)
+    await t.wait(SECOND)
+    expect(t.off(next)).toBeLessThan(0.5)
+  })
+})
+
+/**
+ * Go to's preview of a typed position stops following (or the next fix pulls
+ * the preview away). Closing the sheet without going follows again, if the
+ * first preview stopped it: MapView's closeSearch jumps back to the view
+ * before and calls followAgain only when stopFollowing said it stopped
+ * something. Each test does what MapView does, in its order.
+ */
+describe('A preview closed without going', () => {
+  const FAR: Fix = { lng: START.lng + east(20_000), lat: START.lat + north(15_000) }
+  const preview = (map: MlMap) =>
+    map.easeTo({ center: [FAR.lng, FAR.lat], zoom: Math.max(map.getZoom(), 13), offset: [0, 200], duration: 300 })
+  /** Preview, then close: MapView's previewPosition and closeSearch. */
+  async function previewAndClose(t: Awaited<ReturnType<typeof setup>>, meanwhile?: () => void) {
+    const before = { center: t.map.getCenter(), zoom: t.map.getZoom() }
+    const following = stopFollowing(t.map)
+    preview(t.map)
+    await t.wait(SECOND)
+    meanwhile?.()
+    await t.wait(100)
+    t.map.jumpTo(before)
+    if (following) followAgain(t.map)
+    return following
+  }
+
+  it('following before: following again, and the next fix moves the map', async () => {
+    const t = await setup()
+    await t.locate()
+    t.map.zoomTo(10, { duration: 0 })
+    await t.wait(SECOND)
+    expect(await previewAndClose(t)).toBe(true)
+    await t.wait(6 * SECOND)
+    expect(t.state()).toBe('following')
+    const next = { lng: START.lng, lat: START.lat + north(300) }
+    t.fix(next)
+    await t.wait(SECOND)
+    expect(t.off(next)).toBeLessThan(0.5)
+  })
+
+  it('Locate off before: still off', async () => {
+    const t = await setup()
+    expect(await previewAndClose(t)).toBe(false)
+    expect(t.state()).toBeUndefined()
+    expect(t.control._watchState).toBe('OFF')
+  })
+
+  it('moved away before: still away, and the next fix only moves the dot', async () => {
+    const t = await setup()
+    await t.locate()
+    stopFollowing(t.map) // a show (or a drag) before the sheet opened
+    expect(await previewAndClose(t)).toBe(false)
+    expect(t.state()).toBe('showing')
+    const there = t.centre()
+    t.fix({ lng: START.lng, lat: START.lat + north(30) })
+    await t.wait(SECOND)
+    expect(t.centre()).toEqual(there)
+  })
+
+  it('still finding you before: finding again, and the first fix brings the map to you', async () => {
+    const t = await setup()
+    t.control.trigger()
+    await t.wait(100)
+    expect(await previewAndClose(t)).toBe(true)
+    expect(t.state()).toBe('waiting')
+    expect(t.control._watchState).toBe('WAITING_ACTIVE')
+    t.fix(START)
+    await t.wait(6 * SECOND)
+    expect(t.state()).toBe('following')
+    expect(t.off(START)).toBeLessThan(0.5)
+  })
+
+  it('the GPS lost before, or lost while the preview was open: following with no fix, and the next fix brings the map to you', async () => {
+    for (const lostBefore of [true, false]) {
+      const t = await setup()
+      await t.locate()
+      if (lostBefore) t.lose()
+      await t.wait(100)
+      expect(await previewAndClose(t, lostBefore ? undefined : t.lose)).toBe(true)
+      expect(t.state()).toBe('lost')
+      expect(t.control._watchState).toBe('ACTIVE_ERROR')
+      const next = { lng: START.lng, lat: START.lat + north(300) }
+      t.fix(next)
+      await t.wait(6 * SECOND)
+      expect(t.state()).toBe('following')
+      expect(t.off(next)).toBeLessThan(0.5)
+    }
+  })
+})
+
+/**
+ * The map fills its box (src/map/map-size.ts), on the installed MapLibre's
+ * own map. Seen in the app added to an Android home screen: the box grew
+ * (Chrome's address bar gone) after the map was made and before MapLibre's
+ * observer first answered, MapLibre throws that answer away, and the canvas
+ * stayed 665 px tall in a 721 px box: the crosshair 28 px from the map's
+ * own middle, where Mark puts a pin.
+ */
+describe('The map fills its box', () => {
+  /** The observers on the map's box answer, in the order they were made, with one entry each. */
+  const answer = (map: MlMap) => {
+    const entries = [new (globalThis as unknown as { ResizeObserverEntry: new () => ResizeObserverEntry }).ResizeObserverEntry()]
+    for (const o of resizeObservers) if (!o.off && o.target === map.getContainer()) o.callback(entries, {} as ResizeObserver)
+  }
+  const canvasHeight = (map: MlMap) => parseFloat(map.getCanvas().style.height)
+
+  it('MapLibre alone: a box that grows before its observer first answers is never caught up', async () => {
+    const t = await setup()
+    t.box.height = 756
+    answer(t.map)
+    await t.wait(SECOND)
+    expect(canvasHeight(t.map)).toBe(700)
+    expect(t.map.transform.height).toBe(700)
+  })
+
+  it('with keepMapFilled: the canvas and the map’s middle follow the box at once', async () => {
+    const t = await setup()
+    keepMapFilled(t.map)
+    t.box.height = 756
+    answer(t.map)
+    expect(canvasHeight(t.map)).toBe(756)
+    expect(t.map.transform.height).toBe(756)
+    // The middle of the box is the map's middle: where the crosshair is is where the readout and Mark are.
+    const middle = t.map.unproject([t.box.width / 2, t.box.height / 2])
+    expect(middle.distanceTo(t.map.getCenter())).toBeLessThan(0.01)
+  })
+
+  it('later changes: MapLibre resizes, keepMapFilled finds nothing left to do (one resize, not two)', async () => {
+    const t = await setup()
+    keepMapFilled(t.map)
+    answer(t.map) // the first answers: MapLibre's thrown away, ours finds the sizes equal
+    const resize = vi.spyOn(t.map, 'resize')
+    t.box.height = 640
+    answer(t.map)
+    expect(resize).toHaveBeenCalledTimes(1)
+    expect(canvasHeight(t.map)).toBe(640)
+  })
+
+  it('Locate keeps following through the resize', async () => {
+    const t = await setup()
+    keepMapFilled(t.map)
+    await t.locate()
+    expect(t.state()).toBe('following')
+    t.box.height = 756
+    answer(t.map)
+    expect(canvasHeight(t.map)).toBe(756)
+    expect(t.state()).toBe('following')
+    const next = { lng: START.lng, lat: START.lat + north(30) }
+    t.fix(next)
+    await t.wait(SECOND)
     expect(t.off(next)).toBeLessThan(0.5)
   })
 })

@@ -1,6 +1,7 @@
 /* How the map screen fits a phone: what is on the map, the bars that open
    over it, and sizes for gloves and bright sun. iPhone: 44 pt targets at
-   least; Android: 48 dp; the map's own buttons are 56.
+   least; Android: 48 dp; the map's own buttons are 56 (44 on its side with
+   little height).
 
    Everything on the map is one layout (.map-chrome): coordinate bar on top,
    a column of buttons that grows up from the bottom right corner, the scale
@@ -841,6 +842,72 @@
   .my-maps-header {
     padding-top: max(4px, env(safe-area-inset-top));
     padding-bottom: 4px;
+  }
+}
+
+/* On its side with little height (a phone's browser with its bars showing):
+   the map is 300 px tall or less, and one 56 px button to a column, the
+   right-hand buttons made a row across its middle, over the crosshair and up
+   into the coordinate bar. Here they are the least a thumb needs, 44 px, in
+   a tighter grid: two to a column, the row stays at the right edge. */
+@media (max-height: 340px) and (min-width: 560px) {
+  /* (The gap beside the scale and credits stays 8: the credits' 44 px target reaches 8 past them.) */
+  .map-rail {
+    width: 44px;
+    gap: 6px;
+  }
+
+  .map-btn,
+  .compass-slot,
+  .map-rail .maplibregl-ctrl-group.compass-ctrl button.compass-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .map-btn {
+    border-radius: 12px;
+  }
+
+  .map-btn .icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  .map-btn-label {
+    font-size: calc(min(11px * var(--text-scale, 1), 12px) / var(--text-scale, 1));
+    line-height: 13px;
+    letter-spacing: -0.2px; /* "Finding" whole inside the edge */
+  }
+
+  .map-zoom .map-btn:first-child {
+    border-radius: 12px 12px 0 0;
+  }
+
+  .map-zoom .map-btn:last-child {
+    border-radius: 0 0 12px 12px;
+  }
+
+  /* Keeping out from under the extra columns: a column is 44 and its gap 6. */
+  .map-rails.wrapped .map-foot {
+    padding-right: 50px;
+  }
+
+  .map-rails.cols-3 .map-foot {
+    padding-right: 100px;
+  }
+
+  .map-rails.cols-4 .map-foot {
+    padding-right: 150px;
+  }
+}
+
+/* Shorter still (under 300 px, the bars of an iPhone's Safari showing): the
+   map is under 190 px tall. The quiet "not saved" line would take what the
+   buttons need and reach the crosshair, so it waits for more room (on its
+   way back up, or the phone upright); Offline maps is on More. */
+@media (max-height: 299px) and (min-width: 560px) {
+  .map-hint {
+    display: none;
   }
 }
 
