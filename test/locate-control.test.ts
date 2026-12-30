@@ -109,6 +109,8 @@ describe('Locate', () => {
 
   it('refused twice is no different', async () => {
     const t = await setup()
+    // MapLibre's own, and Locate's watch for a move by hand (locate.ts).
+    const listening = t.map.handlers.get('movestart')!.size
     for (let i = 0; i < 2; i++) {
       t.control.trigger()
       t.fail(1)
@@ -117,7 +119,7 @@ describe('Locate', () => {
     t.control.trigger()
     expect(t.asked).toHaveLength(3)
     expect(t.asked[2]).toMatchObject(GPS)
-    expect(t.map.handlers.get('movestart')!.size).toBe(1) // listening once, not three times
+    expect(t.map.handlers.get('movestart')!.size).toBe(listening) // listening once, not three times
   })
 
   it('moved away, signal lost and found: the dot shows, the map does not follow', async () => {

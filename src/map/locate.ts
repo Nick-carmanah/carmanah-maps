@@ -1,4 +1,4 @@
-import type { GeolocateControl, Map as MlMap } from 'maplibre-gl'
+import type { FitBoundsOptions, GeolocateControl, LngLatBoundsLike, Map as MlMap } from 'maplibre-gl'
 
 /**
  * What the Locate button shows. MapLibre's GeolocateControl does the work
@@ -244,6 +244,15 @@ function resume(follow: Follow, at: FollowPoint): void {
   const { control } = follow
   const button = control._geolocateButton
   if (control._watchState === 'BACKGROUND') {
+    if (at.starting && control._lastKnownPosition) {
+      // Following had not yet brought the map to you (still finding you when
+      // it stopped; the fix came meanwhile): MapLibre's own tap, which flies
+      // there. "Following" with the map elsewhere would tell Mark the
+      // crosshair is on you.
+      follow.following.resume(at)
+      control.trigger()
+      return
+    }
     // MapLibre's own step for a tap here, but for its flight to the last
     // fix: the map stays as it is, and the next fix moves it, as following does.
     control._watchState = 'ACTIVE_LOCK'
@@ -268,8 +277,11 @@ function resume(follow: Follow, at: FollowPoint): void {
  * Follow again after stopFollowing, when what was shown is put away unused
  * (a position previewed in Go to, the sheet closed without going): from the
  * view the map is put back to, at its zoom, with no flight; the next fix
- * moves it, as following does. With no fix yet, back to waiting for one.
- * Nothing if the person has changed it since (a tap on Locate, a drag).
+ * moves it, as following does. If following had not reached you yet (a fix
+ * came while it was away), to you, as a tap on Locate does. With no fix yet,
+ * back to waiting for one. Nothing if the person has taken it over since:
+ * a tap on Locate, location refused, or a move of the map by hand (a drag,
+ * a pinch: looking around).
  */
 export function followAgain(map: MlMap): void {
   const follow = follows.get(map)
@@ -294,6 +306,20 @@ export function tapLocate(map: MlMap): void {
   } else {
     follow.control.trigger()
   }
+}
+
+/**
+ * Fit the map to something. Asked for by the person (an import, a feature or
+ * map chosen from a list): following stops first (stopFollowing). The app's
+ * own fit (a map reopened at launch): marked as Locate's own kind of move
+ * (geolocateSource), so Locate goes on exactly as it was. Unmarked, a fit
+ * MapLibre makes as a jump (Reduce Motion) would read as a move by hand and
+ * stop following, and its zoom would count as the person's, so following
+ * would stay at the whole map's zoom and never come in to you.
+ */
+export function showBounds(map: MlMap, bounds: LngLatBoundsLike, options: FitBoundsOptions, asked = true): void {
+  if (asked) stopFollowing(map)
+  map.fitBounds(bounds, options, asked ? undefined : { geolocateSource: true })
 }
 
 /**
@@ -353,6 +379,12 @@ export function watchLocate(
   }
   control.on('trackuserlocationstart', personal)
   control.on('trackuserlocationend', personal)
+  // A move by hand (it carries the touch or mouse event) once it is already
+  // away, where MapLibre says nothing: the person is looking around, and a
+  // preview closed afterwards doesn't follow again.
+  map.on('movestart', (e: { originalEvent?: unknown }) => {
+    if (e.originalEvent) follow.stoppedAt = null
+  })
   follows.set(map, follow)
   control.onAdd(map)
 }

@@ -38,8 +38,8 @@ class FakeMap {
   easeTo(o: unknown) {
     this.moves.push(['easeTo', o])
   }
-  fitBounds(_bounds: unknown, o: unknown) {
-    this.moves.push(['fitBounds', o])
+  fitBounds(_bounds: unknown, o: unknown, eventData?: unknown) {
+    this.moves.push(['fitBounds', { ...(o as object), eventData }])
   }
   constructor() {
     FakeMap.last = this
@@ -181,9 +181,10 @@ vi.mock('../src/map/locate', async (importOriginal) => {
     stopFollowing: vi.fn(() => locate.stopped),
     followAgain: vi.fn(),
     tapLocate: vi.fn(),
+    showBounds: vi.fn(real.showBounds),
   }
 })
-const { stopFollowing, followAgain, tapLocate } = await import('../src/map/locate')
+const { stopFollowing, followAgain, tapLocate, showBounds } = await import('../src/map/locate')
 
 const { default: MapView } = await import('../src/map/MapView')
 
@@ -230,6 +231,7 @@ beforeEach(() => {
   vi.mocked(stopFollowing).mockClear()
   vi.mocked(followAgain).mockClear()
   vi.mocked(tapLocate).mockClear()
+  vi.mocked(showBounds).mockClear()
 })
 afterEach(async () => {
   await act(async () => root.unmount())
@@ -280,16 +282,28 @@ describe('MapView: Go to’s preview and Locate', () => {
     expect(map.moves.at(-1)?.[0]).toBe('easeTo')
   })
 
-  it('a fit the person asked for stops following; one the app makes by itself at launch doesn’t', async () => {
+  it('a fit the person asked for stops following; one the app makes by itself at launch is marked as Locate’s own kind of move', async () => {
     const bounds = [
       [-120.4, 50.6],
       [-120.3, 50.7],
     ]
     render({ focusRequest: { id: '', nonce: 1, bounds, maxZoom: 18, instant: true, keepFollowing: true } })
-    expect(stopFollowing).not.toHaveBeenCalled()
+    expect(vi.mocked(showBounds).mock.calls.at(-1)?.[3]).toBe(false)
     const map = render({ focusRequest: { id: '', nonce: 2, bounds, maxZoom: 18, instant: true } })
-    expect(stopFollowing).toHaveBeenCalledTimes(1)
-    expect(map.moves.filter(([m]) => m === 'fitBounds')).toHaveLength(2)
+    expect(vi.mocked(showBounds).mock.calls.at(-1)?.[3]).toBe(true)
+    const fits = map.moves.filter(([m]) => m === 'fitBounds').map(([, o]) => (o as { eventData?: unknown }).eventData)
+    expect(fits).toEqual([{ geolocateSource: true }, undefined])
+  })
+
+  it('a tap on Locate while the preview is up: Close neither moves the map nor follows again', async () => {
+    const map = render({ openSearchNonce: 1 })
+    await preview(map)
+    act(() => void host.querySelector<HTMLButtonElement>('[data-ctl=locate]')!.click())
+    expect(tapLocate).toHaveBeenCalledTimes(1)
+    map.moves = []
+    act(() => void button('Close').click())
+    expect(map.moves).toEqual([])
+    expect(followAgain).not.toHaveBeenCalled()
   })
 
   it('the Locate button goes through tapLocate', () => {
