@@ -17,6 +17,7 @@ import { formatBearing, formatDistance } from '../lib/units'
 import { useUnitSettings } from '../hooks/useUnitSettings'
 import { useGpsFix } from '../hooks/useGpsFix'
 import FeaturePicker from './FeaturePicker'
+import { crosshairGround } from '../map/ground-under-crosshair'
 
 export type ProjectOrigin =
   | { kind: 'gps' }
@@ -111,10 +112,7 @@ export default function ProjectSheet({
       }
     : null
 
-  const crosshair = (): Position | null => {
-    const c = map?.getCenter()
-    return c ? [c.lng, c.lat] : null
-  }
+  const crosshair = (): Position | null => (map ? crosshairGround(map) : null)
 
   return (
     <div className="nav-dock project-sheet" role="dialog" aria-label="Project a point">

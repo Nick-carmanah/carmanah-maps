@@ -148,4 +148,28 @@ describe('the installed MapLibre', () => {
     // A move marked as its own, or any zoom, doesn't stop following; a pan by hand does, and says so.
     expect(gc).toMatch(/if \(!event\.geolocateSource && this\._watchState === 'ACTIVE_LOCK' && !fromResize && !this\._map\.isZooming\(\)\) \{[\s\S]{0,600}?this\.fire\(new symbol_layout\.Event\('trackuserlocationend'\)\)/)
   })
+
+  it('in 3D its animated moves set each frame from the camera state asked for, and leave the height frozen when they end (what map/ground-under-crosshair.ts makes up for: upstream #8543, #8514)', () => {
+    const camera = classBody('Camera')
+    // easeTo and flyTo: the frame's height is worked out on `transform`, then the frame is set from the state asked for…
+    const frame = /if \(this\.terrain && !options\.freezeElevation\)\s*this\._updateElevation\(k\);\s*this\._applyUpdatedTransform\(tr\);/g
+    expect(camera.match(frame)).toHaveLength(2)
+    expect(camera).toMatch(/_applyUpdatedTransform\(tr\) \{[\s\S]*?this\.transform\.apply\(finalTransform, false\);/)
+    expect(camera).toMatch(/_getTransformForUpdate\(\) \{[\s\S]{0,200}?this\._requestedCameraState \|\| \(this\._requestedCameraState = this\.transform\.clone\(\)\);/)
+    expect(camera).toMatch(/this\.on\('moveend', \(\) => \{\s*delete this\._requestedCameraState;/)
+    // …and the height is frozen for the move, and let go only by a move made with freezeElevation (a finger's fling).
+    expect(camera).toMatch(/_prepareElevation\(center\) \{[\s\S]{0,300}?this\._elevationFreeze = true;/)
+    expect(camera.match(/if \(this\.terrain && options\.freezeElevation\)\s*this\._finalizeElevation\(\);/g)).toHaveLength(2)
+    expect(camera).toMatch(/_updateElevation\(k\) \{[\s\S]{0,1200}?this\.transform\.setElevation\(/)
+    // While it is not frozen, each frame puts the middle on the ground, from the terrain there.
+    expect(classBody('Map')).toMatch(/if \(!this\._elevationFreeze && this\._centerClampedToGround\) \{\s*this\.transform\.setElevation\(this\.terrain\.getElevationForLngLatZoom\(this\.transform\.center, this\.transform\.tileZoom\)\);/)
+    // A finger on the map freezes it and lets it go, the middle put on the ground under the crosshair.
+    expect(classBody('HandlerManager')).toMatch(/this\._map\._elevationFreeze = false;\s*this\._terrainMovement = false;/)
+    // crosshairGround reads the terrain tiles on screen and their heights as the pick of a point does.
+    expect(types).toMatch(/getRenderableTiles\(\): Tile\[\];/)
+    expect(types).toMatch(/getElevation\(tileID: OverscaledTileID, x: number, y: number, extent\?: number\): number;/)
+    expect(types).toMatch(/getCameraLngLat\(\): LngLat;/)
+    expect(types).toMatch(/getCameraAltitude\(\): number;/)
+    expect(classBody('Terrain')).toMatch(/this\.getElevation\(tile\.tileID, x, y, coordsSize\)/)
+  })
 })

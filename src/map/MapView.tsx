@@ -65,6 +65,7 @@ import { fixFromPosition, noteFix, retryPosition } from '../lib/position'
 import { LOCATION_HELP_LAYER, locateCanTurnOn, showBounds, stopFollowing, watchLocate, type LocateState } from './locate'
 import { GoToView } from './go-to-view'
 import { keepMapFilled } from './map-size'
+import { crosshairGround, keepCrosshairOnGround } from './ground-under-crosshair'
 import { formatMB } from '../lib/packs/format'
 
 /** Where a small area comes from when there's no hosted pack for it. */
@@ -534,9 +535,10 @@ export default function MapView({
     // Center readout for the coordinate bar: throttled while moving, then
     // exact once the map stops — the last throttled update can trail the
     // final position by metres, and crews read locations off the crosshair.
+    // In 3D, the ground drawn under the crosshair (ground-under-crosshair.ts).
     const updateCenter = () => {
-      const c = map.getCenter()
-      setCenter([c.lng, c.lat])
+      const c = crosshairGround(map)
+      setCenter((was) => (was[0] === c[0] && was[1] === c[1] ? was : c))
     }
     let lastCenterUpdate = 0
     map.on('move', () => {
@@ -546,8 +548,12 @@ export default function MapView({
       updateCenter()
     })
     map.on('moveend', updateCenter)
+    // Terrain arriving can change what the crosshair is over without moving the map.
+    map.on('idle', updateCenter)
     // …and kept, so a reload opens here (once it has settled, and when the page is hidden).
     const stopKeepingPlace = keepMapPlace(map)
+    // In 3D, the readout and all that is done at the crosshair are the ground drawn under it.
+    const stopGround = keepCrosshairOnGround(map)
 
     // UTM grid follows the view.
     map.on('moveend', () => updateGrid(map, showGridRef.current))
@@ -634,6 +640,7 @@ export default function MapView({
       for (const control of [credits, scale, compass, geolocate]) control.onRemove()
       geolocateRef.current = null
       stopKeepingPlace()
+      stopGround()
       stopFilling()
       map.remove()
       mapRef.current = null
