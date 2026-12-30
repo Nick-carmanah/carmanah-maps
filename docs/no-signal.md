@@ -39,9 +39,12 @@ it away until the app is opened again. It goes by itself on a saved area. It
 lies beside the map's buttons, over the scale bar, so coming or going it
 moves none of them: a tap aimed at Layers never lands on its ✕ (it once sat
 under them and pushed them all up). Where it is narrow (a 320 or 375 px
-phone upright) its words take a row of their own above its two buttons. On
-a phone on its side under 320 px tall it waits for more room: it would
-reach the crosshair.
+phone upright) its words take a row of their own above its two buttons. It
+waits, unseen in its place, while it would come within 8 px of the
+crosshair or a word wouldn't fit it: a list docked under the map (Plan a
+route, Project a point), the map credits open, or a short map (a phone on
+its side under about 320 px tall). It shows again when they go
+(`src/lib/map-note.ts`).
 
 ![Beside the map's buttons, over the scale bar: "This view isn't saved for offline use." with "Save it" and ✕](no-signal/hint-port-dark.jpg)
 

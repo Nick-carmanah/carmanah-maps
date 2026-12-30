@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import type { Map as MlMap } from 'maplibre-gl'
 import type { LocateState } from '../map/locate'
+import { noteMayShow, wordsSpill } from '../lib/map-note'
 import { LayersIcon, LocateIcon, MinusIcon, PlusIcon, TerrainIcon } from './icons'
 
 const LOCATE_LABEL: Record<LocateState, string> = {
@@ -76,7 +77,9 @@ function MapButton({
  * column (landscape, a tool open below) it wraps into two; nothing ever
  * overlaps (phone-ui.css). A quiet note (`note`, the "not saved" line) lies
  * over the scale bar, beside the buttons, so coming or going it moves none of
- * them. The tools themselves are on the bar under the map (ToolBar.tsx).
+ * them; it waits while it would come near the crosshair or its words don't
+ * fit (src/lib/map-note.ts). The tools themselves are on the bar under the
+ * map (ToolBar.tsx).
  */
 export default function MapButtons({
   map,
@@ -94,7 +97,12 @@ export default function MapButtons({
   /** Where MapView puts the compass, and the scale bar with the map credits. */
   compassSlot: Ref<HTMLDivElement>
   footSlot: Ref<HTMLDivElement>
-  /** Shown over the scale bar, beside the buttons: its coming and going moves no button. */
+  /**
+   * Shown over the scale bar, beside the buttons: its coming and going moves
+   * no button. It waits (hidden, still in its place) while it would come near
+   * the crosshair or its words don't fit: a list docked under the map, the
+   * credits open, a short or narrow map (src/lib/map-note.ts).
+   */
   note?: ReactNode
 }) {
   const [terrain, setTerrain] = useState(false)
@@ -116,6 +124,27 @@ export default function MapButtons({
     watcher.observe(rail)
     return () => watcher.disconnect()
   }, [])
+
+  // The note: shown only where it stays clear of the crosshair, with its words
+  // inside it. Checked whenever the map, the column it is in, the credits and
+  // scale under it, or the note itself change size (a list docked under the
+  // map shortens the map and lifts the note; open credits lift it too).
+  const leftRef = useRef<HTMLDivElement>(null)
+  const noteRef = useRef<HTMLDivElement>(null)
+  const [noteFits, setNoteFits] = useState(true)
+  const hasNote = !!note
+  useLayoutEffect(() => {
+    const left = leftRef.current
+    const slot = noteRef.current
+    if (!hasNote || !left || !slot) return
+    const mapBox = left.closest('.map-stage') ?? left.ownerDocument.documentElement
+    const check = () =>
+      setNoteFits(noteMayShow(slot.getBoundingClientRect(), mapBox.getBoundingClientRect(), wordsSpill(slot.querySelector('.map-hint-text'))))
+    check()
+    const watcher = new ResizeObserver(check)
+    for (const el of [mapBox, left, left.querySelector('.map-foot'), slot]) if (el) watcher.observe(el)
+    return () => watcher.disconnect()
+  }, [hasNote])
 
   useEffect(() => {
     if (!map) return
@@ -141,8 +170,12 @@ export default function MapButtons({
 
   return (
     <div className={`map-rails${wrapped ? ' wrapped' : ''}${columns > 2 ? ` cols-${Math.min(columns, 4)}` : ''}`}>
-      <div className="map-left">
-        {note}
+      <div className="map-left" ref={leftRef}>
+        {note && (
+          <div ref={noteRef} className={`map-note${noteFits ? '' : ' waits'}`} aria-hidden={noteFits ? undefined : true}>
+            {note}
+          </div>
+        )}
         <div className="map-foot" ref={footSlot} />
       </div>
       <div className="map-rail right" ref={rightRef}>

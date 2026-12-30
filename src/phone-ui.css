@@ -263,8 +263,10 @@
   gap: 12px;
 }
 
-.map-left .map-hint {
-  align-self: flex-start;
+/* While it would come near the crosshair or its words don't fit, the note
+   waits in its place, unseen (MapButtons.tsx, src/lib/map-note.ts). */
+.map-note.waits {
+  visibility: hidden;
 }
 
 .map-foot {
@@ -925,16 +927,6 @@
 
   .map-rails.cols-4 .map-left {
     padding-right: 150px;
-  }
-}
-
-/* Shorter (under 320 px: the bars of a phone's browser showing): the map is
-   under 210 px tall. The quiet "not saved" line would reach the crosshair,
-   so it waits for more room (on its way back up, or the phone upright);
-   Offline maps is on More. */
-@media (max-height: 319px) and (min-width: 560px) {
-  .map-hint {
-    display: none;
   }
 }
 
