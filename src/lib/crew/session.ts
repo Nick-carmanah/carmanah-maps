@@ -613,6 +613,8 @@ export class CrewSession {
   private readonly stoppingNow = new Set<string>()
   /** Shares this page stopped, confirmed, and the epoch of it: not "Shared" until a list asked after says so. */
   private readonly removedAt = new Map<string, number>()
+  /** Notes this page let go, with the epoch it did so at: a row drawn before then is stale (stopShare). */
+  private readonly letGoAt = new Map<string, number>()
   private readonly kindStore: KindStore
   /** The person's own things (App), and which of them are open in a sheet now. */
   private features: readonly UserFeature[] = []
@@ -1907,6 +1909,10 @@ export class CrewSession {
       next.push(next_)
     }
     if (changed.length || dropped.length) {
+      if (dropped.length) {
+        this.epoch++
+        for (const id of dropped) this.letGoAt.set(id, this.epoch)
+      }
       this.set({ records: next })
       for (const r of changed) void this.opts.store.put(r).catch(() => {})
       for (const id of dropped) void this.opts.store.drop(id).catch(() => {})
@@ -2318,6 +2324,7 @@ export class CrewSession {
 
   private async dropRecord(id: string): Promise<void> {
     this.epoch++
+    this.letGoAt.set(id, this.epoch)
     this.set({ records: this.snap.records.filter((r) => r.id !== id), waiting: null })
     await this.opts.store.drop(id).catch(() => {})
   }
@@ -2678,7 +2685,26 @@ export class CrewSession {
       .filter((r) => r.featureId === feature.id && recordIsMark(r) && !r.refused && this.onThisDeployment(r))
       .sort((a, b) => b.sharedAt - a.sharedAt)[0]
     if (!newest && elsewhere) return this.share(feature, undefined, undefined, pinned)
-    return this.share(feature, undefined, (newest ?? old).id, pinned)
+    const named = newest ?? old
+    // Never a danger tree's note named by a version that isn't a danger tree (a tree given another type here), nor a tree
+    // of a separate share (a newer tree beside the share being changed): the swap would take that tree off (§16.9 item 6).
+    // The sheet doesn't offer either; this is the second lock. The changed share's own newest version is named instead; when
+    // that is itself the tree the pin no longer is, or there is none here, it goes as a new share, as a plain Share does.
+    if (isStayingType(named.symbol) && (!isStayingType(markSymbol(feature)) || !this.oneShare(old, named))) {
+      const own = this.snap.records
+        .filter((r) => r.featureId === feature.id && recordIsMark(r) && !r.refused && this.onThisDeployment(r) && this.oneShare(old, r))
+        .sort((a, b) => b.sharedAt - a.sharedAt)[0]
+      if (!own || (isStayingType(own.symbol) && !isStayingType(markSymbol(feature)))) return this.share(feature, undefined, undefined, pinned)
+      return this.share(feature, undefined, own.id, pinned)
+    }
+    return this.share(feature, undefined, named.id, pinned)
+  }
+
+  /** Are these two notes of one share (linked by `replaces`, directly or through others, among the pin's notes)? */
+  private oneShare(a: ShareRecord, b: ShareRecord): boolean {
+    if (a.id === b.id) return true
+    const pin = this.snap.records.filter((r) => r.featureId === a.featureId && recordIsMark(r))
+    return sharesOf(pin, pin).some((g) => g.some((r) => r.id === a.id) && g.some((r) => r.id === b.id))
   }
 
   /**
@@ -2909,6 +2935,11 @@ export class CrewSession {
   /** Stop from a row in "Shared by you": a mark on this deployment as on its sheet (every version, kept from going again); else that one share. */
   async stopShare(id: string): Promise<StopOutcome> {
     const rec = this.snap.records.find((r) => r.id === id)
+    // A row drawn from a note this page has since let go (replaced by a newer version, stopped, proven gone), tapped before
+    // the row went: nothing is asked, since a bare remove(id) could take off the version that replaced it (§16.9 item 6). A
+    // list asked after the note went that carries it shows its row again, and that row's Stop asks as before.
+    const letGo = rec ? undefined : this.letGoAt.get(id)
+    if (letGo !== undefined && this.listEpoch < letGo) return { ok: false, code: 'gone', message: 'It isn’t shared here any more.' }
     if (rec && recordIsMark(rec) && rec.featureId && this.onThisDeployment(rec)) {
       // What its row showed: the crew's tree for a tree's note, else the pin's share (stopMark, `forId`).
       const out = await this.stopMark(rec.featureId, { byPerson: true, forId: rec.id })
