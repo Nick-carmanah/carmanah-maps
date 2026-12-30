@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import type { Map as MlMap } from 'maplibre-gl'
 import { locateHadFix, type LocateState } from '../map/locate'
+import { NOTE_KEEPS_OFF, noteMayShow, wordsSpill } from '../lib/map-note'
 import { LayersIcon, LocateIcon, MinusIcon, PlusIcon, TerrainIcon } from './icons'
 
 const LOCATE_LABEL: Record<LocateState, string> = {
@@ -80,8 +81,11 @@ function MapButton({
  * corner, the most used (Layers, Locate) nearest the thumb, with the scale
  * bar and the map credits beside it. When the screen is too short for one
  * column (landscape, a tool open below) it wraps into two; nothing ever
- * overlaps (phone-ui.css). The tools themselves are on the bar under the map
- * (ToolBar.tsx).
+ * overlaps (phone-ui.css). A quiet note (`note`, the "not saved" line) lies
+ * over the scale bar, beside the buttons, so coming or going it moves none of
+ * them; it waits while it would come near the crosshair, lie over or under
+ * something else on the map, or its words don't fit (src/lib/map-note.ts).
+ * The tools themselves are on the bar under the map (ToolBar.tsx).
  */
 export default function MapButtons({
   map,
@@ -90,6 +94,8 @@ export default function MapButtons({
   onLayers,
   compassSlot,
   footSlot,
+  note,
+  onNoteWaits,
 }: {
   map: MlMap | null
   locate: LocateState
@@ -98,6 +104,14 @@ export default function MapButtons({
   /** Where MapView puts the compass, and the scale bar with the map credits. */
   compassSlot: Ref<HTMLDivElement>
   footSlot: Ref<HTMLDivElement>
+  /**
+   * Shown over the scale bar, beside the buttons: its coming and going moves
+   * no button. It shows only where all of it is on the map and usable, and
+   * otherwise waits, unseen in its place (src/lib/map-note.ts).
+   */
+  note?: ReactNode
+  /** Whether the note is waiting now (so something smaller can say it: the mark on More). */
+  onNoteWaits?: (waits: boolean) => void
 }) {
   const [terrain, setTerrain] = useState(false)
   const [zoomEnd, setZoomEnd] = useState<'in' | 'out' | null>(null)
@@ -118,6 +132,81 @@ export default function MapButtons({
     watcher.observe(rail)
     return () => watcher.disconnect()
   }, [])
+
+  // The note: shown only where all of it is on the map and usable (clear of
+  // the crosshair, its words and buttons inside it, over or under nothing
+  // else on the map), else it waits in its place, unseen. Checked whenever
+  // the map, its column, the credits and scale under it, the note, or what
+  // it keeps off change size; when one of those comes or goes; and when one
+  // moves without changing size (below). The class is set here, not through
+  // React, so the note is never drawn in a frame where it doesn't fit.
+  const leftRef = useRef<HTMLDivElement>(null)
+  const noteRef = useRef<HTMLDivElement>(null)
+  const onWaitsRef = useRef(onNoteWaits)
+  onWaitsRef.current = onNoteWaits
+  const hasNote = !!note
+  useLayoutEffect(() => {
+    const left = leftRef.current
+    const slot = noteRef.current
+    if (!hasNote || !left || !slot) return
+    const page = left.closest('.app') ?? left.ownerDocument.body
+    const mapBox = left.closest('.map-stage') ?? left.ownerDocument.documentElement
+    const box = (el: Element) => el.getBoundingClientRect()
+    let others: Element[] = []
+    let waits: boolean | null = null
+    const watcher = new ResizeObserver(() => check())
+    const watch = () => {
+      const now = [...page.querySelectorAll(NOTE_KEEPS_OFF)]
+      if (now.length === others.length && now.every((el, i) => el === others[i])) return
+      others = now
+      watcher.disconnect()
+      for (const el of [mapBox, left, left.querySelector('.map-foot'), slot, ...others]) if (el) watcher.observe(el)
+    }
+    const check = () => {
+      const fits = noteMayShow({
+        note: box(slot),
+        map: box(mapBox),
+        parts: [...slot.querySelectorAll('.map-hint-text, .map-hint .btn')].map(box),
+        others: others.map(box),
+        wordsSpill: wordsSpill(slot.querySelector('.map-hint-text')),
+      })
+      slot.classList.toggle('waits', !fits)
+      if (fits) slot.removeAttribute('aria-hidden')
+      else slot.setAttribute('aria-hidden', 'true')
+      if (waits !== !fits) {
+        waits = !fits
+        onWaitsRef.current?.(waits)
+      }
+    }
+    // Something on the map came or went (the recording banner, the navigation
+    // panel): watch what is there now, and check again before the next frame.
+    let frame = 0
+    const changed = new MutationObserver(() => {
+      if (frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        watch()
+        check()
+      })
+    })
+    changed.observe(page, { childList: true, subtree: true })
+    // Something on the map moved without changing size: the recording banner
+    // hangs under the navigation panel by a variable on the root
+    // (--nav-panel-bottom, NavPanel.tsx), and the search sheet follows the
+    // keyboard by others (--visible-top, and the root's keyboard classes,
+    // src/lib/keyboard-fit.ts). Check at once, before the next frame is drawn.
+    const moved = new MutationObserver(() => check())
+    moved.observe(left.ownerDocument.documentElement, { attributes: true, attributeFilter: ['style', 'class'] })
+    watch()
+    check()
+    return () => {
+      changed.disconnect()
+      moved.disconnect()
+      watcher.disconnect()
+      cancelAnimationFrame(frame)
+      if (waits) onWaitsRef.current?.(false)
+    }
+  }, [hasNote])
 
   useEffect(() => {
     if (!map) return
@@ -143,7 +232,14 @@ export default function MapButtons({
 
   return (
     <div className={`map-rails${wrapped ? ' wrapped' : ''}${columns > 2 ? ` cols-${Math.min(columns, 4)}` : ''}`}>
-      <div className="map-foot" ref={footSlot} />
+      <div className="map-left" ref={leftRef}>
+        {note && (
+          <div ref={noteRef} className="map-note">
+            {note}
+          </div>
+        )}
+        <div className="map-foot" ref={footSlot} />
+      </div>
       <div className="map-rail right" ref={rightRef}>
         <MapButton name="layers" label="Layers" title="Layers" icon={<LayersIcon />} onClick={onLayers} />
         <MapButton

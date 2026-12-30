@@ -51,6 +51,45 @@ interface MyMapsProps {
   onOfflineAreas: () => void
   /** Things saved in the crew app and not sent yet: a count on ‹ Home (HomeLink.tsx). */
   homeWaiting?: number
+  /**
+   * A track not finished yet (recording, paused or stopped unsaved), null for
+   * none: said at the top, one tap back to the map. Required, so My Maps can't
+   * be shown without saying so.
+   */
+  track: TrackUnderway | null
+  onBackToTrack: () => void
+}
+
+/** A track that isn't finished: how far it has gone, and whether it is recording now. */
+export interface TrackUnderway {
+  phase: 'recording' | 'paused' | 'review'
+  /** Brought back after Maps closed, not carried on yet. */
+  recovered?: boolean
+  distanceM: number
+}
+
+/** What the row at the top of My Maps says about a track. */
+export function trackUnderwayText({ phase, recovered }: TrackUnderway): string {
+  if (phase === 'recording') return 'Recording a track'
+  if (phase === 'review') return 'Track stopped, not saved'
+  return recovered ? 'Track not finished' : 'Track paused'
+}
+
+/**
+ * At the top of My Maps while a track isn't finished: it records on, and this
+ * list would otherwise show nothing of it. One tap goes back to the map, where
+ * its banner and controls are.
+ */
+export function TrackUnderwayRow({ track, onBack }: { track: TrackUnderway; onBack: () => void }) {
+  return (
+    <button className="my-maps-track" onClick={onBack}>
+      {track.phase === 'recording' && <span className="rec-dot" aria-hidden />}
+      <span className="my-maps-track-text">
+        <strong>{trackUnderwayText(track)}</strong> · {formatDistance(track.distanceM)}
+      </span>
+      <span className="my-maps-track-go">Back to it ›</span>
+    </button>
+  )
 }
 
 const folderLabel = (folder: string) => folder || UNSORTED
@@ -81,6 +120,8 @@ export default function MyMaps({
   onSharpen,
   onOfflineAreas,
   homeWaiting = 0,
+  track,
+  onBackToTrack,
 }: MyMapsProps) {
   const [filter, setFilter] = useState('')
   const [openId, setOpenId] = useState<string | null>(null)
@@ -184,6 +225,8 @@ export default function MyMaps({
           +
         </button>
       </header>
+
+      {track && <TrackUnderwayRow track={track} onBack={onBackToTrack} />}
 
       {importOpen && (
         <ImportMenu

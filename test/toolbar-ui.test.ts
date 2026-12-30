@@ -31,7 +31,7 @@ const handlers = () => ({ onMark: vi.fn(), onMeasure: vi.fn(), onTrack: vi.fn(),
 const bar = (over: Partial<Parameters<typeof ToolBar>[0]> = {}) => {
   const h = handlers()
   act(() =>
-    root.render(createElement(ToolBar, { measuring: false, track: 'idle' as TrackPhase, trackElapsed: '0:00', navigating: false, download: '', ...h, ...over })),
+    root.render(createElement(ToolBar, { measuring: false, track: 'idle' as TrackPhase, trackElapsed: '0:00', navigating: false, download: '', unsaved: false, ...h, ...over })),
   )
   return h
 }
@@ -134,7 +134,7 @@ describe('the lists behind the buttons are the real ones', () => {
     const listed = tools.map((t) => t.label)
     expect(listed).toEqual(['Plot GPS average', 'GPS info', 'View crosshair in Google Maps', 'Plot photos'])
     const none = () => {}
-    const rows = moreRows({ actions: { pin: none, offline: none, import: none, sendArea: none, settings: none }, gpsTools: tools, download: '' })
+    const rows = moreRows({ actions: { pin: none, offline: none, import: none, sendArea: none, settings: none }, gpsTools: tools, download: '', unsaved: false })
     for (const label of listed) {
       expect(rows.map((r) => r.label)).toContain(label)
       expect(TOOL_HOMES.find((h) => h.was === label)).toMatchObject({ button: 'more', row: label })

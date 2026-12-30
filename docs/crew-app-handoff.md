@@ -388,7 +388,7 @@ What it promises:
   version's live-fire copy), the `carmanah-feeds` database (live fires and
   five days of their edges, public data: [daily-fire-data.md](daily-fire-data.md))
   or anyone else's data. The offline maps hold nothing of any one person: a
-  "My area" map is saved as a box around the area, named by where it is.
+  map of "A drawn area" is saved as a box around the area, named by where it is.
   (One an older version saved kept the person's outline and name. The map
   page renames it in place when it next starts and drops the outline, never
   touching its map files, and says so once; its folder keeps the name an

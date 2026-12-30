@@ -128,6 +128,20 @@
   font-style: italic;
 }
 
+/* A row under a layer that is off: the grey of what is switched off, where
+   Dark fades it (not italic, so its lines wrap the same either way). */
+:root[data-theme='sunlight'] .layer-panel .layer-row.off {
+  opacity: 1;
+}
+
+/* Written out, not :is(): Chrome 87 drops a rule it can't read, and the
+   opacity above would then leave the row unmarked. */
+:root[data-theme='sunlight'] .layer-panel .layer-row.off .name,
+:root[data-theme='sunlight'] .layer-panel .layer-row.off .meta,
+:root[data-theme='sunlight'] .layer-panel .layer-row.off button {
+  color: var(--text-disabled);
+}
+
 /* The navigation pointer with no direction to point in yet: an empty dashed
    outline in the grey of what is switched off, where Dark fades it. */
 :root[data-theme='sunlight'] .nav-pointer.unknown {

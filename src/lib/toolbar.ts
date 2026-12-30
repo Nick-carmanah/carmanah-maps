@@ -60,6 +60,9 @@ export function downloadBadge(status: string): string {
   return status === 'Waiting' ? 'Wait' : '0%'
 }
 
+/** What the mark on More means, said to a screen reader and under Offline maps (the map's own note, ../components/MapNotice.tsx). */
+export const UNSAVED_WORDS = "This view isn't saved for offline use"
+
 /** The same in words, under Offline maps in More. */
 export function downloadNote(status: string): string | undefined {
   if (!status) return undefined
@@ -72,13 +75,15 @@ export function downloadNote(status: string): string | undefined {
  * themselves and are shown as they come, so one added there appears here.
  *
  * @param download short progress of an offline download ("45%", "Waiting"), or ''
+ * @param unsaved the view isn't saved and its note has no room on the map: Offline maps says so
  */
 export function moreRows(input: {
   actions: Record<OwnMoreRow, () => void>
   gpsTools: ListedTool[]
   download: string
+  unsaved: boolean
 }): BarRow[] {
-  const { actions, gpsTools, download } = input
+  const { actions, gpsTools, download, unsaved } = input
   const own = (key: OwnMoreRow, icon: string, note?: string): BarRow => ({
     key,
     icon,
@@ -89,7 +94,7 @@ export function moreRows(input: {
   return [
     own('pin', '📍'),
     // One line each, so the whole list fits a small phone; the second line is only for news.
-    own('offline', '📥', downloadNote(download)),
+    own('offline', '📥', downloadNote(download) ?? (unsaved ? UNSAVED_WORDS : undefined)),
     ...gpsTools.map((t) => ({ key: `gps:${t.label}`, icon: t.icon, label: t.label, action: t.action })),
     own('import', '📂'),
     own('sendArea', '🗺'),

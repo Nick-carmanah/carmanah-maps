@@ -54,7 +54,7 @@ export interface PackManifest {
   bufferKm: number
   /**
    * The perimeter it was cut around (simplified), or null for a box. Also
-   * null for a "My area" pack an older version saved, once renamed at start
+   * null for a drawn area's pack an older version saved, once renamed at start
    * (my-area.ts): its outline was the person's own, so it was dropped, but its
    * tiles still cover that outline plus the buffer, not all of `bbox`.
    */

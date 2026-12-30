@@ -37,6 +37,16 @@ interface Props {
 
 type Choice = 'fire' | 'area' | 'view'
 
+/**
+ * "Download an area": what to save. The second is one of the person's own
+ * areas, drawn (or imported): said so, since "My area" read as where they are.
+ */
+export const DOWNLOAD_CHOICES: [Choice, string][] = [
+  ['fire', 'A fire'],
+  ['area', 'A drawn area'],
+  ['view', 'This view'],
+]
+
 type Check =
   | { state: 'idle' }
   | { state: 'checking' }
@@ -485,13 +495,7 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
           <section>
             <h3>Download an area</h3>
             <div className="offline-seg" role="tablist">
-              {(
-                [
-                  ['fire', 'A fire'],
-                  ['area', 'My area'],
-                  ['view', 'This view'],
-                ] as [Choice, string][]
-              ).map(([c, label]) => (
+              {DOWNLOAD_CHOICES.map(([c, label]) => (
                 <button key={c} role="tab" aria-selected={choice === c} className={`btn small${choice === c ? ' active' : ''}`} onClick={() => setChoice(c)}>
                   {label}
                 </button>
@@ -522,12 +526,12 @@ export default function OfflineMapsSheet({ map, liveFires, userFeatures, native,
                   ))}
                 </select>
               ) : (
-                <p className="offline-note">No areas in My Data yet. Draw one, or import a perimeter (KML, KMZ, shapefile).</p>
+                <p className="offline-note">No areas drawn yet. Draw one, or import a perimeter (KML, KMZ, shapefile).</p>
               ))}
             {choice === 'area' && areas.length > 0 && (
               <p className="offline-note">
-                Saved for everyone on this phone as a box around your area, named by where it is. The area’s name and shape
-                stay yours.
+                Saved for everyone on this phone as a box around the area you drew, named by where it is. The area’s name and
+                shape stay yours.
               </p>
             )}
             {choice === 'view' && <p className="offline-note">Everything on screen now.</p>}

@@ -39,7 +39,7 @@ hand-off (the website, or a signed-out phone) the owner is `guest`.
 | A recording discarded whose removal failed | localStorage `carmanah-maps.<ownerId>.track-gone.<id>` (gone once it is removed) | yes |
 | Daily data: live fires (BC Wildfire Service) and heat detections (NASA FIRMS): the copy shown and five days of each ([daily-fire-data.md](daily-fire-data.md), [heat-detections.md](heat-detections.md)) | IndexedDB `carmanah-feeds` (stores `latest`, `days`, `dayMeta`; keys `<feed>` and `<feed>/<YYYY-MM-DD>`). Older versions kept one copy of the fires in `carmanah-maps` → `kv` (`livefires`); the page moves it over once, with no signal needed, and removes that key | no, shared; never touched by removing a person |
 | Heat detections in test builds before the daily feeds (nothing writes it now) | IndexedDB `carmanah-maps` → `kv` (`heatdetections`) | no, shared |
-| Offline map packs | `maps/_packs/<packId>/` | no, shared: nothing of any one person in them. "My area" is saved as a box around the area, named by where it is (`src/lib/packs/my-area.ts`). One an older version saved (only on the test website) is renamed in place at the next start and its outline dropped; its map files and folder name stay, and an unfinished download of one finishes first |
+| Offline map packs | `maps/_packs/<packId>/` | no, shared: nothing of any one person in them. "A drawn area" is saved as a box around the area, named by where it is (`src/lib/packs/my-area.ts`). One an older version saved (only on the test website) is renamed in place at the next start and its outline dropped; its map files and folder name stay, and an unfinished download of one finishes first |
 | Display toggles: grid, basemap choice, live-fire layer on/off, heat detections on/off, GPS averaging | localStorage `carmanah-grid`, `carmanah-basemap`, `carmanah-live-*`, `carmanah-heat-enabled`, `carmanah-gps-average` | no, per phone |
 
 `store.ts` and `mydata.ts` keep their exported functions. They now read and
@@ -201,7 +201,7 @@ it, so their files never seem to vanish. Following
   of `u1` goes, nothing of `u12`, the packs or the shared database does.
 - `test/crew-share.test.ts`: `carmanahMapsRemovePerson('u1')` takes `u1`'s
   crew share notes and Crew layer setting, and leaves `u12`'s.
-- `test/packs-my-area.test.ts`: a "My area" pack writes neither the drawn
+- `test/packs-my-area.test.ts`: an "A drawn area" pack writes neither the drawn
   shape nor its name anywhere in `maps/_packs/`.
 - `test/owner-storage.test.ts`: old database → guest with nothing lost, run
   twice with nothing duplicated, the live-fire cache kept shared; owner

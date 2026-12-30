@@ -193,6 +193,7 @@ function render(extra: Record<string, unknown> = {}) {
         onLayers: noop,
         onCancelPin: noop,
         onNavigateTo: noop,
+        onUnsavedMark: noop,
         ...extra,
       }),
     ),
@@ -259,6 +260,65 @@ describe('MapView', () => {
     const note = host.querySelector('.map-notice')!
     expect(note.classList.contains('short')).toBe(true)
     expect(note.textContent).toMatch(/^No map here\./)
+  })
+
+  it('tells App the view isn’t saved (the mark on More) only while its "not saved" note is up and waits for room', async () => {
+    vi.useFakeTimers()
+    // Boxes on screen by class (jsdom has none): the map 375 × 427, the note low on its left with its words and buttons in it.
+    const boxes = new Map<string, [number, number, number, number]>([
+      ['map-stage', [0, 61, 375, 488]],
+      ['map-note', [8, 354, 239, 446]],
+      ['map-hint-text', [20, 360, 230, 400]],
+      ['btn', [20, 404, 120, 440]],
+    ])
+    const real = Element.prototype.getBoundingClientRect
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const [left, top, right, bottom] = [...boxes].find(([cls]) => this.classList.contains(cls))?.[1] ?? [0, 0, 0, 0]
+      return { left, top, right, bottom, x: left, y: top, width: right - left, height: bottom - top, toJSON() {} } as DOMRect
+    }
+    const marks: boolean[] = []
+    const onUnsavedMark = (on: boolean) => void marks.push(on)
+    try {
+      // Satellite, online, zoomed in, nothing saved: after a few seconds on the place, the note.
+      const map = render({ basemap: 'satellite', onUnsavedMark })
+      act(() => map.emit('style.load'))
+      act(() => map.emit('idle'))
+      await act(async () => void (await vi.advanceTimersByTimeAsync(4100)))
+      const note = () => host.querySelector('.map-note')
+      expect(note(), 'the note came').not.toBeNull()
+      // It has room: shown, and no mark.
+      expect(note()!.classList.contains('waits')).toBe(false)
+      expect(marks.length).toBeGreaterThan(0)
+      expect(marks).not.toContain(true)
+
+      // The recording banner comes, over it: the note waits, and the mark says it.
+      const banner = host.appendChild(document.createElement('div'))
+      banner.className = 'track-chip'
+      boxes.set('track-chip', [8, 300, 248, 387])
+      await act(async () => void (await vi.advanceTimersByTimeAsync(50)))
+      expect(note()!.classList.contains('waits')).toBe(true)
+      expect(marks.at(-1)).toBe(true)
+
+      // The banner goes: the note again, no mark.
+      banner.remove()
+      boxes.delete('track-chip')
+      await act(async () => void (await vi.advanceTimersByTimeAsync(50)))
+      expect(note()!.classList.contains('waits')).toBe(false)
+      expect(marks.at(-1)).toBe(false)
+
+      // Waiting again, then the view is no longer one to save (no base map): note and mark go together.
+      host.appendChild(banner)
+      boxes.set('track-chip', [8, 300, 248, 387])
+      await act(async () => void (await vi.advanceTimersByTimeAsync(50)))
+      expect(marks.at(-1)).toBe(true)
+      render({ basemap: 'none', onUnsavedMark })
+      await act(async () => void (await vi.advanceTimersByTimeAsync(50)))
+      expect(note()).toBeNull()
+      expect(marks.at(-1)).toBe(false)
+      banner.remove()
+    } finally {
+      Element.prototype.getBoundingClientRect = real
+    }
   })
 
   it('with the track banner up, the note steps aside while the map’s credits are open in full, and comes back when they fold', async () => {

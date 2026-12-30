@@ -151,6 +151,8 @@ interface MapViewProps {
   quiet?: boolean
   /** The track banner is over the top of the map: keep the map's notes to one line. */
   bannerUp?: boolean
+  /** The view isn't saved and its note can't show (no room for it on the map): say it smaller (the mark on More). */
+  onUnsavedMark: (on: boolean) => void
 }
 
 export default function MapView({
@@ -188,6 +190,7 @@ export default function MapView({
   onNavigateTo,
   quiet = false,
   bannerUp = false,
+  onUnsavedMark,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MlMap | null>(null)
@@ -782,6 +785,10 @@ export default function MapView({
     unsavedHint({ basemap, cover, center: look.center, zoom: look.zoom, importedCovers, saved: savedAreas, online: online && !down, dismissed: hintClosed })
   // It waits for the map to stay on a place a while, then stays while it applies.
   const hintShown = useShownAfter(hintWanted, look, HINT_AFTER_MS)
+  // While the note waits for room, the mark on More says it instead; ✕ on the note puts both away.
+  const [noteWaits, setNoteWaits] = useState(false)
+  const unsavedMark = hintShown && noteWaits
+  useEffect(() => onUnsavedMark(unsavedMark), [unsavedMark, onUnsavedMark])
   // Try again helps a weak signal, a server that failed, or a map that never started.
   const canRetry = down || why === 'no-answer' || why === 'server'
 
@@ -821,6 +828,8 @@ export default function MapView({
             onLayers={onLayers}
             compassSlot={compassSlotRef}
             footSlot={footSlotRef}
+            note={hintShown && <UnsavedHint onSave={() => setOfflineOpen(true)} onClose={() => setHintClosed(true)} />}
+            onNoteWaits={setNoteWaits}
           />
           {/* With the track banner up on a small phone, the note leaves the map's
               buttons less room and the credits less width, so credits opened in
@@ -840,12 +849,6 @@ export default function MapView({
               onRetry={canRetry ? basemapStatus.retry : undefined}
               retrying={basemapStatus.retrying}
               short={bannerUp}
-            />
-          )}
-          {hintShown && (
-            <UnsavedHint
-              onSave={() => setOfflineOpen(true)}
-              onClose={() => setHintClosed(true)}
             />
           )}
           {pinMode && (

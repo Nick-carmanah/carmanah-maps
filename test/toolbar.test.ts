@@ -47,7 +47,7 @@ const moreActions = () =>
 const trackActions = () =>
   Object.fromEntries((Object.keys(TRACK_LABELS) as TrackAction[]).map((k) => [k, spy()])) as Record<TrackAction, ReturnType<typeof spy>>
 const more = (download = '') =>
-  moreRows({ actions: moreActions(), gpsTools: GPS_TOOLS.map((label) => ({ icon: '•', label, action: vi.fn() })), download })
+  moreRows({ actions: moreActions(), gpsTools: GPS_TOOLS.map((label) => ({ icon: '•', label, action: vi.fn() })), download, unsaved: false })
 
 describe('the bar', () => {
   it('five buttons: Mark, Measure, Track, Go to, More', () => {
@@ -109,14 +109,14 @@ describe('More', () => {
   })
 
   it('a GPS tool added to the hook shows up without touching the bar', () => {
-    const rows = moreRows({ actions: moreActions(), gpsTools: [{ icon: '🛰', label: 'A new GPS tool', action: vi.fn() }], download: '' })
+    const rows = moreRows({ actions: moreActions(), gpsTools: [{ icon: '🛰', label: 'A new GPS tool', action: vi.fn() }], download: '', unsaved: false })
     expect(rows.map((r) => r.label)).toContain('A new GPS tool')
   })
 
   it('every row does its own thing', () => {
     const actions = moreActions()
     const gps = GPS_TOOLS.map((label) => ({ icon: '•', label, action: vi.fn() }))
-    const rows = moreRows({ actions, gpsTools: gps, download: '' })
+    const rows = moreRows({ actions, gpsTools: gps, download: '', unsaved: false })
     for (const row of rows) row.action()
     for (const fn of Object.values(actions)) expect(fn).toHaveBeenCalledTimes(1)
     for (const tool of gps) expect(tool.action).toHaveBeenCalledTimes(1)

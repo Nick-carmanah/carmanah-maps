@@ -35,9 +35,29 @@ Zoomed out past what a saved area keeps (they start at zoom 6), it says
 **This view isn't saved for offline use.** While there is signal, a quiet
 line appears when the map has stayed still for 4 s on a place that isn't
 saved, zoomed in to 10 or closer: **Save it** opens Offline maps, **✕** puts
-it away until the app is opened again. It goes by itself on a saved area.
+it away until the app is opened again. It goes by itself on a saved area. It
+lies beside the map's buttons, over the scale bar, so coming or going it
+moves none of them: a tap aimed at Layers never lands on its ✕ (it once sat
+under them and pushed them all up). Where it is narrow (a 320 or 375 px
+phone upright) its words take a row of their own above its two buttons. It
+shows only where all of it is on the map and can be used: 8 px or more from
+the crosshair, its words and buttons whole inside it, and over or under
+nothing else on the map (the coordinate bar, the map's buttons, the
+recording banner, the navigation panel, Go to a position). Otherwise it
+waits, unseen in its place, and shows again when there is room
+(`src/lib/map-note.ts`): with a list docked under the map (Plan a route,
+Project a point), the map credits open, a short map (a phone on its side
+under about 320 px tall), the recording banner or navigation over it, or
+Go to a position open over it. It is checked again whenever one of these
+changes size, comes or goes, or moves without changing size (the recording
+banner moves down when the navigation panel above it grows a line, as for a
+weak fix; Go to a position follows the keyboard). While it
+waits, a yellow dot on More says the view isn't saved (in the button's
+name for a screen reader, and under Offline maps inside); ✕ on the note
+puts both away. While a list is docked the bar is away, and its dot with
+it, until the list closes.
 
-![One line under the map's buttons: "This view isn't saved for offline use." with "Save it" and ✕](no-signal/hint-port-dark.jpg)
+![Beside the map's buttons, over the scale bar: "This view isn't saved for offline use." with "Save it" and ✕](no-signal/hint-port-dark.jpg)
 
 **One weak bar.** A request to a server outside the phone gives up once that
 server has sent nothing at all over the network for about 8 seconds, to it

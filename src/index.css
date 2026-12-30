@@ -243,6 +243,12 @@ html, body, #root {
 .layer-panel .layer-row.earlier-row .name {
   flex-basis: 100%;
 }
+/* Room for two lines, whichever it says (a day's edge, the prompt, or that
+   nothing is drawn with the fires off): its changing moves no row. */
+.layer-panel .layer-row.earlier-row .meta {
+  line-height: 1.3;
+  min-height: 2.6em;
+}
 .basemap-choice.earlier-days {
   flex-wrap: wrap;
 }
@@ -345,6 +351,18 @@ html, body, #root {
 /* Ticked, but its folder is hidden. */
 .layer-panel .layer-row.dimmed {
   opacity: 0.55;
+}
+
+/* A row under a layer that is off (Fire perimeters under Live BC fires): it
+   stays where it is, greyed and not to be changed, so no row moves when the
+   layer above comes on. */
+.layer-panel .layer-row.off {
+  opacity: 0.55;
+}
+
+.layer-panel .layer-row.off input,
+.layer-panel .layer-row.off button {
+  cursor: default;
 }
 
 .layer-panel .group-name {

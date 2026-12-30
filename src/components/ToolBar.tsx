@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { GoToIcon, MarkIcon, MeasureIcon, MoreIcon, PausedIcon, TrackIcon } from './icons'
-import { downloadBadge, trackButton, type BarButtonId, type BarRow, type TrackPhase } from '../lib/toolbar'
+import { downloadBadge, trackButton, UNSAVED_WORDS, type BarButtonId, type BarRow, type TrackPhase } from '../lib/toolbar'
 import './toolbar.css'
 
 function BarButton({
@@ -11,6 +11,7 @@ function BarButton({
   pressed,
   state,
   badge,
+  mark,
   onClick,
 }: {
   id: BarButtonId
@@ -21,6 +22,8 @@ function BarButton({
   state?: string
   /** A short status over the corner of the button. */
   badge?: string
+  /** A dot over the corner instead, when there is no badge (said in the title). */
+  mark?: boolean
   onClick: () => void
 }) {
   return (
@@ -36,7 +39,7 @@ function BarButton({
     >
       {icon}
       <span className="bar-label">{label}</span>
-      {badge && <span className="bar-badge">{badge}</span>}
+      {badge ? <span className="bar-badge">{badge}</span> : mark && <span className="bar-mark" aria-hidden />}
     </button>
   )
 }
@@ -57,6 +60,7 @@ export default function ToolBar({
   trackElapsed,
   navigating,
   download,
+  unsaved,
   onMark,
   onMeasure,
   onTrack,
@@ -70,6 +74,12 @@ export default function ToolBar({
   navigating: boolean
   /** Short progress of an offline download ("45%"), or ''. */
   download: string
+  /**
+   * The view isn't saved and its note has no room on the map (a short map, the
+   * credits open, the recording banner or navigation over it): a dot on More,
+   * which leads to Offline maps. Put away with the note.
+   */
+  unsaved: boolean
   onMark: () => void
   onMeasure: () => void
   onTrack: () => void
@@ -113,9 +123,10 @@ export default function ToolBar({
       <BarButton
         id="more"
         label="More"
-        title={download ? `More tools. Saving an offline map: ${download}` : 'More tools'}
+        title={download ? `More tools. Saving an offline map: ${download}` : unsaved ? `More tools. ${UNSAVED_WORDS}: Offline maps is here` : 'More tools'}
         state={download ? 'busy' : undefined}
         badge={downloadBadge(download) || undefined}
+        mark={unsaved}
         icon={<MoreIcon />}
         onClick={onMore}
       />

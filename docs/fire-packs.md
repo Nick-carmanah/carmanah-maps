@@ -227,7 +227,8 @@ sheet lists the packs on this phone and has **Download an area**:
 
 - **A fire**: a live BCWS fire perimeter (Layers → Live fires on), nearest
   to the map first.
-- **My area**: any area in My Data, drawn or imported (KML/KMZ/shapefile
+- **A drawn area** (called "My area" until it read as "where I am"): any
+  area in My Data, drawn or imported (KML/KMZ/shapefile
   perimeters land there). Packs are shared by everyone on the phone and stay
   when a person is removed, so this one is saved as the box around the area,
   named by where it is ("Area 50.239, -121.583", with "(2)" after it if
