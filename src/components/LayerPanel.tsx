@@ -93,6 +93,8 @@ export default function LayerPanel({
   hasMyData,
 }: LayerPanelProps) {
   const collapsed = false
+  // An earlier day's edge is drawn only with the fires and their perimeters on.
+  const edgeShown = liveEnabled && livePerimetersEnabled
 
   return (
     <div className="layer-panel">
@@ -148,19 +150,23 @@ export default function LayerPanel({
           </button>
         </div>
       )}
-      {!collapsed && liveEnabled && (
-        <div className="layer-row sub-row">
+      {/* The rows under Live BC fires are always there, greyed while what they
+          belong to is off: switching a layer on or off moves no other row, so a
+          second quick tap lands on the row it was aimed at. */}
+      {!collapsed && (
+        <div className={`layer-row sub-row${liveEnabled ? '' : ' off'}`}>
           <input
             type="checkbox"
             checked={livePerimetersEnabled}
+            disabled={!liveEnabled}
             onChange={onToggleLivePerimeters}
-            title="Show/hide fire perimeters"
+            title={liveEnabled ? 'Show/hide fire perimeters' : 'Fire perimeters: turn on Live BC fires first'}
           />
           <span className="name">Fire perimeters</span>
         </div>
       )}
-      {!collapsed && liveEnabled && livePerimetersEnabled && onEarlierDay && (
-        <div className="layer-row sub-row earlier-row">
+      {!collapsed && onEarlierDay && (
+        <div className={`layer-row sub-row earlier-row${edgeShown ? '' : ' off'}`}>
           <span className="name">
             Edge on an earlier day
             <div className="meta">
@@ -173,7 +179,12 @@ export default function LayerPanel({
           </span>
           {earlierDays.length > 0 && (
             <span className="basemap-choice earlier-days" role="group" aria-label="Edge on an earlier day">
-              <button className={!earlierDay ? 'selected' : ''} aria-pressed={!earlierDay} onClick={() => onEarlierDay(null)}>
+              <button
+                className={!earlierDay ? 'selected' : ''}
+                aria-pressed={!earlierDay}
+                disabled={!edgeShown}
+                onClick={() => onEarlierDay(null)}
+              >
                 Off
               </button>
               {earlierDays.map((day) => (
@@ -182,6 +193,7 @@ export default function LayerPanel({
                   className={earlierDay?.day === day ? 'selected' : ''}
                   aria-pressed={earlierDay?.day === day}
                   aria-label={`Edge on ${dayLabel(day, true)}`}
+                  disabled={!edgeShown}
                   onClick={() => onEarlierDay(day)}
                 >
                   {dayLabel(day)}

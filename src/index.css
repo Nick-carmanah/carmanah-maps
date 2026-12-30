@@ -347,6 +347,17 @@ html, body, #root {
   opacity: 0.55;
 }
 
+/* A row under a layer that is off (Fire perimeters under Live BC fires): it
+   stays where it is, greyed and not to be changed, so no row moves when the
+   layer above comes on. */
+.layer-panel .layer-row.off {
+  opacity: 0.55;
+}
+
+.layer-panel .layer-row.off :is(input, button) {
+  cursor: default;
+}
+
 .layer-panel .group-name {
   font-weight: 600;
   font-size: 15px;

@@ -8,6 +8,7 @@
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import LayerPanel from '../src/components/LayerPanel'
 import MapButtons from '../src/components/MapButtons'
 import { UnsavedHint } from '../src/components/MapNotice'
 
@@ -52,5 +53,78 @@ describe('the "not saved" note on the map', () => {
     // …so what sits beside the buttons is the same with it as without it.
     expect(shape()).toEqual(without)
     expect(host.querySelector('.map-rail.right .map-hint')).toBeNull()
+  })
+})
+
+describe('Layers: switching a layer on or off moves no other row', () => {
+  const onEarlierDay = vi.fn()
+  const onToggleLivePerimeters = vi.fn()
+  const panel = (liveEnabled: boolean, livePerimetersEnabled = true) =>
+    createElement(LayerPanel, {
+      currentMap: null,
+      liveEnabled,
+      liveFetchedAt: null,
+      liveRefreshing: false,
+      onToggleLive() {},
+      onRefreshLive() {},
+      livePerimetersEnabled,
+      onToggleLivePerimeters,
+      earlierDays: ['2026-12-27', '2026-12-26'],
+      earlierDay: null,
+      onEarlierDay,
+      gridOn: false,
+      onToggleGrid() {},
+      basemap: 'streets',
+      satelliteOk: true,
+      onSetBasemap() {},
+      onClose() {},
+      myData: null,
+      hasMyData: true,
+    })
+  const rows = () =>
+    [...host.querySelectorAll('.layer-panel .layer-row')].map((r) => r.querySelector('.name')?.firstChild?.textContent?.trim())
+  const perimeters = () =>
+    [...host.querySelectorAll<HTMLInputElement>('.layer-row input')].find((i) => i.closest('.layer-row')!.textContent!.includes('Fire perimeters'))!
+  /** The earlier days' buttons, newest first, as given. */
+  const day = (n: number) => host.querySelectorAll<HTMLButtonElement>('.earlier-days button[aria-label^="Edge on "]')[n]
+  /** A tap, as the browser gives it: none on a control that is disabled. */
+  const click = (el: HTMLElement) => act(async () => el.click())
+
+  beforeEach(() => vi.clearAllMocks())
+
+  it('Live BC fires: the same rows, in the same order, off and on', async () => {
+    await act(async () => root.render(panel(false)))
+    const off = rows()
+    expect(off).toContain('Fire perimeters')
+    expect(off).toContain('Edge on an earlier day')
+    await act(async () => root.render(panel(true)))
+    expect(rows()).toEqual(off)
+  })
+
+  it('with the fires off, the rows under them are there but greyed and can’t be changed', async () => {
+    await act(async () => root.render(panel(false)))
+    expect(perimeters().disabled).toBe(true)
+    expect(perimeters().closest('.layer-row')!.classList.contains('off')).toBe(true)
+    expect(day(0).disabled).toBe(true)
+    await click(perimeters())
+    await click(day(0))
+    expect(onToggleLivePerimeters).not.toHaveBeenCalled()
+    expect(onEarlierDay).not.toHaveBeenCalled()
+  })
+
+  it('with the fires on, Fire perimeters switches and an earlier day can be picked (and only with the perimeters on)', async () => {
+    await act(async () => root.render(panel(true)))
+    expect(perimeters().disabled).toBe(false)
+    expect(perimeters().closest('.layer-row')!.classList.contains('off')).toBe(false)
+    await click(perimeters())
+    expect(onToggleLivePerimeters).toHaveBeenCalledTimes(1)
+    await click(day(1))
+    expect(onEarlierDay).toHaveBeenCalledWith('2026-12-26')
+
+    // Perimeters off: the earlier day's row stays, greyed.
+    await act(async () => root.render(panel(true, false)))
+    expect(rows()).toContain('Edge on an earlier day')
+    expect(day(1).disabled).toBe(true)
+    expect(day(1).closest('.layer-row')!.classList.contains('off')).toBe(true)
   })
 })
