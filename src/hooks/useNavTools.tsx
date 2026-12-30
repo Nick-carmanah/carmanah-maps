@@ -34,6 +34,7 @@ import { REFERENCE_PIN_LAYERS } from '../map/reference-layers'
 import { useBackLayer } from './useBackLayer'
 import { useNavigation } from './useNavigation'
 import type { ToolEntry } from './useGpsTools'
+import { crosshairGround } from '../map/ground-under-crosshair'
 
 export interface NavToolsDeps {
   map: MlMap | null
@@ -199,8 +200,8 @@ export function useNavTools(deps: NavToolsDeps) {
   )
 
   const crosshair = useCallback((): Position | null => {
-    const c = depsRef.current.map?.getCenter()
-    return c ? [c.lng, c.lat] : null
+    const map = depsRef.current.map
+    return map ? crosshairGround(map) : null
   }, [])
   const here = (): Position | null => {
     const f = lastFix()
