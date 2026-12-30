@@ -1855,7 +1855,14 @@ none of them:
   and never from a cut list; outside the clean case, a table of chains
   whose calls, outcomes and words are the version before's, taken case by
   case from it; a retyped danger tree never sent as a version naming the
-  tree; with a
+  tree, by `shareChanged` too, nor a version naming a separate share's
+  tree (the pin a hotspot or a tree), while everywhere else the version
+  named is the one before; a row tapped just after its note was let go
+  (replaced, or proven gone by a list) asking nothing, while a row of a
+  list never noted here, or shown again by a list asked since, asks as
+  before, and so does a list row whose Stop was refused; a share and
+  shareChanged never calling each other without end (another deployment
+  shown, or older notes on this one); with a
   stand-in that answers a `remove` of a swapped-out version as item 6
   describes, `gone` for a refused version once its entry is cleared, and
   the same id sent again as item 3 says.
@@ -2323,7 +2330,12 @@ page.
      settled), and names in `replaces` what its note names now.
 
    A shared danger tree given another type is not sent at all (the page
-   behaviour above). Nothing carries over to a new place: a tree moved
+   behaviour above), and no new version names a danger tree it isn't a
+   version of: neither a tree from a version that isn't one, nor the tree
+   of a separate share beside the one changed. When the pin is a danger
+   tree and no note of the changed share is here (it is on another
+   deployment, or its note went), its new version names the pin's newest
+   tree here, as before. Nothing carries over to a new place: a tree moved
    starts as a danger tree, and a change of a tree never follows to its new
    version (item 7).
 4. **`shareMany(items)`**: up to 100 items in one call, each with its own id.
@@ -2376,11 +2388,10 @@ page.
 
    **Stopping or deleting a pin never takes off a danger tree the crew has
    unless the person asked for the tree itself.** This holds for every note
-   the page makes today, but for a race: a row's Stop that comes just as
-   its note is let go. With a note of an older shape (a danger tree retyped
-   and sent as a new version of the same mark, which the page no longer
-   sends, and a test pins that), other paths can still take the tree off.
-   Both are listed for a later change. When a danger tree has
+   the page makes today. With a note of an older shape (a danger tree
+   retyped and sent as a new version of the same mark, which the page no
+   longer sends, and a test pins that), other paths can still take the tree
+   off; they are listed for a later change. When a danger tree has
    been given another type here and then shared again (as a new share: the
    crew's tree stays), the pin has two shares. Two notes of a pin are one
    share when one replaces the other, directly or through others (a mark
@@ -2393,7 +2404,10 @@ page.
    any more does nothing and says so (one on another deployment, that it
    can only be stopped there), while a row in "Shared by you" for a note on
    another deployment, like deleting the pin there, asks `remove(id)` for
-   it by id, unless a newer danger tree holds it back (next). However the
+   it by id, unless a newer danger tree holds it back (next). A row tapped
+   just after the page let its note go (replaced, stopped, or proven gone),
+   before any list asked since shows it again, asks nothing and says it
+   isn't shared here any more. However the
    page's notes link versions, no Stop, row or deletion asks `remove(id)`
    for a mark's note (a danger tree's too) older than a danger tree of the
    same pin outside that note's own share (a link counts only between notes
