@@ -1291,6 +1291,7 @@ export default function App() {
           onNavigateTo={navTools.goToPoint}
           quiet={sendAreaOpen || markTools.open}
           bannerUp={track.phase !== 'idle'}
+          planningRoute={navTools.ownsMapTaps}
         />
 
         <ToolBar

@@ -31,8 +31,9 @@ import type { Geometry, Position } from 'geojson'
 import {
   CREW_TRACK_LAYER,
   DRAPE_STEP_PX,
+  GUESS_SLACK_PX,
+  measureNear,
   isPinLayer,
-  isPinReachLayer,
   LINE_REACH_PX,
   nearPx,
   OWN_LINE_LAYER,
@@ -231,10 +232,10 @@ describe('a pin beside the finger', () => {
   const FINGER = { x: 120, y: 105 }
   const PIN_AT = [120 + Math.sqrt(12 ** 2 - 0), 105] as const // 12 px to the right of the finger
 
-  it('reaches 20 px each way, the same as when planning a route', () => {
-    expect(PIN_REACH_PX).toBe(20)
+  it('reaches 8 px past its drawn edge (tap-near.ts grows the map’s own hit box by that): planning a route keeps its own 20 px square', () => {
+    expect(PIN_REACH_PX).toBe(8)
     const nav = readFileSync(join(import.meta.dirname, '../src/hooks/useNavTools.tsx'), 'utf8')
-    expect(nav).toContain('const TAP_SLOP_PX = PIN_REACH_PX')
+    expect(nav).toContain('const TAP_SLOP_PX = 20')
   })
 
   const PINS: [string, string][] = [
@@ -250,7 +251,6 @@ describe('a pin beside the finger', () => {
   for (const [layerId, what] of PINS) {
     it(`${what}, 12 px away, opens before the track 5 px away`, () => {
       expect(isPinLayer(layerId)).toBe(true)
-      expect(isPinReachLayer(layerId)).toBe(true)
       const p = pin(layerId, 'pin', PIN_AT[0], PIN_AT[1])
       // Control: without the pin, the track.
       expect(tap(FINGER, [], [TRACK])).toBe('track')
@@ -279,20 +279,19 @@ describe('a pin beside the finger', () => {
     expect(tap(FINGER, [under('live-perim-line', 'fire'), under('live-perim-fill')], [TRACK, p])).toBe('fire')
   })
 
-  it('the safe tree beside the person’s danger tree opens nothing itself, and no line takes a tap meant for it', () => {
+  it('the safe tree beside the person’s danger tree opens nothing itself: right on it, no line opens either; beside it, the line', () => {
     expect(isPinLayer('crew-own-safe')).toBe(false)
-    expect(isPinReachLayer('crew-own-safe')).toBe(true)
-    const safe = pin('crew-own-safe', 'safe', 130, 100)
-    expect(tap(FINGER, [], [TRACK, safe])).toBeUndefined()
     expect(tap(FINGER, [under('crew-own-safe')], [TRACK])).toBeUndefined()
-    expect(tap(FINGER, [under('uf-fill', 'area')], [TRACK, safe])).toBe('area')
-    // Its own pin beside it opens.
+    expect(tap(FINGER, [under('crew-own-safe'), under('uf-fill', 'area')], [TRACK])).toBe('area')
+    // Not right on it (no dead strip beside it): the track, or its own pin when that is near.
+    const safe = pin('crew-own-safe', 'safe', 130, 100)
+    expect(tap(FINGER, [], [TRACK, safe])).toBe('track')
     expect(tap(FINGER, [], [TRACK, safe, pin('uf-sym', 'danger tree', 125, 112)])).toBe('danger tree')
   })
 
   it('names are not pins', () => {
     for (const id of ['uf-label', 'ref-label', 'crew-mark-label', 'live-pts-label', 'uf-line', 'uf-fill', 'heat-pt', 'roads']) {
-      expect(isPinReachLayer(id), id).toBe(false)
+      expect(isPinLayer(id), id).toBe(false)
     }
     expect(tap(FINGER, [under('uf-label'), under('roads')], [TRACK, under('ref-label')])).toBe('track')
   })
@@ -417,6 +416,10 @@ describe('areas: their edge is a line too', () => {
     expect(tap({ x: 108, y: 200 }, [SQUARE.inside], [SQUARE.edge, inner])).toBe('inner')
     // The same track, the finger nearer the edge: the square.
     expect(tap({ x: 103, y: 200 }, [SQUARE.inside], [SQUARE.edge, inner])).toBe('square')
+    // Just as near as the edge (6 px past each drawn edge): the square, the edge being the limit.
+    expect(nearPx(SQUARE.edge, { x: 107.5, y: 200 }, at())).toBe(nearPx(inner, { x: 107.5, y: 200 }, at()))
+    expect(tap({ x: 107.5, y: 200 }, [SQUARE.inside], [SQUARE.edge, inner])).toBe('square')
+    expect(tap({ x: 107.5, y: 200 }, [SQUARE.inside], [inner, SQUARE.edge])).toBe('square')
   })
 
   it('two areas side by side: a tap inside one, beside the edge they share, opens the one it is in', () => {
@@ -491,10 +494,61 @@ describe('how far: nearPx', () => {
     }
     const crossing = line('crossing', [[lon0, lat0], [lon0 + 0.004, lat0]])
     const onTheFloor = { x: 200, y: 100 } // where the map draws the line's middle
-    expect(DRAPE_STEP_PX).toBeLessThanOrEqual(10)
+    expect(DRAPE_STEP_PX).toBeLessThanOrEqual(16)
     expect(nearPx(crossing, onTheFloor, valley)).toBeGreaterThan(90) // the chord: as if drawn straight
-    expect(nearPx(crossing, onTheFloor, valley, DRAPE_STEP_PX)).toBeLessThan(2)
-    expect(pickTap<Hit>([], () => [{ hit: crossing, px: nearPx(crossing, onTheFloor, valley, DRAPE_STEP_PX) }])?.name).toBe('crossing')
+    expect(nearPx(crossing, onTheFloor, valley, { drapeStepPx: DRAPE_STEP_PX })).toBeLessThan(2)
+    expect(pickTap<Hit>([], () => [{ hit: crossing, px: nearPx(crossing, onTheFloor, valley, { drapeStepPx: DRAPE_STEP_PX }) }])?.name).toBe('crossing')
+  })
+
+  it('with a ground region, only the part of a line on the ground near the finger is put on the screen', () => {
+    let asked = 0
+    const counting: Project = (p) => {
+      asked++
+      return flat(p)
+    }
+    // A 2,000-corner line along y = 100 (lat0 − 0.001), 10 px between corners: 20,000 px long.
+    const corners: Position[] = Array.from({ length: 2000 }, (_, i) => [lon0 + i * 0.0001, lat0 - 0.001])
+    const long = line('long', corners)
+    const finger = { x: 5000, y: 110 } // 10 px below it, half way along
+    const region = { west: lon0 + 0.0496, east: lon0 + 0.0504, south: lat0 - 0.0016, north: lat0 - 0.0004 }
+    expect(nearPx(long, finger, counting)).toBeCloseTo(10 - 1.5, 6)
+    expect(asked).toBeGreaterThan(2000)
+    asked = 0
+    expect(nearPx(long, finger, counting, { region })).toBeCloseTo(10 - 1.5, 6)
+    expect(asked).toBeLessThan(40)
+    // A piece crossing the region with both corners outside it is cut to it, not dropped.
+    const across = line('across', [[lon0, lat0 - 0.001], [lon0 + 0.2, lat0 - 0.001]])
+    expect(nearPx(across, finger, flat, { region })).toBeCloseTo(10 - 1.5, 6)
+    // Nothing of it on that ground: not measured at all, the map never asked.
+    asked = 0
+    const away = line('away', [[lon0, lat0 - 0.01], [lon0 + 0.2, lat0 - 0.01]])
+    expect(nearPx(away, finger, counting, { region })).toBe(Infinity)
+    expect(asked).toBe(0)
+  })
+
+  it('given a guess at where places are, the nearest pieces of all the lines first: a limit on places leaves out only the far ones', () => {
+    // A tangle of 1,500 corners 40 px or more off the finger, listed first, and a plain line 3 px off it, listed last.
+    const tangle = line('tangle', Array.from({ length: 1500 }, (_, i) => [lon0 + (i % 40) * 0.00005, lat0 - 0.0014 - (i % 7) * 0.00001] as Position))
+    const plain = line('plain', [[lon0, lat0 - 0.001 - 0.00003], [lon0 + 0.002, lat0 - 0.001 - 0.00003]])
+    const finger = { x: 100, y: 100 }
+    let granted = 0
+    /** The map, asked about at most 50 places. */
+    const limited: Project = (p) => (granted >= 50 ? null : (granted++, flat(p)))
+    // In the order found, the limit runs out in the tangle: the plain line is never measured.
+    const asFound = measureNear([tangle, plain], finger, limited)
+    expect(asFound[1]!.px).toBe(Infinity)
+    // Nearest guessed first: the plain line; the tangle, guessed more than GUESS_SLACK_PX further, not measured at all.
+    granted = 0
+    const nearestFirst = measureNear([tangle, plain], finger, limited, { guess: flat })
+    expect(nearestFirst[1]!.px).toBeCloseTo(3 - 1.5, 6)
+    expect(nearestFirst[0]!.px).toBe(Infinity)
+    expect(granted).toBe(2)
+    expect(pickTap<Hit>([], () => nearestFirst)?.name).toBe('plain')
+    // A guess off by less than the slack still finds the nearest: here 15 px off, the same way for every place.
+    granted = 0
+    const off = (p: Position) => ({ x: flat(p).x + 9, y: flat(p).y + 12 })
+    expect(measureNear([tangle, plain], finger, limited, { guess: off })[1]!.px).toBeCloseTo(3 - 1.5, 6)
+    expect(GUESS_SLACK_PX).toBeGreaterThanOrEqual(15)
   })
 
   it('a piece running behind the camera is measured only up to the camera; one wholly behind it, not at all', () => {
@@ -515,8 +569,15 @@ describe('on the map (MapView)', () => {
 
   it('looks round the finger with tap-near.ts’s nearTap (test/tap-near.test.ts runs it)', () => {
     expect(view).toContain("import { nearTap } from './tap-near'")
-    expect(view).toContain('pickTap(map.queryRenderedFeatures(e.point), () => nearTap(map, e.point))')
+    expect(view).toContain('pickTap(map.queryRenderedFeatures(e.point), () => nearTap(map, e.point, { heatOnly: planningRouteRef.current }))')
     expect(OWN_LINE_LAYER).toBe('uf-line')
+  })
+
+  it('while a route is being planned, only heat is looked for beside the finger: a fire’s popup opens only from right on its point', () => {
+    const app = readFileSync(join(import.meta.dirname, '../src/App.tsx'), 'utf8')
+    expect(app).toContain('planningRoute={navTools.ownsMapTaps}')
+    const nav = readFileSync(join(import.meta.dirname, '../src/hooks/useNavTools.tsx'), 'utf8')
+    expect(nav).toContain("ownsMapTaps: open === 'route'")
   })
 
   it('draws nothing new: the person’s layers are the same five, none of them unseen', () => {

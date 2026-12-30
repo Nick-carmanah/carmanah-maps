@@ -202,12 +202,15 @@ time its layer is on, then kept in memory.
   They draw just under your own pins and above everything else: your areas
   and lines, live fire perimeters, the grid and an opened GeoPDF. So a
   built-in pin stays in view inside a drawn area or on an opened map.
-- A tap opens, in this order: your own pin, a built-in pin, your line or
-  area, a live fire. So a built-in pin opens when it lies inside one of your
-  areas, under a line or inside a fire perimeter, and your own pin on the
-  same spot still wins (`src/map/tap-target.ts`). A tap just off a
-  built-in pin (within 20 px) opens it, before a line beside the finger;
-  the same reach as when planning a route.
+- A tap right on things opens, in this order: your own pin, a built-in pin
+  or a crew-mate's mark, a live fire's point, a heat detection, your line or
+  area, a crew-mate's track, a live fire's perimeter. So a built-in pin
+  opens when it lies inside one of your areas, under a line or inside a fire
+  perimeter, and your own pin on the same spot still wins
+  (`src/map/tap-target.ts`). Beside the finger: a heat detection first, then
+  a pin (a built-in one too) whose drawn mark is within 8 px of the finger,
+  then the nearest line. While planning a route, a tap within 20 px of a
+  built-in pin adds it to the route, as before.
 - Tapping a pin opens its details in the pin sheet's read view
   ([pin-sheet.md](pin-sheet.md)), with nothing that edits: name, coordinates
   and elevation, the whole note with its phone numbers as links that call,

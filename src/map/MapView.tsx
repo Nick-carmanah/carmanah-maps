@@ -151,6 +151,8 @@ interface MapViewProps {
   quiet?: boolean
   /** The track banner is over the top of the map: keep the map's notes to one line. */
   bannerUp?: boolean
+  /** A route is being planned: a tap adds a route point, and only heat is looked for beside the finger (tap-target.ts). */
+  planningRoute?: boolean
 }
 
 export default function MapView({
@@ -188,6 +190,7 @@ export default function MapView({
   onNavigateTo,
   quiet = false,
   bannerUp = false,
+  planningRoute = false,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MlMap | null>(null)
@@ -231,6 +234,8 @@ export default function MapView({
   basemapRef.current = basemap
   const pinModeRef = useRef(pinMode)
   pinModeRef.current = pinMode
+  const planningRouteRef = useRef(planningRoute)
+  planningRouteRef.current = planningRoute
   const onDropPinRef = useRef(onDropPin)
   onDropPinRef.current = onDropPin
   const onEditFeatureRef = useRef(onEditFeature)
@@ -583,10 +588,10 @@ export default function MapView({
 
     // Tap priority: measuring > dropping a pin > opening what's under the tap.
     // Which of the things under it, or a finger's width from it, opens is
-    // tap-target.ts's call: the person's own pin, then a built-in layer's pin,
-    // then their lines and areas, then the info popup of a live fire; a heat
-    // mark or one of their lines beside the finger when nothing a finger aims
-    // at is right under it.
+    // tap-target.ts's call: right under the finger, the person's own pin, a
+    // built-in pin or crew mark, a fire's point, heat, their lines and areas,
+    // a crew track, a live fire; beside it, heat, then a pin, then the
+    // nearest line (theirs or a crew-mate's track), looked for by tap-near.ts.
     map.on('click', (e) => {
       if (measureModeRef.current) {
         setMeasurePoints((prev) => [...prev, [e.lngLat.lng, e.lngLat.lat]])
@@ -596,7 +601,7 @@ export default function MapView({
         onDropPinRef.current([e.lngLat.lng, e.lngLat.lat])
         return
       }
-      const rendered = pickTap(map.queryRenderedFeatures(e.point), () => nearTap(map, e.point))
+      const rendered = pickTap(map.queryRenderedFeatures(e.point), () => nearTap(map, e.point, { heatOnly: planningRouteRef.current }))
       if (!rendered) return
       const kind = tapKind(rendered.layer.id)
       if (kind === 'feature') {
