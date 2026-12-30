@@ -1100,15 +1100,16 @@ export default function App() {
           { layers: layersRef.current, features: userFeaturesRef.current, photos, symbolPng },
           opts,
         )
-        setExportLayerIds(null)
         if (byQr) {
+          setExportLayerIds(null)
           setQrSendFile(new File([file.content], file.filename, { type: file.mime }))
           return
         }
         const how = await shareOrDownload(file.filename, file.mime, file.content)
-        if (how !== 'cancelled') {
-          showToast(how === 'shared' ? `Shared ${opts.docName}` : `Downloaded ${file.filename}`)
-        }
+        // The share sheet closed unused: Export stays open, to pick again.
+        if (how === 'cancelled') return
+        setExportLayerIds(null)
+        showToast(how === 'shared' ? `Shared ${opts.docName}` : `Downloaded ${file.filename}`)
       } catch (err) {
         showToast(exportProblem(err), true)
       } finally {
