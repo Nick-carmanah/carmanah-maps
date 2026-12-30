@@ -1858,6 +1858,19 @@ describe('lock 1, everywhere else as before (main’s choice of what to name)', 
     expect(sent[sent.length - 1].replaces).toBe(newer.id)
   })
 
+  it('shareChanged called directly on the older of two separate hotspot shares: names the newest (main’s choice, not the older share’s own)', async () => {
+    let h = pin('h1')
+    const made = await started(setup(), [h])
+    const sent = itemsSent(made)
+    expect((await made.crew.share(h, undefined, undefined, A)).ok).toBe(true)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect((await made.crew.share(h)).ok).toBe(true)
+    const [older, newer] = notesOf(made, h.id).sort((a, b) => a.sharedAt - b.sharedAt)
+    h = moved(h, 0.002)
+    expect((await made.crew.shareChanged(h, older, A)).ok).toBe(true)
+    expect(sent[sent.length - 1].replaces).toBe(newer.id)
+  })
+
   it('shareChanged called directly, no tree anywhere: names the newest', async () => {
     let h = pin('h1')
     const made = await started(setup(), [h])
@@ -1903,6 +1916,8 @@ describe('lock 2: a row’s Stop for a note this page has just let go asks nothi
     made.standin.state.items = made.standin.state.items.filter((i) => i.id !== v1.id)
     await askNow(made)
     expect(made.store.records.has(v1.id)).toBe(false)
+    // (A remove asked now would answer, so a wrong one shows as a call, not a wait.)
+    made.removeAs.delete(v1.id)
     const before = made.removed.length
     expect(await made.crew.stopShare(v1.id)).toMatchObject({ ok: false, code: 'gone' })
     expect(made.removed.length).toBe(before)
@@ -1938,5 +1953,68 @@ describe('lock 2: a row’s Stop for a note this page has just let go asks nothi
     const before = made.removed.length
     expect(await made.crew.stopShare(v1.id)).toMatchObject({ ok: true })
     expect(made.removed.slice(before)).toEqual([v1.id])
+  })
+})
+
+describe('lock 2: only a note the page held whose share went is remembered', () => {
+  for (const code of ['unavailable', 'not-allowed'])
+    it(`a live tree with only the list’s row here (no note); its Stop refused (${code}): the next Stop asks again, and takes it off`, async () => {
+      const tree = pin('t1', 'danger-tree')
+      const made = await started(setup(), [tree])
+      expect((await made.crew.share(tree, undefined, undefined, A)).ok).toBe(true)
+      const t = notesOf(made, tree.id)[0]
+      made.crew.stop()
+      const page = made.reopen([], [tree])
+      await page.crew.start()
+      await listCame(page)
+      expect(page.crew.mine().some((m) => m.id === t.id)).toBe(true)
+      made.removeAs.set(t.id, () => Promise.reject({ code, message: 'Stand-in: not now.' }))
+      expect(await page.crew.stopShare(t.id)).toMatchObject({ ok: false })
+      expect(page.store.records.has(t.id)).toBe(false)
+      made.removeAs.delete(t.id)
+      const before = made.removed.length
+      expect(await page.crew.stopShare(t.id)).toMatchObject({ ok: true })
+      expect(made.removed.slice(before)).toEqual([t.id])
+      expect(crewHas(made, t.id)).toBe(false)
+    })
+})
+
+describe('lock 1: no loop between share and shareChanged', () => {
+  for (const asTree of [false, true])
+    it(`a hotspot shared on A, the page on B, the pin shared there as a tree, then moved${asTree ? ' (as a tree)' : ''}: a Share or shareChanged pinned to A answers crew-changed, nothing sent`, async () => {
+      let h = pin('h1')
+      const made = await started(setup(), [h])
+      const sent = itemsSent(made)
+      expect((await made.crew.share(h, undefined, undefined, A)).ok).toBe(true)
+      const hs = notesOf(made, h.id)[0]
+      await moveTo(made, B)
+      expect((await made.crew.share({ ...h, symbol: 'danger-tree' }, undefined, undefined, B)).ok).toBe(true)
+      h = moved(asTree ? { ...h, symbol: 'danger-tree' } : h, 0.002)
+      const count = sent.length
+      expect(await made.crew.share(h, undefined, undefined, A)).toMatchObject({ ok: false, code: 'crew-changed' })
+      expect(await made.crew.shareChanged(h, hs, A)).toMatchObject({ ok: false, code: 'crew-changed' })
+      expect(sent.length).toBe(count)
+    })
+
+  it('on one deployment, notes of an older shape (H live and not asked to stop, its tree version T being stopped): the pin a hotspot again and moved, a confirmed Share ends, never naming T', async () => {
+    let h = pin('h1')
+    const made = await started(setup(), [h])
+    const sent = itemsSent(made)
+    expect((await made.crew.share(h, undefined, undefined, A)).ok).toBe(true)
+    const hs = notesOf(made, h.id)[0]
+    made.crew.stop()
+    // T, a danger tree naming H, never arrived; its Stop wasn't confirmed; H not marked as asked to stop (as before #57).
+    const t: ShareRecord = { ...hs, id: '00000000-0000-4000-8000-00000000ff09', symbol: 'danger-tree', sharedAt: hs.sharedAt + 1_000, state: 'stopping', replaces: hs.id }
+    // No list or waiting() answer yet (nothing has settled T's note).
+    made.raw.list = () => never()
+    made.raw.waiting = () => never()
+    const page = made.reopen([{ ...hs }, t], [h])
+    await page.crew.start()
+    await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS + 1_000)
+    expect(page.crew.deployment).toBe(A)
+    h = moved(h, 0.002)
+    const out = await page.crew.share(h, undefined, undefined, A)
+    expect(out.ok).toBe(true)
+    expect(sent.some((i) => i.replaces === t.id)).toBe(false)
   })
 })

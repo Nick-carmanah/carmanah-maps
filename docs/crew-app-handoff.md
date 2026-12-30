@@ -1850,7 +1850,9 @@ none of them:
   named is the one before; a row tapped just after its note was let go
   (replaced, or proven gone by a list) asking nothing, while a row of a
   list never noted here, or shown again by a list asked since, asks as
-  before; with a
+  before, and so does a list row whose Stop was refused; a share and
+  shareChanged never calling each other without end (another deployment
+  shown, or older notes on this one); with a
   stand-in that answers a `remove` of a swapped-out version as item 6
   describes, `gone` for a refused version once its entry is cleared, and
   the same id sent again as item 3 says.
