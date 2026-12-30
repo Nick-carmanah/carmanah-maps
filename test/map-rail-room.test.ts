@@ -361,6 +361,41 @@ describe('the banners at the top of the map keep clear of every column of the ma
     expect(room(chip)).toBe('')
   })
 
+  it('weighing it leaves a banner the person had scrolled where they left it', async () => {
+    await render()
+    const rail = host.querySelector('.map-rail.right')!
+    layOut(rail, 3)
+    // Paused while navigating, large text, a short screen (Chrome, 560x250): the recording banner shows
+    // 21 px of contents 112 px tall, 90 with the room, where Resume would end 61 px below the fold
+    // against 31: it keeps main's width.
+    const chip = banner('track-chip', { plain: 112, tall: 90 })
+    chip.style.overflowY = 'auto'
+    Object.defineProperty(chip, 'clientHeight', { value: 21, configurable: true })
+    // The browser holds the scroll within the contents as they are now, whenever it is read or set.
+    let scrolled = 0
+    const most = () => chip.scrollHeight - 21
+    Object.defineProperty(chip, 'scrollTop', {
+      get: () => (scrolled = Math.min(scrolled, most())),
+      set: (px: number) => void (scrolled = Math.max(0, Math.min(px, most()))),
+      configurable: true,
+    })
+    const resume = chip.appendChild(document.createElement('button'))
+    const stop = chip.appendChild(document.createElement('button'))
+    boxes.set(resume, { left: 0, right: 80, bottom: () => (room(chip) ? 82 : 52) - scrolled })
+    boxes.set(stop, { left: 0, right: 80, bottom: () => (room(chip) ? 82 : 104) - scrolled })
+    await resized()
+    await frame()
+    expect(room(chip)).toBe('')
+    // Scrolled to its foot to reach Resume and Stop; then the page resizes, or the keyboard goes, and
+    // the banner is weighed afresh: with the room on for a moment its scroll stopped 22 px short.
+    chip.scrollTop = 1000
+    expect(chip.scrollTop).toBe(91)
+    await resized(document.body)
+    await frame()
+    expect(room(chip)).toBe('')
+    expect(chip.scrollTop).toBe(91)
+  })
+
   it('each part counts on its own, however deep: a figure ending lower inside a row End holds is no less', async () => {
     await render()
     const rail = host.querySelector('.map-rail.right')!
