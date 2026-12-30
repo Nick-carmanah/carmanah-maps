@@ -1494,6 +1494,9 @@ export default function App() {
             onShare={maps.shareFile}
             onSharpen={maps.sharpen}
             homeWaiting={crew.appWaiting}
+            // A track records on behind this list: said at the top, one tap back to the map.
+            track={track.phase === 'idle' ? null : { phase: track.phase, recovered: track.recovered, distanceM: trackNow.distanceM }}
+            onBackToTrack={viewer.showMap}
             onOfflineAreas={() => {
               viewer.open({ kind: 'base' })
               setOfflineNonce((n) => n + 1)

@@ -5,6 +5,7 @@
  * goes. Where things sit is checked in pictures (docs/phone-ui/); here, what
  * puts them there.
  */
+import 'fake-indexeddb/auto'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -134,5 +135,58 @@ describe('Offline maps → Download an area', () => {
     const { DOWNLOAD_CHOICES } = await import('../src/components/OfflineMapsSheet')
     expect(DOWNLOAD_CHOICES.map(([, label]) => label)).toEqual(['A fire', 'A drawn area', 'This view'])
     expect(DOWNLOAD_CHOICES.find(([choice]) => choice === 'area')![1]).not.toMatch(/\bmy\b/i)
+  })
+})
+
+describe('My Maps while a track is recording', () => {
+  const myMaps = (track: { phase: 'recording' | 'paused' | 'review'; recovered?: boolean; distanceM: number } | null, onBackToTrack = vi.fn()) =>
+    import('../src/components/MapsLibrary').then(({ default: MyMaps }) =>
+      createElement(MyMaps, {
+        ownerId: 'u1',
+        maps: [],
+        currentFolder: '',
+        storageBackend: 'opfs',
+        current: { kind: 'base' },
+        basemap: 'streets',
+        satelliteOk: true,
+        onSetBasemap() {},
+        onOpen() {},
+        onImportFiles() {},
+        onScanQr() {},
+        onImportUrl() {},
+        onUpdate() {},
+        onRemove: async () => {},
+        readOriginal: async () => null,
+        onShare() {},
+        onSharpen() {},
+        onOfflineAreas() {},
+        track,
+        onBackToTrack,
+      }),
+    )
+  const row = () => host.querySelector<HTMLButtonElement>('.my-maps-track')
+
+  it('says so at the top, with how far it has gone, and one tap goes back to it', async () => {
+    const back = vi.fn()
+    const el = await myMaps({ phase: 'recording', distanceM: 1234 }, back)
+    await act(async () => root.render(el))
+    expect(row()!.textContent).toBe('Recording a track · 1.23 kmBack to it ›')
+    expect(row()!.querySelector('.rec-dot')).not.toBeNull()
+    // Under the header, above the list, so it is in view however far the list is scrolled.
+    expect(row()!.previousElementSibling!.className).toBe('my-maps-header')
+    await act(async () => row()!.click())
+    expect(back).toHaveBeenCalledTimes(1)
+  })
+
+  it('a paused, unsaved or brought-back track is said too; with none, nothing', async () => {
+    await act(async () => root.render(await myMaps({ phase: 'paused', distanceM: 40 })))
+    expect(row()!.textContent).toMatch(/^Track paused · 40 m/)
+    expect(row()!.querySelector('.rec-dot')).toBeNull()
+    await act(async () => root.render(await myMaps({ phase: 'paused', recovered: true, distanceM: 40 })))
+    expect(row()!.textContent).toMatch(/^Track not finished · 40 m/)
+    await act(async () => root.render(await myMaps({ phase: 'review', distanceM: 40 })))
+    expect(row()!.textContent).toMatch(/^Track stopped, not saved · 40 m/)
+    await act(async () => root.render(await myMaps(null)))
+    expect(row()).toBeNull()
   })
 })
