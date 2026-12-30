@@ -24,9 +24,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import FeatureSheet from '../src/components/FeatureSheet'
 import LayerSheet from '../src/components/LayerSheet'
 import type { UserFeature } from '../src/lib/features'
+import { parseCsv } from '../src/lib/csv'
 import { buildExport, type ExportFormat } from '../src/lib/export'
 import { parseImportedFile } from '../src/lib/importers'
-import { fieldNameProblem, newLayer, type Layer } from '../src/lib/layers'
+import { fieldNameProblem, newLayer, renameAttribute, renameClashes, type Layer } from '../src/lib/layers'
 import { fakeImage } from './fixtures/layers'
 
 ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
@@ -93,7 +94,7 @@ describe('fieldNameProblem', () => {
 })
 
 describe('the layer sheet: renaming a field', () => {
-  function openLayer(schema: Layer['schema']) {
+  function openLayer(schema: Layer['schema'], ownFeatures: UserFeature[] = []) {
     const layer = newLayer('Plot survey', { schema })
     const onRenameField = vi.fn()
     act(() =>
@@ -101,7 +102,8 @@ describe('the layer sheet: renaming a field', () => {
         createElement(LayerSheet, {
           layer,
           layers: [layer],
-          featureCount: 0,
+          featureCount: ownFeatures.length,
+          ownFeatures,
           onChange: () => {},
           onRenameField,
           onDelete: () => {},
@@ -186,6 +188,109 @@ describe('the layer sheet: renaming a field', () => {
     type(nameBox(0), 'pdfmaps_photos')
     tap(host.querySelector<HTMLButtonElement>('.schema-field button')!, 'chrome')
     expect(alertText()).toBeNull()
+  })
+})
+
+describe('renaming a layer field to a name a feature has as its own field', () => {
+  const feature = (id: string, attributes: UserFeature['attributes']): UserFeature => ({
+    id,
+    kind: 'pin',
+    name: id,
+    notes: '',
+    color: '#e11d1d',
+    coordinates: [-121.3, 51.2],
+    layerId: 'l1',
+    createdAt: T0,
+    updatedAt: T0,
+    attributes,
+  })
+  function openLayer(ownFeatures: UserFeature[]) {
+    const layer = newLayer('Plot survey', { schema: [{ name: 'Attribute 1', type: 'string' }] })
+    const onRenameField = vi.fn()
+    act(() =>
+      root.render(
+        createElement(LayerSheet, {
+          layer,
+          layers: [layer],
+          featureCount: ownFeatures.length,
+          ownFeatures,
+          onChange: () => {},
+          onRenameField,
+          onDelete: () => {},
+          onClose: () => {},
+        }),
+      ),
+    )
+    return { layer, onRenameField, nameBox: host.querySelector<HTMLInputElement>('.schema-field input')! }
+  }
+
+  it('the two become one field on each feature: the value that isn’t empty stays, in the first place either had', () => {
+    expect(renameAttribute([{ k: 'Attribute 1', v: 'Avery' }, { k: 'Crew', v: '' }], 'Attribute 1', 'Crew')).toEqual([{ k: 'Crew', v: 'Avery' }])
+    expect(renameAttribute([{ k: 'Crew', v: 'Bravo' }, { k: 'Attribute 1', v: '' }], 'Attribute 1', 'Crew')).toEqual([{ k: 'Crew', v: 'Bravo' }])
+    // Spaces around the feature's own name don't make it another field.
+    expect(renameAttribute([{ k: 'Hose m', v: '30' }, { k: 'Crew ', v: 'Bravo' }, { k: 'Attribute 1', v: '' }], 'Attribute 1', 'Crew')).toEqual([
+      { k: 'Hose m', v: '30' },
+      { k: 'Crew', v: 'Bravo' },
+    ])
+    // No field of its own by that name: just renamed.
+    expect(renameAttribute([{ k: 'Attribute 1', v: 'Avery' }, { k: 'Hose m', v: '30' }], 'Attribute 1', 'Crew')).toEqual([
+      { k: 'Crew', v: 'Avery' },
+      { k: 'Hose m', v: '30' },
+    ])
+  })
+
+  it('never two entries under one name, whatever the feature held', () => {
+    const values = ['', 'A']
+    for (const fromValue of values) {
+      for (const ownValue of values) {
+        for (const ownName of ['Crew', 'Crew ', ' Crew']) {
+          for (const order of [0, 1]) {
+            const pair = [{ k: 'Attribute 1', v: fromValue }, { k: ownName, v: ownValue }]
+            const attrs = order ? pair.reverse() : pair
+            const out = renameAttribute(attrs, 'Attribute 1', 'Crew')
+            const label = JSON.stringify(attrs)
+            expect(out.filter((a) => a.k.trim() === 'Crew'), label).toHaveLength(1)
+            expect(out[0].v, label).toBe(fromValue || ownValue)
+          }
+        }
+      }
+    }
+  })
+
+  it('the layer sheet refuses it, saying why, only when a feature holds values in both', () => {
+    const both = [feature('p1', [{ k: 'Attribute 1', v: 'Avery' }, { k: 'Crew', v: 'Bravo' }])]
+    expect(renameClashes(both, 'Attribute 1', 'Crew')).toBe(1)
+    const { onRenameField, nameBox } = openLayer(both)
+    focus(nameBox)
+    type(nameBox, 'Crew')
+    const why =
+      'A feature in this layer has values in both “Attribute 1” and its own field “Crew”, and one would be lost. Pick another name, or empty one of them first.'
+    expect(alertText()).toBe(why)
+    blur(nameBox)
+    expect(onRenameField).not.toHaveBeenCalled()
+    expect(nameBox.value).toBe('Attribute 1')
+  })
+
+  it('more than one feature: says how many', () => {
+    const both = ['p1', 'p2'].map((id) => feature(id, [{ k: 'Attribute 1', v: 'A' }, { k: 'Crew', v: 'B' }]))
+    const { nameBox } = openLayer(both)
+    focus(nameBox)
+    type(nameBox, 'Crew')
+    expect(alertText()).toBe(
+      '2 features in this layer have values in both “Attribute 1” and their own field “Crew”, and one would be lost. Pick another name, or empty one of them first.',
+    )
+  })
+
+  it('takes it when one of the two is empty', () => {
+    const { layer, onRenameField, nameBox } = openLayer([
+      feature('p1', [{ k: 'Attribute 1', v: '' }, { k: 'Crew', v: 'Bravo' }]),
+      feature('p2', [{ k: 'Attribute 1', v: 'Avery' }]),
+    ])
+    focus(nameBox)
+    type(nameBox, 'Crew')
+    expect(alertText()).toBeNull()
+    blur(nameBox)
+    expect(onRenameField).toHaveBeenCalledWith(layer.id, 'Attribute 1', 'Crew')
   })
 })
 
@@ -451,24 +556,29 @@ describe('a pin’s fields, typed in by hand', () => {
     }
   })
 
-  it('✕ leaves no box with the focus, so nothing typed next lands in the field that moved up', () => {
+  it('✕ on another row leaves the focus in the box being typed in, still with its own field', () => {
     for (const browser of ['chrome', 'safari'] as const) {
-      for (const removed of [0, 1]) {
-        const pin = openPin(newLayer('Plot survey'), [
-          { k: 'Crew', v: 'Avery' },
-          { k: 'Hose m', v: '30' },
-          { k: 'Pump', v: 'Mk3' },
-        ])
-        const label = `${browser}, ✕ on row ${removed}`
-        // Typing in Hose m's value, then ✕ on Crew (above it) or on Hose m itself.
-        const hoseValue = pin.handRows()[1].querySelectorAll('input')[1]
-        focus(hoseValue)
-        tap(pin.handRows()[removed].querySelector('button')!, browser)
-        expect(host.contains(document.activeElement), label).toBe(false)
-        const left = removed === 0 ? ['Hose m', 'Pump'] : ['Crew', 'Pump']
-        expect(pin.now.feature.attributes!.map((a) => a.k), label).toEqual(left)
-        act(() => root.render(createElement('div')))
-      }
+      const pin = openPin(newLayer('Plot survey'), [
+        { k: 'Crew', v: 'Avery' },
+        { k: 'Hose m', v: '30' },
+        { k: 'Pump', v: 'Mk3' },
+      ])
+      // Typing in Hose m's value, then ✕ on Crew, above it.
+      const hoseValue = pin.handRows()[1].querySelectorAll('input')[1]
+      focus(hoseValue)
+      tap(pin.handRows()[0].querySelector('button')!, browser)
+      expect(document.activeElement, browser).toBe(hoseValue)
+      expect(hoseValue.value, browser).toBe('30')
+      type(hoseValue, '35')
+      expect(pin.now.feature.attributes, browser).toEqual([
+        { k: 'Hose m', v: '35' },
+        { k: 'Pump', v: 'Mk3' },
+      ])
+      // ✕ on the row being typed in: no box is left with the focus.
+      tap(pin.handRows()[0].querySelector('button')!, browser)
+      expect(host.contains(document.activeElement), browser).toBe(false)
+      expect(pin.now.feature.attributes, browser).toEqual([{ k: 'Pump', v: 'Mk3' }])
+      act(() => root.render(createElement('div')))
     }
   })
 
@@ -587,6 +697,103 @@ describe('a pin’s fields, typed in by hand', () => {
     }
   })
 
+  it('a value with no name says it isn’t sent, once its row is left', () => {
+    const hint = 'Give this field a name, or its value isn’t sent.'
+    const hints = () => [...host.querySelectorAll('.attr-section .settings-hint')].map((h) => h.textContent)
+    const pin = openPin(newLayer('Plot survey'))
+    const { name, value } = pin.addField()
+    focus(value)
+    type(value, 'Avery')
+    // Not while the row is being typed in: the name may come next.
+    expect(hints()).toEqual([])
+    blur(value)
+    expect(hints()).toEqual([hint])
+    focus(name)
+    type(name, 'Crew')
+    blur(name)
+    expect(hints()).toEqual([])
+    // An empty row with no name says nothing: nothing in it is lost.
+    pin.addField()
+    act(() => (document.activeElement as HTMLElement | null)?.blur())
+    expect(hints()).toEqual([])
+  })
+
+  it('a value left with no name by a refused name says both why and that it isn’t sent', () => {
+    const pin = openPin(newLayer('Plot survey'))
+    const { name, value } = pin.addField()
+    focus(value)
+    type(value, 'Kept')
+    focus(name)
+    type(name, 'Description')
+    blur(name)
+    expect(alertText()).toBe(fieldNameProblem('Description'))
+    expect(host.querySelector('.attr-section .settings-hint:not(.error)')?.textContent).toBe(
+      'Give this field a name, or its value isn’t sent.',
+    )
+  })
+
+  it('an empty layer field left by an earlier try doesn’t refuse the name: the new row becomes that field', () => {
+    const layer = newLayer('Plot survey', { schema: [{ name: 'Crew', type: 'string' }] })
+    // Left from before, or from a row named Crew and left with no value.
+    for (const start of [[{ k: 'Crew', v: '' }], undefined]) {
+      const pin = openPin(layer, start)
+      if (!start) {
+        const first = pin.addField()
+        focus(first.name)
+        type(first.name, 'Crew')
+        blur(first.name)
+        expect(pin.now.feature.attributes).toEqual([{ k: 'Crew', v: '' }])
+      }
+      const { name, value } = pin.addField()
+      focus(name)
+      type(name, 'Crew')
+      expect(alertText()).toBeNull()
+      focus(value)
+      type(value, 'Avery')
+      blur(value)
+      expect(pin.now.feature.attributes, start ? 'from before' : 'this time').toEqual([{ k: 'Crew', v: 'Avery' }])
+      expect(pin.labels()).toEqual(['Crew'])
+      expect(host.querySelector<HTMLInputElement>('.attr-section .attr-row input')!.value).toBe('Avery')
+      act(() => root.render(createElement('div')))
+    }
+  })
+
+  it('a field of the pin’s own with no value yet still has its name: a second one is refused', () => {
+    const pin = openPin(newLayer('Plot survey'), [{ k: 'Hose m', v: '' }])
+    const { name } = pin.addField()
+    focus(name)
+    type(name, 'Hose m')
+    expect(alertText()).toBe('This pin already has a field called “Hose m”. Pick another name.')
+  })
+
+  it('spaces around a name aren’t stored, though the box shows them while it is typed in', () => {
+    const pin = openPin(newLayer('Plot survey'))
+    const { name, value } = pin.addField()
+    focus(name)
+    for (const text of [' ', ' H', ' Hose', ' Hose ', ' Hose m ']) {
+      type(name, text)
+      expect(name.value).toBe(text)
+      expect(pin.now.feature.attributes![0].k, JSON.stringify(text)).toBe(text.trim())
+    }
+    focus(value)
+    expect(name.value).toBe('Hose m')
+    expect(name.className).toBe('')
+  })
+
+  it('“Crew ” beside the layer’s empty Crew field is that field, not a second one', () => {
+    const layer = newLayer('Plot survey', { schema: [{ name: 'Crew', type: 'string' }] })
+    const pin = openPin(layer)
+    const { name, value } = pin.addField()
+    focus(name)
+    type(name, 'Crew ')
+    focus(value)
+    type(value, 'Avery')
+    blur(value)
+    expect(pin.now.feature.attributes).toEqual([{ k: 'Crew', v: 'Avery' }])
+    expect(pin.handRows()).toHaveLength(0)
+    expect(pin.labels()).toEqual(['Crew'])
+  })
+
   it('a layer that already has a “Description” field: its value is still entered and kept', () => {
     const layer = newLayer('Plot survey', { schema: [{ name: 'Description', type: 'string' }] })
     const pin = openPin(layer)
@@ -643,5 +850,42 @@ describe('a field that already has one of those names, in a file (docs/avenza-la
     expect(await roundTrip('pdfmaps_photos', 'kml')).toEqual({ notes: '', attributes: [] })
     expect(await roundTrip('pdfmaps_photos', 'kmz')).toEqual({ notes: '', attributes: [] })
     expect((await roundTrip('pdfmaps_photos', 'kmz', { photo: true })).attributes).toEqual([{ k: 'pdfmaps_photos', v: 'Kept' }])
+  })
+})
+
+describe('a CSV of fields stored before names were trimmed', () => {
+  it('“Crew ” and “Crew” are one column (another app shows every column it gets), and the value in either comes back', async () => {
+    const layer = newLayer('Plot survey', { schema: [{ name: 'Crew', type: 'string' }] })
+    const pin = (id: string, attributes: UserFeature['attributes']): UserFeature => ({
+      id,
+      kind: 'pin',
+      name: id,
+      notes: '',
+      color: '#e11d1d',
+      coordinates: [-121.3, 51.2],
+      layerId: layer.id,
+      createdAt: T0,
+      updatedAt: T0,
+      attributes,
+    })
+    const features = [
+      pin('Pin 1', [{ k: 'Crew', v: '' }, { k: 'Crew ', v: 'Bravo' }]),
+      pin('Pin 2', [{ k: ' Crew', v: 'Avery' }, { k: 'Crew', v: '' }]),
+      pin('Pin 3', [{ k: 'Crew', v: 'Charlie' }]),
+    ]
+    const file = await buildExport(
+      { layers: [layer], features },
+      { format: 'csv', layerIds: [layer.id], includePhotos: false, tracksAsLines: false, docName: 'Plot survey' },
+    )
+    const [header, ...rows] = parseCsv(file.content as string)
+    expect(header.filter((h) => h.trim() === 'Crew')).toEqual(['Crew'])
+    const crew = header.indexOf('Crew')
+    expect(rows.map((r) => r[crew])).toEqual(['Bravo', 'Avery', 'Charlie'])
+    const back = await parseImportedFile(new File([file.content], file.filename, { type: file.mime }))
+    expect(back.features.map((f) => [f.name, f.attributes])).toEqual([
+      ['Pin 1', [{ k: 'Crew', v: 'Bravo' }]],
+      ['Pin 2', [{ k: 'Crew', v: 'Avery' }]],
+      ['Pin 3', [{ k: 'Crew', v: 'Charlie' }]],
+    ])
   })
 })

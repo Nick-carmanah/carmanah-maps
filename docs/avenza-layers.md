@@ -40,6 +40,21 @@ the name is typed, and the name typed is never stored: when its box is left
 it shows the name the field had when the box was entered (blank for a new
 one), and a value already typed stays.
 
+Names are stored without spaces before or after them (the box shows them
+while it is typed in). A layer field with nothing in it on a pin doesn't
+hold on to its name: a name typed by hand for it joins that field, rather
+than being refused because an empty entry was left there earlier. A field of
+the pin's own with no value is still a field, and its name is still taken.
+
+A value with no name is kept on the phone, but no file has a place for it:
+once its row is left, the pin's form says "Give this field a name, or its
+value isn't sent."
+
+Renaming a layer field to a name some feature in the layer has as a field of
+its own makes the two one field on that feature, keeping the value that
+isn't empty (`renameAttribute`). If a feature holds values in both, the layer
+sheet refuses the rename and says how many features do (`renameClashes`).
+
 A field that already has one of these names keeps it, and its values, on this
 phone. In a file it travels as before. A CSV keeps the value (a `Description`
 field's column is headed "Description (attribute)", read back by this app as
@@ -359,7 +374,10 @@ travels in the metadata alone. `docs/symbols.md` has every route. GPX:
 waypoints, lines/tracks (with times unless "tracks as lines"), areas as
 closed tracks. CSV: placemarks only;
 Name, Latitude, Longitude, Altitude, Description, Layer (path), Symbol (its
-key), Color, Created, then one column per attribute.
+key), Color, Created, then one column per attribute, by name without
+spaces before or after it (a CSV's reader trims headers, so a field stored as
+"Crew " before names were trimmed shares the "Crew" column), holding the
+first value that isn't empty.
 
 ## Evidence used (no decompiling)
 

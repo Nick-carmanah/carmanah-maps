@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { displaySymbol } from '../lib/avenza-icons'
 import { FEATURE_COLORS, type UserFeature } from '../lib/features'
 import { DEFAULT_FENCE_RADIUS_M } from '../lib/fences'
@@ -225,31 +225,47 @@ function FeatureEditForm({
   const schema = (layer?.schema ?? []).filter((f) => !isAvenzaPhotoField(layer, f.name) || photoFieldsShown.has(f.name))
   const listed = new Set(schema.map((f) => f.name))
   const attributes = feature.attributes ?? []
-  /** The field row being typed in: it stays where it is, whatever name it is given. */
+  // Each field row keeps a key of its own, not its position: a row removed or
+  // merged away never hands its boxes (and the focus in them) to another field.
+  // The keys follow every change made here; any other change starts them anew.
+  const nextKey = useRef(0)
+  const rowKeys = useRef<number[]>([])
+  if (rowKeys.current.length !== attributes.length) rowKeys.current = attributes.map(() => nextKey.current++)
+  const keys = rowKeys.current
+  /** Store the pin's fields, `fieldKeys` saying which row each one is. */
+  const setFields = (next: { k: string; v: string }[], fieldKeys: number[]) => {
+    rowKeys.current = fieldKeys
+    update({ attributes: next })
+  }
+  /** The field row being typed in (its key): it stays where it is, whatever name it is given. */
   const [typingIn, setTypingIn] = useState<number | null>(null)
   /** The field's name when its name box was entered. A name typed that can't
    * be taken is never stored: the pin keeps this one meanwhile, and it is
    * what the box shows again when it is left. */
   const nameAtFocus = useRef('')
-  /** A name in a field's box that the pin doesn't take, and why. */
-  const [draft, setDraft] = useState<{ i: number; text: string; problem: string } | null>(null)
+  /** What a field's name box shows while it isn't what the pin stores: a name
+   * it doesn't take (and why), or spaces around a name, which aren't stored. */
+  const [draft, setDraft] = useState<{ key: number; text: string; problem: string | null } | null>(null)
   /** Why the last name typed wasn't taken, once its box was left, and the row it was typed in. */
-  const [refused, setRefused] = useState<{ i: number; problem: string } | null>(null)
+  const [refused, setRefused] = useState<{ key: number; problem: string } | null>(null)
   const nameProblem = draft?.problem ?? refused?.problem ?? null
+  /** An empty entry under one of the layer's listed fields: no row of its own,
+   * just that field with nothing in it yet (left by a name typed earlier). */
+  const emptyField = (a: { k: string; v: string }) => a.v === '' && listed.has(a.k)
   /**
    * Why field `i` can't be given `name`, or null. The name it had when its box
    * was entered is always fine (a field keeps the name it has). Not one of
    * Avenza's two built-ins (fieldNameProblem), and not a name another of the
    * pin's fields has: two values under one name don't both survive a file.
+   * Names are compared without spaces around them, which aren't stored. A
+   * listed field with nothing in it doesn't count: the name joins it.
    */
   const nameRefusal = (i: number, name: string): string | null => {
-    if (name === nameAtFocus.current) return null
-    const reserved = fieldNameProblem(name)
-    if (reserved) return reserved
-    // Compared without spaces around: a phone's keyboard adds one after a word
-    // it suggests, and a CSV's reader takes "Crew " and "Crew" as one column.
     const trimmed = name.trim()
-    if (trimmed !== '' && attributes.some((a, j) => j !== i && a.k.trim() === trimmed)) {
+    if (trimmed === nameAtFocus.current.trim()) return null
+    const reserved = fieldNameProblem(trimmed)
+    if (reserved) return reserved
+    if (trimmed !== '' && attributes.some((a, j) => j !== i && a.k.trim() === trimmed && !emptyField(a))) {
       return `This pin already has a field called “${trimmed}”. Pick another name.`
     }
     return null
@@ -280,16 +296,20 @@ function FeatureEditForm({
   const radiusStep = radiusUnit.label === 'm' ? 50 : radiusUnit.label === 'ft' ? 100 : 1
 
   const setAttr = (i: number, patch: Partial<{ k: string; v: string }>) =>
-    update({ attributes: attributes.map((a, j) => (j === i ? { ...a, ...patch } : a)) })
+    setFields(
+      attributes.map((a, j) => (j === i ? { ...a, ...patch } : a)),
+      keys,
+    )
   const schemaValue = (name: string) => attributes.find((a) => a.k === name)?.v ?? ''
   const setSchemaValue = (field: AttrField, raw: string) => {
     const v = field.type === 'boolean' ? normalizeAttrValue('boolean', raw) : raw
-    const rest = attributes.filter((a) => a.k !== field.name)
-    if (v === '') return update({ attributes: rest })
     const at = attributes.findIndex((a) => a.k === field.name)
-    const next = [...rest]
-    next.splice(at >= 0 ? at : next.length, 0, { k: field.name, v })
-    update({ attributes: next })
+    const rest = attributes.flatMap((a, j) => (a.k === field.name ? [] : [[a, keys[j]] as const]))
+    if (v !== '') rest.splice(at >= 0 ? at : rest.length, 0, [{ k: field.name, v }, at >= 0 ? keys[at] : nextKey.current++])
+    setFields(
+      rest.map(([a]) => a),
+      rest.map(([, key]) => key),
+    )
   }
   // Picking a symbol or track type files the feature into that type's layer,
   // but only while it sits in one of the automatic layers.
@@ -469,67 +489,79 @@ function FeatureEditForm({
               </div>
             )
           })}
-          {attributes.map((a, i) => listed.has(a.k) && typingIn !== i ? null : (
-            <div
-              className="attr-row"
-              key={i}
-              onFocus={() => setTypingIn(i)}
-              onBlur={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setTypingIn(null)
-              }}
-            >
-              <input
-                value={draft?.i === i ? draft.text : a.k}
-                placeholder="Field"
-                className={draft?.i === i ? 'invalid' : ''}
-                onFocus={() => {
-                  nameAtFocus.current = a.k
-                }}
-                onChange={(e) => {
-                  const text = e.target.value
-                  const problem = nameRefusal(i, text)
-                  setRefused(null)
-                  setDraft(problem ? { i, text, problem } : null)
-                  // Stored as typed while it can be taken; meanwhile the name it had.
-                  const k = problem ? nameAtFocus.current : text
-                  if (k !== a.k) setAttr(i, { k })
-                }}
-                onBlur={() => {
-                  if (draft?.i !== i) return
-                  setRefused({ i, problem: draft.problem })
-                  setDraft(null)
-                }}
-              />
-              <input
-                value={a.v}
-                placeholder="Value"
-                onChange={(e) => setAttr(i, { v: e.target.value })}
-              />
-              <button
-                // Safari doesn't focus a button it is tapped on: without this,
-                // the tap takes the focus out of the row, a row named like one
-                // of the layer's fields moves into it, and the tap lands on nothing.
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={(e) => {
-                  // Out of the box being typed in, now that the tap has landed:
-                  // rows are kept by position, so a box left focused would show
-                  // the next field after the removal and type into that one.
-                  const focused = document.activeElement
-                  if (focused instanceof HTMLElement && e.currentTarget.closest('.attr-section')?.contains(focused)) {
-                    focused.blur()
-                  }
-                  setTypingIn(null)
-                  setDraft(null)
-                  // What was said about this row's name goes with it; another row's stays (and moves up with it).
-                  setRefused((r) => (!r || r.i === i ? null : r.i > i ? { ...r, i: r.i - 1 } : r))
-                  update({ attributes: attributes.filter((_, j) => j !== i) })
-                }}
-                aria-label={`Remove the field ${a.k}`}
-              >
-                ✕
-              </button>
-            </div>
-          ))}
+          {attributes.map((a, i) => {
+            const key = keys[i]
+            if (listed.has(a.k) && typingIn !== key) return null
+            // Kept on the phone, but no file has a place for a value with no name.
+            const nameless = a.k.trim() === '' && a.v.trim() !== '' && typingIn !== key
+            return (
+              <Fragment key={key}>
+                <div
+                  className="attr-row"
+                  onFocus={() => setTypingIn(key)}
+                  onBlur={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setTypingIn(null)
+                  }}
+                >
+                  <input
+                    value={draft?.key === key ? draft.text : a.k}
+                    placeholder="Field"
+                    className={draft?.key === key && draft.problem ? 'invalid' : ''}
+                    onFocus={() => {
+                      nameAtFocus.current = a.k
+                    }}
+                    onChange={(e) => {
+                      const text = e.target.value
+                      const problem = nameRefusal(i, text)
+                      setRefused(null)
+                      // Stored without spaces around it while it can be taken; meanwhile the name it had.
+                      const k = problem ? nameAtFocus.current : text.trim()
+                      setDraft(problem || text !== k ? { key, text, problem } : null)
+                      // A listed field with nothing in it under this name becomes this row.
+                      const joined = problem || k === '' ? [] : attributes.flatMap((b, j) => (j !== i && b.k.trim() === k && emptyField(b) ? [j] : []))
+                      if (k === a.k && !joined.length) return
+                      setFields(
+                        attributes.flatMap((b, j) => (joined.includes(j) ? [] : [j === i ? { ...b, k } : b])),
+                        keys.filter((_, j) => !joined.includes(j)),
+                      )
+                    }}
+                    onBlur={() => {
+                      if (draft?.key !== key) return
+                      if (draft.problem) setRefused({ key, problem: draft.problem })
+                      setDraft(null)
+                    }}
+                  />
+                  <input
+                    value={a.v}
+                    placeholder="Value"
+                    onChange={(e) => setAttr(i, { v: e.target.value })}
+                  />
+                  <button
+                    // Safari doesn't focus a button it is tapped on: without this,
+                    // the tap takes the focus out of the row, a row named like one
+                    // of the layer's fields moves into it, and the tap lands on nothing.
+                    // The focus stays where it was: rows keep their own keys, so a
+                    // box stays with its own field when another row goes.
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setTypingIn((t) => (t === key ? null : t))
+                      setDraft((d) => (d?.key === key ? null : d))
+                      // What was said about this row's name goes with it; another row's stays.
+                      setRefused((r) => (r?.key === key ? null : r))
+                      setFields(
+                        attributes.filter((_, j) => j !== i),
+                        keys.filter((_, j) => j !== i),
+                      )
+                    }}
+                    aria-label={`Remove the field ${a.k}`}
+                  >
+                    ✕
+                  </button>
+                </div>
+                {nameless && <div className="settings-hint">Give this field a name, or its value isn’t sent.</div>}
+              </Fragment>
+            )
+          })}
           {nameProblem && (
             <div className="settings-hint error" role="alert">
               {nameProblem}
@@ -537,7 +569,7 @@ function FeatureEditForm({
           )}
           <button
             className="btn small"
-            onClick={() => update({ attributes: [...attributes, { k: '', v: '' }] })}
+            onClick={() => setFields([...attributes, { k: '', v: '' }], [...keys, nextKey.current++])}
           >
             + Add field
           </button>

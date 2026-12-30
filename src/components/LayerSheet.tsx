@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { DEFAULT_LINE_WIDTH, FEATURE_COLORS } from '../lib/features'
+import type { UserFeature } from '../lib/features'
 import {
   ATTR_TYPES,
   fieldNameProblem,
   layerTree,
+  renameClashes,
   subtreeIds,
   type AttrField,
   type AttrType,
@@ -15,6 +17,8 @@ interface LayerSheetProps {
   layers: Layer[]
   /** Features in this layer and its sublayers. */
   featureCount: number
+  /** The features in this layer itself: a field's new name is checked against their own fields. */
+  ownFeatures?: UserFeature[]
   onChange: (layer: Layer) => void
   /** Rename a schema field and the values stored under it. */
   onRenameField: (layerId: string, from: string, to: string) => void
@@ -30,6 +34,7 @@ export default function LayerSheet({
   layer,
   layers,
   featureCount,
+  ownFeatures = [],
   onChange,
   onRenameField,
   onDelete,
@@ -64,7 +69,15 @@ export default function LayerSheet({
     if (layer.schema.some((s, j) => j !== i && s.name === to)) {
       return `This layer already has a field called “${to}”. Pick another name.`
     }
-    return fieldNameProblem(to)
+    const reserved = fieldNameProblem(to)
+    if (reserved) return reserved
+    // A feature's own field of that name joins this one (renameAttribute),
+    // unless both hold a value: then one of the two would be lost.
+    const clashes = renameClashes(ownFeatures, from, to)
+    if (clashes) {
+      return `${clashes === 1 ? 'A feature in this layer has values' : `${clashes} features in this layer have values`} in both “${from}” and ${clashes === 1 ? 'its' : 'their'} own field “${to}”, and one would be lost. Pick another name, or empty one of them first.`
+    }
+    return null
   }
   /** The field whose name is being typed. */
   const [editing, setEditing] = useState<number | null>(null)

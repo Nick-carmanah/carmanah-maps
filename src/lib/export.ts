@@ -502,12 +502,18 @@ export function featuresToCsv(input: ExportInput, opts: ExportOptions): string {
   const paths = pathsIn(tree)
   const pins = features.filter((f) => f.kind === 'pin')
   const pinLayers = new Set(pins.map((f) => f.layerId))
+  // Columns by name without spaces around it: a CSV's reader trims headers, so
+  // "Crew " and "Crew" (stored before names were trimmed) are one column.
   const keys: string[] = []
+  const column = (name: string) => {
+    const k = name.trim()
+    if (k && !keys.includes(k)) keys.push(k)
+  }
   for (const { layer } of tree) {
     if (!pinLayers.has(layer.id)) continue
-    for (const s of layer.schema) if (!keys.includes(s.name)) keys.push(s.name)
+    for (const s of layer.schema) column(s.name)
   }
-  for (const f of pins) for (const a of f.attributes ?? []) if (a.k && !keys.includes(a.k)) keys.push(a.k)
+  for (const f of pins) for (const a of f.attributes ?? []) column(a.k)
   const reserved = new Set(CSV_COLUMNS.map((c) => c.toLowerCase()))
   const header = [
     ...CSV_COLUMNS,
@@ -515,7 +521,9 @@ export function featuresToCsv(input: ExportInput, opts: ExportOptions): string {
   ]
   const rows = pins.map((f) => {
     const [lng, lat, alt] = f.coordinates as Position
-    const attrs = new Map((f.attributes ?? []).map((a) => [a.k, a.v]))
+    // One value per column: the first that isn't empty.
+    const attrs = new Map<string, string>()
+    for (const a of f.attributes ?? []) if (!attrs.get(a.k.trim())) attrs.set(a.k.trim(), a.v)
     return [
       f.name,
       num(lat),
