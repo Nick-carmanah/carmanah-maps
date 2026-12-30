@@ -4,6 +4,7 @@
 //   node build-satellite.ts                       # BC, newest quarterly mosaic (needs CDSE keys)
 //   node build-satellite.ts --estimate            # tile counts and sizes only, no keys needed
 //   node build-satellite.ts --source aws-l2a --bbox=-121.70,50.17,-121.45,50.33 --name lytton
+//   node build-satellite.ts --revision 2            # a second build of a period already published: 2026-q3-r2
 //
 // Output goes under samples/bucket/ (git ignores samples/), a local copy of
 // the R2 bucket (docs/hosting-r2.md): the file at its bucket key,
@@ -21,10 +22,10 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
 import sharp from 'sharp'
 import { areaFromBbox, areaFromRings, countTiles, tileTouchesArea, type Area } from './lib/area.ts'
-import { addImageryEntry, COPERNICUS_LICENCE, imageryKey, type Catalog } from './lib/catalog.ts'
+import { outputKey, readBuildArgs } from './lib/build-args.ts'
+import { addImageryEntry, COPERNICUS_LICENCE, type Catalog } from './lib/catalog.ts'
 import { PmTileType, PmCompression } from '../../src/lib/pmtiles-writer.ts'
 import { SpoolWriter } from './lib/pmtiles-out.ts'
 import { BlockCache, openSource, type OpenSource } from './lib/raster.ts'
@@ -39,27 +40,8 @@ import { children, tileBounds, TILE_SIZE, type TileId } from './lib/tiles.ts'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = resolve(HERE, '../..')
 
-const { values: args } = parseArgs({
-  options: {
-    source: { type: 'string', default: 'cdse' },
-    area: { type: 'string', default: 'bc' },
-    bbox: { type: 'string' },
-    name: { type: 'string' },
-    quarter: { type: 'string', default: 'latest' },
-    'fill-quarters': { type: 'string', default: '1' },
-    dates: { type: 'string', default: '2026-07-01T00:00:00Z/2026-09-30T23:59:59Z' },
-    'max-cloud': { type: 'string', default: '5' },
-    'max-zoom': { type: 'string', default: '13' },
-    format: { type: 'string', default: 'webp' },
-    quality: { type: 'string', default: '80' },
-    out: { type: 'string', default: join(REPO, 'samples/bucket') },
-    concurrency: { type: 'string' },
-    'cache-mb': { type: 'string', default: '1500' },
-    resume: { type: 'boolean', default: false },
-    estimate: { type: 'boolean', default: false },
-    'tile-kb': { type: 'string', default: '10' },
-  },
-})
+// Defaults, and a --revision that isn't one stopping here: lib/build-args.ts.
+const args = readBuildArgs(process.argv.slice(2), REPO)
 
 const maxZoom = Number(args['max-zoom'])
 const format = args.format === 'jpeg' ? 'jpeg' : 'webp'
@@ -188,14 +170,14 @@ async function build(area: Area): Promise<void> {
     return p
   }
 
-  // Bucket key (docs/hosting-r2.md): imagery/<product>/<area>/<period>.pmtiles.
-  // Immutable once uploaded: a new quarter is a new key.
-  const product = args.source === 'cdse' ? 's2-quarterly' : 's2-l2a'
-  const period =
-    args.source === 'cdse'
-      ? label.slice(-7).toLowerCase() // 2026-q3
-      : specs.map((s) => s.date).sort().at(-1)! // newest scene, 2026-09-18
-  const key = imageryKey(product, area.name, period)
+  // Its bucket key: imagery/<product>/<area>/<period>.pmtiles (lib/build-args.ts).
+  const { product, period, key } = outputKey({
+    source: args.source,
+    area: area.name,
+    quarter: label.slice(-7), // 2026-Q3
+    sceneDates: specs.map((s) => s.date), // newest scene, 2026-09-18
+    revision: args.revision,
+  })
   const outPath = resolve(args.out!, key)
   mkdirSync(dirname(outPath), { recursive: true })
   const spool = new SpoolWriter(outPath, args.resume!)
@@ -317,7 +299,7 @@ async function build(area: Area): Promise<void> {
       `  If it shows what you expect, the same with --publish:\n` +
       `  node scripts/imagery/publish.ts ${local(outPath)} --publish\n` +
       `  Never upload ${local(catalogPath)} itself: it would drop the maps the bucket's catalog.json lists.\n` +
-      `  App: VITE_SATELLITE_PMTILES_URL=<bucket URL>/${key} in .github/workflows/deploy.yml (website)\n` +
+      `  App: VITE_SATELLITE_PMTILES_URL=<bucket URL>/${key}, the repository variable (website)\n` +
       `       and for npm run build:embedded (crew app, docs/crew-app-handoff.md)`,
   )
 }

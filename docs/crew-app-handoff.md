@@ -26,7 +26,7 @@ VITE_SATELLITE_PMTILES_URL=https://<bucket address>/imagery/s2-quarterly/bc/2026
 
 Without it, satellite is Esri World Imagery, online only
 (`src/map/satellite-source.ts`, `scripts/imagery/README.md`). Use the same
-URL as the website's `.github/workflows/deploy.yml`.
+URL as the website: its repository variable `VITE_SATELLITE_PMTILES_URL`.
 
 **Which build.** More → Profile and settings ends with the version, the
 short commit and that commit's date, so support can tell which one a phone

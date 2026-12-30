@@ -45,6 +45,8 @@ export interface Target {
   put(file: string, key: string): void
   /** Size of the file at a key, or null when a listing shows there is none. Throws when it can't look. */
   sizeOf(key: string): number | null
+  /** A local folder laid out like the bucket (--to): its path. Not set for the bucket. */
+  folder?: string
 }
 
 /**
@@ -137,6 +139,7 @@ export function catalogFrom(bytes: Uint8Array, where: string): StoredCatalog {
 export function localTarget(root: string): Target {
   return {
     describe: root,
+    folder: root,
     getCatalog() {
       const path = join(root, 'catalog.json')
       return existsSync(path) ? catalogFrom(readFileSync(path), root) : null
