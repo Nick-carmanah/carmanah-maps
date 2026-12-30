@@ -168,7 +168,7 @@ export interface CameraPlace {
    * The browser, by name, where it says its name: on an iPhone or iPad
    * Chrome, Firefox, Edge, DuckDuckGo or Opera, and Safari only where nothing
    * else is named (Brave there looks the same); on Android Chrome, Samsung
-   * Internet, Firefox, Edge, DuckDuckGo or Brave (some others built on
+   * Internet, Firefox, Edge, DuckDuckGo, Opera or Brave (some others built on
    * Chrome, such as Vivaldi, look the same as Chrome). Null for one not told
    * apart (then plain words true for any browser).
    */
@@ -204,8 +204,9 @@ export function browserName(userAgent: string, phone: CameraPlace['phone'], brav
     if (/\bFirefox\//.test(userAgent)) return 'Firefox'
     if (/\bEdgA\//.test(userAgent)) return 'Edge'
     if (ddg) return 'DuckDuckGo'
+    if (/\bOPR\//.test(userAgent)) return 'Opera'
     if (brave) return 'Brave'
-    // Chrome itself: not a web view ("; wv"), and nothing after its name (Opera, Yandex and apps' own views add theirs).
+    // Chrome itself: not a web view ("; wv"), and nothing after its name (Yandex and apps' own views add theirs).
     return !/; wv\)/.test(userAgent) && /\bChrome\/[\d.]+ (Mobile )?Safari\/[\d.]+$/.test(userAgent) ? 'Chrome' : null
   }
   return null
@@ -287,8 +288,9 @@ export function cameraOffMessage({ embedded, standalone, phone, browser, inApp =
     return `Camera access is off for this site. These are Safari’s steps (another browser has its own): tap the button beside the web address, then Website Settings, then Camera: Allow. If it is allowed there, open ${appleSwitch('Safari')}, and choose Ask or Allow. Then try again.`
   }
   if (apple) {
-    const name = browser ?? 'the browser'
-    return `Camera access is off for this site. Look for this site’s settings by the web address in ${name} and allow the camera. If it is allowed there, open ${appleSwitch(name)}, and turn it on. Then try again.`
+    // A browser not told apart can't be named as a step in Settings: find it there.
+    const own = browser ? `open ${appleSwitch(browser)}, and turn it on` : `find the browser in the ${apple}’s Settings (on iOS 18 and later, under Apps), then Camera, and turn it on`
+    return `Camera access is off for this site. Look for this site’s settings by the web address in ${browser ?? 'the browser'} and allow the camera. If it is allowed there, ${own}. Then try again.`
   }
   if (phone === 'android' && browser === 'Chrome') {
     return `Camera access is off for this site. Tap the button to the left of the web address, then Permissions, then Camera: Allow.${phoneToo('Chrome')} Then try again.`

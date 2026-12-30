@@ -55,7 +55,10 @@ weak fix; Go to a position follows the keyboard). While it
 waits, a yellow dot on More says the view isn't saved (in the button's
 name for a screen reader, and under Offline maps inside); ✕ on the note
 puts both away. While a list is docked the bar is away, and its dot with
-it, until the list closes.
+it, until the list closes; so is it while the phone's keyboard is up (the
+bar stands down for it at any size, as when typing in Go to a position,
+which the note waits under at 320 × 568 and 360 × 640 too), until the
+keyboard goes.
 
 ![Beside the map's buttons, over the scale bar: "This view isn't saved for offline use." with "Save it" and ✕](no-signal/hint-port-dark.jpg)
 
