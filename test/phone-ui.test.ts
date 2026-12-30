@@ -339,8 +339,11 @@ describe('Locate button', () => {
     expect(run(['denied', 'no-fix'])).toBe('blocked')
   })
   it('a show with no fix (stopFollowing) says so, and a fix then says showing, not following', () => {
-    expect(run(['start', 'shown'])).toBe('lost-away')
+    // Still finding you: still "Finding", and the first fix only shows the dot.
+    expect(run(['start', 'shown'])).toBe('waiting-away')
     expect(run(['start', 'shown', 'fix'])).toBe('showing')
+    expect(run(['start', 'shown', 'no-fix'])).toBe('lost-away')
+    expect(run(['start', 'shown', 'refollow'])).toBe('waiting')
     expect(run(['start', 'fix', 'no-fix', 'shown'])).toBe('lost-away')
     expect(run(['start', 'fix', 'no-fix', 'shown', 'no-fix'])).toBe('lost-away')
     expect(run(['start', 'fix', 'no-fix', 'shown', 'fix'])).toBe('showing')

@@ -36,11 +36,13 @@ describe('mapNeedsResize: the rule', () => {
 
 describe('keepMapFilled', () => {
   let observers: { callback: ResizeObserverCallback; target?: Element; disconnected: boolean }[]
-  let frames: (() => void)[]
+  /** Frames asked for and not cancelled, by id. */
+  let frames: Map<number, () => void>
+  let frameIds = 0
 
   beforeEach(() => {
     observers = []
-    frames = []
+    frames = new Map()
     vi.stubGlobal(
       'ResizeObserver',
       class {
@@ -58,8 +60,11 @@ describe('keepMapFilled', () => {
         }
       },
     )
-    vi.stubGlobal('requestAnimationFrame', (f: () => void) => frames.push(f))
-    vi.stubGlobal('cancelAnimationFrame', () => {})
+    vi.stubGlobal('requestAnimationFrame', (f: () => void) => {
+      frames.set(++frameIds, f)
+      return frameIds
+    })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
   })
 
   afterEach(() => {
@@ -111,16 +116,22 @@ describe('keepMapFilled', () => {
   })
 
   it('resizes only when the two differ: not for an answer that changes nothing, nor every frame', () => {
-    const { map, box } = fakeMap({ width: 412, height: 721 }, { width: 412, height: 721 })
+    const { map } = fakeMap({ width: 412, height: 721 }, { width: 412, height: 721 })
     keepMapFilled(map)
     answer()
     frames.forEach((f) => f())
     map.load()
     expect(map.resize).not.toHaveBeenCalled()
+  })
+
+  it('stops after its first answer: every later change is MapLibre’s own observer’s (a keyboard or a turn done once)', () => {
+    const { map, box } = fakeMap({ width: 412, height: 721 }, { width: 412, height: 721 })
+    keepMapFilled(map)
+    answer()
+    expect(observers[0].disconnected).toBe(true)
     box.height = 665
     answer()
-    answer()
-    expect(map.resize).toHaveBeenCalledTimes(1)
+    expect(map.resize).not.toHaveBeenCalled()
   })
 
   it('checks again once the map has loaded, and on the first frame', () => {
@@ -128,26 +139,26 @@ describe('keepMapFilled', () => {
     keepMapFilled(first.map)
     first.map.load()
     expect(first.map.resize).toHaveBeenCalledTimes(1)
-    expect(first.map.resize).toHaveBeenCalledWith(undefined)
+    // Marked as not a move by hand, so Locate keeps following through it (MapLibre's _onMoveStart).
+    expect(first.map.resize).toHaveBeenCalledWith({ geolocateSource: true })
 
     const second = fakeMap({ width: 412, height: 721 }, { width: 412, height: 665 })
-    frames = []
+    frames = new Map()
     keepMapFilled(second.map)
     frames.forEach((f) => f())
     expect(second.map.resize).toHaveBeenCalledTimes(1)
   })
 
-  it('leaves a hidden map alone, and fills it when it shows', () => {
-    const { map, box } = fakeMap({ width: 0, height: 0 }, { width: 412, height: 721 })
+  it('leaves a hidden map alone (MapLibre’s own observer sizes it when it shows)', () => {
+    const { map } = fakeMap({ width: 0, height: 0 }, { width: 412, height: 721 })
     keepMapFilled(map)
     answer()
+    frames.forEach((f) => f())
+    map.load()
     expect(map.resize).not.toHaveBeenCalled()
-    Object.assign(box, { width: 874, height: 187 })
-    answer()
-    expect(map.resize).toHaveBeenCalledTimes(1)
   })
 
-  it('stops: the observer and the load check go', () => {
+  it('stops: the observer, the load check and the first frame’s check go', () => {
     const { map, box } = fakeMap({ width: 412, height: 721 }, { width: 412, height: 721 })
     const stop = keepMapFilled(map)
     stop()
@@ -155,6 +166,8 @@ describe('keepMapFilled', () => {
     expect(map.loads.size).toBe(0)
     box.height = 600
     answer()
+    map.load()
+    frames.forEach((f) => f()) // a frame already queued, if cancelling had not taken it off
     expect(map.resize).not.toHaveBeenCalled()
   })
 })

@@ -101,6 +101,11 @@ export class BasemapWatch {
     if (failure) this.lastFailure = failure
   }
 
+  /** The base map has started after all (its description came): its tiles are on their way. */
+  sourceStarted(): void {
+    this.down = false
+  }
+
   /** Has the base map failed to start at all? */
   isDown(): boolean {
     return this.down
@@ -123,8 +128,11 @@ export class BasemapWatch {
    * Is the base map drawn in this view? `drawn` is what MapLibre is drawing
    * right now (its renderable tiles), when it can say; else the tiles this
    * watcher saw load, which can include some MapLibre has since let go.
+   * `failed`: the view's own tiles MapLibre holds as failed, at any zoom (in
+   * 3D the view's tiles are at several, and none need be at the view's own),
+   * when it can say; else only those this watcher saw fail at the view's zoom.
    */
-  cover(view: ViewTiles, drawn: Tile[] | null = null): MapCover {
+  cover(view: ViewTiles, drawn: Tile[] | null = null, failed: Tile[] | null = null): MapCover {
     if (this.down) return 'blank'
     if (drawn) {
       // A failed tile being asked for again counts as drawable to MapLibre while it waits; it has nothing to draw.
@@ -137,7 +145,8 @@ export class BasemapWatch {
         }
       }
     }
-    return view.tiles.some(([x, y]) => this.failed.has(key(view.z, x, y))) ? 'blank' : 'loading'
+    const failedHere = view.tiles.some(([x, y]) => this.failed.has(key(view.z, x, y))) || !!failed?.some((t) => tileInView(t, view))
+    return failedHere ? 'blank' : 'loading'
   }
 }
 

@@ -6,6 +6,7 @@ import { LayersIcon, LocateIcon, MinusIcon, PlusIcon, TerrainIcon } from './icon
 const LOCATE_LABEL: Record<LocateState, string> = {
   off: 'Locate',
   waiting: 'Finding',
+  'waiting-away': 'Finding',
   following: 'Locate',
   showing: 'Locate',
   lost: 'No fix',
@@ -16,6 +17,7 @@ const LOCATE_LABEL: Record<LocateState, string> = {
 const LOCATE_TITLE: Record<LocateState, string> = {
   off: 'Show where I am',
   waiting: 'Finding where you are. Tap to stop',
+  'waiting-away': 'Finding where you are. Tap for the map to follow you once found',
   following: 'The map is following you. Tap to stop',
   showing: 'Go back to where I am',
   lost: 'No GPS position yet. Tap to stop looking',
@@ -142,7 +144,8 @@ export default function MapButtons({
           name="locate"
           label={LOCATE_LABEL[locate]}
           title={LOCATE_TITLE[locate]}
-          state={locate}
+          // Finding looks the same, whether or not the map will come to you.
+          state={locate === 'waiting-away' ? 'waiting' : locate}
           pressed={locate === 'following'}
           icon={<LocateIcon solid={locate === 'following'} />}
           onClick={onLocate}

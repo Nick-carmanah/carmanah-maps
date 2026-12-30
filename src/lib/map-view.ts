@@ -61,6 +61,15 @@ export function saveMapPlace(place: MapPlace): void {
  * moves the map every second, and a page killed in the foreground has no
  * "hidden" first), and at once when the page is hidden, which is when iOS
  * may discard it. Returns a function that stops keeping it.
+ *
+ * What that promises: the place is in the page's storage within a second of
+ * the map coming to rest (30 s while it keeps moving), and at once when the
+ * page is hidden. What it doesn't: the browser writes its storage to disk a
+ * few seconds later, so a browser killed outright moments after a move
+ * (Android's force stop, from the foreground) can reopen at the place
+ * before. Seen on Android 16, Chrome 133: a pan, a force stop 3 to 4 s
+ * later, the old place 3 times of 3; after a 15 s wait, or Home first, the
+ * new one. No page can make the browser write sooner.
  */
 export function keepMapPlace(
   map: {
