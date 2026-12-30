@@ -40,9 +40,10 @@ import {
 import { registerSatelliteProtocol } from './satellite-protocol'
 import { fillInMapWorkers } from '../lib/old-safari'
 import { pickTap, tapKind } from './tap-target'
+import { nearTap, ownShapeOf } from './tap-near'
 import { firePopupNode, liveFirePopupContent } from './fire-popup'
 import type { HeatSet } from '../lib/heat/format'
-import { addHeatLayers, HEAT_TAP_LAYERS, HEAT_TAP_SLOP_PX, setHeatData, updateHeatSquares } from './heat-layers'
+import { addHeatLayers, setHeatData, updateHeatSquares } from './heat-layers'
 import { registerPackProtocol } from '../lib/packs/protocol'
 import { mapTransformRequest, registerNetProtocol } from '../lib/outside-tiles'
 import { netFailure } from '../lib/net'
@@ -151,6 +152,8 @@ interface MapViewProps {
   quiet?: boolean
   /** The track banner is over the top of the map: keep the map's notes to one line. */
   bannerUp?: boolean
+  /** A route is being planned: a tap adds a route point, and only heat is looked for beside the finger (tap-target.ts). */
+  planningRoute?: boolean
   /** The view isn't saved and its note can't show (no room for it on the map): say it smaller (the mark on More). */
   onUnsavedMark: (on: boolean) => void
 }
@@ -190,6 +193,7 @@ export default function MapView({
   onNavigateTo,
   quiet = false,
   bannerUp = false,
+  planningRoute = false,
   onUnsavedMark,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -234,6 +238,8 @@ export default function MapView({
   basemapRef.current = basemap
   const pinModeRef = useRef(pinMode)
   pinModeRef.current = pinMode
+  const planningRouteRef = useRef(planningRoute)
+  planningRouteRef.current = planningRoute
   const onDropPinRef = useRef(onDropPin)
   onDropPinRef.current = onDropPin
   const onEditFeatureRef = useRef(onEditFeature)
@@ -585,9 +591,12 @@ export default function MapView({
     })
 
     // Tap priority: measuring > dropping a pin > opening what's under the tap.
-    // Which of the things under it opens is tap-target.ts's call: the person's
-    // own pin, then a built-in layer's pin, then their lines and areas, then
-    // the info popup of a live fire.
+    // Which of the things under it, or a finger's width from it, opens is
+    // tap-target.ts's call: right under the finger, the person's own pin, a
+    // built-in pin or crew mark, a fire's point, heat, their lines and areas,
+    // a crew track, a live fire; beside it, heat, then (on the flat map) a
+    // pin, then the nearest line (theirs or a crew-mate's track), looked for
+    // by tap-near.ts.
     map.on('click', (e) => {
       if (measureModeRef.current) {
         setMeasurePoints((prev) => [...prev, [e.lngLat.lng, e.lngLat.lat]])
@@ -597,7 +606,9 @@ export default function MapView({
         onDropPinRef.current([e.lngLat.lng, e.lngLat.lat])
         return
       }
-      const rendered = pickTap(map.queryRenderedFeatures(e.point), () => heatNear(map, e.point))
+      // The person's lines and areas beside the finger are measured to their own shapes, not the map's tile pieces (tap-near.ts).
+      const shapeOf = ownShapeOf(userFeaturesRef.current)
+      const rendered = pickTap(map.queryRenderedFeatures(e.point), () => nearTap(map, e.point, { heatOnly: planningRouteRef.current, shapeOf }))
       if (!rendered) return
       const kind = tapKind(rendered.layer.id)
       if (kind === 'feature') {
@@ -1090,33 +1101,6 @@ function setEarlierEdge(map: MlMap, edge: { day: string; data: FeatureCollection
   for (const id of ['earlier-edge-casing', 'earlier-edge-line', 'earlier-edge-label']) {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', edge ? 'visible' : 'none')
   }
-}
-
-/**
- * Heat detections near a tap, nearest first: their marks are small, and a
- * finger in a glove is not. Asked for only when nothing a finger aims at is
- * right under it: nothing, or only the inside of an area or a fire's
- * perimeter (pickTap in tap-target.ts).
- */
-type Hit = ReturnType<MlMap['queryRenderedFeatures']>[number]
-
-function heatNear(map: MlMap, point: { x: number; y: number }): Hit[] {
-  const layers = HEAT_TAP_LAYERS.filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none')
-  if (!layers.length) return []
-  const s = HEAT_TAP_SLOP_PX
-  const near = map.queryRenderedFeatures(
-    [
-      [point.x - s, point.y - s],
-      [point.x + s, point.y + s],
-    ],
-    { layers },
-  )
-  const away = (f: Hit) => {
-    if (f.geometry.type !== 'Point') return 0
-    const p = map.project(f.geometry.coordinates as [number, number])
-    return (p.x - point.x) ** 2 + (p.y - point.y) ** 2
-  }
-  return near.map((f) => ({ f, d: away(f) })).sort((a, b) => a.d - b.d).map(({ f }) => f)
 }
 
 function setLiveFireData(map: MlMap, data: LiveFires | null) {

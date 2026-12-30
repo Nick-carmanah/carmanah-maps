@@ -127,7 +127,7 @@ describe('the Crew layer on the map', () => {
 
   it('a heat mark beside the finger wins over the band around a crew track, not over the track’s drawn line', () => {
     const hits = (...ids: string[]) => ids.map((id) => ({ layer: { id } }))
-    const nearHeat = () => hits('heat-pt')
+    const nearHeat = () => hits('heat-pt').map((hit) => ({ hit, px: 8 }))
     // Top-most first, as the map lists them: the band is under the track's own lines.
     const map = new FakeMap()
     map.layers = [...MAPVIEW]
