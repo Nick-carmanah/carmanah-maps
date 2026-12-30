@@ -522,8 +522,14 @@ export function featuresToCsv(input: ExportInput, opts: ExportOptions): string {
 
 // ---------- One call for the UI ----------
 
+/** "2026-12-29": the phone's own date, as a person reads it (toISOString's is UTC's: the next day by evening in BC). */
+export function localDay(d: Date = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
 export async function buildExport(input: ExportInput, opts: ExportOptions): Promise<ExportFile> {
-  const stamp = new Date().toISOString().slice(0, 10)
+  const stamp = localDay()
   const base = `${asciiSlug(opts.docName, 'carmanah-maps').toLowerCase().replace(/_/g, '-')}-${stamp}`
   switch (opts.format) {
     case 'kmz':
