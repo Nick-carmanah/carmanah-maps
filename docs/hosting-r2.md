@@ -264,7 +264,9 @@ The pack tools upload with a key that can only touch this one bucket.
 3. **Token name:** `carmanah-maps upload (Nick's Mac)`.
 4. **Permissions:** **Object Read & Write**.
 5. **Specify bucket(s):** **Apply to specific buckets only** → `carmanah-maps`.
-6. **TTL:** pick an end date (a year is reasonable; set a reminder).
+6. **TTL:** **Forever**, or a year with a reminder set. A key that never
+   lapses has to be deleted by hand if it leaks (§7); a year's key stops
+   uploads from this Mac the day it lapses.
 7. **Create Account API Token**.
 8. The next page shows an **Access Key ID**, a **Secret Access Key** and the
    **S3 endpoint** `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`. The secret
@@ -464,7 +466,10 @@ npm run packs:check -- https://pub-XXXX.r2.dev/ --key imagery/s2-quarterly/bc/20
 
 With `--key`, the check also checks that `catalog.json` lists the file at
 the size the bucket serves: for an `imagery/…` key, a file it doesn't list
-(or no `catalog.json` at all) fails. Every step, what each prints, and what
+(or no `catalog.json` at all) fails. The key is the file's name in the
+bucket, as above: a whole address, a leading `/` or `./`, or an empty key is
+refused. A second build of a period already published goes up under a new
+name (the build's `--revision`), never over the first. Every step, what each prints, and what
 to do when it stops: [scripts/imagery/README.md](../scripts/imagery/README.md),
 "Publish".
 
@@ -546,7 +551,9 @@ A key of its own, so it can be cancelled without touching the Mac's.
 3. **Token name:** `carmanah-maps daily fire data (GitHub)`.
 4. **Permissions:** **Object Read & Write**.
 5. **Specify bucket(s):** **Apply to specific buckets only** → `carmanah-maps`.
-6. **TTL:** a year (set a reminder).
+6. **TTL:** **Forever**, or a year with a reminder set. A key that never
+   lapses has to be deleted by hand if it leaks (§9.7); a year's key stops
+   the daily fire data the day it lapses.
 7. **Create Account API Token**. Keep the page open: it shows the **Access
    Key ID**, the **Secret Access Key** (once only) and the **S3 endpoint**.
 

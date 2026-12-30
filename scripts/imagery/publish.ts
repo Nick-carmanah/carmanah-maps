@@ -32,8 +32,12 @@
 //      entry is written back as it was. It is then read back and checked.
 //      (Should the catalog list more than one entry there, the dry run shows
 //      each: all of them make way for the one.)
-// Stopped after the upload, running the same command again is safe: the
-// file is skipped, and catalog.json is changed only if it still needs it.
+// Stopped after the upload, it says what to do next. Usually that is to run
+// the same command again (the file is skipped), but when another publish has
+// written catalog.json meanwhile, the dry run shows it first: a run would
+// replace that publish's entry. A file in the bucket is never replaced under
+// its name; a second build of a period goes up as a new one (the build's
+// --revision).
 //
 // The catalog.json beside the build is only read, never uploaded: the
 // bucket's lists the maps as they really are, and that one doesn't.
@@ -58,7 +62,7 @@ import {
   type StoredEntry,
   type Target,
 } from '../packs/publish.ts'
-import { checkRemote } from '../packs/upload.ts'
+import { BUCKET, checkRemote } from '../packs/upload.ts'
 import { imageryKey } from './lib/catalog.ts'
 
 /** Where the build puts a file, from the bucket's top: imagery/<product>/<area>/<period>.pmtiles. */
@@ -97,7 +101,16 @@ const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const mb = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`
 const message = (err: unknown) => (err as Error).message.replace(/\.$/, '')
-const SAFE_AGAIN = 'Running the same command again is safe: it skips the file, and changes catalog.json only if it still needs it.'
+/** After a publish stopped once the file was up: what to do next. */
+const PUBLISH_NEXT =
+  'Look at the dry run (the same command without --publish) before anything else. ' +
+  'If it ends "catalog.json already lists it so: it is not changed.", the publish is done (its "before" is this build\'s entry, bytes and all, not only its name). ' +
+  'If it shows none, or the entry your first dry run showed there, run the same command again: the file is skipped, and the entry goes in. ' +
+  'If it shows an entry for another build that your first dry run didn\'t show, another publish wrote catalog.json meanwhile: ' +
+  'don\'t run this again until you have decided which build should be listed, since a run would replace that entry.'
+/** After a removal's write, or its read-back, went wrong. */
+const REMOVE_NEXT =
+  'Run the same --remove command again: if it says there is nothing to take out, the entry is gone and nothing more is needed; otherwise it takes it out.'
 /** A path as people read it: from the current folder when it is inside it, else whole. */
 const shown = (p: string) => {
   const r = relative(process.cwd(), p)
@@ -228,21 +241,66 @@ function catalogForImagery(target: Target): StoredCatalog {
   return catalog
 }
 
+/** The build takes --revision 2 to 99 (lib/catalog.ts periodWithRevision). */
+const LAST_REVISION = 99
+
+/** The next revision of an imagery key's period, and the key it gives (2026-q3 → 2026-q3-r2 → 2026-q3-r3), or null past the last. */
+function nextRevision(key: string): { revision: number; key: string } | null {
+  const m = /^(.*?)(?:-r(\d+))?\.pmtiles$/.exec(key)!
+  const revision = m[2] ? Number(m[2]) + 1 : 2
+  return revision > LAST_REVISION ? null : { revision, key: `${m[1]}-r${revision}.pmtiles` }
+}
+
+/** Publishing a build under a new name instead: the build's --revision, while there is one left. */
+function reviseAdvice(key: string): string {
+  const next = nextRevision(key)
+  return next
+    ? `build it again with --revision ${next.revision} (build-satellite.ts; or the next number free), which names it ${next.key}, ` +
+        `and publish that: its entry takes the place of this one's`
+    : `there is no --revision left for this period (the build takes 2 to ${LAST_REVISION}), so it can't go up under a new name`
+}
+
+/** How to delete a file at a key: in the folder a --to run used, or in the bucket's dashboard. */
+function deleteHow(target: Target, key: string): string {
+  return target.folder ? `delete ${join(target.folder, ...key.split('/'))}` : `delete it (Cloudflare dashboard: R2 → ${BUCKET} → Objects)`
+}
+
 /**
- * What to say of a file already at an imagery key at another size: whether
- * catalog.json lists it decides whether deleting it is safe.
+ * What to say of a file at an imagery key at another size than this build's,
+ * found by a plan: catalog.json was read just before. Never advice to delete
+ * a file that may be in use and put another under its name: phones and
+ * caches keep a file there as unchanging for a year. A second build goes up
+ * under a new name (the build's --revision) instead.
  */
 function atOtherSize(target: Target, catalog: StoredCatalog, key: string, there: number, bytes: number): string {
-  const live = entries(catalog, 'imagery').some((e) => e.url === key)
+  const listed = entries(catalog, 'imagery').some((e) => e.url === key)
+  const revise = reviseAdvice(key)
+  const head = `${key} is in ${target.describe} at ${there} bytes, not this file's ${bytes}, and a file there is never replaced. `
+  if (listed) {
+    return (
+      head +
+      `catalog.json lists that file: it is live. Leave it as it is: don't delete it, and don't put another file under its name ` +
+      `(phones and caches keep it as unchanging for a year). To publish this build, ${revise}.`
+    )
+  }
   return (
-    `${key} is in ${target.describe} at ${there} bytes, not this file's ${bytes}, and a file there is never replaced. ` +
-    (live
-      ? `catalog.json lists that file: it is live, so don't delete it. Publish this build under a new period instead. ` +
-        `(To replace it after all: take its entry out first, --remove ${key}, point the app's VITE_SATELLITE_PMTILES_URL away from it, and only then delete it.)`
-      : `catalog.json doesn't list it, so it is a broken or unfinished upload, unless the app's VITE_SATELLITE_PMTILES_URL points at it: ` +
-        `delete it (R2 → carmanah-maps → Objects), then run this again.`)
+    head +
+    `catalog.json doesn't list it. It is either a broken or unfinished upload, or an earlier build whose entry a newer one replaced, ` +
+    `kept on purpose (app builds made while it was listed have its address built in). ` +
+    `Only if it was never published and no app build in use points at it (VITE_SATELLITE_PMTILES_URL), ${deleteHow(target, key)} and run this again. ` +
+    `Otherwise leave it, and ${revise}.`
   )
 }
+
+/**
+ * After an upload that stopped, or left another size at the key: what is
+ * there now may be another publish's file, listed or about to be (object
+ * storage shows an upload only once it is whole), so nothing here says it
+ * may be deleted. The dry run reads what is there now and says.
+ */
+const lookFirst = (key: string) =>
+  `Run the dry run (the same command without --publish) before anything else: it reads what is at ${key} now and says whether it may be deleted. ` +
+  `Delete nothing on the strength of this message: another publish may have put a file there.`
 
 /** What a publish of this build would do: reads only. */
 export function planImagery(target: Target, build: Build): ImageryPlan {
@@ -255,6 +313,14 @@ export function planImagery(target: Target, build: Build): ImageryPlan {
   }
   if (there !== null && there !== build.bytes) {
     throw new Error(`${atOtherSize(target, catalog, build.key, there, build.bytes)} Nothing was published.`)
+  }
+  // A name listed for another build, its file gone: that name may have been served before.
+  if (there === null && entries(catalog, 'imagery').some((e) => e.url === build.key && !same(e, build.entry))) {
+    throw new Error(
+      `catalog.json in ${target.describe} lists ${build.key} for another build, but no file is at that name. ` +
+        `A listed name may have been served before (phones and caches keep a file there as unchanging for a year), so this build doesn't go up under it: ` +
+        `${reviseAdvice(build.key)}. Nothing was published.`,
+    )
   }
   const before = entries(catalog, 'imagery').filter((e) => sameSlot(e, build.entry))
   return { target: target.describe, key: build.key, catalog, before, after: build.entry, there }
@@ -274,29 +340,25 @@ function readBack(target: Target, key: string, entry: StoredEntry | null): void 
     after = target.getCatalog()
   } catch (err) {
     throw new Error(
-      `catalog.json in ${target.describe} was written, but couldn't be read back to check it (${message(err)}). ` +
-        `The dry run (the same command without --publish) shows where it stands. ${SAFE_AGAIN}`,
+      `catalog.json in ${target.describe} was written, but couldn't be read back to check it (${message(err)}). ${entry ? PUBLISH_NEXT : REMOVE_NEXT}`,
     )
   }
   const listed = after ? entries(after, 'imagery').filter((e) => e.url === key) : []
   if (entry ? !(listed.length === 1 && same(listed[0], entry)) : listed.length) {
     throw new Error(
       `catalog.json in ${target.describe} was written, but read back it ${entry ? `doesn't list ${key} as written` : `still lists ${key}`}: ` +
-        `something else may have written it at the same moment. The dry run (the same command without --publish) shows where it stands. ${SAFE_AGAIN}`,
+        `something else may have written it at the same moment. ${entry ? PUBLISH_NEXT : REMOVE_NEXT}`,
     )
   }
   console.log(`checked catalog.json read back: ${entry ? `sources.imagery lists ${key}` : `${key} is no longer listed`}`)
 }
 
 /** Write catalog.json; a write that fails may or may not have gone through, and says so. */
-function writeCatalog(target: Target, catalog: StoredCatalog): void {
+function writeCatalog(target: Target, catalog: StoredCatalog, next: string): void {
   try {
     putCatalog(target, catalog)
   } catch (err) {
-    throw new Error(
-      `Writing catalog.json in ${target.describe} stopped: ${message(err)}. It may or may not have been written: ` +
-        `the dry run (the same command without --publish) shows which. ${SAFE_AGAIN}`,
-    )
+    throw new Error(`Writing catalog.json in ${target.describe} stopped: ${message(err)}. It may or may not have been written. ${next}`)
   }
 }
 
@@ -306,11 +368,8 @@ export function publishImagery(target: Target, build: Build, plan: ImageryPlan =
     try {
       target.put(build.file, build.key)
     } catch (err) {
-      // upload.ts checks the size in the bucket after it uploads: a short or missing upload stops there.
-      throw new Error(
-        `Uploading ${build.key} stopped: ${message(err)}. catalog.json was not changed. ` +
-          `Run the dry run (the same command without --publish): it says what is at ${build.key} now, and whether it may be deleted.`,
-      )
+      // upload.ts checks the size in the bucket after it uploads, and refuses a name another file already has.
+      throw new Error(`Uploading ${build.key} stopped: ${message(err)}. catalog.json was not changed. ${lookFirst(build.key)}`)
     }
   } else {
     console.log(`skip    ${build.key} (already in ${target.describe}, ${build.bytes} bytes)`)
@@ -325,7 +384,7 @@ export function publishImagery(target: Target, build: Build, plan: ImageryPlan =
     throw new Error(
       there === null
         ? `${build.key} isn't in ${target.describe} after the upload. catalog.json was not changed. Run it again.`
-        : `After the upload: ${atOtherSize(target, plan.catalog, build.key, there, build.bytes)} catalog.json was not changed.`,
+        : `After the upload, ${build.key} is in ${target.describe} at ${there} bytes, not this file's ${build.bytes}. catalog.json was not changed. ${lookFirst(build.key)}`,
     )
   }
   console.log(`checked ${build.key} is in ${target.describe}: ${there} bytes, as built`)
@@ -336,7 +395,7 @@ export function publishImagery(target: Target, build: Build, plan: ImageryPlan =
   if (!same(now, plan.catalog)) {
     throw new Error(
       `catalog.json in ${target.describe} changed while the file was uploading (another publish wrote it). The file is up; catalog.json was not changed by this run. ` +
-        `Run the same command again: the file is skipped, and the dry run shows the catalog as it is now.`,
+        PUBLISH_NEXT,
     )
   }
   if (plan.before.length === 1 && same(plan.before[0], build.entry)) {
@@ -344,7 +403,7 @@ export function publishImagery(target: Target, build: Build, plan: ImageryPlan =
     return
   }
   setEntries(now, 'imagery', imageryWith(entries(now, 'imagery'), build.entry))
-  writeCatalog(target, now)
+  writeCatalog(target, now, PUBLISH_NEXT)
   readBack(target, build.key, build.entry)
 }
 
@@ -367,7 +426,7 @@ export function planRemoval(target: Target, key: string): ImageryPlan {
 export function removeImagery(target: Target, plan: ImageryPlan): void {
   const catalog = structuredClone(plan.catalog)
   setEntries(catalog, 'imagery', entries(catalog, 'imagery').filter((e) => e.url !== plan.key))
-  writeCatalog(target, catalog)
+  writeCatalog(target, catalog, REMOVE_NEXT)
   readBack(target, plan.key, null)
 }
 

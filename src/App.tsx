@@ -29,6 +29,7 @@ import {
   DEFAULT_LAYER_COLOR,
   hiddenLayerIds,
   newLayer,
+  renameAttribute,
   subtreeIds,
   type ImportResult,
   type Layer,
@@ -598,7 +599,8 @@ export default function App() {
         if (f.layerId !== layerId || !f.attributes?.some((a) => a.k === from)) return f
         const g = {
           ...f,
-          attributes: f.attributes.map((a) => (a.k === from ? { k: to, v: a.v } : a)),
+          // A field of the feature's own already called that becomes one with it.
+          attributes: renameAttribute(f.attributes, from, to),
           updatedAt: Date.now(),
         }
         changed.push(g)
@@ -1747,6 +1749,7 @@ export default function App() {
               layer={layer}
               layers={layers}
               featureCount={userFeatures.filter((f) => ids.has(f.layerId)).length}
+              ownFeatures={userFeatures.filter((f) => f.layerId === layer.id)}
               onChange={handleLayerChange}
               onRenameField={handleRenameField}
               onDelete={handleDeleteLayer}
