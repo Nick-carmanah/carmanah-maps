@@ -95,7 +95,8 @@ node scripts/imagery/build-satellite.ts
 ```
 
 If a run stops, start it again with `--resume` and it carries on from the
-tiles already made.
+tiles already made. A `--revision` build resumes with the same `--revision`
+as well: without it, it starts again under the first build's name.
 
 **A small test area without an account.** This uses single Sentinel-2 L2A
 scenes from the [AWS Open Data registry](https://registry.opendata.aws/sentinel-2-l2a-cogs/)
@@ -255,11 +256,16 @@ and changes nothing.
      `VITE_PACKS_URL` ([docs/hosting-r2.md](../../docs/hosting-r2.md) §8).
      The next deploy uses it. Unset or empty: Esri, online only.
      **After the deploy, open the site and choose Satellite** on a good
-     connection, at the area the file covers. Imagery should show. If it
-     says "Satellite needs signal" instead, the address is wrong (`http://`
-     instead of `https://`, the wrong host, or a host the bucket's CORS
-     doesn't allow): the app doesn't fall back to Esri then. Put it right
-     and deploy again.
+     connection, at the area the file covers. Imagery should show, **and
+     the map's credits should say "Contains modified Copernicus Sentinel
+     data", not Esri**. Credited to Esri, the address names a file that
+     isn't there (a wrong path at the right host): the bucket answers 404
+     with its CORS headers, so the app reads the file as missing and falls
+     back to Esri, and imagery still shows. If it says "Satellite needs
+     signal" instead, the address is wrong another way (`http://` instead
+     of `https://`, the wrong host, or a host the bucket's CORS doesn't
+     allow), and there is no Esri fall-back. Either way, put it right and
+     deploy again.
    - **Crew app:**
      `VITE_SATELLITE_PMTILES_URL=https://… npm run build:embedded`
      ([docs/crew-app-handoff.md](../../docs/crew-app-handoff.md) §1).
@@ -296,9 +302,18 @@ set, and every other key and entry is written back as it was. (Should
 `catalog.json` list more than one entry for that area and product, the
 dry run shows every one under "before": all of them make way for the
 one.) It reads the
-file back to check. (R2, through rclone, can't write a file only if it is
-unchanged, so a write in the second or two between the last read and the
-write isn't seen: run one publish at a time.)
+file back to check.
+
+**Never start a second publish until the first has ended.** R2, through
+rclone, can't write a file, or `catalog.json`, only if nothing else has
+meanwhile. An upload checks that the name is free when it begins, then
+sends the whole file: 1.5–2 GB, the long part. Another build of the same
+period published from another window meanwhile can land, be listed, and
+then have its file replaced by this upload's bytes under the same name. If
+that happens, this publish stops, says the other build's file may have been
+replaced, and says what to check. A `catalog.json` written by another
+publish in the second or two between this one's last read and its write
+isn't seen either.
 
 **If it stops after the upload,** the file is up. If it stopped before
 writing `catalog.json`, it says `catalog.json was not changed`, and it
@@ -306,10 +321,12 @@ wasn't. If it stopped while writing it or reading it back, it may or may
 not have been written. Either way, **look at the dry run** (the same
 command without `--publish`) before anything else:
 
-- it ends `catalog.json already lists it so: it is not changed.`: the
-  publish is done. ("before" showing this build's name and period isn't
-  enough: another build of the same period has the same name, and other
-  bytes.)
+- it shows `catalog.json already lists it so: it is not changed.`: the
+  publish is done, this build's entry and its file both there. ("before"
+  showing this build's name and period isn't enough: another build of the
+  same period has the same name, and other bytes. And if it says the file
+  is not there, it isn't done: phones have no file. Run the same command
+  again.)
 - it shows none, or the entry your first dry run showed there: run the
   same command again. The file is skipped, and the entry goes in;
 - it shows an entry for **another build** that your first dry run didn't
@@ -332,15 +349,18 @@ lists that file, and it says which:
   for app builds that point at it.
 - **Not listed:** either a broken or unfinished upload, or an earlier
   build whose entry a newer one replaced, kept on purpose (app builds made
-  while it was listed have its address built in). Delete it (**R2 →
+  while it was listed have its address built in), or another publish's,
+  still running, whose file is up and not yet listed. Delete it (**R2 →
   carmanah-maps → Objects**; with `--to`, from that folder) and run the
-  command again **only** if it was never published and no app build in use
-  points at it (`VITE_SATELLITE_PMTILES_URL`). Otherwise leave it, and
-  build this one again with `--revision`, as above.
+  command again **only** if it was never published, no app build in use
+  points at it (`VITE_SATELLITE_PMTILES_URL`) and no other publish is
+  running. Otherwise leave it, and build this one again with `--revision`,
+  as above.
 
-Only a dry run says this. When a publish's own upload stops, or leaves
-another size at the name, it says to run the dry run and to delete
-nothing on its word: the file there may be another publish's, listed or
+Only the check before any upload says this: a dry run, or `--publish`
+when that same check refuses at the start. When a publish's own upload
+stops, or leaves another size at the name, it says to run the dry run and
+to delete nothing on its word: the file there may be another publish's, listed or
 about to be (two builds of one period published at overlapping times, say).
 The dry run reads what is there now.
 

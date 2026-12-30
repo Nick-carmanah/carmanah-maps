@@ -277,9 +277,29 @@ export function parseCsvText(text: string, ctx: Ctx): ImportResult {
     : []
   const kindI = oldFormat ? findCol(headers, ['kind']) : -1
   const oldAttrI = oldFormat ? findCol(headers, [OLD_ATTRS]) : -1
+  // A column with no header keeps its values, under "Column 5" (its place),
+  // or "Column 5 (2)" if a column is really headed "Column 5".
+  const unnamed = (i: number) => {
+    let name = `Column ${i + 1}`
+    for (let n = 2; headers.includes(name); n++) name = `Column ${i + 1} (${n})`
+    return name
+  }
   const attrCols = headers
-    .map((h, i) => ({ h: h.replace(/ \(attribute\)$/, ''), i }))
+    .map((h, i) => ({ h: h.replace(/ \(attribute\)$/, '') || unnamed(i), i }))
     .filter(({ i }) => !used.has(i) && !kindCols.includes(i) && i !== oldAttrI)
+  // A column name more than once (headers are trimmed, so "Crew" and "Crew "
+  // too; this app writes a column per value when a pin has a name twice):
+  // the later ones are "Crew (2)", "Crew (3)"…, so each value arrives in a
+  // field of its own and none hides behind another of the same name.
+  const taken = new Set<string>()
+  for (const c of attrCols) {
+    if (c.h && taken.has(c.h)) {
+      let n = 2
+      while (taken.has(`${c.h} (${n})`) || attrCols.some((d) => d.h === `${c.h} (${n})`)) n++
+      c.h = `${c.h} (${n})`
+    }
+    taken.add(c.h)
+  }
 
   const fileLayerName = stripExtension(ctx.fileName)
   const b = new ImportBuilder({ kind: 'import', fileName: ctx.fileName, format: 'csv', url: ctx.url })

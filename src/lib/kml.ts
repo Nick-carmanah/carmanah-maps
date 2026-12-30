@@ -568,9 +568,11 @@ export function parseKmlDocument(dom: Document, ctx: KmlContext): ImportResult {
     const notesAttr = take(NOTES_FIELD)
     const photosHtml = take(PHOTOS_FIELD) ?? ''
     const photoNames = [...schemaVals, ...dataVals].find(([k]) => k === PHOTO_NAME_FIELD)?.[1]
+    // One name twice with two values (two <Data>, or <SchemaData> and <Data>):
+    // both are kept, and the pin's form shows both. The same value twice is one.
     const attributes: { k: string; v: string }[] = []
     for (const [k, v] of [...schemaVals, ...dataVals]) {
-      if (v.trim() !== '' && !attributes.some((a) => a.k === k)) attributes.push({ k, v: v.trim() })
+      if (v.trim() !== '' && !attributes.some((a) => a.k === k && a.v === v.trim())) attributes.push({ k, v: v.trim() })
     }
 
     const when = txt(kid(pm, 'TimeStamp') ? kid(kid(pm, 'TimeStamp')!, 'when') : undefined) ||

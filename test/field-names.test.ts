@@ -19,6 +19,7 @@
  */
 import 'fake-indexeddb/auto'
 import { act, createElement, useState } from 'react'
+import { strToU8 } from 'fflate'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import FeatureSheet from '../src/components/FeatureSheet'
@@ -26,7 +27,8 @@ import LayerSheet from '../src/components/LayerSheet'
 import type { UserFeature } from '../src/lib/features'
 import { parseCsv } from '../src/lib/csv'
 import { buildExport, type ExportFormat } from '../src/lib/export'
-import { parseImportedFile } from '../src/lib/importers'
+import { parseCsvText, parseImportedFile } from '../src/lib/importers'
+import { parseKmlBytes } from '../src/lib/kml'
 import { fieldNameProblem, newLayer, renameAttribute, renameClashes, type Layer } from '../src/lib/layers'
 import { fakeImage } from './fixtures/layers'
 
@@ -178,6 +180,18 @@ describe('the layer sheet: renaming a field', () => {
     expect(alertText()).toBe(why)
   })
 
+  it('another field’s name with spaces around it is that name too', () => {
+    const { onRenameField, nameBox } = openLayer([
+      { name: 'Attribute 1', type: 'string' },
+      { name: 'Crew ', type: 'string' },
+    ])
+    focus(nameBox(0))
+    type(nameBox(0), 'Crew')
+    expect(alertText()).toBe('This layer already has a field called “Crew”. Pick another name.')
+    blur(nameBox(0))
+    expect(onRenameField).not.toHaveBeenCalled()
+  })
+
   it('the sentence goes when a field is removed', () => {
     const { nameBox } = openLayer([{ name: 'Crew', type: 'string' }])
     focus(nameBox(0))
@@ -255,6 +269,15 @@ describe('renaming a layer field to a name a feature has as its own field', () =
         }
       }
     }
+  })
+
+  it('a feature without the field being renamed isn’t changed by it, so it doesn’t count', () => {
+    expect(renameClashes([feature('p', [{ k: 'Crew', v: 'A' }, { k: 'Crew ', v: 'B' }])], 'Attribute 1', 'Crew')).toBe(0)
+    const { layer, onRenameField, nameBox } = openLayer([feature('p', [{ k: 'Crew', v: 'A' }, { k: 'Crew ', v: 'B' }])])
+    focus(nameBox)
+    type(nameBox, 'Crew')
+    blur(nameBox)
+    expect(onRenameField).toHaveBeenCalledWith(layer.id, 'Attribute 1', 'Crew')
   })
 
   it('counts a clash whenever two different values would end up in the one field', () => {
@@ -926,6 +949,86 @@ describe('a pin’s fields, typed in by hand', () => {
     expect(pin.now.feature.attributes).toEqual([{ k: ' ', v: 'Kept' }])
   })
 
+  it('a layer field a pin has twice: both values in view, and its box changes only the first', () => {
+    // From a file, or from before: a CSV this app wrote with a column per value, say.
+    const layer = newLayer('Plot survey', { schema: [{ name: 'Crew', type: 'string' }] })
+    const pin = openPin(layer, [
+      { k: 'Crew', v: 'Avery' },
+      { k: 'Crew', v: 'Bravo' },
+    ])
+    const twice = 'This pin has “Crew” more than once: another app may show only one of them. Rename or remove one.'
+    const box = () => host.querySelector<HTMLInputElement>('.attr-section .attr-row input')!
+    expect(pin.labels()).toEqual(['Crew'])
+    expect(box().value).toBe('Avery')
+    const [second] = pin.handRows()
+    expect([...second.querySelectorAll('input')].map((i) => i.value)).toEqual(['Crew', 'Bravo'])
+    expect(host.querySelector('.attr-section .settings-hint')?.textContent).toBe(twice)
+    // Editing the box keeps Bravo.
+    type(box(), 'Avery Lee')
+    expect(pin.now.feature.attributes).toEqual([
+      { k: 'Crew', v: 'Avery Lee' },
+      { k: 'Crew', v: 'Bravo' },
+    ])
+    // Emptying it leaves Bravo, now in the box.
+    type(box(), '')
+    expect(pin.now.feature.attributes).toEqual([{ k: 'Crew', v: 'Bravo' }])
+    expect(box().value).toBe('Bravo')
+    expect(pin.handRows()).toHaveLength(0)
+    expect(host.querySelector('.attr-section .settings-hint')).toBeNull()
+  })
+
+  it('a field of the pin’s own it has twice: both rows, the second saying so; renaming one clears it', () => {
+    const pin = openPin(newLayer('Plot survey'), [
+      { k: 'Hose m', v: '30' },
+      { k: 'Hose m', v: '45' },
+    ])
+    expect(pin.handRows().map((r) => [...r.querySelectorAll('input')].map((i) => i.value))).toEqual([
+      ['Hose m', '30'],
+      ['Hose m', '45'],
+    ])
+    const hints = () => [...host.querySelectorAll('.attr-section .settings-hint')].map((h) => h.textContent)
+    expect(hints()).toEqual(['This pin has “Hose m” more than once: another app may show only one of them. Rename or remove one.'])
+    const [name] = pin.handRows()[1].querySelectorAll('input')
+    focus(name)
+    type(name, 'Hose m 2')
+    blur(name)
+    expect(pin.now.feature.attributes).toEqual([
+      { k: 'Hose m', v: '30' },
+      { k: 'Hose m 2', v: '45' },
+    ])
+    expect(hints()).toEqual([])
+  })
+
+  it('of two layer fields “Crew ” and “Crew”, a name typed “Crew” goes in “Crew”', () => {
+    const layer = newLayer('Hydrants', {
+      source: FROM_A_FILE,
+      schema: [
+        { name: 'Crew ', type: 'string' },
+        { name: 'Crew', type: 'string' },
+      ],
+    })
+    const pin = openPin(layer)
+    const { name, value } = pin.addField()
+    focus(name)
+    type(name, 'Crew')
+    focus(value)
+    type(value, 'Avery')
+    blur(value)
+    expect(pin.now.feature.attributes).toEqual([{ k: 'Crew', v: 'Avery' }])
+  })
+
+  it('a refusal because a layer field had a value goes once that field is emptied', () => {
+    const layer = newLayer('Plot survey', { schema: [{ name: 'Crew', type: 'string' }] })
+    const pin = openPin(layer, [{ k: 'Crew', v: 'Avery' }])
+    const { name } = pin.addField()
+    focus(name)
+    type(name, 'Crew')
+    blur(name)
+    expect(alertText()).toBe('This pin already has a field called “Crew”. Pick another name.')
+    type(host.querySelector<HTMLInputElement>('.attr-section .attr-row input')!, '')
+    expect(alertText()).toBeNull()
+  })
+
   it('a layer that already has a “Description” field: its value is still entered and kept', () => {
     const layer = newLayer('Plot survey', { schema: [{ name: 'Description', type: 'string' }] })
     const pin = openPin(layer)
@@ -1039,6 +1142,155 @@ describe('a CSV of names that differ only by spaces around them', () => {
     const [header, row] = parseCsv(file.content as string)
     expect(header.slice(9)).toEqual(['Crew'])
     expect(row.slice(9)).toEqual(['Bravo'])
+  })
+})
+
+describe('a name a pin has twice, in a KML or KMZ', () => {
+  it('both values travel and arrive, for a layer field and for a field of the pin’s own', async () => {
+    const layer = newLayer('Plot survey', { schema: [{ name: 'Crew', type: 'string' }] })
+    const attributes = [
+      { k: 'Crew', v: 'Avery' },
+      { k: 'Crew', v: 'Bravo' },
+      { k: 'Hose m', v: '30' },
+      { k: 'Hose m', v: '45' },
+    ]
+    const pin: UserFeature = {
+      id: 'Pin 1',
+      kind: 'pin',
+      name: 'Pin 1',
+      notes: '',
+      color: '#e11d1d',
+      coordinates: [-121.3, 51.2],
+      layerId: layer.id,
+      createdAt: T0,
+      updatedAt: T0,
+      attributes,
+    }
+    for (const format of ['kml', 'kmz'] as const) {
+      const file = await buildExport(
+        { layers: [layer], features: [pin] },
+        { format, layerIds: [layer.id], includePhotos: false, tracksAsLines: false, docName: 'Plot survey' },
+      )
+      const back = await parseImportedFile(new File([file.content], file.filename, { type: file.mime }))
+      expect(back.features[0].attributes, format).toEqual([
+        { k: 'Crew', v: 'Avery' },
+        { k: 'Crew', v: 'Bravo' },
+        { k: 'Hose m', v: '30' },
+        { k: 'Hose m', v: '45' },
+      ])
+      expect(back.layers[0].schema.map((f) => f.name), format).toEqual(['Crew'])
+    }
+  })
+
+  it('a KML from another app with a name twice: both values arrive; the same value twice is one', () => {
+    const kml = `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+  <Schema id="s0"><SimpleField type="string" name="Crew"/></Schema>
+  <Folder><name>Hydrants</name>
+    <Placemark><name>Hydrant 1</name>
+      <ExtendedData>
+        <SchemaData schemaUrl="#s0"><SimpleData name="Crew">Avery</SimpleData></SchemaData>
+        <Data name="Crew"><value>Bravo</value></Data>
+        <Data name="Hose m"><value>30</value></Data>
+        <Data name="Hose m"><value>45</value></Data>
+        <Data name="Pump"><value>Mk3</value></Data>
+        <Data name="Pump"><value>Mk3</value></Data>
+      </ExtendedData>
+      <Point><coordinates>-121.3,51.2</coordinates></Point>
+    </Placemark>
+  </Folder>
+</Document></kml>`
+    const r = parseKmlBytes(strToU8(kml), { fileName: 'Hydrants.kml', format: 'kml' })
+    expect(r.features[0].attributes).toEqual([
+      { k: 'Crew', v: 'Avery' },
+      { k: 'Crew', v: 'Bravo' },
+      { k: 'Hose m', v: '30' },
+      { k: 'Hose m', v: '45' },
+      { k: 'Pump', v: 'Mk3' },
+    ])
+  })
+})
+
+describe('a CSV column with no header', () => {
+  it('keeps its values, under “Column” and its place', () => {
+    const r = parseCsvText(['Name,Latitude,Longitude,,Crew,', 'P,51.2,-121.3,A,Avery,B', 'Q,51.3,-121.4,,Bravo,'].join('\n'), {
+      fileName: 'points.csv',
+    })
+    expect(r.features.map((f) => f.attributes)).toEqual([
+      [
+        { k: 'Column 4', v: 'A' },
+        { k: 'Crew', v: 'Avery' },
+        { k: 'Column 6', v: 'B' },
+      ],
+      [{ k: 'Crew', v: 'Bravo' }],
+    ])
+    expect(r.layers[0].schema.map((f) => f.name)).toEqual(['Column 4', 'Crew', 'Column 6'])
+  })
+
+  it('an empty column with no header (a trailing comma) makes no field', () => {
+    const r = parseCsvText(['Name,Latitude,Longitude,Crew,', 'P,51.2,-121.3,Avery,', 'Q,51.3,-121.4,Bravo,'].join('\n'), {
+      fileName: 'points.csv',
+    })
+    expect(r.layers[0].schema.map((f) => f.name)).toEqual(['Crew'])
+    expect(r.features.map((f) => f.attributes)).toEqual([[{ k: 'Crew', v: 'Avery' }], [{ k: 'Crew', v: 'Bravo' }]])
+  })
+
+  it('a column really headed “Column 4” keeps that name; the one with none gets “(2)”', () => {
+    const r = parseCsvText(['Name,Latitude,Longitude,,Column 4', 'P,51.2,-121.3,A,B'].join('\n'), { fileName: 'points.csv' })
+    expect(r.features[0].attributes).toEqual([
+      { k: 'Column 4 (2)', v: 'A' },
+      { k: 'Column 4', v: 'B' },
+    ])
+  })
+})
+
+describe('a CSV with a column name more than once, opened here', () => {
+  const layer = newLayer('Plot survey', { schema: [{ name: 'Crew', type: 'string' }] })
+  const pin = (attributes: UserFeature['attributes']): UserFeature => ({
+    id: 'Pin 1',
+    kind: 'pin',
+    name: 'Pin 1',
+    notes: '',
+    color: '#e11d1d',
+    coordinates: [-121.3, 51.2],
+    layerId: layer.id,
+    createdAt: T0,
+    updatedAt: T0,
+    attributes,
+  })
+  const roundTrip = async (attributes: UserFeature['attributes']) => {
+    const file = await buildExport(
+      { layers: [layer], features: [pin(attributes)] },
+      { format: 'csv', layerIds: [layer.id], includePhotos: false, tracksAsLines: false, docName: 'Plot survey' },
+    )
+    return parseImportedFile(new File([file.content], file.filename, { type: file.mime }))
+  }
+
+  it('each value arrives in a field of its own: “Crew”, then “Crew (2)”', async () => {
+    for (const attributes of [
+      [{ k: 'Crew', v: 'Avery' }, { k: 'Crew', v: 'Bravo' }],
+      [{ k: 'Crew', v: 'Avery' }, { k: 'Crew ', v: 'Bravo' }],
+    ]) {
+      const back = await roundTrip(attributes)
+      const label = JSON.stringify(attributes)
+      expect(back.features[0].attributes, label).toEqual([
+        { k: 'Crew', v: 'Avery' },
+        { k: 'Crew (2)', v: 'Bravo' },
+      ])
+      expect(back.layers[0].schema.map((f) => f.name), label).toEqual(['Crew', 'Crew (2)'])
+    }
+  })
+
+  it('a third, and a name already called “Crew (2)”, are kept apart too', () => {
+    const r = parseCsvText(['Name,Latitude,Longitude,Crew,Crew (2),Crew,Crew', 'P,51.2,-121.3,A,B,C,D'].join('\n'), {
+      fileName: 'crews.csv',
+    })
+    expect(r.features[0].attributes).toEqual([
+      { k: 'Crew', v: 'A' },
+      { k: 'Crew (2)', v: 'B' },
+      { k: 'Crew (3)', v: 'C' },
+      { k: 'Crew (4)', v: 'D' },
+    ])
   })
 })
 
