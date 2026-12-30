@@ -146,7 +146,7 @@ const couldNotSave = (what: string, keep = '') =>
 const LIVE_ENABLED_KEY = 'carmanah-live-enabled'
 /** Which files the import picker offers. It differs on iPhone and Android, where
  * the plain extension list greys out map files (src/lib/import-accept.ts). */
-const IMPORT_ACCEPT = importAccept(navigator)
+const IMPORT_ACCEPT = importAccept({ userAgent: navigator.userAgent, maxTouchPoints: navigator.maxTouchPoints, embedded: EMBEDDED })
 
 interface Toast {
   message: string

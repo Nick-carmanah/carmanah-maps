@@ -283,7 +283,8 @@ differ by platform (`src/lib/import-accept.ts`, `test/import-accept.test.ts`):
 | Platform | `accept` | Status |
 |---|---|---|
 | iPhone, iPad | the extension list + `application/octet-stream` | **Verified** in iOS Safari (simulator) |
-| Android | `application/*,text/*` + the extension list | **Verified** in Chrome 133 (Android 16 emulator); crew app's web view reasoned |
+| Android, browser | `application/*,text/*` + the extension list | **Verified** in Chrome 133 (Android 16 emulator) |
+| Android, crew app | none | Reasoned from Capacitor's source |
 | Anything else | `.kml,.kmz,.gpx,.zip,.shp,.csv,.geojson,.json,.pdf` | As before |
 
 - **iPhone and iPad.** With only the extension list, every `.kml`, `.kmz`
@@ -292,24 +293,30 @@ differ by platform (`src/lib/import-accept.ts`, `test/import-accept.test.ts`):
   Adding `application/octet-stream` goes straight to Files and makes every
   file selectable. An iPad that asks for desktop sites says it is a Mac, so
   it is told apart by `navigator.maxTouchPoints > 1`.
-- **Android.** No `accept` at all (as before) made Chrome ask "Allow Chrome
-  to take pictures and record video?" before the picker every time: it
-  offers the camera as a source whenever `accept` is empty or names pictures
-  or video. Refused twice, Android stops asking, and Scan QR can then only
-  say the camera is off. Now: `application/*,text/*` and then the
-  extensions. No picture or video type, so no camera question. The broad
-  types are for a picker that filters by type, as Capacitor's
-  `BridgeWebChromeClient` does (the extensions become MIME types, unknown
-  ones are dropped): a KML whose provider reports `application/octet-stream`
-  or `text/xml` stays pickable. Chrome turns an extension Android has no type
-  for (`.gpx`, `.geojson`) into `application/octet-stream` and then filters
-  nothing. Checked on an Android 16 emulator in Chrome 133 with a page trying
-  each value: with none, the camera question; with this one, none, and all
-  of a `.kml`, `.kmz`, `.gpx`, `.geojson`, `.json`, `.csv`, `.zip`, `.shp`,
-  `.pdf`, a KML with no extension, one named `.xml` (`text/xml`) and one
-  named `.txt` could be picked from Downloads. Still to check on a real
-  phone and in the crew app: a `.kml` and a `.kmz` from Google Drive and
-  from a messaging app.
+- **Android, in a browser.** No `accept` at all made Chrome ask "Allow
+  Chrome to take pictures and record video?" before the picker every time:
+  it offers the camera as a source whenever `accept` is empty or names
+  pictures or video. Refused twice, Android stops asking, and Scan QR can
+  then only say the camera is off. Now: `application/*,text/*` and then the
+  extensions. No picture or video type, so no camera question. Chrome turns
+  an extension Android has no type for (`.gpx`, `.geojson`) into
+  `application/octet-stream` and then filters nothing; the broad types keep
+  every map file pickable should it ever filter. Checked on an Android 16
+  emulator in Chrome 133 with a page trying each value: with none, the
+  camera question; with this one, none, and all of a `.kml`, `.kmz`, `.gpx`,
+  `.geojson`, `.json`, `.csv`, `.zip`, `.shp`, `.pdf`, a KML with no
+  extension, one named `.xml` (`text/xml`) and one named `.txt` could be
+  picked from Downloads. Chrome 87, the oldest we support, may still list
+  the camera among the sources when it already has the camera permission;
+  it asks nothing.
+- **Android, in the crew app.** No `accept`, as before. Capacitor's
+  `BridgeWebChromeClient` asks for the camera only for an input with
+  `capture` (the import input has none), and it turns `accept` into a strict
+  type filter: a file whose provider reports a type outside it
+  (`binary/octet-stream`, or none at all, from some chat and drive apps)
+  would be greyed out. With no `accept` every file can be picked. Still to
+  check on a real phone, in a browser and in the crew app: a `.kml` and a
+  `.kmz` from Google Drive and from a messaging app.
 - **The camera refused.** The scanner's message says where the switch is:
   on the website, the button beside the web address (and the browser's own
   camera permission in the phone's Settings, once the phone has stopped

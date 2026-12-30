@@ -1,8 +1,8 @@
 /**
  * The import picker's `accept` attribute per platform (src/lib/import-accept.ts).
- * The iPhone rule was verified in iOS Safari; the Android rule on an Android
- * 16 emulator in Chrome 133 (no camera question, every map file pickable),
- * and for the crew app's web view it is reasoned from Capacitor's source
+ * The iPhone rule was verified in iOS Safari; the Android browser rule on an
+ * Android 16 emulator in Chrome 133 (no camera question, every map file
+ * pickable); the crew app on Android keeps no accept, from Capacitor's source
  * (docs/avenza-layers.md, "File pickers on phones"). User-agent strings are
  * the ones those browsers and web views really send.
  */
@@ -64,14 +64,26 @@ describe('importAccept', () => {
     expect(importAccept({ userAgent: UA.ipadCapacitorDesktop, maxTouchPoints: 5 })).toBe(IOS)
   })
 
-  it('on Android (browser and Capacitor web view): broad types, then the extensions', () => {
-    for (const ua of [UA.androidChrome, UA.androidWebView, UA.androidTablet, UA.androidFirefox, UA.samsungInternet]) {
+  it('in an Android browser: broad types, then the extensions', () => {
+    for (const ua of [UA.androidChrome, UA.androidTablet, UA.androidFirefox, UA.samsungInternet]) {
       expect(importAccept({ userAgent: ua, maxTouchPoints: 5 }), ua).toBe(`application/*,text/*,${IMPORT_EXTENSIONS}`)
+      expect(importAccept({ userAgent: ua, maxTouchPoints: 5, embedded: false }), ua).toBe(`application/*,text/*,${IMPORT_EXTENSIONS}`)
     }
   })
 
-  describe('Android: the picker opens without asking for the camera, and every map file can be picked', () => {
-    const accept = importAccept({ userAgent: UA.androidChrome, maxTouchPoints: 5 }).split(',')
+  it('in the crew app on Android: no accept, as before, so its strict type filter greys out nothing', () => {
+    // Its web view asks for the camera only for an input with `capture`; this one has none.
+    expect(importAccept({ userAgent: UA.androidWebView, maxTouchPoints: 5, embedded: true })).toBeUndefined()
+    expect(importAccept({ userAgent: UA.androidChrome, maxTouchPoints: 5, embedded: true })).toBeUndefined()
+  })
+
+  it('in the crew app on iPhone and iPad: the same as Safari', () => {
+    expect(importAccept({ userAgent: UA.iphoneCapacitor, maxTouchPoints: 5, embedded: true })).toBe(IOS)
+    expect(importAccept({ userAgent: UA.ipadCapacitorDesktop, maxTouchPoints: 5, embedded: true })).toBe(IOS)
+  })
+
+  describe('Android browsers: the picker opens without asking for the camera, and every map file can be picked', () => {
+    const accept = importAccept({ userAgent: UA.androidChrome, maxTouchPoints: 5 })!.split(',')
     const types = accept.filter((t) => t.includes('/'))
 
     it('names no picture, sound or video type, so Chrome does not ask for the camera first', () => {
