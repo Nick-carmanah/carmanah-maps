@@ -590,8 +590,9 @@ export default function MapView({
     // Which of the things under it, or a finger's width from it, opens is
     // tap-target.ts's call: right under the finger, the person's own pin, a
     // built-in pin or crew mark, a fire's point, heat, their lines and areas,
-    // a crew track, a live fire; beside it, heat, then a pin, then the
-    // nearest line (theirs or a crew-mate's track), looked for by tap-near.ts.
+    // a crew track, a live fire; beside it, heat, then (on the flat map) a
+    // pin, then the nearest line (theirs or a crew-mate's track), looked for
+    // by tap-near.ts.
     map.on('click', (e) => {
       if (measureModeRef.current) {
         setMeasurePoints((prev) => [...prev, [e.lngLat.lng, e.lngLat.lat]])

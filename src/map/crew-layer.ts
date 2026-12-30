@@ -32,9 +32,9 @@ export const CREW_START_MIN_ZOOM = CREW_LABEL_MIN_ZOOM
  * Bottom to top. `crew-hit` is a wide, unseen line under the rest: a finger in
  * a glove near a track still opens it, while a finger on the drawn line finds
  * the line first, and a heat mark or a pin beside the finger wins over the
- * band alone (tap-target.ts). The track itself is measured from the finger
- * too, so of it and one of the person's lines beside the finger the nearer
- * opens.
+ * band alone (tap-target.ts). On the flat map the track itself is measured
+ * from the finger too, so of it and one of the person's lines beside the
+ * finger the nearer opens.
  */
 export const CREW_LAYERS = ['crew-hit', 'crew-casing', 'crew-line-0', 'crew-line-1', 'crew-line-2', 'crew-start', 'crew-label'] as const
 /** The lowest layer of the person's own data (MapView): the Crew layer goes just under it. */

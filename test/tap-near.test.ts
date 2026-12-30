@@ -3,19 +3,17 @@
  * stand-in map: which layers it asks the map for and how far round the
  * finger, that hidden layers are not asked, that a pin counts from its drawn
  * edge (the stand-in gives pins their drawn size, as the map's hit boxes
- * do), that only the ground near the finger is put on the screen (a long
- * track in 3D costs no more than a short one, and never more than a set
- * number of places), that a place behind the camera is not measured where
- * the map would draw it (mirrored), that with 3D terrain lines are measured
- * where they are draped, at their height, and, with pickTap (tap-target.ts),
- * what a tap then opens.
+ * do), that with 3D terrain on only heat is looked for (a line hidden behind
+ * a ridge beside the finger never opens), that a place behind the camera on
+ * a tilted flat map is not measured where the map would draw it (mirrored),
+ * and, with pickTap (tap-target.ts), what a tap then opens.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Map as MlMap } from 'maplibre-gl'
 import type { Geometry, Position } from 'geojson'
-import { GROUND_AROUND_PX, MOST_PLACES_PER_TAP, nearTap } from '../src/map/tap-near'
+import { nearTap } from '../src/map/tap-near'
 import { LINE_REACH_PX, PIN_REACH_PX, pickTap, type TapHit } from '../src/map/tap-target'
 import { HEAT_TAP_LAYERS, HEAT_TAP_SLOP_PX } from '../src/map/heat-layers'
 import { CREW_LAYERS, CREW_MARK_LAYERS } from '../src/map/crew-layer'
@@ -38,24 +36,20 @@ const lon0 = -120.5
 const lat0 = 50.5
 /** 1e-5° is a pixel: x east, y down the screen. */
 const flat = ({ lng, lat }: LngLat): Px => ({ x: (lng - lon0) * 1e5, y: (lat0 - lat) * 1e5 })
-const flatBack = ({ x, y }: Px): LngLat => ({ lng: lon0 + x / 1e5, lat: lat0 - y / 1e5 })
 const lngLatAt = (x: number, y: number): Position => [lon0 + x / 1e5, lat0 - y / 1e5]
 
 class StandIn {
   asked: { layers: string[]; box: Box }[] = []
   hidden = new Set<string>()
   terrain: object | null = null
-  /** The map's own screen-to-ground answer; none (above the horizon, or a stand-in without one) gives NaN. */
-  ground: ((p: Px) => LngLat) | null = flatBack
-  /** How many times the map was asked where a place is, and how high. */
-  calls = { project: 0, elevation: 0 }
+  /** How many times the map was asked where a place is on the screen. */
+  projected = 0
   constructor(
     public layers: string[],
     public features: Feature[],
     public place: (ll: LngLat) => Px = flat,
     /** Clip-space depth, as MapLibre gives it: within -1 to 1 in front of the camera, over 1 behind it. */
-    public depth: (ll: LngLat, elevation: number) => number = () => 0.97,
-    public height: (ll: LngLat) => number = () => 0,
+    public depth: ((ll: LngLat, elevation: number) => number) | null = () => 0.97,
   ) {}
   getLayer(id: string) {
     return this.layers.includes(id) ? { id } : undefined
@@ -69,17 +63,12 @@ class StandIn {
   getTerrain() {
     return this.terrain
   }
-  queryTerrainElevation(ll: LngLat) {
-    this.calls.elevation++
-    return this.terrain ? this.height(ll) : null
+  get transform() {
+    return this.depth ? { lngLatToCameraDepth: (ll: LngLat, elevation: number) => this.depth!(ll, elevation) } : {}
   }
-  transform = { lngLatToCameraDepth: (ll: LngLat, elevation: number) => this.depth(ll, elevation) }
   project(ll: LngLat) {
-    this.calls.project++
+    this.projected++
     return this.place(ll)
-  }
-  unproject([x, y]: [number, number]) {
-    return this.ground ? this.ground({ x, y }) : { lng: NaN, lat: NaN }
   }
   queryRenderedFeatures(box: Box, { layers }: { layers: string[] }) {
     this.asked.push({ layers, box })
@@ -88,7 +77,7 @@ class StandIn {
     return this.features.filter((f) => {
       if (!layers.includes(f.layer.id)) return false
       if (f.geometry.type !== 'Point') return true // lines: the box is wider than any is measured to
-      // A pin: found when its drawn mark (its hit box) touches the box, as on the map.
+      // A pin or heat mark: found when its drawn mark (its hit box) touches the box, as on the map.
       const [lng, lat] = f.geometry.coordinates
       const p = this.place({ lng: lng!, lat: lat! })
       const r = f.size ?? 0
@@ -113,6 +102,7 @@ const pinAt = (layerId: string, name: string, x: number, y: number, size: number
   properties: { id: name },
   size,
 })
+const heatAt = (name: string, x: number, y: number): Feature => ({ ...pinAt('heat-pt', name, x, y, 2), properties: { i: 0 } })
 
 /** What a tap at `finger` opens with nothing a finger aims at right under it, as MapView takes a tap. */
 const opens = (map: StandIn, finger: Px, exact: Feature[] = [], heatOnly = false) =>
@@ -124,7 +114,7 @@ const TRACK = lineAt('uf-line', 'track', [[-400, 100], [400, 100]])
 const FINGER = { x: 200, y: 105 }
 
 describe('what nearTap asks the map for', () => {
-  it('heat in a square 14 px each way, pins in 8 (grown round their drawn marks), the person’s lines and crew tracks in 22; never names', () => {
+  it('on the flat map: heat in a square 14 px each way, pins in 8 (grown round their drawn marks), the person’s lines and crew tracks in 22; never names', () => {
     const map = new StandIn(ALL_LAYERS, [TRACK])
     nearTap(asMap(map), FINGER)
     const box = (s: number): Box => [[FINGER.x - s, FINGER.y - s], [FINGER.x + s, FINGER.y + s]]
@@ -158,7 +148,34 @@ describe('what nearTap asks the map for', () => {
   })
 })
 
-describe('a pin beside a track: from its drawn edge, 8 px', () => {
+describe('with 3D terrain on: only heat beside the finger, as before (a tap opens what it is right on)', () => {
+  /**
+   * A ridge between the camera and a track: the track, 6 km off behind it,
+   * lies on the screen 4 px beside the finger, which is on the bare rock of
+   * the ridge, 5 km off. The map draws the ridge over the track there.
+   */
+  const HIDDEN = lineAt('uf-line', 'hidden track', [[-400, 101], [400, 101]])
+  const onTheRidge = { x: 0, y: 105 }
+
+  it('a track hidden behind a ridge beside the finger never opens, and the map is asked nothing about lines or pins', () => {
+    const flatMap = new StandIn(ALL_LAYERS, [HIDDEN])
+    expect(opens(flatMap, onTheRidge)).toBe('hidden track') // the same lines on the flat map: in reach
+    const ridge = new StandIn(ALL_LAYERS, [HIDDEN, pinAt('uf-sym', 'pin', 12, 105, 22)])
+    ridge.terrain = { source: 'terrain' }
+    expect(opens(ridge, onTheRidge)).toBeUndefined()
+    expect(ridge.asked.map((a) => a.layers)).toEqual([[...HEAT_TAP_LAYERS]])
+    expect(ridge.projected).toBe(0)
+  })
+
+  it('a line or pin right under the finger still opens (the map’s own hit), and heat beside it as before', () => {
+    const map = new StandIn(ALL_LAYERS, [TRACK, heatAt('heat', 8, 103)])
+    map.terrain = { source: 'terrain' }
+    expect(opens(map, { x: 0, y: 100 }, [TRACK])).toBe('track')
+    expect(opens(map, { x: 0, y: 104 })).toBe('heat')
+  })
+})
+
+describe('a pin beside a track (flat map): from its drawn edge, 8 px', () => {
   /** On the track, the finger 4 px from its middle (2.5 px past its drawn edge), `dx` px along it from the pin’s middle. */
   const tapBeside = (layerId: string, size: number, dx: number) =>
     opens(new StandIn(ALL_LAYERS, [TRACK, pinAt(layerId, 'pin', 0, 100, size)]), { x: dx, y: 104 })
@@ -197,67 +214,41 @@ describe('a pin beside a track: from its drawn edge, 8 px', () => {
   })
 })
 
-describe('only what is near is put on the screen', () => {
-  /** A long day's track: 5,000 fixes, 8 m apart, 40 km: at zoom 14 (3 m a pixel), 2.6 px apart over 13,000 px, wandering. */
-  const LONG_DAY = lineAt(
-    'uf-line',
-    'long day',
-    Array.from({ length: 5000 }, (_, i) => [i * 2.6 - 6500, 100 + 30 * Math.sin(i / 50) + ((i * 7919) % 5) - 2] as [number, number]),
-  )
-  /** About 13 px off the track. */
-  const along = (x: number) => {
-    const i = Math.round((x + 6500) / 2.6)
-    return { x, y: 100 + 30 * Math.sin(i / 50) + 15 }
-  }
-
-  it('in 3D, a tap 13 px off a 5,000-fix track asks the map about a few dozen places, not thousands, and opens it', () => {
-    const map = new StandIn(ALL_LAYERS, [LONG_DAY])
-    map.terrain = { source: 'terrain' }
-    expect(opens(map, along(0))).toBe('long day')
-    expect(map.calls.project).toBeLessThan(60)
-    expect(map.calls.elevation).toBeLessThan(60)
-    // The same flat.
-    const flatMap = new StandIn(ALL_LAYERS, [LONG_DAY])
-    expect(opens(flatMap, along(1000))).toBe('long day')
-    expect(flatMap.calls.project).toBeLessThan(60)
+describe('everything near is measured, nearest wins', () => {
+  it('a dense heat front: of 160 marks beside the finger, the nearest, listed last; on the flat map and in 3D', () => {
+    // Each at its own place, 9 to 15 px away, all within the 14 px square.
+    const marks = Array.from({ length: 160 }, (_, i) => heatAt(`mark ${i}`, 5 + (i % 16) * 0.5, -12 + Math.floor(i / 16) * 0.5))
+    const front = [...marks, heatAt('nearest', 3, 4)]
+    expect(opens(new StandIn(ALL_LAYERS, front), { x: 0, y: 0 })).toBe('nearest')
+    const draped = new StandIn(ALL_LAYERS, front)
+    draped.terrain = { source: 'terrain' }
+    expect(opens(draped, { x: 0, y: 0 })).toBe('nearest')
   })
 
-  it('a tangled track (more corners near the finger than the limit allows) and a short line beside it: the nearer, the tangle', () => {
-    // A jittery track 1.5 px past the finger's drawn edge… : 3,000 corners within 40 px, back and forth.
+  it('a long day’s track (5,000 fixes): every corner the map found near is put on the screen once, and it opens', () => {
+    const longDay = lineAt(
+      'uf-line',
+      'long day',
+      Array.from({ length: 5000 }, (_, i) => [i * 2.6 - 6500, 100 + 30 * Math.sin(i / 50)] as [number, number]),
+    )
+    const map = new StandIn(ALL_LAYERS, [longDay])
+    const i = 2500
+    expect(opens(map, { x: i * 2.6 - 6500, y: 100 + 30 * Math.sin(i / 50) + 15 })).toBe('long day')
+    expect(map.projected).toBe(5000)
+  })
+
+  it('a tangled track and a short line beside it: the nearer, the tangle', () => {
     const tangle = lineAt(
       'uf-line',
       'tangle',
       Array.from({ length: 3000 }, (_, i) => [((i * 37) % 80) - 40, 100 + ((i * 13) % 9) * 4] as [number, number]),
     )
     const short = lineAt('uf-line', 'short', [[-30, 89], [30, 89]])
-    const finger = { x: 0, y: 97 }
-    const map = new StandIn(ALL_LAYERS, [short, tangle])
-    map.terrain = { source: 'terrain' }
-    expect(opens(map, finger)).toBe('tangle')
-    // The limit may run out here, but only after the nearest pieces are measured.
-    expect(map.calls.project).toBeLessThanOrEqual(MOST_PLACES_PER_TAP)
-  })
-
-  it('looks at the ground GROUND_AROUND_PX round the finger, an eighth wider again', () => {
-    expect(GROUND_AROUND_PX).toBeGreaterThanOrEqual(LINE_REACH_PX + 4 + 11) // reach, half a wide line, the map’s 3D error seen
-    // A line within reach of the finger but whose ground the map puts 12 px off where it is drawn (3D) still opens.
-    const map = new StandIn(ALL_LAYERS, [TRACK])
-    map.ground = ({ x, y }) => flatBack({ x, y: y - 12 })
-    expect(opens(map, { x: 0, y: 120 })).toBe('track')
-  })
-
-  it('never more than MOST_PLACES_PER_TAP places a tap, even with no ground to go by (above the horizon)', () => {
-    const map = new StandIn(ALL_LAYERS, [LONG_DAY])
-    map.terrain = { source: 'terrain' }
-    map.ground = null
-    nearTap(asMap(map), along(0))
-    expect(MOST_PLACES_PER_TAP).toBeLessThanOrEqual(150)
-    expect(map.calls.project).toBeLessThanOrEqual(MOST_PLACES_PER_TAP)
-    expect(map.calls.elevation).toBeLessThanOrEqual(MOST_PLACES_PER_TAP)
+    expect(opens(new StandIn(ALL_LAYERS, [short, tangle]), { x: 0, y: 97 })).toBe('tangle')
   })
 })
 
-describe('measured where the map draws it', () => {
+describe('a tilted flat map: measured where the map draws it', () => {
   it('a corner behind the camera, which the map would draw mirrored under the finger, is not measured there', () => {
     // Camera looking north: south of the screen's foot (y > 300) is behind it. The map would put those places mirrored, up the screen.
     const behind = (ll: LngLat) => flat(ll).y > 300
@@ -268,48 +259,20 @@ describe('measured where the map draws it', () => {
     // From far to the side, in view, to well behind the camera: mirrored, its far end lands on the finger.
     const long = lineAt('uf-line', 'long', [[-300, 0], [200, 705]])
     const finger = { x: 200, y: -105 }
-    // With no ground to go by and nothing known to be behind the camera, it would open: measured mirrored.
-    const wrong = new StandIn(ALL_LAYERS, [long], mirrored)
-    wrong.ground = null
-    expect(opens(wrong, finger)).toBe('long')
+    // Nothing known to be behind the camera: it would open, measured mirrored.
+    expect(opens(new StandIn(ALL_LAYERS, [long], mirrored), finger)).toBe('long')
     const guarded = new StandIn(ALL_LAYERS, [long], mirrored, (ll) => (behind(ll) ? 1.004 : 0.97))
-    guarded.ground = null
     expect(opens(guarded, finger)).toBeUndefined()
     // Beside the part in front of the camera, it still opens.
     expect(opens(guarded, { x: -300 + 10, y: 0 })).toBe('long')
   })
 
-  it('in 3D, whether a place is behind the camera is worked out at its height on the terrain', () => {
-    // A ridge in front of a low camera: at its height, 600 m, it is in front; at sea level, it would count as behind.
-    const ridge = new StandIn(ALL_LAYERS, [TRACK], flat, (_ll, elevation) => (elevation >= 500 ? 0.97 : 1.004), () => 600)
-    ridge.terrain = { source: 'terrain' }
-    expect(opens(ridge, FINGER)).toBe('track')
-    expect(ridge.calls.elevation).toBeGreaterThan(0)
-  })
-
-  it('with 3D terrain on, a line across a valley opens beside where it is draped, not beside the straight chord', () => {
-    // The two rims at y = 0; the valley floor, where the map drapes the line's middle, 100 px lower.
-    const bump = (x: number) => 400 * (x / 400) * (1 - x / 400)
-    const valley = (ll: LngLat) => {
-      const p = flat(ll)
-      return { x: p.x, y: p.y + (p.x >= 0 && p.x <= 400 ? bump(p.x) : 0) }
-    }
-    const valleyGround = ({ x, y }: Px) => flatBack({ x, y: y - (x >= 0 && x <= 400 ? bump(x) : 0) })
-    const crossing = lineAt('uf-line', 'crossing', [[0, 0], [400, 0]])
-    const onTheFloor = { x: 200, y: 100 }
-    const draped = new StandIn(ALL_LAYERS, [crossing], valley)
-    draped.ground = valleyGround
-    draped.terrain = { source: 'terrain' }
-    expect(opens(draped, onTheFloor)).toBe('crossing')
-    // The whole piece at once (no ground to cut it to): in DRAPE_STEP_PX pieces, the floor is on it…
-    const whole = new StandIn(ALL_LAYERS, [crossing], valley)
-    whole.ground = null
-    whole.terrain = { source: 'terrain' }
-    expect(opens(whole, onTheFloor)).toBe('crossing')
-    // …measured as one straight chord (as without terrain), the floor is 100 px off it.
-    const chord = new StandIn(ALL_LAYERS, [crossing], valley)
-    chord.ground = null
-    expect(opens(chord, onTheFloor)).toBeUndefined()
+  it('should the installed MapLibre lose the camera depth: only heat, nothing measured where it may land mirrored', () => {
+    const map = new StandIn(ALL_LAYERS, [TRACK, heatAt('heat', 200, 112)], flat, null)
+    expect(opens(map, FINGER)).toBe('heat')
+    const noHeat = new StandIn(ALL_LAYERS, [TRACK], flat, null)
+    expect(opens(noHeat, FINGER)).toBeUndefined()
+    expect(noHeat.asked.map((a) => a.layers)).toEqual([[...HEAT_TAP_LAYERS]])
   })
 })
 
@@ -328,9 +291,5 @@ describe('the installed MapLibre: what nearTap reads beyond its documented API (
 
   it('map.project divides by w with no check, so a place behind the camera lands mirrored (why the depth is checked first)', () => {
     expect(js).toMatch(/coordinatePoint\(coord, elevation = 0, pixelMatrix = this\._pixelMatrix\) \{[\s\S]{0,200}return new [\w.]*Point\(p\[0\] \/ p\[3\], p\[1\] \/ p\[3\]\);/)
-  })
-
-  it('with terrain, each elevation (and so each map.project) works out the view’s whole tile list again: why few places are asked about', () => {
-    expect(js).toMatch(/getElevationForLngLat\(lnglat, transform\) \{\s*const terrainCoveringTiles = coveringTiles\(transform/)
   })
 })

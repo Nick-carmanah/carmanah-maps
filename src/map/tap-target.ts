@@ -34,7 +34,10 @@ import { CREW_TRACK_WIDTH } from './crew-layer'
  * tap-near.ts) for:
  *
  *  - heat marks (3 to 6 px across zoomed out, or a square up close) in a
- *    square 14 px each way (HEAT_TAP_SLOP_PX),
+ *    square 14 px each way (HEAT_TAP_SLOP_PX), always, as before;
+ *
+ * and on the flat map (3D terrain off), as the finger sees them there:
+ *
  *  - pins whose drawn mark comes within PIN_REACH_PX (8 px) of the finger:
  *    the map's own hit box for each (as for a tap right on it), grown 8 px
  *    each way, so measured from the pin's drawn edge, not its middle (a
@@ -84,17 +87,23 @@ import { CREW_TRACK_WIDTH } from './crew-layer'
  *
  * When nothing is near, what is under the finger opens (an area's inside, a
  * fire, a crew track), else nothing. Measuring and dropping a pin take the
- * tap before any of this (MapView). While a route is being planned the tap
- * adds a route point (useNavTools) and only heat is looked for beside the
- * finger, as before lines and pins had a reach, so a fire's popup opens only
- * from right on its point.
+ * tap before any of this (MapView).
  *
- * Only what is near is measured: MapView puts on the screen only the parts
- * of lines whose ground lies under the finger's neighbourhood (`region`),
- * nearest first (`guess`), stopping once the rest is clearly further, and at
- * most a set number of places a tap (tap-near.ts), so a long track in 3D
- * costs no more than a short one and the limit only ever leaves out the far
- * pieces.
+ * Only heat is looked for beside the finger, as before lines and pins had a
+ * reach, so a tap opens what is right under the finger or a heat mark beside
+ * it:
+ *
+ *  - with 3D terrain on. The map drapes lines over the hills, and a line
+ *    behind a ridge can lie beside the finger on the screen though the ridge
+ *    hides it; telling a hidden line from a seen one needs more than the map
+ *    says for certain, so in 3D only what the finger is right on opens (with
+ *    heat beside it), never something hidden or further;
+ *  - while a route is being planned: the tap adds a route point
+ *    (useNavTools), and a fire's popup opens only from right on its point.
+ *
+ * Every line and pin found round the finger is measured, each corner put on
+ * the screen once (on the flat map that is cheap: a few milliseconds for a
+ * 100,000-point track); of everything near, the nearest of each kind wins.
  */
 
 /** 1 to 7 as above; null for a layer a tap doesn't open. */
@@ -241,92 +250,25 @@ type Px = { x: number; y: number }
  */
 export type Project = (position: Position) => Px | null
 
-/** With 3D terrain on, lines are draped over the ground: measure them in pieces this long on the screen. */
-export const DRAPE_STEP_PX = 16
-const MOST_PIECES = 128
-
-/** A box on the ground, in degrees: the finger's neighbourhood (MapView unprojects it). */
-export interface GroundBox {
-  west: number
-  south: number
-  east: number
-  north: number
-}
-
-/**
- * How nearPx and measureNear measure: with 3D terrain on, in pieces this
- * long (`drapeStepPx`); only what lies on the ground within `region` (the
- * finger's neighbourhood), cutting each piece of a line to it before the map
- * is asked where anything is, so a 40 km track costs no more than a short
- * one; and, given `guess` (a cheap guess at where a place is on the screen,
- * asking the map nothing), nearest first, stopping once what is left is
- * clearly further than what is already found (GUESS_SLACK_PX), so a limit on
- * how many places the map is asked about only ever leaves out the far ones.
- */
-export interface NearPxOptions {
-  drapeStepPx?: number
-  region?: GroundBox
-  guess?: (position: Position) => Px
-}
-
-/**
- * How far off `guess` may be (with 3D terrain the map's screen-to-ground
- * answer was seen 11 px off; GROUND_AROUND_PX allows 18): a piece guessed
- * further than this past the nearest found can't be nearer, and is not
- * measured.
- */
-export const GUESS_SLACK_PX = 20
-
 /**
  * How far a hit found near the finger is from it, in screen pixels: to the
  * middle of a point (a heat mark, a pin), to the nearest side of a polygon
  * (a heat square beside the finger), and for a line to its drawn edge (half
  * its width in from its middle: the person's own at the width the map draws
  * it, a crew-mate's at its casing). An area's edge is its outline, holes
- * included, whether the finger is inside or out.
- *
- * `drapeStepPx` (with 3D terrain on): the map drapes a line over the ground,
- * so a straight line between two corners can be drawn far from the chord
- * between them on the screen (across a valley). Each piece longer than this
- * is cut into shorter ones, each corner placed by the map, as it draws them.
- * A piece running behind the camera is measured only as far as the camera.
+ * included, whether the finger is inside or out. A piece of a line running
+ * behind the camera (a tilted map, up close) is measured only as far as the
+ * camera; one wholly behind it, not at all.
  */
-export function nearPx(hit: TapHit, point: Px, project: Project, options: NearPxOptions = {}): number {
-  return measureNear([hit], point, project, options)[0]!.px
-}
-
-/** A straight piece of a line (or a lone corner), cut to the region, with its guessed distance. */
-type Piece = { of: number; from: Position; to: Position; guessed: number }
-
-/**
- * nearPx for all the hits at once: points measured each, the pieces of all
- * the lines together, nearest guessed first (see NearPxOptions).
- */
-export function measureNear<T extends TapHit>(hits: readonly T[], point: Px, project: Project, options: NearPxOptions = {}): NearHit<T>[] {
-  const m: Measure = { point, project, step: options.drapeStepPx, region: options.region }
-  const raw = hits.map(() => Infinity)
-  const pieces: Piece[] = []
-  hits.forEach((hit, of) => {
-    const geometry = hit.geometry
-    if (!geometry || !('coordinates' in geometry || 'geometries' in geometry)) return
-    for (const part of partsOf(geometry as Geometry)) {
-      if (part.kind === 'place') raw[of] = Math.min(raw[of]!, pxToPlace(m, part.at))
-      else piecesOf(m, part.path, part.ring, of, pieces)
-    }
-  })
-  const guess = options.guess
-  if (guess) {
-    for (const piece of pieces) piece.guessed = pxToSegment(point, guess(piece.from), guess(piece.to))
-    pieces.sort((a, b) => a.guessed - b.guessed)
-  }
+export function nearPx(hit: TapHit, point: Px, project: Project): number {
+  const geometry = hit.geometry
+  if (!geometry || !('coordinates' in geometry || 'geometries' in geometry)) return Infinity
+  const m: Measure = { point, project }
   let best = Infinity
-  for (const piece of pieces) {
-    if (guess && piece.guessed > best + GUESS_SLACK_PX) break
-    const px = pxToPiece(m, piece.from, piece.to, project(piece.from), project(piece.to))
-    raw[piece.of] = Math.min(raw[piece.of]!, px)
-    best = Math.min(best, px)
+  for (const part of partsOf(geometry as Geometry)) {
+    best = Math.min(best, part.kind === 'place' ? pxToPlace(m, part.at) : pxToPath(m, part.path, part.ring))
   }
-  return hits.map((hit, of) => ({ hit, px: Math.max(0, raw[of]! - drawnHalfWidth(hit)) }))
+  return Math.max(0, best - drawnHalfWidth(hit))
 }
 
 function drawnHalfWidth(hit: TapHit): number {
@@ -336,7 +278,7 @@ function drawnHalfWidth(hit: TapHit): number {
   return (Number.isFinite(width) && width > 0 ? width : DEFAULT_LINE_WIDTH) / 2
 }
 
-type Measure = { point: Px; project: Project; step: number | undefined; region: GroundBox | undefined }
+type Measure = { point: Px; project: Project }
 
 type Part = { kind: 'place'; at: Position } | { kind: 'path'; path: readonly Position[]; ring: boolean }
 
@@ -366,27 +308,6 @@ function* partsOf(geometry: Geometry): Generator<Part> {
   }
 }
 
-/**
- * A line's straight pieces (a ring's also back from its last corner to its
- * first), each cut to the ground region, without asking the map anything.
- */
-function piecesOf(m: Measure, positions: readonly Position[], ring: boolean, of: number, into: Piece[]): void {
-  const n = positions.length
-  if (!n) return
-  if (n === 1) {
-    if (inRegion(m.region, positions[0]!)) into.push({ of, from: positions[0]!, to: positions[0]!, guessed: 0 })
-    return
-  }
-  const last = ring ? n : n - 1
-  for (let i = 1; i <= last; i++) {
-    const a = positions[i - 1]!
-    const b = i === n ? positions[0]! : positions[i]!
-    const span = m.region ? cutTo(m.region, a, b) : ([0, 1] as const)
-    if (!span) continue
-    into.push({ of, from: span[0] > 0 ? along(a, b, span[0]) : a, to: span[1] < 1 ? along(a, b, span[1]) : b, guessed: 0 })
-  }
-}
-
 const pxBetween = (p: Px, q: Px) => Math.hypot(p.x - q.x, p.y - q.y)
 
 function pxToPlace(m: Measure, position: Position): number {
@@ -394,42 +315,26 @@ function pxToPlace(m: Measure, position: Position): number {
   return at ? pxBetween(m.point, at) : Infinity
 }
 
-export const mercatorY = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360))
-
-function inRegion(region: GroundBox | undefined, [lon, lat]: Position): boolean {
-  return !region || (lon! >= region.west && lon! <= region.east && lat! >= region.south && lat! <= region.north)
-}
-
-/** The part of a straight piece (as the map draws it, straight in Web Mercator) within the region: from and to, 0 to 1; null if none. */
-function cutTo(region: GroundBox, a: Position, b: Position): readonly [number, number] | null {
-  const ax = a[0]!
-  const ay = mercatorY(a[1]!)
-  const dx = b[0]! - ax
-  const dy = mercatorY(b[1]!) - ay
-  let t0 = 0
-  let t1 = 1
-  const sides: [number, number][] = [
-    [-dx, ax - region.west],
-    [dx, region.east - ax],
-    [-dy, ay - mercatorY(region.south)],
-    [dy, mercatorY(region.north) - ay],
-  ]
-  for (const [p, q] of sides) {
-    if (p === 0) {
-      if (q < 0) return null
-      continue
-    }
-    const t = q / p
-    if (p < 0) {
-      if (t > t1) return null
-      if (t > t0) t0 = t
-    } else {
-      if (t < t0) return null
-      if (t < t1) t1 = t
-    }
+/** To the nearest piece of a line on screen; a ring also back from its last point to its first. Each corner is put on the screen once. */
+function pxToPath(m: Measure, positions: readonly Position[], ring: boolean): number {
+  const n = positions.length
+  if (!n) return Infinity
+  let a = positions[0]!
+  let pa = m.project(a)
+  if (n === 1) return pa ? pxBetween(m.point, pa) : Infinity
+  let best = Infinity
+  const last = ring ? n : n - 1
+  for (let i = 1; i <= last; i++) {
+    const b = i === n ? positions[0]! : positions[i]!
+    const pb = m.project(b)
+    best = Math.min(best, pxToPiece(m, a, b, pa, pb))
+    a = b
+    pa = pb
   }
-  return [t0, t1]
+  return best
 }
+
+const mercatorY = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360))
 
 /** The place `t` of the way from `a` to `b` along a straight piece as the map draws it (straight in Web Mercator). */
 function along(a: Position, b: Position, t: number): Position {
@@ -440,33 +345,18 @@ function along(a: Position, b: Position, t: number): Position {
 }
 
 function pxToPiece(m: Measure, a: Position, b: Position, pa: Px | null, pb: Px | null): number {
+  if (pa && pb) return pxToSegment(m.point, pa, pb)
   if (!pa && !pb) return Infinity // wholly behind the camera
-  if (!pa || !pb) {
-    // Part behind the camera: measure only the part in front, up to where it goes behind.
-    let front = pa ? a : b
-    let back = pa ? b : a
-    for (let i = 0; i < 24; i++) {
-      const mid = along(front, back, 0.5)
-      if (m.project(mid)) front = mid
-      else back = mid
-    }
-    const seen = pa ? a : b
-    const edge = m.project(front)
-    return edge ? pxToPiece(m, seen, front, pa ?? pb, edge) : Infinity
+  // Part behind the camera: measure only the part in front, up to where it goes behind.
+  let front = pa ? a : b
+  let back = pa ? b : a
+  for (let i = 0; i < 24; i++) {
+    const mid = along(front, back, 0.5)
+    if (m.project(mid)) front = mid
+    else back = mid
   }
-  const length = pxBetween(pa, pb)
-  if (!m.step || length <= m.step) return pxToSegment(m.point, pa, pb)
-  // Draped over terrain: in pieces, each corner placed by the map.
-  const pieces = Math.min(MOST_PIECES, Math.ceil(length / m.step))
-  let best = Infinity
-  let from = pa
-  for (let i = 1; i <= pieces; i++) {
-    const to = i === pieces ? pb : m.project(along(a, b, i / pieces))
-    if (!to) continue
-    best = Math.min(best, pxToSegment(m.point, from, to))
-    from = to
-  }
-  return best
+  const edge = m.project(front)
+  return edge ? pxToSegment(m.point, (pa ?? pb)!, edge) : Infinity
 }
 
 function pxToSegment(p: Px, a: Px, b: Px): number {

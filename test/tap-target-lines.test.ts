@@ -30,9 +30,6 @@ import { describe, expect, it } from 'vitest'
 import type { Geometry, Position } from 'geojson'
 import {
   CREW_TRACK_LAYER,
-  DRAPE_STEP_PX,
-  GUESS_SLACK_PX,
-  measureNear,
   isPinLayer,
   LINE_REACH_PX,
   nearPx,
@@ -485,70 +482,11 @@ describe('how far: nearPx', () => {
   const lat0 = 50.5
   const flat = ([lon, lat]: Position) => ({ x: (lon! - lon0) * 1e5, y: (lat0 - lat!) * 1e5 })
 
-  it('with 3D terrain, where the line is drawn over the ground, not the straight chord between its corners', () => {
-    // A line straight across a valley: its two corners on the rims, its middle 100 px lower on the screen.
-    const valley: Project = (p) => {
-      const at = flat(p)
-      const across = at.x / 400 // 0 at one rim, 1 at the other
-      return { x: at.x, y: at.y + 400 * across * (1 - across) }
-    }
-    const crossing = line('crossing', [[lon0, lat0], [lon0 + 0.004, lat0]])
-    const onTheFloor = { x: 200, y: 100 } // where the map draws the line's middle
-    expect(DRAPE_STEP_PX).toBeLessThanOrEqual(16)
-    expect(nearPx(crossing, onTheFloor, valley)).toBeGreaterThan(90) // the chord: as if drawn straight
-    expect(nearPx(crossing, onTheFloor, valley, { drapeStepPx: DRAPE_STEP_PX })).toBeLessThan(2)
-    expect(pickTap<Hit>([], () => [{ hit: crossing, px: nearPx(crossing, onTheFloor, valley, { drapeStepPx: DRAPE_STEP_PX }) }])?.name).toBe('crossing')
-  })
-
-  it('with a ground region, only the part of a line on the ground near the finger is put on the screen', () => {
-    let asked = 0
-    const counting: Project = (p) => {
-      asked++
-      return flat(p)
-    }
-    // A 2,000-corner line along y = 100 (lat0 − 0.001), 10 px between corners: 20,000 px long.
-    const corners: Position[] = Array.from({ length: 2000 }, (_, i) => [lon0 + i * 0.0001, lat0 - 0.001])
-    const long = line('long', corners)
-    const finger = { x: 5000, y: 110 } // 10 px below it, half way along
-    const region = { west: lon0 + 0.0496, east: lon0 + 0.0504, south: lat0 - 0.0016, north: lat0 - 0.0004 }
-    expect(nearPx(long, finger, counting)).toBeCloseTo(10 - 1.5, 6)
-    expect(asked).toBeGreaterThan(2000)
-    asked = 0
-    expect(nearPx(long, finger, counting, { region })).toBeCloseTo(10 - 1.5, 6)
-    expect(asked).toBeLessThan(40)
-    // A piece crossing the region with both corners outside it is cut to it, not dropped.
-    const across = line('across', [[lon0, lat0 - 0.001], [lon0 + 0.2, lat0 - 0.001]])
-    expect(nearPx(across, finger, flat, { region })).toBeCloseTo(10 - 1.5, 6)
-    // Nothing of it on that ground: not measured at all, the map never asked.
-    asked = 0
-    const away = line('away', [[lon0, lat0 - 0.01], [lon0 + 0.2, lat0 - 0.01]])
-    expect(nearPx(away, finger, counting, { region })).toBe(Infinity)
-    expect(asked).toBe(0)
-  })
-
-  it('given a guess at where places are, the nearest pieces of all the lines first: a limit on places leaves out only the far ones', () => {
-    // A tangle of 1,500 corners 40 px or more off the finger, listed first, and a plain line 3 px off it, listed last.
-    const tangle = line('tangle', Array.from({ length: 1500 }, (_, i) => [lon0 + (i % 40) * 0.00005, lat0 - 0.0014 - (i % 7) * 0.00001] as Position))
-    const plain = line('plain', [[lon0, lat0 - 0.001 - 0.00003], [lon0 + 0.002, lat0 - 0.001 - 0.00003]])
-    const finger = { x: 100, y: 100 }
-    let granted = 0
-    /** The map, asked about at most 50 places. */
-    const limited: Project = (p) => (granted >= 50 ? null : (granted++, flat(p)))
-    // In the order found, the limit runs out in the tangle: the plain line is never measured.
-    const asFound = measureNear([tangle, plain], finger, limited)
-    expect(asFound[1]!.px).toBe(Infinity)
-    // Nearest guessed first: the plain line; the tangle, guessed more than GUESS_SLACK_PX further, not measured at all.
-    granted = 0
-    const nearestFirst = measureNear([tangle, plain], finger, limited, { guess: flat })
-    expect(nearestFirst[1]!.px).toBeCloseTo(3 - 1.5, 6)
-    expect(nearestFirst[0]!.px).toBe(Infinity)
-    expect(granted).toBe(2)
-    expect(pickTap<Hit>([], () => nearestFirst)?.name).toBe('plain')
-    // A guess off by less than the slack still finds the nearest: here 15 px off, the same way for every place.
-    granted = 0
-    const off = (p: Position) => ({ x: flat(p).x + 9, y: flat(p).y + 12 })
-    expect(measureNear([tangle, plain], finger, limited, { guess: off })[1]!.px).toBeCloseTo(3 - 1.5, 6)
-    expect(GUESS_SLACK_PX).toBeGreaterThanOrEqual(15)
+  it('of many heat marks beside the finger (a dense front), the nearest, wherever it is in the list', () => {
+    const marks = Array.from({ length: 160 }, (_, i) => heat(`mark ${i}`, 105 + (i % 16) * 0.5, 88 + Math.floor(i / 16) * 0.5))
+    marks.push(heat('nearest', 103, 104))
+    expect(tap({ x: 100, y: 100 }, [], marks)).toBe('nearest')
+    expect(tap({ x: 100, y: 100 }, [], [...marks].reverse())).toBe('nearest')
   })
 
   it('a piece running behind the camera is measured only up to the camera; one wholly behind it, not at all', () => {

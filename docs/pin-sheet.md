@@ -26,23 +26,27 @@ Tapping another feature while a sheet is open starts again with that
 feature's read view.
 
 A line or a recorded track opens from beside it too, not only from its few
-drawn pixels: a tap within 22 px of its drawn edge (a 44 px finger touching
-it) opens it. That counts for everything of your own drawn as a line,
-imported lines, tracks and areas' edges included, and for crew-mates' shared
-tracks. Something right under the finger still wins (a pin, a fire's point
-or its drawn perimeter, a heat mark, another line). Beside the finger, a
-heat mark comes first, then a pin whose drawn mark is within 8 px of the
-finger (yours, a built-in one, a crew-mate's mark, a danger tree among
-them, a fire's point), then the nearest line. So a danger tree marked on
-your track opens from up to about 28 px from its middle, a plain pin about
-16, before the track; further along, and right on the track's drawn line,
-the track. Of two lines beside the finger the nearer opens, yours on a tie.
-Inside one of your areas the area still opens, except beside a line nearer
-than the area's edge; another area's edge never takes a tap from inside one
-of yours. A double tap to zoom beside a line opens it on the first tap, as a
-double tap right on a pin or line always has. While planning a route, only
-heat is looked for beside the finger. The whole rule is at the top of
-`src/map/tap-target.ts`.
+drawn pixels: on the flat map, a tap within 22 px of its drawn edge (a 44 px
+finger touching it) opens it. That counts for everything of your own drawn
+as a line, imported lines, tracks and areas' edges included, and for
+crew-mates' shared tracks. Something right under the finger still wins (a
+pin, a fire's point or its drawn perimeter, a heat mark, another line).
+Beside the finger, a heat mark comes first, then a pin whose drawn mark is
+within 8 px of the finger (yours, a built-in one, a crew-mate's mark, a
+danger tree among them, a fire's point), then the nearest line. So a danger
+tree marked on your track opens from up to about 28 px from its middle, a
+plain pin about 16, before the track; further along, and right on the
+track's drawn line, the track. Of two lines beside the finger the nearer
+opens, yours on a tie. Inside one of your areas the area still opens,
+except beside a line nearer than the area's edge; another area's edge never
+takes a tap from inside one of yours.
+
+With 3D hills on, and while planning a route, a tap opens what it is right
+on, or a heat mark beside it, as before: in 3D a line behind a ridge can lie
+beside the finger on the screen though the ridge hides it, so only what the
+finger is on opens. A double tap to zoom beside a line opens it on the first
+tap, as a double tap right on a pin or line always has. The whole rule is
+at the top of `src/map/tap-target.ts`.
 
 ## The read view (`src/components/FeatureReadView.tsx`)
 

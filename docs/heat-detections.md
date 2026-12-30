@@ -62,11 +62,12 @@ nothing on it that saves.
   your own lines (a saved track included) or an area's drawn edge, one of your
   pins, a built-in pin, or a fire's point. Inside one of your areas or a
   fire's perimeter, where most heat lies, the mark beside the finger opens.
-  Pins and lines beside the finger count too (a pin whose drawn mark is
-  within 8 px, a line within 22 px of its drawn edge), but never before a
-  heat mark: with a mark and a pin or line both beside the finger, the mark
-  opens, as it did before they had a reach, inside one of your areas near
-  its edge too.
+  On the flat map, pins and lines beside the finger count too (a pin whose
+  drawn mark is within 8 px, a line within 22 px of its drawn edge), but
+  never before a heat mark: with a mark and a pin or line both beside the
+  finger, the mark opens, as it did before they had a reach, inside one of
+  your areas near its edge too. Of many marks beside the finger, the
+  nearest. With 3D hills on, only heat counts beside the finger, as before.
 - **A heat square can't be turned into a hotspot.** Nothing on the card
   saves a pin (Nick, 2026-12-29: in a front, a pin for every detection
   would bury the map, and a square's middle can be a couple of hundred
