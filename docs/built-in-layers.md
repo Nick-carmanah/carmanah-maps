@@ -205,7 +205,9 @@ time its layer is on, then kept in memory.
 - A tap opens, in this order: your own pin, a built-in pin, your line or
   area, a live fire. So a built-in pin opens when it lies inside one of your
   areas, under a line or inside a fire perimeter, and your own pin on the
-  same spot still wins (`src/map/tap-target.ts`).
+  same spot still wins (`src/map/tap-target.ts`). A tap a finger's width
+  beside one of your lines opens the line only when nothing like a pin is
+  right under the finger: a built-in pin there still opens.
 - Tapping a pin opens its details in the pin sheet's read view
   ([pin-sheet.md](pin-sheet.md)), with nothing that edits: name, coordinates
   and elevation, the whole note with its phone numbers as links that call,

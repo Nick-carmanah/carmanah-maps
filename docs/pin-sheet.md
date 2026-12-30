@@ -25,6 +25,14 @@ numbers, a pin on a remote icefield).
 Tapping another feature while a sheet is open starts again with that
 feature's read view.
 
+A line or a recorded track opens from beside it too, not only from its few
+drawn pixels: a tap within 22 px of its drawn edge (a 44 px finger touching
+it) opens it, unless the finger is right on something else that opens (a pin,
+a fire's point, a heat mark, another line). Of two lines beside the finger the
+nearer opens. Inside one of your areas the area still opens, except beside a
+line drawn inside it; another area's edge never takes a tap from inside one of
+yours. The whole rule is at the top of `src/map/tap-target.ts`.
+
 ## The read view (`src/components/FeatureReadView.tsx`)
 
 Top to bottom: the name with **Edit** and **Close**; coordinates (or length,

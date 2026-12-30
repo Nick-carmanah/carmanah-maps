@@ -39,7 +39,7 @@ import {
 } from './satellite-source'
 import { registerSatelliteProtocol } from './satellite-protocol'
 import { fillInMapWorkers } from '../lib/old-safari'
-import { pickTap, tapKind } from './tap-target'
+import { LINE_REACH_PX, nearPx, OWN_LINE_LAYER, pickTap, tapKind, type NearHit } from './tap-target'
 import type { HeatSet } from '../lib/heat/format'
 import { addHeatLayers, HEAT_TAP_LAYERS, HEAT_TAP_SLOP_PX, setHeatData, updateHeatSquares } from './heat-layers'
 import { registerPackProtocol } from '../lib/packs/protocol'
@@ -586,9 +586,11 @@ export default function MapView({
     })
 
     // Tap priority: measuring > dropping a pin > opening what's under the tap.
-    // Which of the things under it opens is tap-target.ts's call: the person's
-    // own pin, then a built-in layer's pin, then their lines and areas, then
-    // the info popup of a live fire.
+    // Which of the things under it, or a finger's width from it, opens is
+    // tap-target.ts's call: the person's own pin, then a built-in layer's pin,
+    // then their lines and areas, then the info popup of a live fire; a heat
+    // mark or one of their lines beside the finger when nothing a finger aims
+    // at is right under it.
     map.on('click', (e) => {
       if (measureModeRef.current) {
         setMeasurePoints((prev) => [...prev, [e.lngLat.lng, e.lngLat.lat]])
@@ -598,7 +600,7 @@ export default function MapView({
         onDropPinRef.current([e.lngLat.lng, e.lngLat.lat])
         return
       }
-      const rendered = pickTap(map.queryRenderedFeatures(e.point), () => heatNear(map, e.point))
+      const rendered = pickTap(map.queryRenderedFeatures(e.point), () => nearTap(map, e.point))
       if (!rendered) return
       const kind = tapKind(rendered.layer.id)
       if (kind === 'feature') {
@@ -1093,31 +1095,35 @@ function setEarlierEdge(map: MlMap, edge: { day: string; data: FeatureCollection
   }
 }
 
-/**
- * Heat detections near a tap, nearest first: their marks are small, and a
- * finger in a glove is not. Asked for only when nothing a finger aims at is
- * right under it: nothing, or only the inside of an area or a fire's
- * perimeter (pickTap in tap-target.ts).
- */
 type Hit = ReturnType<MlMap['queryRenderedFeatures']>[number]
 
-function heatNear(map: MlMap, point: { x: number; y: number }): Hit[] {
-  const layers = HEAT_TAP_LAYERS.filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none')
-  if (!layers.length) return []
-  const s = HEAT_TAP_SLOP_PX
-  const near = map.queryRenderedFeatures(
-    [
-      [point.x - s, point.y - s],
-      [point.x + s, point.y + s],
-    ],
-    { layers },
-  )
-  const away = (f: Hit) => {
-    if (f.geometry.type !== 'Point') return 0
-    const p = map.project(f.geometry.coordinates as [number, number])
-    return (p.x - point.x) ** 2 + (p.y - point.y) ** 2
+/**
+ * What is a finger's width from a tap, and how far: heat detections (their
+ * marks are small) within HEAT_TAP_SLOP_PX, and the person's own lines and
+ * their areas' edges (thin) within LINE_REACH_PX of the drawn line. Asked
+ * for only when nothing a finger aims at is right under it: nothing, or only
+ * the inside of an area, a fire's perimeter or the band around a crew track
+ * (pickTap in tap-target.ts, which also picks the nearest). Two small square
+ * queries on a tap, nothing drawn: no layer to hide, print or list, and
+ * nothing more for the map to do while it pans.
+ */
+function nearTap(map: MlMap, point: { x: number; y: number }): NearHit<Hit>[] {
+  const project = (position: Position) => map.project(position as [number, number])
+  const around = (layerIds: readonly string[], s: number): Hit[] => {
+    const layers = layerIds.filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none')
+    if (!layers.length) return []
+    return map.queryRenderedFeatures(
+      [
+        [point.x - s, point.y - s],
+        [point.x + s, point.y + s],
+      ],
+      { layers },
+    )
   }
-  return near.map((f) => ({ f, d: away(f) })).sort((a, b) => a.d - b.d).map(({ f }) => f)
+  return [...around(HEAT_TAP_LAYERS, HEAT_TAP_SLOP_PX), ...around([OWN_LINE_LAYER], LINE_REACH_PX)].map((hit) => ({
+    hit,
+    px: nearPx(hit, point, project),
+  }))
 }
 
 function setLiveFireData(map: MlMap, data: LiveFires | null) {

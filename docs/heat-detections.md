@@ -61,6 +61,8 @@ not every heat detection is a wildfire.
   your own lines (a saved track included) or an area's drawn edge, one of your
   pins, a built-in pin, or a fire's point. Inside one of your areas or a
   fire's perimeter, where most heat lies, the mark beside the finger opens.
+  One of your own lines beside the finger counts too (within 22 px of it):
+  of a mark and a line both beside the finger, the nearer opens.
 - **Send this area as a map** prints the detections on the map as the screen
   shows them, with a line in the credits: "Heat detections: NASA FIRMS, as of
   … UTC. Each square is the satellite pixel that saw heat. Not for tactical
@@ -279,7 +281,7 @@ Shown in the map's corner while the layer is on, the way the others are
 | `src/lib/heat/layer.ts` | What is shown and said: the four age steps, the card's lines, the row's status, the note, the credit, the printed line. |
 | `src/hooks/useHeatDetections.ts` | The switch, the feed (`useFeed`, read only while the layer is on), the kept days put together, ↻, re-ageing as the clock moves. |
 | `src/map/heat-layers.ts` | The map's layers: marks, squares made only for what is in view, the credit on the sources. |
-| `src/map/tap-target.ts` | What a tap opens. Heat comes after the person's own pins, built-in pins and a fire's point, and before the person's own lines and areas, so a detection inside a drawn area opens. A fire's point now also wins over a drawn area, as a built-in pin does. A tap a finger's width off a heat mark opens it unless a line, an area's edge, a pin or a fire's point is under the finger (`pickTap`). |
+| `src/map/tap-target.ts` | What a tap opens. Heat comes after the person's own pins, built-in pins and a fire's point, and before the person's own lines and areas, so a detection inside a drawn area opens. A fire's point now also wins over a drawn area, as a built-in pin does. A tap a finger's width off a heat mark opens it unless a line, an area's edge, a pin or a fire's point is under the finger (`pickTap`); one of the person's own lines a finger's width off counts too, and the nearer of the two opens. |
 | `src/components/HeatLayerRow.tsx`, `HeatSheet.tsx`, `HeatDetections.css` | The row and key in Layers, and the card. |
 | `src/theme.css` | `--heat-h12`, `--heat-h24`, `--heat-d2`, `--heat-d5`, `--heat-edge`, `--heat-halo`: the same in both looks, since the map under them doesn't change. test/theme.test.ts checks each mark shows over satellite, streets, forest and a white GeoPDF. |
 
