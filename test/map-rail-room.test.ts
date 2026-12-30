@@ -22,18 +22,19 @@ import MapButtons from '../src/components/MapButtons'
 import { bannerShape, roomFits } from '../src/lib/rail-room'
 
 ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
-/** ResizeObservers the page made: `resized()` calls them all, as a change of size would. */
-const watchers = new Set<() => void>()
+/** ResizeObservers the page made, by what each watches: `resized()` calls them all, `resized(el)` those watching `el`. */
+const observed = new Map<Element, Set<() => void>>()
 const watched: Element[] = []
 class Watcher {
   constructor(private readonly fn: () => void) {}
   observe(el: Element) {
-    watchers.add(this.fn)
+    if (!observed.has(el)) observed.set(el, new Set())
+    observed.get(el)!.add(this.fn)
     watched.push(el)
   }
   unobserve() {}
   disconnect() {
-    watchers.delete(this.fn)
+    for (const fns of observed.values()) fns.delete(this.fn)
   }
 }
 vi.stubGlobal('ResizeObserver', Watcher)
@@ -46,7 +47,12 @@ const frame = () =>
     await Promise.resolve() // MutationObservers first, as a browser runs them before the next frame
     frames.splice(0).forEach((fn) => fn(0))
   })
-const resized = () => act(async () => watchers.forEach((fn) => fn()))
+const resized = (...only: Element[]) =>
+  act(async () => {
+    const fns = new Set<() => void>()
+    for (const [el, set] of observed) if (!only.length || only.includes(el)) set.forEach((fn) => fns.add(fn))
+    fns.forEach((fn) => fn())
+  })
 
 const boxes = new WeakMap<Element, { left: number; right: number }>()
 const real = Element.prototype.getBoundingClientRect
@@ -87,12 +93,13 @@ function layOut(rail: Element, perColumn: number, inset = 0) {
   })
 }
 
-/** A banner on the page whose contents are `tall` px high with the room and `plain` without. */
-function banner(cls: string, shape: { plain: number; tall: number }) {
+/** A banner on the page: its contents `tall` px high with the room (while `grows()` says so) and `plain` without. */
+function banner(cls: string, shape: { plain: number; tall: number; grows?: () => boolean }) {
   const el = document.body.appendChild(document.createElement('div'))
   el.className = cls
+  const grows = shape.grows ?? (() => true)
   Object.defineProperty(el, 'offsetWidth', { value: 300, configurable: true })
-  Object.defineProperty(el, 'scrollHeight', { get: () => (room(el) ? shape.tall : shape.plain), configurable: true })
+  Object.defineProperty(el, 'scrollHeight', { get: () => (room(el) && grows() ? shape.tall : shape.plain), configurable: true })
   Object.defineProperty(el, 'scrollWidth', { value: 300, configurable: true })
   Object.defineProperty(el, 'clientWidth', { value: 300, configurable: true })
   return el
@@ -149,7 +156,7 @@ describe('the banners at the top of the map keep clear of every column of the ma
     root = createRoot(host)
   })
 
-  it('only where it costs a banner nothing: one that would grow taller or spill keeps its width, each on its own', async () => {
+  it('only where it costs a banner nothing, each on its own; one that gave it up keeps main’s width until the page changes', async () => {
     await render()
     const rail = host.querySelector('.map-rail.right')!
     layOut(rail, 3)
@@ -167,24 +174,126 @@ describe('the banners at the top of the map keep clear of every column of the ma
     expect(room(panel)).toBe('')
     expect(room(chip)).toBe('110px')
 
-    // What is in the recording banner changes (a longer line), and now it would spill: weighed again.
-    Object.defineProperty(chip, 'scrollWidth', { get: () => 300 + (room(chip) ? 24 : 0), configurable: true })
+    // What is in the recording banner changes (a longer line), and now it would spill: it gives the room up.
+    let spills = true
+    Object.defineProperty(chip, 'scrollWidth', { get: () => 300 + (room(chip) && spills ? 24 : 0), configurable: true })
     chip.appendChild(document.createTextNode('Recording pauses while the phone is locked'))
     await frame()
     expect(room(chip)).toBe('')
 
-    // Three columns, and the line fits again: the larger room; and none left behind when the buttons go.
+    // One way: the line shortens again, and it would fit, but a change of what is in it
+    // never gives the room back (no banner snapping wider and narrower as figures change).
+    spills = false
+    chip.appendChild(document.createTextNode('.'))
+    await frame()
+    expect(room(chip)).toBe('')
+
+    // The page changes size (only its width: the buttons as they were): weighed afresh.
+    await resized(document.body)
+    await frame()
+    expect(room(chip)).toBe('110px')
+    expect(room(panel)).toBe('')
+
+    // So do the columns.
     layOut(rail, 2)
     await resized()
-    await frame()
-    Object.defineProperty(chip, 'scrollWidth', { value: 300, configurable: true })
-    chip.appendChild(document.createTextNode('.'))
     await frame()
     expect(room(chip)).toBe('160px')
     await act(async () => root.unmount())
     expect(room(chip)).toBe('')
     expect(room(panel)).toBe('')
     root = createRoot(host)
+  })
+
+  it('a change of the columns starts afresh: one that gave up three columns’ room may take two’s', async () => {
+    await render()
+    const rail = host.querySelector('.map-rail.right')!
+    layOut(rail, 2)
+    // A line taller with three columns' room (160 px), not with two's (110).
+    const panel = banner('nav-panel', { plain: 140, tall: 172 })
+    Object.defineProperty(panel, 'scrollHeight', { get: () => (room(panel) === '160px' ? 172 : 140), configurable: true })
+    await resized()
+    await frame()
+    expect(room(panel)).toBe('')
+    // Only the buttons resized (the page as it was).
+    layOut(rail, 3)
+    await resized(rail, ...rail.children)
+    await frame()
+    expect(room(panel)).toBe('110px')
+  })
+
+  it('a change of width alone is weighed again, across 480 px both ways', async () => {
+    await render()
+    const rail = host.querySelector('.map-rail.right')!
+    layOut(rail, 3)
+    // Under 480 px the CSS doesn't read the room, so it costs nothing there; at 480 and over it would
+    // push the paused banner's Stop below its fold.
+    let wide = false
+    const chip = banner('track-chip', { plain: 120, tall: 160, grows: () => wide })
+    await resized()
+    await frame()
+    expect(room(chip)).toBe('110px')
+    // Wider than 480 with the buttons unchanged: only the page resized.
+    wide = true
+    await resized(document.body)
+    await frame()
+    expect(room(chip)).toBe('')
+    // And back under 480: afresh, it costs nothing again.
+    wide = false
+    await resized(document.body)
+    await frame()
+    expect(room(chip)).toBe('110px')
+    wide = true
+    await resized(document.body)
+    await frame()
+    expect(room(chip)).toBe('')
+  })
+
+  it('the root’s text size and look start afresh; anything else there only weighs again what holds the room', async () => {
+    const top = document.documentElement
+    try {
+      await render()
+      const rail = host.querySelector('.map-rail.right')!
+      layOut(rail, 3)
+      // Taller with the room until `fits` says otherwise (as a smaller text size or another look would).
+      let fits = false
+      const chip = banner('track-chip', { plain: 120, tall: 150, grows: () => !fits })
+      await resized()
+      await frame()
+      expect(room(chip)).toBe('')
+      // It would fit now, but what changes on the root is the navigation panel's foot (a variable
+      // there): not afresh, so it stays given up.
+      fits = true
+      top.style.setProperty('--nav-panel-bottom', '220px')
+      await frame()
+      expect(room(chip)).toBe('')
+      // The text size changes: afresh, and it fits.
+      top.style.setProperty('--text-scale', '0.9')
+      await frame()
+      expect(room(chip)).toBe('110px')
+      // It no longer would; a change of size gives it up again.
+      fits = false
+      await resized(document.body)
+      await frame()
+      expect(room(chip)).toBe('')
+      // The look changes (Sunlight's edges are thicker), and only that: afresh.
+      fits = true
+      top.setAttribute('data-theme', 'sunlight')
+      await frame()
+      expect(room(chip)).toBe('110px')
+      // And the keyboard's classes.
+      fits = false
+      await resized(document.body)
+      await frame()
+      fits = true
+      top.classList.add('keyboard-open')
+      await frame()
+      expect(room(chip)).toBe('110px')
+    } finally {
+      for (const name of ['--nav-panel-bottom', '--text-scale']) top.style.removeProperty(name)
+      top.removeAttribute('data-theme')
+      top.classList.remove('keyboard-open')
+    }
   })
 
   it('weighs a banner by its height and its sideways spill, a line cut with "…" left out', () => {

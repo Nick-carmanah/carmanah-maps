@@ -9,8 +9,11 @@
  * make anything in it spill sideways (a figure under End, a route button out
  * of the panel), that banner keeps the width it had without it, over the
  * buttons as before.
- * A place's name may be cut shorter (it ends with "…" anyway). Plain sums, so
- * they are tested without a browser (test/map-rail-room.test.ts).
+ * A place's name may be cut shorter (it ends with "…" anyway). One way: a
+ * banner that gave the room up keeps that width until the page's size, the
+ * columns, the text size or the look change, so it doesn't snap back and
+ * forth as its figures change (MapButtons.tsx). Plain sums, so they are
+ * tested without a browser (test/map-rail-room.test.ts).
  */
 
 /** The banners. */

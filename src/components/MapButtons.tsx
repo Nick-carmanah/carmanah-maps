@@ -140,19 +140,30 @@ export default function MapButtons({
     const page = rail.closest('.app') ?? rail.ownerDocument.body
     let room = ''
     let frame = 0
+    // Banners that gave the room up keep main's width until the page's size, the
+    // columns, the text size or the look change (`afresh`), or the banner goes: a
+    // change of what is in one may take the room away, never give it back, so a
+    // banner doesn't snap wider and narrower as the distance and time change.
+    let refused = new WeakSet<Element>()
     const banners = () => [...page.querySelectorAll<HTMLElement>(BANNERS)]
     const settle = () => {
       frame = 0
       for (const banner of banners()) {
         banner.style.removeProperty('--map-rail-room')
-        if (!room || banner.offsetWidth === 0) continue
+        if (!room || banner.offsetWidth === 0 || refused.has(banner)) continue
         const without = bannerShape(banner)
         banner.style.setProperty('--map-rail-room', room)
-        if (!roomFits(without, bannerShape(banner))) banner.style.removeProperty('--map-rail-room')
+        if (roomFits(without, bannerShape(banner))) continue
+        banner.style.removeProperty('--map-rail-room')
+        refused.add(banner)
       }
     }
     const later = () => {
       if (!frame) frame = requestAnimationFrame(settle)
+    }
+    const afresh = () => {
+      refused = new WeakSet()
+      later()
     }
     const watcher = new ResizeObserver(() => {
       const shown = [...rail.children].filter((c): c is HTMLElement => (c as HTMLElement).offsetWidth > 0)
@@ -160,23 +171,40 @@ export default function MapButtons({
       setColumns(count)
       const boxes = shown.map((c) => c.getBoundingClientRect())
       const span = Math.max(...boxes.map((b) => b.right)) - Math.min(...boxes.map((b) => b.left))
-      room = count > 1 ? `${Math.ceil(span + 16)}px` : ''
-      later()
+      const next = count > 1 ? `${Math.ceil(span + 16)}px` : ''
+      if (next === room) return later()
+      room = next
+      afresh()
     })
     // The buttons too: one that comes or goes (the compass) can start or end a column.
     for (const el of [rail, ...rail.children]) watcher.observe(el)
-    // A banner came or went, or what is in one changed (a figure, a line, a button, its
-    // name); and the root's text size or look, which can make one wrap differently.
+    // The page's size: a change of width alone (split screen, a window, a folding phone)
+    // often leaves the buttons as they were, and crosses 480 px, where the CSS starts or
+    // stops reading the room.
+    const pageWatcher = new ResizeObserver(afresh)
+    pageWatcher.observe(page)
+    // A banner came or went, or what is in one changed (a figure, a line, a button, its name).
     const inBanner = (node: Node) => !!(node instanceof Element ? node : node.parentElement)?.closest(BANNERS)
     const holdsBanner = (node: Node) => node instanceof Element && (node.matches(BANNERS) || !!node.querySelector(BANNERS))
     const changed = new MutationObserver((records) => {
       if (records.some((r) => inBanner(r.target) || [...r.addedNodes, ...r.removedNodes].some(holdsBanner))) later()
     })
     changed.observe(page, { childList: true, subtree: true, characterData: true })
-    const rootChanged = new MutationObserver(later)
-    rootChanged.observe(root, { attributes: true, attributeFilter: ['style', 'class'] })
+    // The root: its text size, its look (Dark, Sunlight) and the keyboard's classes start
+    // afresh; anything else there (the navigation panel's foot moving the recording
+    // banner) only weighs again what holds the room.
+    const lookOf = () => `${root.getAttribute('data-theme')}|${root.style.getPropertyValue('--text-scale')}|${root.className}`
+    let look = lookOf()
+    const rootChanged = new MutationObserver(() => {
+      const now = lookOf()
+      if (now === look) return later()
+      look = now
+      afresh()
+    })
+    rootChanged.observe(root, { attributes: true, attributeFilter: ['style', 'class', 'data-theme'] })
     return () => {
       watcher.disconnect()
+      pageWatcher.disconnect()
       changed.disconnect()
       rootChanged.disconnect()
       cancelAnimationFrame(frame)
