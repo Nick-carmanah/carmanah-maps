@@ -199,6 +199,6 @@ describe('a button that is switched off looks switched off', () => {
   it('in Dark, faded; in Sunlight, dashed', () => {
     const css = readFileSync(join(SRC, 'index.css'), 'utf8')
     expect(css).toMatch(/\n\.btn:disabled \{\n {2}opacity: 0\.45;\n {2}cursor: default;\n\}/)
-    expect(readFileSync(join(SRC, 'sunlight.css'), 'utf8')).toMatch(/:is\(\.btn, \.tool-row\):disabled[\s\S]*?border-style: dashed/)
+    expect(readFileSync(join(SRC, 'sunlight.css'), 'utf8')).toMatch(/\.btn:disabled,\n:root\[data-theme='sunlight'\] \.tool-row:disabled,[\s\S]*?border-style: dashed/)
   })
 })

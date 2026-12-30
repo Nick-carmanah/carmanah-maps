@@ -11,10 +11,11 @@ import { act, createElement, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useBasemapStatus, useShownAfter, type BasemapStatus, type StatusMap } from '../src/hooks/useBasemapStatus'
-import { fetchWithin, forgetServers, FROM_CACHE_HEADER } from '../src/lib/net'
+import { fetchWithin, forgetServers, FROM_CACHE_HEADER, noteResumed } from '../src/lib/net'
 import { forgetPrefetched, takePrefetched } from '../src/lib/tile-prefetch'
-import { tileAt, viewTiles, type MapCover, type Tile } from '../src/lib/no-map'
-import { TILEJSON_URL } from '../src/lib/packs/protocol'
+import { mapNotice, tileAt, viewTiles, type MapCover, type StillOpening, type Tile } from '../src/lib/no-map'
+import { handlePackRequest, savedReads, TILEJSON_URL } from '../src/lib/packs/protocol'
+import { PackRegistry } from '../src/lib/packs/registry'
 
 ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -261,11 +262,21 @@ let renders = 0
 let map: FakeMap
 /** Every cover the hook has said, render by render. */
 let covers: MapCover[] = []
+/** Every "still opening" the hook has said, render by render. */
+let openings: StillOpening[] = []
+/** What the note said, render by render ('no-map', 'opening', or null for none), with no saved areas listed. */
+let notes: (string | null)[] = []
+/** Saved-area reads the test started, to end them all afterwards. */
+let readsStarted: (() => void)[] = []
 
 function Probe({ m }: { m: FakeMap }) {
   status = useBasemapStatus()
   renders++
   covers.push(status.cover)
+  openings.push(status.opening)
+  notes.push(
+    mapNotice({ basemap: 'streets', cover: status.cover, center: [m.center.lng, m.center.lat], zoom: m.zoom, importedCovers: false, saved: [], why: 'offline', opening: status.opening })?.kind ?? null,
+  )
   useEffect(() => status.attach(m), [m])
   return null
 }
@@ -296,9 +307,13 @@ beforeEach(() => {
   map = new FakeMap()
   renders = 0
   covers = []
+  openings = []
+  notes = []
+  readsStarted = []
   act(() => root.render(createElement(Probe, { m: map })))
 })
 afterEach(async () => {
+  for (const ended of readsStarted) ended()
   await act(async () => root.unmount())
   host.remove()
   vi.useRealTimers()
@@ -1278,6 +1293,307 @@ describe('asking again on one bar', () => {
     await act(() => status.retry())
     await wait(100)
     expect(map.refreshed).toEqual([])
+  })
+})
+
+describe('the saved map still opening (a read from the phone that takes long)', () => {
+  /** A streets tile asked for from a saved area: its read is under way until `ended`. `list`: it waits for the list of saved areas first. */
+  const readStarts = (list?: Promise<unknown>) => {
+    const ended = savedReads.start(list)
+    readsStarted.push(ended)
+    return ended
+  }
+  /** What the note would say now. */
+  const said = () =>
+    mapNotice({ basemap: 'streets', cover: status.cover, center: [map.center.lng, map.center.lat], zoom: map.zoom, importedCovers: false, saved: [], why: 'offline', opening: status.opening })
+  /** The notes said from now on. */
+  const notesFrom = () => {
+    const from = notes.length
+    return () => notes.slice(from)
+  }
+  /** Whether the page is put away (hidden), as the browser says; it can keep running then. */
+  let visibility: DocumentVisibilityState = 'visible'
+  const putAway = () =>
+    act(() => {
+      visibility = 'hidden'
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+  const comeBack = () =>
+    act(() => {
+      visibility = 'visible'
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+  beforeEach(() => {
+    visibility = 'visible'
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility })
+  })
+  afterEach(() => {
+    delete (document as { visibilityState?: unknown }).visibilityState
+  })
+
+  it('with no signal, standing still: nothing for 10 s, then "still opening" (never "No map saved here"); a read that ends at 12 s is drawn, and the note goes', async () => {
+    const here = map.own()
+    map.held = { openmaptiles: [] }
+    map.loading = { openmaptiles: [...here] }
+    let ended!: () => void
+    await act(() => void (ended = readStarts()))
+    await wait(9_900)
+    expect(status.opening).toBeNull()
+    expect(said()).toBeNull()
+    await wait(200)
+    expect(status.opening).toBe('map')
+    expect(said()?.kind).toBe('opening')
+    expect(said()?.title).toBe('The saved map is still opening')
+    expect(said()?.text).not.toMatch(/No map|[Ss]ave an area/)
+    await wait(1_900)
+    const after = notesFrom()
+    await act(() => ended())
+    // MapLibre reads the tile it was handed, then has it.
+    await wait(300)
+    for (const t of here) await act(() => map.load(t))
+    await wait(200)
+    expect(status.cover).toBe('drawn')
+    expect(status.opening).toBeNull()
+    expect(said()).toBeNull()
+    expect(after()).not.toContain('no-map')
+  })
+
+  it('while one tile of the view is still being read and the others have failed (not saved), "still opening" is said, not "No map saved here", even past the 20 s', async () => {
+    const [saved, ...rest] = map.own()
+    map.held = { openmaptiles: [] }
+    map.loading = { openmaptiles: [saved, ...rest] }
+    await act(() => void readStarts())
+    for (const t of rest) await act(() => map.fail(t))
+    await wait(25_000)
+    expect(status.cover).toBe('blank') // past its 20 s the read no longer holds "no map" back
+    expect(said()?.kind).toBe('opening')
+  })
+
+  it('half the view saved: when its read ends, "still opening" stays until the map has the tile it brought, so "No map saved here" never shows for the moment between', async () => {
+    const [saved, ...rest] = map.own()
+    map.held = { openmaptiles: [] }
+    map.loading = { openmaptiles: [saved, ...rest] }
+    let ended!: () => void
+    await act(() => void (ended = readStarts()))
+    for (const t of rest) await act(() => map.fail(t))
+    await wait(25_000)
+    expect(status.cover).toBe('blank')
+    expect(said()?.kind).toBe('opening')
+    const after = notesFrom()
+    await act(() => ended())
+    // MapLibre reads the tile it was handed (0.1–0.3 s in a browser), then has it.
+    await wait(300)
+    expect(said()?.kind).toBe('opening')
+    await act(() => map.load(saved))
+    await wait(200)
+    expect(status.cover).toBe('drawn')
+    expect(status.opening).toBeNull()
+    expect(said()).toBeNull()
+    expect(after()).not.toContain('no-map')
+  })
+
+  it('a look at the view for another reason in the moment between (another tile’s 20 s running out) doesn’t take the note away early', async () => {
+    const [saved, other, ...rest] = map.own()
+    map.held = { openmaptiles: [] }
+    map.loading = { openmaptiles: [saved, ...rest] }
+    let ended!: () => void
+    await act(() => void (ended = readStarts()))
+    for (const t of rest) await act(() => map.fail(t))
+    await wait(6_000)
+    // Another tile on its way from 6 s (the map asks for it as it looks again where it is).
+    map.loading.openmaptiles.push(other)
+    await fire('moveend')
+    await draw()
+    await wait(19_900)
+    expect(said()?.kind).toBe('opening')
+    expect(status.cover).toBe('loading')
+    const after = notesFrom()
+    await act(() => ended())
+    // The other tile's 20 s run out while MapLibre is still reading the one the read brought.
+    await wait(300)
+    expect(status.cover).toBe('blank')
+    expect(said()?.kind).toBe('opening')
+    await act(() => map.load(saved))
+    await wait(200)
+    expect(status.cover).toBe('drawn')
+    expect(status.opening).toBeNull()
+    expect(after()).not.toContain('no-map')
+  })
+
+  it('a read that ends with nothing (the place isn’t saved after all): "No map saved here" follows as soon as the map has had its answer, not held', async () => {
+    const [saved, ...rest] = map.own()
+    map.held = { openmaptiles: [] }
+    map.loading = { openmaptiles: [saved, ...rest] }
+    let ended!: () => void
+    await act(() => void (ended = readStarts()))
+    for (const t of rest) await act(() => map.fail(t))
+    await wait(25_000)
+    await act(() => ended())
+    // With no signal, its fallback to the network fails at once.
+    await wait(10)
+    await act(() => map.fail(saved))
+    await wait(200)
+    expect(status.opening).toBeNull()
+    expect(said()?.kind).toBe('no-map')
+  })
+
+  it('a read that ends with nothing more heard from the map: the note goes within 2 s all the same', async () => {
+    map.held = { openmaptiles: [] }
+    map.loading = { openmaptiles: map.own() }
+    let ended!: () => void
+    await act(() => void (ended = readStarts()))
+    await wait(12_000)
+    await act(() => ended())
+    await wait(1_900)
+    expect(status.opening).toBe('map')
+    await wait(200)
+    expect(status.opening).toBeNull()
+  })
+
+  it('a read that never ends: "still opening" from 10 s for as long as it lasts, and the map whenever it ends', async () => {
+    const here = map.own()
+    map.held = { openmaptiles: [] }
+    map.loading = { openmaptiles: [...here] }
+    let ended!: () => void
+    await act(() => void (ended = readStarts()))
+    await wait(120_000)
+    expect(status.opening).toBe('map')
+    await act(() => ended())
+    for (const t of here) await act(() => map.load(t))
+    await wait(200)
+    expect(status.opening).toBeNull()
+    expect(status.cover).toBe('drawn')
+  })
+
+  it('many tiles read at once: one note, gone once the last read has ended and the map has looked again', async () => {
+    const ends: (() => void)[] = []
+    await act(() => {
+      for (let i = 0; i < 12; i++) ends.push(readStarts())
+    })
+    await wait(10_100)
+    expect(status.opening).toBe('map')
+    await act(() => ends.slice(0, 11).forEach((e) => e()))
+    await wait(2_100)
+    expect(status.opening).toBe('map')
+    await act(() => ends[11]())
+    await act(() => map.emit('idle'))
+    await wait(10)
+    expect(status.opening).toBeNull()
+  })
+
+  it('a read that has ended counts as ended, however late the look at the clock: never "still opening" for it', async () => {
+    let ended!: () => void
+    // Its end comes first in line at 10 s, ahead of the hook's own look.
+    setTimeout(() => ended(), 10_000)
+    await act(() => void (ended = readStarts()))
+    await wait(20_000)
+    expect(openings.filter(Boolean)).toEqual([])
+  })
+
+  it('time the app spends put away doesn’t count: coming back to the front starts the 10 s again', async () => {
+    await act(() => void readStarts())
+    await wait(9_000)
+    noteResumed()
+    await wait(9_000)
+    expect(status.opening).toBeNull()
+    await wait(1_100)
+    expect(status.opening).toBe('map')
+  })
+
+  it('nor does time hidden while the page keeps running: never put up while hidden, and 10 s from coming back', async () => {
+    await act(() => void readStarts())
+    await wait(5_000)
+    await putAway()
+    await wait(25_000)
+    expect(openings.filter(Boolean)).toEqual([])
+    await comeBack()
+    await wait(9_900)
+    expect(status.opening).toBeNull()
+    await wait(200)
+    expect(status.opening).toBe('map')
+  })
+
+  it('a note already up stays up through time put away, while its read lasts (never a blank map with no word on coming back)', async () => {
+    await act(() => void readStarts())
+    await wait(10_100)
+    expect(status.opening).toBe('map')
+    const after = notesFrom()
+    await wait(2_000)
+    await putAway()
+    await wait(18_000)
+    await comeBack()
+    await wait(5_000)
+    expect(status.opening).toBe('map')
+    expect(after().filter((n) => n !== 'opening')).toEqual([])
+  })
+
+  it('while the list of saved areas is still being read, its own words ("still looking through the saved maps"); once it is read and a saved map is being read, "the saved map is still opening"', async () => {
+    let listed!: () => void
+    const list = new Promise<void>((r) => (listed = r))
+    await act(() => void readStarts(list))
+    await wait(10_100)
+    expect(status.opening).toBe('list')
+    expect(said()?.title).toBe('Still looking through the saved maps')
+    await act(async () => listed())
+    await wait(10)
+    expect(status.opening).toBe('map')
+    expect(said()?.title).toBe('The saved map is still opening')
+  })
+
+  it('nothing saved here, the list read late: its read ends with nothing as the list comes, and the note never promises the map on the way to "No map saved here"', async () => {
+    const [here, ...rest] = map.own()
+    map.held = { openmaptiles: [] }
+    map.loading = { openmaptiles: [here, ...rest] }
+    let listed!: () => void
+    const list = new Promise<void>((r) => (listed = r))
+    let ended!: () => void
+    await act(() => void (ended = readStarts(list)))
+    for (const t of rest) await act(() => map.fail(t))
+    await wait(15_000)
+    expect(said()?.title).toBe('Still looking through the saved maps')
+    // As the protocol has it: the list comes (heard first), the read finds no saved area for the tile and ends, all at once.
+    await act(async () => {
+      listed()
+      await Promise.resolve()
+      await Promise.resolve()
+      ended()
+    })
+    // Its fallback to the network fails at once with no signal.
+    await wait(10)
+    await act(() => map.fail(here))
+    await wait(200)
+    expect(said()?.kind).toBe('no-map')
+    expect(openings).not.toContain('map')
+  })
+
+  it('the map’s own reads reach the note: the protocol counts its streets tiles in the reads this listens to', async () => {
+    const offline = async () => {
+      throw new TypeError('Failed to fetch')
+    }
+    const deps = (registry: PackRegistry) => ({ registry, fetch: offline as unknown as typeof fetch, getCache: async () => undefined, setCache: async () => {} })
+    const url = (x: number) => `carmanah-pack://tile/basemap/12/${x}/1350?u=${encodeURIComponent(`https://tiles.openfreemap.org/planet/b20261115/12/${x}/1350.pbf`)}`
+    // A saved area whose map takes 30 s to read.
+    let open!: () => void
+    const slow = new Promise<void>((r) => (open = r))
+    const area = { ready: true, tile: async () => (await slow, new Uint8Array([1]).buffer) } as unknown as PackRegistry
+    const abort = new AbortController()
+    readsStarted.push(() => abort.abort())
+    let got!: Promise<{ data: unknown }>
+    await act(() => void (got = handlePackRequest({ url: url(650) }, abort, deps(area))))
+    await wait(10_100)
+    expect(status.opening).toBe('map')
+    await act(async () => open())
+    expect(((await got).data as ArrayBuffer).byteLength).toBe(1)
+    await act(() => map.emit('idle'))
+    await wait(10)
+    expect(status.opening).toBeNull()
+    // The phone's storage slow to open (15 s): the list of saved areas isn't read yet.
+    const registry = new PackRegistry(() => new Promise((r) => setTimeout(() => r(null), 15_000)))
+    const late = handlePackRequest({ url: url(651) }, new AbortController(), deps(registry)).catch((e: unknown) => e)
+    await wait(10_100)
+    expect(status.opening).toBe('list')
+    await wait(5_000)
+    await late
   })
 })
 

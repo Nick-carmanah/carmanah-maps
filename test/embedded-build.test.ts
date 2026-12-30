@@ -38,6 +38,7 @@ import { CREW_SCRIPT } from '../src/lib/crew/bridge'
 import { contentSecurityPolicy, hostSettings, policyDirectives, policyOf } from '../build/csp'
 import { pageHosts } from '../src/lib/hosts'
 import { OLD_SAFARI_WORKERS_SCRIPT } from '../src/lib/old-safari-name'
+import { selectorsTheFloorLacks } from './helpers/css-floor'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const SPRITE_FILES = ['ofm.json', 'ofm.png', 'ofm@2x.json', 'ofm@2x.png']
@@ -442,6 +443,14 @@ describe('the oldest browser the page runs on', () => {
       walk(parseAst(readFileSync(join(out, file), 'utf8')), false)
     }
     expect(Object.fromEntries(found)).toEqual({})
+  })
+
+  // Chrome 87 and iOS 15.0 drop a whole rule over one selector they can't
+  // read: `.a .tool-bar, html:is(.k) .tool-bar` hid nothing there.
+  it('has no selector Chrome 87 or iOS 15.0 can\u2019t read, in any style sheet it ships', () => {
+    const sheets = files.filter((f) => f.endsWith('.css'))
+    expect(sheets.length).toBeGreaterThan(0)
+    expect(sheets.flatMap((f) => selectorsTheFloorLacks(readFileSync(join(out, f), 'utf8')).map((x) => `${f}: ${x}`))).toEqual([])
   })
 
   it('calls no built-in newer than Chrome 86 that it doesn\u2019t fill in or test for first', () => {

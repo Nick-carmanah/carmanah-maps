@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { heardFromLately, netFailure, type NetFailure } from '../lib/net'
-import { BasemapWatch, movedEnough, tileAt, tileInView, viewTiles, type MapCover, type Tile } from '../lib/no-map'
-import { TILEJSON_URL } from '../lib/packs/protocol'
+import { heardFromLately, lastResumed, netFailure, type NetFailure } from '../lib/net'
+import { BasemapWatch, movedEnough, tileAt, tileInView, viewTiles, type MapCover, type StillOpening, type Tile } from '../lib/no-map'
+import { savedReads, TILEJSON_URL } from '../lib/packs/protocol'
 import { prefetchTile } from '../lib/tile-prefetch'
 
 /**
@@ -68,6 +68,15 @@ export interface BasemapStatus {
   retry: () => void
   /** A try is under way (until something answers, or ~12 s). */
   retrying: boolean
+  /**
+   * A read of the streets map from the saved areas on the phone has been
+   * under way 10 s or more with the app in front: the saved map is still
+   * opening ('map'), or the list of saved areas is still being read
+   * ('list'). It is never failed for taking long
+   * (src/lib/packs/protocol.ts, SavedReads): it is drawn when it comes, and
+   * this goes once the map has looked at what it brought.
+   */
+  opening: StillOpening
 }
 
 const BASEMAP = 'openmaptiles'
@@ -94,6 +103,16 @@ const RETRY_ROUNDS = 5
  * that never ends would otherwise keep "No map" from ever being said.
  */
 const STUCK_MS = 20_000
+/** A saved-area read under way this long, with the app in front, has the map say the saved map is still opening. */
+const OPENING_NOTE_MS = 10_000
+/**
+ * Once the reads have ended, "still opening" stays until the map has looked
+ * at what they brought (the next look after a streets tile answers, or after
+ * a move), or this long at most.
+ */
+const OPENING_HOLD_MS = 2_000
+/** The page is put away (hidden), though it may still be running. */
+const hidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
 
 type TileEvent = { sourceId?: string; sourceDataType?: string; tile?: { tileID?: { canonical?: Tile } }; error?: unknown }
 /** A tile as MapLibre holds it: its state, the server's tile (`canonical`), and the zoom it is drawn for (`overscaledZ`). */
@@ -291,6 +310,7 @@ export function useBasemapStatus(): BasemapStatus {
   const [down, setDown] = useState(false)
   const [why, setWhy] = useState<NetFailure | null>(null)
   const [retrying, setRetrying] = useState(false)
+  const [opening, setOpening] = useState<StillOpening>(null)
   const retryRef = useRef<() => void>(() => {})
 
   const attach = useCallback((map: StatusMap) => {
@@ -305,6 +325,28 @@ export function useBasemapStatus(): BasemapStatus {
       }, ms)
       timers.add(t)
       return t
+    }
+    /** "Still opening" as said now, and the hold before it goes (see lookAtReads). */
+    let shownOpening: StillOpening = null
+    let openingEnds: ReturnType<typeof setTimeout> | undefined
+    /**
+     * Since a saved-area read last started or ended: has a streets tile
+     * answered (or the map gone idle), and has the map looked at the view
+     * again after that (or after a move)?
+     */
+    let tileSinceReads = false
+    let lookedSinceReads = false
+    const sayOpening = (next: StillOpening) => {
+      clearTimeout(openingEnds)
+      timers.delete(openingEnds!)
+      openingEnds = undefined
+      shownOpening = next
+      setOpening(next)
+    }
+    /** The map has looked at the view again: a note whose reads have ended goes now. */
+    const openingLooked = () => {
+      lookedSinceReads = true
+      if (openingEnds !== undefined) sayOpening(null)
     }
 
     const viewNow = () => {
@@ -403,9 +445,14 @@ export function useBasemapStatus(): BasemapStatus {
       else if (answered(view, own) === true) setCover(now)
       setDown(watch.isDown())
       setWhy(watch.why())
+      if (tileSinceReads) openingLooked()
     }
     /** After a move, and again once MapLibre has drawn where it ended: what was said was about another view. */
     const settleMoved = (drawing = false) => {
+      settleMovedCover(drawing)
+      openingLooked()
+    }
+    const settleMovedCover = (drawing: boolean) => {
       const view = viewNow()
       const own = ownNow()
       const now = coverOf(view, own)
@@ -643,6 +690,7 @@ export function useBasemapStatus(): BasemapStatus {
       const failure = netFailure(e.error)
       const tile = at(e)
       if (source === BASEMAP) {
+        tileSinceReads = true
         if (tile) watch.tileFailed(tile.z, tile.x, tile.y, failure)
         else watch.sourceFailed(failure ?? 'offline')
         tryDone()
@@ -671,6 +719,7 @@ export function useBasemapStatus(): BasemapStatus {
       if (!tile) return
       tries.delete(`${e.sourceId}/${tileKey(tile)}`)
       if (e.sourceId === BASEMAP) {
+        tileSinceReads = true
         const hadFailures = watch.failedTiles().length > 0
         watch.tileLoaded(tile.z, tile.x, tile.y)
         tryDone()
@@ -682,7 +731,11 @@ export function useBasemapStatus(): BasemapStatus {
         heardAgain(e.sourceId, () => failed.size > 0)
       }
     }
-    const onIdle = () => settle()
+    const onIdle = () => {
+      // Every tile has answered and the map is drawn.
+      tileSinceReads = true
+      settle()
+    }
     const onOnline = () => {
       setOnline(true)
       // Signal back: everything failed is worth asking for again.
@@ -693,19 +746,62 @@ export function useBasemapStatus(): BasemapStatus {
     map.on('error', onError)
     map.on('sourcedata', onData)
     map.on('idle', onIdle)
+    // Saved-area reads: "still opening" once one has been under way 10 s with
+    // the app in front. Time put away doesn't count towards it: never put up
+    // while the page is hidden (it can keep running then), and coming back to
+    // the front starts the 10 s again; once up, it stays while a read lasts.
+    // Looked at afresh each time, so a read that has ended counts as ended,
+    // however late a timer runs; and a task after the reads change, once
+    // what changed with them (the list of saved areas read, the read then
+    // ended with nothing) has all happened.
+    let openingTimer: ReturnType<typeof setTimeout> | undefined
+    const lookAtReads = () => {
+      clearTimeout(openingTimer)
+      timers.delete(openingTimer!)
+      const oldest = savedReads.oldest()
+      if (oldest !== null) {
+        const from = shownOpening ? oldest : Math.max(oldest, lastResumed())
+        const left = from + OPENING_NOTE_MS - performance.now()
+        if (left > 0) openingTimer = later(lookAtReads, left)
+        else if (shownOpening || !hidden()) return sayOpening(savedReads.listing() ? 'list' : 'map')
+        // Put away: looked at again on coming back.
+        else return
+      }
+      // No read under way long enough: the note goes once the map has looked
+      // at what the reads brought (else "No map saved here" can show for the
+      // moment before the tile they brought is drawn).
+      if (!shownOpening || openingEnds !== undefined) return
+      if (lookedSinceReads) sayOpening(null)
+      else openingEnds = later(() => sayOpening(null), OPENING_HOLD_MS)
+    }
+    let lookSoon: ReturnType<typeof setTimeout> | undefined
+    const onReads = () => {
+      tileSinceReads = lookedSinceReads = false
+      lookSoon ??= later(() => {
+        lookSoon = undefined
+        lookAtReads()
+      }, 0)
+    }
+    const onVisibility = () => lookAtReads()
+    const stopHearingReads = savedReads.subscribe(onReads)
+    lookAtReads()
+
     map.on('moveend', onMoveEnd)
     map.on('styledata', onStyleData)
     window.addEventListener('online', onOnline)
     window.addEventListener('offline', onOffline)
+    document.addEventListener('visibilitychange', onVisibility)
     return () => {
       map.off('error', onError)
       map.off('sourcedata', onData)
       map.off('idle', onIdle)
       map.off('moveend', onMoveEnd)
+      stopHearingReads()
       map.off('styledata', onStyleData)
       map.off('render', onRender)
       window.removeEventListener('online', onOnline)
       window.removeEventListener('offline', onOffline)
+      document.removeEventListener('visibilitychange', onVisibility)
       detached = true
       batch?.abort()
       clearTimeout(retryShown)
@@ -718,7 +814,7 @@ export function useBasemapStatus(): BasemapStatus {
     if (!retrying) retryRef.current()
   }, [retrying])
 
-  return { attach, cover, look, online, why: online ? why : 'offline', down, retry, retrying }
+  return { attach, cover, look, online, why: online ? why : 'offline', down, retry, retrying, opening }
 }
 
 /**

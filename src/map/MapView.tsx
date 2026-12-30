@@ -788,12 +788,12 @@ export default function MapView({
 
   // What the map says about its base map: "No map saved here", or, with
   // signal, the quiet line that this view isn't saved (src/lib/no-map.ts).
-  const { cover, look, online, why, down } = basemapStatus
+  const { cover, look, online, why, down, opening } = basemapStatus
   const importedCovers = mapLayers.some((m) => m.visible && cornersHold(m.corners, look.center))
   const busy = quiet || pinMode || measureMode || offlineOpen
   const notice = busy
     ? null
-    : mapNotice({ basemap, cover, center: look.center, zoom: look.zoom, importedCovers, saved: savedAreas, why })
+    : mapNotice({ basemap, cover, center: look.center, zoom: look.zoom, importedCovers, saved: savedAreas, why, opening })
   const hintWanted =
     !busy &&
     !notice &&

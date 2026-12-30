@@ -867,8 +867,9 @@ describe('src/sunlight.css', () => {
   it('touches nothing in Dark: every rule is under the Sunlight look', () => {
     expect(sunlight.length).toBeGreaterThan(15)
     for (const rule of sunlight) {
-      // No at-rules: an animation or a font declared here would be there in Dark too.
-      expect(rule.within, `sunlight.css:${rule.line}`).toEqual([])
+      // No at-rules: an animation or a font declared here would be there in Dark too. (A rule
+      // kept from the oldest browsers by @supports selector() is still a rule of the look.)
+      expect(rule.within.filter((at) => !/^@supports selector\(/.test(at)), `sunlight.css:${rule.line}`).toEqual([])
       for (const selector of selectors(rule.selector)) {
         expect(
           selector.startsWith(SUNLIGHT) || selector.startsWith(`:where(${SUNLIGHT})`),
@@ -944,9 +945,9 @@ describe('src/sunlight.css', () => {
       expect(contrast(parseColour(SUN['--line'])!, parseColour(SUN[under])!), `--line on ${under}`).toBeGreaterThanOrEqual(7)
     }
     expect(contrast(parseColour(SUN['--selected-line'])!, parseColour(SUN['--selected-bg-soft'])!)).toBeGreaterThanOrEqual(7)
-    const edge = sunlight.find((r) => r.selector === `${SUNLIGHT} :is(.symbol-quick-btn, .symbol-tile)`)
+    const edge = sunlight.find((r) => r.selector === `${SUNLIGHT} .symbol-quick-btn, ${SUNLIGHT} .symbol-tile`)
     expect(edge?.decls).toEqual([['border-color', 'var(--line)']])
-    const picked = sunlight.find((r) => r.selector === `${SUNLIGHT} :is(.symbol-quick-btn, .symbol-tile).selected`)
+    const picked = sunlight.find((r) => r.selector === `${SUNLIGHT} .symbol-quick-btn.selected, ${SUNLIGHT} .symbol-tile.selected`)
     expect(picked?.decls).toEqual([
       ['border-color', 'var(--selected-line)'],
       ['box-shadow', 'inset 0 0 0 2px var(--selected-line)'],
@@ -1028,9 +1029,9 @@ describe('src/sunlight.css', () => {
     // Upright (the bar is under a sheet's foot), on its side (under its left edge), and on its side with
     // little height (the bar in two columns, wider under the left edge).
     expect(feet.map(({ sheet, rule }) => `${sheet} ${[...rule.within, rule.selector].join(' ')}`)).toEqual([
-      'components/toolbar.css .app :is(.tool-sheet, .feature-sheet, .layer-panel, .offline-sheet)',
-      'components/toolbar.css @media (max-height: 480px) and (min-width: 560px) .app :is(.tool-sheet, .feature-sheet, .layer-panel, .offline-sheet)',
-      'components/toolbar.css @media (max-height: 299px) and (min-width: 560px) .app :is(.tool-sheet, .feature-sheet, .layer-panel, .offline-sheet)',
+      'components/toolbar.css .app .tool-sheet, .app .feature-sheet, .app .layer-panel, .app .offline-sheet',
+      'components/toolbar.css @media (max-height: 480px) and (min-width: 560px) .app .tool-sheet, .app .feature-sheet, .app .layer-panel, .app .offline-sheet',
+      'components/toolbar.css @media (max-height: 299px) and (min-width: 560px) .app .tool-sheet, .app .feature-sheet, .app .layer-panel, .app .offline-sheet',
     ])
     for (const { rule } of feet) {
       const [property, value] = rule.decls.find(([, v]) => /gradient\(/.test(v))!
@@ -1045,7 +1046,7 @@ describe('src/sunlight.css', () => {
     // Sunlight: one white, whatever the sheet.
     expect(parseColour(SUN['--bg'])).toEqual(WHITE)
     expect(parseColour(SUN['--bg-thin'])).toEqual(WHITE)
-    const own = feet.flatMap(({ rule }) => selectors(rule.selector.replace(/^\.app :is\((.*)\)$/, '$1')))
+    const own = feet.flatMap(({ rule }) => selectors(rule.selector).map((one) => one.replace(/^\.app /, '')))
     expect([...new Set(own)].sort()).toEqual(['.feature-sheet', '.layer-panel', '.offline-sheet', '.tool-sheet'])
     for (const selector of new Set(own)) {
       const fill = sheets

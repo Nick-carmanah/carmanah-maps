@@ -4,8 +4,10 @@ import { formatDistance } from '../lib/units'
 /**
  * On the map, under its buttons: "No map saved here" when the base map has
  * nothing to draw (src/lib/no-map.ts), with a way to the nearest saved area
- * and to Offline maps. It sits in the map's own layout (phone-ui.css), so it
- * never covers the buttons, and taps elsewhere still reach the map.
+ * and to Offline maps; or that the saved map is still opening, while the
+ * phone is slow to read it (nothing to try again: it shows when it opens).
+ * It sits in the map's own layout (phone-ui.css), so it never covers the
+ * buttons, and taps elsewhere still reach the map.
  */
 export function NoMapCard({
   notice,
@@ -35,11 +37,12 @@ export function NoMapCard({
 }) {
   // Short: one action, the first that applies.
   const showGo = notice.kind === 'no-map' && !!notice.nearest && (!short || !onRetry)
-  const showRetry = !!onRetry && (!short || notice.kind !== 'zoom-in')
+  const showRetry = !!onRetry && notice.kind !== 'opening' && (!short || notice.kind !== 'zoom-in')
+  const shortTitle = notice.kind === 'zoom-in' ? 'Zoom in for the map.' : notice.kind === 'opening' ? notice.short : 'No map here.'
   return (
     <div className={`map-dock map-notice${short ? ' short' : ''}`} role="status" data-notice={notice.kind}>
       <p className="map-notice-text">
-        <strong>{short ? (notice.kind === 'zoom-in' ? 'Zoom in for the map.' : 'No map here.') : `${notice.title}.`}</strong>
+        <strong>{short ? shortTitle : `${notice.title}.`}</strong>
         {!short && <> {notice.text}</>}
       </p>
       <div className="dock-actions">
