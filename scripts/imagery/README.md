@@ -168,45 +168,164 @@ Then choose Satellite and go to Lytton.
 
 ## Publish
 
-Nothing here uploads. With the fire-packs tools ([docs/hosting-r2.md](../../docs/hosting-r2.md)),
-use the commands the build printed, in this order:
+`scripts/imagery/publish.ts` puts a finished build in the bucket: the file
+first, then its entry into the bucket's own `catalog.json`. Nobody edits
+`catalog.json` by hand. It uploads with the fire-packs tools and the Mac's
+rclone remote ([docs/hosting-r2.md](../../docs/hosting-r2.md) §4), and
+never reads, asks for or prints a key.
 
-1. Upload the file first:
+Run it from the repo folder, once the build has printed `Wrote …` and
+`Catalog: …`. Without `--publish` it is a **dry run**: it checks and reads,
+and changes nothing.
+
+1. **Dry run.**
 
    ```bash
-   node scripts/packs/upload.ts "samples/bucket/imagery/s2-quarterly/bc/2026-q3.pmtiles" imagery/s2-quarterly/bc/2026-q3.pmtiles
+   node scripts/imagery/publish.ts samples/bucket/imagery/s2-quarterly/bc/2026-q3.pmtiles
    ```
 
-2. Then add the entry to the bucket's catalog. **Don't upload
-   `samples/bucket/catalog.json` over the bucket's `catalog.json`.** The two
-   are kept apart: a publish to the bucket (`scripts/packs/publish.ts`)
-   changes only the bucket's, and a publish with `--to samples/bucket` only
-   this local one. The bucket's lists the BC base map, terrain and any
-   ready-made packs as they really are; uploaded over it, this local file
-   would drop whatever it doesn't list from the live catalog.
+   Safe to go on when it prints, in this order:
+   - `Checked samples/bucket/imagery/…`, a line like
+     `PMTiles v3, webp tiles, zoom 0–13, 176,642 tiles, 1712.3 MB (…bytes)`,
+     and `matches its entry in samples/bucket/catalog.json (sources.imagery)`.
+   - `Target: carmanah-r2:carmanah-maps` and
+     `File:  upload imagery/s2-quarterly/bc/2026-q3.pmtiles …`.
+   - `catalog.json: read whole; lists 1 base map, 1 terrain, …`.
+   - The bucket's `sources.imagery` entry for area `"bc"`, product
+     `"s2-quarterly"`: **before** (`none` the first time, or the last
+     quarter's entry) and **after** (the build's entry: check the period,
+     `bytes` and the credit).
+   - `Dry run: nothing was uploaded and catalog.json wasn't changed.`, and
+     the command to publish.
 
-   The imagery entry has to go into the bucket's own `catalog.json`, as it
-   is at that moment. There is no tool for that yet; until there is, by hand,
-   with no publish running meanwhile:
+   Anything wrong ends with what it was and `Nothing was published.` (exit
+   code 1). Put that right first; the dry run can be run any number of
+   times.
 
-   - Download the bucket's `catalog.json` (Cloudflare dashboard: **R2 →
-     carmanah-maps → Objects → catalog.json → Download**).
-   - Copy the new entry from `sources.imagery` in `samples/bucket/catalog.json`
-     into its `sources.imagery`, in place of any entry with the same `area`
-     and `product`. Change nothing else.
-   - Upload that downloaded file straight away:
+2. **Publish**: the same command with `--publish`.
 
-     ```bash
-     node scripts/packs/upload.ts <the downloaded catalog.json> catalog.json
-     ```
+   ```bash
+   node scripts/imagery/publish.ts samples/bucket/imagery/s2-quarterly/bc/2026-q3.pmtiles --publish
+   ```
 
-3. Point the app at the file's public URL with `VITE_SATELLITE_PMTILES_URL`.
-   It's a build setting, never in a committed `.env` (the repo is public):
+   It shows the same plan, then, in order:
+   - `upload  imagery/s2-quarterly/bc/2026-q3.pmtiles (… MB, …)` and
+     rclone's progress (the long part: 1.5–2 GB), then
+     `checked imagery/s2-quarterly/bc/2026-q3.pmtiles is in carmanah-r2:carmanah-maps: … bytes, as built`;
+   - `upload  catalog.json`, then
+     `checked catalog.json read back: sources.imagery lists imagery/s2-quarterly/bc/2026-q3.pmtiles`;
+   - `Published imagery/s2-quarterly/bc/2026-q3.pmtiles to carmanah-r2:carmanah-maps.`
+
+3. **Check it from outside**, as phones see it, with the bucket's public
+   address (no keys needed):
+
+   ```bash
+   npm run packs:check -- https://pub-XXXX.r2.dev/ --key imagery/s2-quarterly/bc/2026-q3.pmtiles
+   ```
+
+   Every line `ok` (byte ranges, the ETag, the year-long cache header, CORS
+   from every app origin, a real PMTiles file, and
+   `listed in catalog.json (sources.imagery), at the size it lists`), then
+   `All checks passed.` An imagery file `catalog.json` doesn't list, lists
+   at another size, or no `catalog.json` at all, is a `FAIL`.
+
+4. **Point the app at the file** with `VITE_SATELLITE_PMTILES_URL`, its
+   public URL. The map reads the file from this setting, not from
+   `catalog.json`. It's a build setting, never in a committed `.env` (the
+   repo is public):
    - **Website:** the `env:` of the build step in
      `.github/workflows/deploy.yml`.
    - **Crew app:**
      `VITE_SATELLITE_PMTILES_URL=https://… npm run build:embedded`
      ([docs/crew-app-handoff.md](../../docs/crew-app-handoff.md) §1).
+
+`--to <folder>` does all of this into a local folder laid out like the
+bucket instead of R2, for trying it out (`npm run packs:serve -- --root <folder>`
+serves one). Not into the build's own `--out` folder: it refuses that.
+
+### What it checks, and where it stops
+
+Before anything is uploaded, it stops, with nothing changed, unless:
+
+- the file is a whole PMTiles v3 archive of the kind the build makes:
+  tiles in tile order, WebP or JPEG, nothing compressed, not cut short and
+  nothing after its tiles;
+- the entry the build wrote for it (`sources.imagery` in the
+  `catalog.json` beside it) matches the file: its key (product, area,
+  period), size, zooms, bounds, tile format, and the credit in the file's
+  own metadata;
+- the bucket's `catalog.json` reads whole, the way the packs publish reads
+  it ([docs/hosting-r2.md](../../docs/hosting-r2.md) §6), and lists the
+  base map and terrain the app needs. With no `catalog.json` at all it
+  stops: imagery is never put into a new catalog;
+- nothing is at the file's key in the bucket yet, or the same size is (it
+  is then skipped). A file there is never replaced: see below for what to
+  do when one is there at another size.
+
+Then it uploads the file and checks the bucket has it at its size. It reads
+`catalog.json` again; if it isn't what it read the first time (a pack
+publish, say, ran meanwhile), it stops. Only then does it change
+`catalog.json`: the entry for the same area and product is replaced in its
+place (or the new one goes at the end of `sources.imagery`), `updated` is
+set, and every other key and entry is written back as it was. (Should
+`catalog.json` list more than one entry for that area and product, the
+dry run shows every one under "before": all of them make way for the
+one.) It reads the
+file back to check. (R2, through rclone, can't write a file only if it is
+unchanged, so a write in the second or two between the last read and the
+write isn't seen: run one publish at a time.)
+
+**If it stops after the upload,** the file is up. If it stopped before
+writing `catalog.json`, it says `catalog.json was not changed`, and it
+wasn't. If it stopped while writing it or reading it back, it may or may
+not have been written: the dry run (the same command without `--publish`)
+shows which. Either way, running the same command again is safe: it skips
+the file, and changes `catalog.json` only if it still needs it. If it says
+`catalog.json` can't be read, see
+[docs/hosting-r2.md](../../docs/hosting-r2.md) §6 before anything else.
+
+**If it says the file is already in the bucket at another size,** what to
+do depends on whether `catalog.json` lists that file, and it says which:
+
+- **Not listed:** a broken or unfinished upload. Delete it (**R2 →
+  carmanah-maps → Objects**), then run the command again. (Unless the app's
+  `VITE_SATELLITE_PMTILES_URL` points at it: then it is in use.)
+- **Listed:** that file is live, so **don't delete it**: phones read it.
+  Publish this build under a new period instead. To replace it after all,
+  take its entry out first (below), point `VITE_SATELLITE_PMTILES_URL`
+  away from it and deploy, and only then delete it.
+
+**`samples/bucket/catalog.json` is never uploaded**, by this tool under any
+flag, or by hand. It lists this build and not the base map, terrain or
+packs the bucket's lists; uploaded over the bucket's, it would drop them
+from the live app.
+
+### Taking a build back out
+
+If a published build turns out bad, take its entry out of the bucket's
+`catalog.json`, a dry run first:
+
+```bash
+node scripts/imagery/publish.ts --remove imagery/s2-quarterly/bc/2026-q3.pmtiles
+```
+
+```bash
+node scripts/imagery/publish.ts --remove imagery/s2-quarterly/bc/2026-q3.pmtiles --publish
+```
+
+The same checks of the bucket's `catalog.json`; only that file's entry goes
+(every one, should it be listed twice: the dry run shows each), and it
+prints `checked catalog.json read back: … is no longer listed`. The
+file stays in the bucket. The map still shows it while
+`VITE_SATELLITE_PMTILES_URL` points at it: point that at the previous
+quarter's file (or empty it, for Esri online only) and deploy, then delete
+the file in the dashboard.
+
+The removal leaves no entry for that area and product. To list the
+previous quarter again, publish its build: its entry must be in the
+`catalog.json` beside it, and a new build replaces the one for the same
+area and product there. So before building a new quarter, keep a copy of
+`samples/bucket/catalog.json`.
 
 Each quarter is a new, immutable file. Keep the previous one for a month,
 then delete it.

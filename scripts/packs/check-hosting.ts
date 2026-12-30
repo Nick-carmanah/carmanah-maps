@@ -4,6 +4,14 @@
 //
 //   node scripts/packs/check-hosting.ts https://tiles.example.com/ [--key basemap/bc/<build>.pmtiles]
 //
+// With --key, a file the catalog lists under "sources" (base map, terrain,
+// satellite imagery) must also be served at the size the catalog lists. A
+// satellite imagery key (imagery/...) is checked to prove a publish, so
+// catalog.json must list it in sources.imagery: not listed, or no
+// catalog.json at all, fails. (A base map or terrain file the catalog
+// doesn't list is only noted: the previous build is kept, unlisted, for a
+// month on purpose.)
+//
 // Exit code 0 when everything passes.
 
 import { pathToFileURL } from 'node:url'
@@ -23,7 +31,7 @@ export function appOrigins(): string[] {
 }
 
 interface CatalogLike {
-  sources?: Record<string, { url?: string }[] | undefined>
+  sources?: Record<string, { url?: string; bytes?: number }[] | undefined>
   packs?: { url?: string }[]
 }
 
@@ -44,12 +52,18 @@ export async function checkHosting(
 
   // 1. The catalog.
   let key = opts.key
+  /** The catalog's entry for the key given, in which list: undefined when the catalog wasn't read. */
+  let listed: { list: string; bytes?: number } | null | undefined
+  /** A satellite imagery key given: catalog.json must list it (see the top of this file). */
+  const mustBeListed = !!opts.key && opts.key.startsWith('imagery/')
+  let noCatalog = false
   const cat = await get(`${base}catalog.json`).catch((err: Error) => err)
   if (cat instanceof Error) {
     fail(`catalog.json: can't reach ${base} (${cat.message})`)
     return { ok, lines }
   }
   if (cat.status === 404) {
+    noCatalog = true
     note('catalog.json: not uploaded yet (the app needs it before it can download fire packs)')
   } else if (!cat.ok) {
     fail(`catalog.json: HTTP ${cat.status}`)
@@ -60,6 +74,14 @@ export async function checkHosting(
       const cc = cat.headers.get('cache-control') ?? ''
       if (/max-age=\d+/.test(cc) && !/immutable/.test(cc)) pass(`catalog.json: Cache-Control "${cc}"`)
       else fail(`catalog.json: Cache-Control should be short and not immutable, got "${cc}"`)
+      if (key) {
+        listed = null
+        for (const [name, list] of Object.entries(catalog.sources ?? {})) {
+          const entry = Array.isArray(list) ? list.find((s) => s?.url === key) : undefined
+          // An imagery key counts only in sources.imagery.
+          if (entry && (!mustBeListed || name === 'imagery')) listed ??= { list: `sources.${name}`, bytes: entry.bytes }
+        }
+      }
       key ??= Object.values(catalog.sources ?? {}).flat().find((s) => s?.url)?.url
       key ??= catalog.packs?.find((p) => p.url)?.url?.replace(/pack\.json$/, 'basemap.pmtiles')
     } catch {
@@ -80,6 +102,13 @@ export async function checkHosting(
   }
   const size = Number(head.headers.get('content-length'))
   pass(`${key}: ${(size / 1e6).toFixed(1)} MB`)
+  if (listed && typeof listed.bytes === 'number' && listed.bytes > 0) {
+    if (listed.bytes === size) pass(`${key}: listed in catalog.json (${listed.list}), at the size it lists`)
+    else fail(`${key}: catalog.json (${listed.list}) lists ${listed.bytes} bytes, and the bucket serves ${size}`)
+  } else if (listed) pass(`${key}: listed in catalog.json (${listed.list})`)
+  else if (mustBeListed && noCatalog) fail(`${key}: not listed: there is no catalog.json, and a published imagery file must be listed in its sources.imagery`)
+  else if (mustBeListed && listed === null) fail(`${key}: not listed in catalog.json's sources.imagery, as a published imagery file must be`)
+  else if (listed === null && /^(basemap|terrain)\//.test(key)) note(`${key}: not listed in catalog.json`)
   const etag = head.headers.get('etag')
   if (etag) pass(`${key}: ETag ${etag}`)
   else fail(`${key}: no ETag (the app needs it to resume safely)`)
