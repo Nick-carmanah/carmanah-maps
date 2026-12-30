@@ -1763,7 +1763,14 @@ none of them:
   a note as waiting, or not whole, letting nothing go; a Try again noting
   the type it sent; a Try again of a mark sending what its
   first try sent (its Feature and `madeAt`, whatever the pin is now) and
-  answered as the same item, re-pointed `replaces` too (item 3); with a
+  answered as the same item, re-pointed `replaces` too (item 3); an older
+  separate hotspot beside a live danger tree stopped on its own once a
+  fresh, whole list shows both stored (held while the tree is only on its
+  way), after the pin is deleted too, and a version such a list doesn't
+  carry let go with nothing asked; a `removed` from a version not known
+  stored going on to the next older, so nothing is said stopped while it
+  is still shared; `gone` for a note naming no deployment, another one
+  shown, keeping the note; with a
   stand-in that answers a `remove` of a swapped-out version as item 6
   describes, `gone` for a refused version once its entry is cleared, and
   the same id sent again as item 3 says.
@@ -2259,7 +2266,10 @@ page.
    of a version (live, or queued and not refused), `removed` means every
    version is off and `waiting` that every one is on its way off; asked of
    an entry `waiting()` shows as refused, `removed` means only that entry is
-   cleared (next).
+   cleared (next). So when the page asks a version it doesn't know stored
+   (on its way, or not confirmed) and gets `removed`, it asks the next older
+   version too, and says the share stopped only once that one answers
+   `removed`, or `gone`.
    **`remove(id)` acts by what the id is at that moment**: on an entry
    `waiting()` shows as refused it only clears that entry and answers
    `removed`, never taking anything off the crew's map or cancelling
@@ -2273,8 +2283,9 @@ page.
    Asked of another version of the same mark, it answers `removed` or
    `gone`, and there (a mark on the deployment shown) `gone` counts as done;
    everywhere else `gone` is proof only for the deployment shown, as in
-   §16.4, and before the crew app has said which deployment is shown it
-   proves nothing: the note stays.
+   §16.4: before the crew app has said which deployment is shown, or for a
+   note naming no deployment (one from before notes named theirs, which a
+   list here doesn't carry), it proves nothing, and the note stays.
 
    **Stopping or deleting a pin never takes off a danger tree the crew has
    unless the person asked for the tree itself.** When a danger tree has
@@ -2297,12 +2308,18 @@ page.
    naming the same deployment, or both none), that the page holds a note of,
    stored or not yet (on its way, or not confirmed) and not already on its
    way off, on the same deployment or one it can't tell apart (a `remove`
-   on any version takes off whichever is live): that Stop does nothing and
-   says why, and that the newer tree's own Stop comes first; only a tree's
-   own Stop takes that tree off. The page lets go of such a note once a
-   fresh, whole list from the server for its deployment doesn't carry it at
-   all; a note naming no deployment, only as a version of the same share as
-   the stored version that replaced it, by that version's deployment.
+   on any version takes off whichever is live), until a fresh, whole list
+   from the server for the deployment shown carries both as stored (each is
+   then the live version of a mark of its own, the crew having one version
+   of a mark, so a `remove` of the note takes off that one alone). Until
+   then that Stop does nothing and says why: Stop again in a moment, with
+   signal, or the newer tree's own Stop first; only a tree's own Stop takes
+   that tree off. When such a list doesn't carry the note at all, the crew
+   has nothing under its id: its Stop asks nothing, and the note goes. The
+   page lets go of such a note too once a fresh, whole list from the server
+   for its deployment doesn't carry it at all, as a new version is stored;
+   a note naming no deployment, only as a version of the same share as the
+   stored version that replaced it, by that version's deployment.
    The one other `remove(id)` the page asks for a mark's version is to
    clear an entry `waiting()` showed refused (asked again after a reopen if
    no answer came): by the terms above it only clears that entry, since a
