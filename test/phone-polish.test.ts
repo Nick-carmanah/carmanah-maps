@@ -223,6 +223,18 @@ describe('Layers: switching Live BC fires or Fire perimeters on or off moves no 
     expect(day(1).disabled).toBe(true)
     expect(day(1).closest('.layer-row')!.classList.contains('off')).toBe(true)
   })
+
+  it('a day picked, then the fires off: the greyed row says nothing is drawn, not which edges are', async () => {
+    const picked = { day: '2026-12-26', fetchedAt: Date.UTC(2026, 11, 26, 22) }
+    const meta = () => host.querySelector('.earlier-row .meta')!.textContent!
+    await act(async () => root.render(createElement(LayerPanel, { ...panel(true).props, earlierDay: picked })))
+    expect(meta()).toMatch(/^Dashed: the edge on .*\. Solid: /)
+    await act(async () => root.render(createElement(LayerPanel, { ...panel(false).props, earlierDay: picked })))
+    expect(meta()).toMatch(/ picked: drawn with Live BC fires and Fire perimeters on\.$/)
+    expect(meta()).not.toMatch(/Dashed|Solid/)
+    await act(async () => root.render(panel(false)))
+    expect(meta()).toBe('Drawn with Live BC fires and Fire perimeters on.')
+  })
 })
 
 describe('Offline maps → Download an area', () => {

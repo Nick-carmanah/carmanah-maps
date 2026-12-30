@@ -26,6 +26,35 @@ export function earlierPrompt(latestAt: number | null, now: number): string {
       : 'Show where the edge was, against the latest copy.'
 }
 
+/**
+ * The line under "Edge on an earlier day". With the fires or their perimeters
+ * off, nothing is drawn, so it says so rather than describing edges (the day
+ * picked stays picked for when they come back on). Kept to two lines at a
+ * phone's width (index.css keeps room for two), so it changing moves no row.
+ */
+export function earlierRowMeta({
+  shown,
+  earlierDay,
+  earlierDays,
+  latestAt,
+  now,
+}: {
+  /** Live BC fires and Fire perimeters both on. */
+  shown: boolean
+  earlierDay: { day: string; fetchedAt: number } | null
+  earlierDays: string[]
+  latestAt: number | null
+  now: number
+}): string {
+  if (!earlierDays.length && !earlierDay) return 'Kept here one a day, for 5 days, as fire data comes in.'
+  if (!shown) {
+    return earlierDay
+      ? `${dayLabel(earlierDay.day, true)} picked: drawn with Live BC fires and Fire perimeters on.`
+      : 'Drawn with Live BC fires and Fire perimeters on.'
+  }
+  return earlierDay ? earlierEdgeMeta(earlierDay, latestAt, now) : earlierPrompt(latestAt, now)
+}
+
 /** "18:05": when a copy was taken, in the phone's own time. */
 function timeLabel(at: number): string {
   return new Date(at).toLocaleTimeString('en-CA', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -173,11 +202,7 @@ export default function LayerPanel({
           <span className="name">
             Edge on an earlier day
             <div className="meta">
-              {earlierDay
-                ? earlierEdgeMeta(earlierDay, liveFetchedAt, Date.now())
-                : earlierDays.length
-                  ? earlierPrompt(liveFetchedAt, Date.now())
-                  : 'Kept here one a day, for 5 days, as fire data comes in.'}
+              {earlierRowMeta({ shown: edgeShown, earlierDay, earlierDays, latestAt: liveFetchedAt, now: Date.now() })}
             </div>
           </span>
           {earlierDays.length > 0 && (
