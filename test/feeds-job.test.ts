@@ -621,7 +621,7 @@ describe('the deploy workflow', () => {
     // The build step's settings, as written.
     const build = deploy.slice(deploy.indexOf('- run: npm run build'), deploy.indexOf('actions/download-artifact'))
     expect(Object.fromEntries([...build.matchAll(/^ {10}(VITE_\w+): (.*)$/gm)].map((m) => [m[1], m[2]]))).toEqual({
-      VITE_SATELLITE_PMTILES_URL: "''",
+      VITE_SATELLITE_PMTILES_URL: '${{ vars.VITE_SATELLITE_PMTILES_URL }}',
       VITE_FEEDS_URL: "${{ vars.PAGES_FEEDS != 'false' && '/carmanah-maps/' || '' }}",
       VITE_PACKS_URL: '${{ vars.VITE_PACKS_URL }}',
     })

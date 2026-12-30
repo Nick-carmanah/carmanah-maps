@@ -314,7 +314,7 @@ async function build(area: Area): Promise<void> {
       `  If it shows what you expect, the same with --publish:\n` +
       `  node scripts/imagery/publish.ts ${local(outPath)} --publish\n` +
       `  Never upload ${local(catalogPath)} itself: it would drop the maps the bucket's catalog.json lists.\n` +
-      `  App: VITE_SATELLITE_PMTILES_URL=<bucket URL>/${key} in .github/workflows/deploy.yml (website)\n` +
+      `  App: VITE_SATELLITE_PMTILES_URL=<bucket URL>/${key}, the repository variable (website)\n` +
       `       and for npm run build:embedded (crew app, docs/crew-app-handoff.md)`,
   )
 }

@@ -236,8 +236,11 @@ and changes nothing.
    public URL. The map reads the file from this setting, not from
    `catalog.json`. It's a build setting, never in a committed `.env` (the
    repo is public):
-   - **Website:** the `env:` of the build step in
-     `.github/workflows/deploy.yml`.
+   - **Website:** the repository variable `VITE_SATELLITE_PMTILES_URL`
+     (GitHub → **Settings** → **Secrets and variables** → **Actions** →
+     **Variables**), which the deploy passes to its build, as it does
+     `VITE_PACKS_URL` ([docs/hosting-r2.md](../../docs/hosting-r2.md) §8).
+     The next deploy uses it. Unset or empty: Esri, online only.
    - **Crew app:**
      `VITE_SATELLITE_PMTILES_URL=https://… npm run build:embedded`
      ([docs/crew-app-handoff.md](../../docs/crew-app-handoff.md) §1).
