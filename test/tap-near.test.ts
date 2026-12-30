@@ -13,7 +13,8 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Map as MlMap } from 'maplibre-gl'
 import type { Geometry, Position } from 'geojson'
-import { nearTap } from '../src/map/tap-near'
+import { GROUND_AROUND_PX, nearTap, ownShapeOf } from '../src/map/tap-near'
+import { featureGeometry, type UserFeature } from '../src/lib/features'
 import { LINE_REACH_PX, PIN_REACH_PX, pickTap, type TapHit } from '../src/map/tap-target'
 import { HEAT_TAP_LAYERS, HEAT_TAP_SLOP_PX } from '../src/map/heat-layers'
 import { CREW_LAYERS, CREW_MARK_LAYERS } from '../src/map/crew-layer'
@@ -231,7 +232,7 @@ describe('everything near is measured, nearest wins', () => {
     expect(opens(draped, { x: 0, y: 0 })).toBe('nearest')
   })
 
-  it('a long day’s track (5,000 fixes): every corner the map found near is put on the screen once, and it opens', () => {
+  it('a long day’s track (5,000 fixes): only the corners on the ground round the finger are put on the screen, each once, and it opens', () => {
     const longDay = lineAt(
       'uf-line',
       'long day',
@@ -240,7 +241,13 @@ describe('everything near is measured, nearest wins', () => {
     const map = new StandIn(ALL_LAYERS, [longDay])
     const i = 2500
     expect(opens(map, { x: i * 2.6 - 6500, y: 100 + 30 * Math.sin(i / 50) + 15 })).toBe('long day')
-    expect(map.projected).toBe(5000)
+    // The ground box is ±30 px: about 25 corners 2.6 px apart, and the box's own four corners checked.
+    expect(map.projected).toBeLessThan(60)
+    // With no ground to go by (near the horizon), every corner, each once.
+    const noGround = new StandIn(ALL_LAYERS, [longDay])
+    noGround.ground = ({ x, y }) => flatBack({ x: x * 3, y })
+    expect(opens(noGround, { x: i * 2.6 - 6500, y: 100 + 30 * Math.sin(i / 50) + 15 })).toBe('long day')
+    expect(noGround.projected).toBe(5000 + 1) // the one corner of the round-trip check that failed
   })
 
   it('a tangled track and a short line beside it: the nearer, the tangle', () => {
@@ -294,6 +301,18 @@ describe('one of the person’s areas, as the map gives it, cut to its tiles', (
     expect(horizon.projected).toBeGreaterThan(40000)
   })
 
+  it('an area with a hole: beside the hole’s edge it opens; in the middle of the hole, nothing', () => {
+    const ring2 = (points: [number, number][]): Position[] => points.map(([x, y]) => lngLatAt(x, y))
+    const holed: Geometry = {
+      type: 'Polygon',
+      coordinates: [ring2([[-300, -300], [300, -300], [300, 300], [-300, 300], [-300, -300]]), ring2([[-100, -100], [100, -100], [100, 100], [-100, 100], [-100, -100]])],
+    }
+    const found: Feature = { name: 'holed', layer: { id: 'uf-line' }, geometry: holed, properties: { id: 'holed', width: 3 } }
+    const shapes = (id: string) => (id === 'holed' ? holed : undefined)
+    expect(opens(new StandIn(ALL_LAYERS, [found]), { x: 90, y: 0 }, [], false, shapes)).toBe('holed') // 10 px inside the hole's edge
+    expect(opens(new StandIn(ALL_LAYERS, [found]), { x: 0, y: 0 }, [], false, shapes)).toBeUndefined() // 100 px from it
+  })
+
   it('inside it, a track nearer than its real sides opens, though an edge the map added is nearer still', () => {
     /** A big square, 0–400, cut by a tile along x = 200; a track inside it at x = 215. */
     const square: Geometry = { type: 'Polygon', coordinates: [ring([[0, 0], [400, 0], [400, 400], [0, 400], [0, 0]])] }
@@ -311,6 +330,64 @@ describe('one of the person’s areas, as the map gives it, cut to its tiles', (
   })
 })
 
+describe('the ground box round the finger', () => {
+  it('holds every place within reach: 22 px past the edge of a line 8 px wide (26 from its middle)', () => {
+    expect(GROUND_AROUND_PX).toBeGreaterThanOrEqual(LINE_REACH_PX + 4)
+    const wide: Feature = { ...lineAt('uf-line', 'wide', [[-400, 100], [400, 100]]), properties: { id: 'wide', width: 8 } }
+    // Straight across from the finger, diagonally, and at the far end of a short line.
+    expect(opens(new StandIn(ALL_LAYERS, [wide]), { x: 0, y: 100 + 4 + 21.5 })).toBe('wide')
+    const slant: Feature = { ...lineAt('uf-line', 'slant', [[-400, -400], [400, 400]]), properties: { id: 'slant', width: 8 } }
+    expect(opens(new StandIn(ALL_LAYERS, [slant]), { x: 18, y: -18 })).toBe('slant') // 25.5 px from its middle
+    expect(opens(new StandIn(ALL_LAYERS, [wide]), { x: 0, y: 100 + 4 + 23 })).toBeUndefined()
+  })
+})
+
+describe('the person’s own lines, measured to their own shapes', () => {
+  it('2,000 lines of 100 corners beside the finger: the map’s tile coordinates are never asked for, and only the corners near the finger are put on the screen', () => {
+    let asked = 0
+    const shapes = new Map<string, Geometry>()
+    const lines: Feature[] = Array.from({ length: 2000 }, (_, i) => {
+      const t = (-80 + (160 * i) / 1999) * (Math.PI / 180)
+      // A zigzag fanning east from (20, 0); the finger 15 px west of where they meet.
+      const shape: Geometry = {
+        type: 'LineString',
+        coordinates: Array.from({ length: 100 }, (_, k) => {
+          const r = 3 * k
+          const w = k % 2 ? 2 : -2
+          return lngLatAt(20 + r * Math.cos(t) - w * Math.sin(t), r * Math.sin(t) + w * Math.cos(t))
+        }),
+      }
+      shapes.set(`L${i}`, shape)
+      const hit = { name: `L${i}`, layer: { id: 'uf-line' }, properties: { id: `L${i}`, width: 3 } } as unknown as Feature
+      Object.defineProperty(hit, 'geometry', { get: () => (asked++, shape) })
+      return hit
+    })
+    const map = new StandIn(ALL_LAYERS, lines)
+    const opened = opens(map, { x: 5, y: 0 }, [], false, (id) => shapes.get(id))
+    expect(opened).toMatch(/^L\d+$/)
+    // The stand-in itself reads each line's geometry once to find it (the map works that out in tile coordinates);
+    // nearTap asks for none.
+    expect(asked).toBe(2000)
+    expect(map.projected).toBeLessThan(2000 * 10)
+  })
+
+  it('ownShapeOf: each of the person’s lines and areas by its id, as the app draws it, worked out once; nothing for a pin', () => {
+    const at = (x: number, y: number) => lngLatAt(x, y)
+    const features = [
+      { id: 'a', kind: 'line', coordinates: [at(0, 0), at(10, 0), at(20, 5)], segmentStarts: [2] },
+      { id: 'b', kind: 'area', coordinates: [at(0, 0), at(10, 0), at(10, 10)] },
+      { id: 'c', kind: 'pin', coordinates: at(0, 0) },
+    ] as unknown as UserFeature[]
+    const shapeOf = ownShapeOf(features)
+    expect(shapeOf('a')).toEqual(featureGeometry(features[0]!))
+    expect(shapeOf('b')).toEqual(featureGeometry(features[1]!))
+    expect(shapeOf('c')).toBeUndefined()
+    expect(shapeOf('nope')).toBeUndefined()
+    expect(shapeOf('a')).toBe(shapeOf('a'))
+    expect(ownShapeOf(features)('b')).toBe(shapeOf('b'))
+  })
+})
+
 describe('a tilted flat map: measured where the map draws it', () => {
   it('a corner behind the camera, which the map would draw mirrored under the finger, is not measured there', () => {
     // Camera looking north: south of the screen's foot (y > 300) is behind it. The map would put those places mirrored, up the screen.
@@ -322,12 +399,56 @@ describe('a tilted flat map: measured where the map draws it', () => {
     // From far to the side, in view, to well behind the camera: mirrored, its far end lands on the finger.
     const long = lineAt('uf-line', 'long', [[-300, 0], [200, 705]])
     const finger = { x: 200, y: -105 }
-    // Nothing known to be behind the camera: it would open, measured mirrored.
-    expect(opens(new StandIn(ALL_LAYERS, [long], mirrored), finger)).toBe('long')
+    // Near the horizon (no ground box to cut it to) and nothing known to be behind the camera: it would open, measured mirrored.
+    const noGround = ({ x, y }: Px) => flatBack({ x: x * 3, y })
+    const wrong = new StandIn(ALL_LAYERS, [long], mirrored)
+    wrong.ground = noGround
+    expect(opens(wrong, finger)).toBe('long')
+    // The camera's depth: not measured there.
     const guarded = new StandIn(ALL_LAYERS, [long], mirrored, (ll) => (behind(ll) ? 1.004 : 0.97))
+    guarded.ground = noGround
     expect(opens(guarded, finger)).toBeUndefined()
     // Beside the part in front of the camera, it still opens.
     expect(opens(guarded, { x: -300 + 10, y: 0 })).toBe('long')
+    // With the ground box (most taps), the far part is cut away before anything is put on the screen.
+    expect(opens(new StandIn(ALL_LAYERS, [long], mirrored, (ll) => (behind(ll) ? 1.004 : 0.97)), finger)).toBeUndefined()
+  })
+
+  /**
+   * A tilted map: below the screen's foot (y > 300) is behind the camera, above
+   * its top (y < -300) is past the map's far limit. A long straight side or
+   * line runs through the view with neither end drawn.
+   */
+  const tilted = (ll: LngLat) => {
+    const y = flat(ll).y
+    return y > 300 || y < -300 ? 1.004 : 0.97
+  }
+  const ring = (points: [number, number][]): Position[] => points.map(([x, y]) => lngLatAt(x, y))
+
+  it('inside an area beside its long side (neither end drawn), a road outside further off never opens: the area, as on main', () => {
+    // A long area, its right side at x = 150 from y = -2,000 to 2,000; a short road outside it at x = 163.5.
+    const shape: Geometry = { type: 'Polygon', coordinates: [ring([[-50, -2000], [150, -2000], [150, 2000], [-50, 2000], [-50, -2000]])] }
+    const edge: Feature = { name: 'long area', layer: { id: 'uf-line' }, geometry: shape, properties: { id: 'long area', width: 3 } }
+    const inside: Feature = { ...edge, layer: { id: 'uf-fill' } }
+    const road = lineAt('uf-line', 'road', [[163.5, -50], [163.5, 50]])
+    const finger = { x: 145, y: 0 } // inside, 5 px from the side; the road 18.5 px away
+    const shapes = (id: string) => (id === 'long area' ? shape : undefined)
+    const map = new StandIn(ALL_LAYERS, [edge, road], flat, tilted)
+    expect(opens(map, finger, [inside], false, shapes)).toBe('long area')
+    // Near the horizon (no ground box), found along the side: the same.
+    const noGround = new StandIn(ALL_LAYERS, [edge, road], flat, tilted)
+    noGround.ground = ({ x, y }) => flatBack({ x: x * 3, y })
+    expect(opens(noGround, finger, [inside], false, shapes)).toBe('long area')
+  })
+
+  it('a long straight line through the view (a road, a bearing line: neither end drawn) opens from beside it', () => {
+    const through = lineAt('uf-line', 'bearing line', [[100, -2000], [100, 2000]])
+    expect(opens(new StandIn(ALL_LAYERS, [through], flat, tilted), { x: 110, y: 0 })).toBe('bearing line')
+    const noGround = new StandIn(ALL_LAYERS, [through], flat, tilted)
+    noGround.ground = ({ x, y }) => flatBack({ x: x * 3, y })
+    expect(opens(noGround, { x: 110, y: 0 })).toBe('bearing line')
+    // Wholly past the far limit: nothing.
+    expect(opens(new StandIn(ALL_LAYERS, [lineAt('uf-line', 'far', [[0, -900], [200, -800]])], flat, tilted), { x: 110, y: -850 })).toBeUndefined()
   })
 
   it('should the installed MapLibre lose the camera depth: only heat, nothing measured where it may land mirrored', () => {

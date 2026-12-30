@@ -103,11 +103,13 @@ import { CREW_TRACK_WIDTH } from './crew-layer'
  *  - while a route is being planned: the tap adds a route point
  *    (useNavTools), and a fire's popup opens only from right on its point.
  *
- * Every line and pin found round the finger is measured, each corner put on
- * the screen once, and one of the person's areas to its whole outline as the
- * app drew it, never to the tile pieces the map gives (outlineNear); of
- * everything near, the nearest of each kind wins. The work grows with the
- * corners found near the finger: tap-near.ts gives the times measured.
+ * Every line and pin found round the finger is measured: the person's own
+ * lines and areas to their own shapes as the app drew them, never to the
+ * tile pieces the map gives (outlineNear); each line cut to the ground round
+ * the finger first, so a long straight side is measured by its part in view;
+ * each corner put on the screen once. Of everything near, the nearest of each
+ * kind wins. The work grows with the corners that lie near the finger:
+ * tap-near.ts gives the times measured.
  */
 
 /** 1 to 7 as above; null for a layer a tap doesn't open. */
@@ -183,10 +185,16 @@ export type TapHit = {
   properties?: Record<string, unknown> | null
 }
 
-/** Something found near the finger (a heat mark, a pin, a line), and how far it is in screen pixels (nearPx). */
+/**
+ * Something found near the finger (a heat mark, a pin, a line), and how far
+ * it is in screen pixels (nearPx); `area`: whether one of the person's own is
+ * an area (MapView knows from its own shape, so the map's tile coordinates
+ * need not be asked for); otherwise its geometry says.
+ */
 export interface NearHit<T> {
   hit: T
   px: number
+  area?: boolean
 }
 
 /** An area's drawn edge: the person's line layer draws their areas' outlines too. */
@@ -226,7 +234,8 @@ export function pickTap<T extends TapHit>(exact: readonly T[], near: () => reado
   if (exact.some((h) => h.layer.id === SAFE_TREE_LAYER)) return under
   // From inside an area, the edges are no choice, only a limit: a line opens if strictly nearer than every
   // area edge (so never an edge itself, which is never nearer than itself).
-  const fence = under?.layer.id === AREA_INSIDE_LAYER ? (nearest(found, (n) => isAreaEdge(n.hit))?.px ?? Infinity) : Infinity
+  const edge = (n: NearHit<T>) => n.hit.layer.id === OWN_LINE_LAYER && (n.area ?? isAreaEdge(n.hit))
+  const fence = under?.layer.id === AREA_INSIDE_LAYER ? (nearest(found, edge)?.px ?? Infinity) : Infinity
   const line = nearest(found, (n) => isLineLayer(n.hit.layer.id) && n.px <= LINE_REACH_PX && n.px < fence)
   return line?.hit ?? under
 }
@@ -260,14 +269,19 @@ export type Project = (position: Position) => Px | null
  * (a heat square beside the finger), and for a line to its drawn edge (half
  * its width in from its middle: the person's own at the width the map draws
  * it, a crew-mate's at its casing). An area's edge is its outline, holes
- * included, whether the finger is inside or out. A piece of a line running
- * behind the camera (a tilted map, up close) is measured only as far as the
- * camera; one wholly behind it, not at all.
+ * included, whether the finger is inside or out.
+ *
+ * `box`, the ground round the finger (MapView works it out): each piece of a
+ * line is first cut to it, asking the map nothing, so only what lies near
+ * the finger is put on the screen, and a long straight side is measured by
+ * its part near the finger, which is in view. A piece with an end the map
+ * can't draw (behind the camera, or past its far limit, on a tilted map) is
+ * measured only where it is drawn; one not drawn anywhere, not at all.
  */
-export function nearPx(hit: TapHit, point: Px, project: Project): number {
+export function nearPx(hit: TapHit, point: Px, project: Project, box?: GroundBox): number {
   const geometry = hit.geometry
   if (!geometry || !('coordinates' in geometry || 'geometries' in geometry)) return Infinity
-  const m: Measure = { point, project }
+  const m: Measure = { point, project, box }
   let best = Infinity
   for (const part of partsOf(geometry as Geometry)) {
     best = Math.min(best, part.kind === 'place' ? pxToPlace(m, part.at) : pxToPath(m, part.path, part.ring))
@@ -337,7 +351,7 @@ function drawnHalfWidth(hit: TapHit): number {
   return (Number.isFinite(width) && width > 0 ? width : DEFAULT_LINE_WIDTH) / 2
 }
 
-type Measure = { point: Px; project: Project }
+type Measure = { point: Px; project: Project; box: GroundBox | undefined }
 
 type Part = { kind: 'place'; at: Position } | { kind: 'path'; path: readonly Position[]; ring: boolean }
 
@@ -374,23 +388,77 @@ function pxToPlace(m: Measure, position: Position): number {
   return at ? pxBetween(m.point, at) : Infinity
 }
 
-/** To the nearest piece of a line on screen; a ring also back from its last point to its first. Each corner is put on the screen once. */
+/**
+ * To the nearest piece of a line on screen; a ring also back from its last
+ * point to its first. Each piece is first cut to the ground box, if there is
+ * one; each corner left is put on the screen once.
+ */
 function pxToPath(m: Measure, positions: readonly Position[], ring: boolean): number {
   const n = positions.length
   if (!n) return Infinity
-  let a = positions[0]!
-  let pa = m.project(a)
-  if (n === 1) return pa ? pxBetween(m.point, pa) : Infinity
+  const placed = new Map<Position, Px | null>()
+  const place = (p: Position) => {
+    if (!placed.has(p)) placed.set(p, m.project(p))
+    return placed.get(p)!
+  }
+  if (n === 1) {
+    if (!inBox(m.box, positions[0]!)) return Infinity
+    const at = place(positions[0]!)
+    return at ? pxBetween(m.point, at) : Infinity
+  }
   let best = Infinity
   const last = ring ? n : n - 1
+  const box = m.box
   for (let i = 1; i <= last; i++) {
+    const a = positions[i - 1]!
     const b = i === n ? positions[0]! : positions[i]!
-    const pb = m.project(b)
-    best = Math.min(best, pxToPiece(m, a, b, pa, pb))
-    a = b
-    pa = pb
+    let span: readonly [number, number] | null = [0, 1]
+    if (box) {
+      // Wholly to one side of the box: skipped at once (most pieces of a long line). Partly out: cut to it.
+      if (Math.max(a[0]!, b[0]!) < box.west || Math.min(a[0]!, b[0]!) > box.east) continue
+      if (Math.max(a[1]!, b[1]!) < box.south || Math.min(a[1]!, b[1]!) > box.north) continue
+      if (!inBox(box, a) || !inBox(box, b)) span = cutTo(box, a, b)
+    }
+    if (!span) continue
+    const from = span[0] > 0 ? along(a, b, span[0]) : a
+    const to = span[1] < 1 ? along(a, b, span[1]) : b
+    best = Math.min(best, pxToPiece(m, from, to, place(from), place(to)))
   }
   return best
+}
+
+function inBox(box: GroundBox | undefined, [lon, lat]: Position): boolean {
+  return !box || (lon! >= box.west && lon! <= box.east && lat! >= box.south && lat! <= box.north)
+}
+
+/** The part of a straight piece (straight in Web Mercator, as the map draws it) within the box: from and to, 0 to 1; null if none. */
+function cutTo(box: GroundBox, a: Position, b: Position): readonly [number, number] | null {
+  const ax = a[0]!
+  const ay = mercatorY(a[1]!)
+  const dx = b[0]! - ax
+  const dy = mercatorY(b[1]!) - ay
+  let t0 = 0
+  let t1 = 1
+  for (const [p, q] of [
+    [-dx, ax - box.west],
+    [dx, box.east - ax],
+    [-dy, ay - mercatorY(box.south)],
+    [dy, mercatorY(box.north) - ay],
+  ] as const) {
+    if (p === 0) {
+      if (q < 0) return null
+      continue
+    }
+    const t = q / p
+    if (p < 0) {
+      if (t > t1) return null
+      if (t > t0) t0 = t
+    } else {
+      if (t < t0) return null
+      if (t < t1) t1 = t
+    }
+  }
+  return [t0, t1]
 }
 
 const mercatorY = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360))
@@ -403,10 +471,22 @@ function along(a: Position, b: Position, t: number): Position {
   return [a[0]! + (b[0]! - a[0]!) * t, lat]
 }
 
+/** How many places along a piece with neither end drawn are tried for a part that is (one end behind the camera, the other past the far limit). */
+const LOOKS_ALONG = 16
+
 function pxToPiece(m: Measure, a: Position, b: Position, pa: Px | null, pb: Px | null): number {
   if (pa && pb) return pxToSegment(m.point, pa, pb)
-  if (!pa && !pb) return Infinity // wholly behind the camera
-  // Part behind the camera: measure only the part in front, up to where it goes behind.
+  if (!pa && !pb) {
+    // Neither end drawn: the middle may be (one end behind the camera, the other past the far limit). Find a
+    // place along it that is, and measure the two halves from there.
+    for (let k = 1; k < LOOKS_ALONG; k++) {
+      const mid = along(a, b, k / LOOKS_ALONG)
+      const pm = m.project(mid)
+      if (pm) return Math.min(pxToPiece(m, a, mid, null, pm), pxToPiece(m, mid, b, pm, null))
+    }
+    return Infinity // not drawn anywhere
+  }
+  // One end not drawn: measure only the part drawn, up to where it stops.
   let front = pa ? a : b
   let back = pa ? b : a
   for (let i = 0; i < 24; i++) {

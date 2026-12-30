@@ -544,10 +544,10 @@ describe('on the map (MapView)', () => {
   const view = readFileSync(join(import.meta.dirname, '../src/map/MapView.tsx'), 'utf8')
 
   it('looks round the finger with tap-near.ts’s nearTap (test/tap-near.test.ts runs it)', () => {
-    expect(view).toContain("import { nearTap } from './tap-near'")
+    expect(view).toContain("import { nearTap, ownShapeOf } from './tap-near'")
     expect(view).toContain('pickTap(map.queryRenderedFeatures(e.point), () => nearTap(map, e.point, { heatOnly: planningRouteRef.current, shapeOf }))')
-    // The person's own areas by id, their whole outline as drawn (featuresToGeoJSON draws featureGeometry).
-    expect(view).toContain("return f?.kind === 'area' ? featureGeometry(f) : undefined")
+    // The person's own lines and areas by id, as drawn (featuresToGeoJSON draws featureGeometry: tap-near.ts, ownShapeOf).
+    expect(view).toContain('const shapeOf = ownShapeOf(userFeaturesRef.current)')
     expect(OWN_LINE_LAYER).toBe('uf-line')
   })
 

@@ -18,7 +18,6 @@ import { LIVE_FIRES_CREDIT, STATUS_COLORS, STATUS_FALLBACK_COLOR, type LiveFires
 import {
   DEFAULT_FILL_OPACITY,
   DEFAULT_LINE_WIDTH,
-  featureGeometry,
   featuresToGeoJSON,
   type UserFeature,
 } from '../lib/features'
@@ -41,7 +40,7 @@ import {
 import { registerSatelliteProtocol } from './satellite-protocol'
 import { fillInMapWorkers } from '../lib/old-safari'
 import { pickTap, tapKind } from './tap-target'
-import { nearTap } from './tap-near'
+import { nearTap, ownShapeOf } from './tap-near'
 import { firePopupNode, liveFirePopupContent } from './fire-popup'
 import type { HeatSet } from '../lib/heat/format'
 import { addHeatLayers, setHeatData, updateHeatSquares } from './heat-layers'
@@ -607,11 +606,8 @@ export default function MapView({
         onDropPinRef.current([e.lngLat.lng, e.lngLat.lat])
         return
       }
-      // An area beside the finger is measured to its own whole outline, not the map's tile pieces (tap-target.ts, outlineNear).
-      const shapeOf = (id: string) => {
-        const f = userFeaturesRef.current.find((g) => g.id === id)
-        return f?.kind === 'area' ? featureGeometry(f) : undefined
-      }
+      // The person's lines and areas beside the finger are measured to their own shapes, not the map's tile pieces (tap-near.ts).
+      const shapeOf = ownShapeOf(userFeaturesRef.current)
       const rendered = pickTap(map.queryRenderedFeatures(e.point), () => nearTap(map, e.point, { heatOnly: planningRouteRef.current, shapeOf }))
       if (!rendered) return
       const kind = tapKind(rendered.layer.id)

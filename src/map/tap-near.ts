@@ -1,5 +1,6 @@
 import type { LngLat, Map as MlMap } from 'maplibre-gl'
 import type { Geometry } from 'geojson'
+import { featureGeometry, type UserFeature } from '../lib/features'
 import { HEAT_TAP_LAYERS, HEAT_TAP_SLOP_PX } from './heat-layers'
 import {
   CREW_TRACK_LAYER,
@@ -38,20 +39,25 @@ export type Hit = ReturnType<MlMap['queryRenderedFeatures']>[number]
  *  - should the installed MapLibre lose the camera depth this reads (see
  *    test/tap-near.test.ts): no line is measured where it may land mirrored.
  *
- * One of the person's areas is measured to its whole outline as the app
- * drew it (`shapeOf`, by its id: outlineNear in tap-target.ts says why), never
- * to the tile pieces the map gives, and only its sides on the ground round
- * the finger; an area whose outline isn't known has no reach (a tap right on
- * its edge or inside it still opens it).
+ * The person's own lines and areas are measured to their own shapes as the
+ * app drew them (`shapeOf`, by id: ownShapeOf), never to the tile pieces the
+ * map gives: an area cut to tiles gains edges across its gaps that are never
+ * drawn (outlineNear in tap-target.ts), and working out a piece's coordinates
+ * is most of the cost of a tap beside many lines. Each is cut to the ground
+ * round the finger first. An area whose outline isn't known has no reach (a
+ * tap right on its edge or inside it still opens it).
  *
- * The work grows with the corners found near the finger, nothing more
- * (an area: the corners of its outline on the ground round the finger).
- * Measured on a laptop, the map flat or tilted 60°, median, with the CPU 6×
- * slower in brackets: 5,000 pins round the finger 3 to 5 ms (16 to 29);
- * 2,000 lines of 100 points meeting there about 1 ms (5 to 6); a
- * 100,000-point tangle at zoom 18 4 ms (22 to 24); a 100,000-point track at
- * zoom 8 1 to 3 ms (3 to 6); a 50,000-corner area at zoom 8 9 to 12 ms
- * (33 to 39). The worst seen in review: 25 ms (160).
+ * The work grows with the corners that lie near the finger, nothing more:
+ * only the parts of lines and outlines on the ground round the finger are put
+ * on the screen. Measured on a laptop with everything beside the finger (not
+ * under it), the map flat and tilted 60°, median, with the CPU 6× slower in
+ * brackets: 5,000 pins round the finger 3 to 10 ms (13 to 47); 2,000 lines
+ * of 100 corners meeting beside it 25 to 28 ms (147 to 171: about 40 of it
+ * the map's own search, the rest the 90,000 corners that do lie within 30 px
+ * of the finger); a 100,000-point tangle at zoom 18 3 to 6 ms (16); a
+ * 100,000-point track at zoom 8 1 to 7 ms (3 to 37); five areas of 40,000
+ * corners 3 to 5 ms (14 to 23); a 50,000-corner area at zoom 8 6 to 9 ms
+ * (29 to 41).
  */
 export function nearTap(
   map: MlMap,
@@ -87,32 +93,76 @@ export function nearTap(
     }
     return map.project(lngLat)
   }
-  // The person's areas: the pieces the map found of each, then each measured once, to its whole outline.
-  const isOwnArea = (hit: Hit) => hit.layer.id === OWN_LINE_LAYER && (hit.geometry.type === 'Polygon' || hit.geometry.type === 'MultiPolygon')
-  const pieces = new Map<string, Geometry[]>()
-  for (const hit of found) {
-    if (!isOwnArea(hit)) continue
+  // The ground round the finger, for every line and area found: each piece is cut to it before it is put on the screen.
+  const isLine = (hit: Hit) => hit.layer.id === OWN_LINE_LAYER || hit.layer.id === CREW_TRACK_LAYER
+  const ground = found.some(isLine) ? groundAround(map, point) : undefined
+  // The person's own lines and areas: measured once each, to their own shape as the app drew it (`shapeOf`), never
+  // to the map's tile pieces, whose coordinates are then never asked for (working them out is most of the cost of
+  // a tap beside many lines).
+  const own = new Map<string, { px: number; area: boolean }>()
+  const measureOwn = (hit: Hit) => {
     const id = String(hit.properties?.id)
-    pieces.set(id, [...(pieces.get(id) ?? []), hit.geometry])
-  }
-  const areaPx = new Map<string, number>()
-  const ground = pieces.size ? groundAround(map, point) : undefined
-  const measureArea = (hit: Hit) => {
-    const id = String(hit.properties?.id)
-    let px = areaPx.get(id)
-    if (px === undefined) {
+    let known = own.get(id)
+    if (!known) {
       const shape = shapeOf?.(id)
-      const near = ground ?? groundBoxOf(pieces.get(id)!)
-      px = shape ? nearPx({ layer: hit.layer, properties: hit.properties, geometry: outlineNear(shape, near) }, point, project) : Infinity
-      areaPx.set(id, px)
+      const area = shape ? shape.type === 'Polygon' || shape.type === 'MultiPolygon' : isPolygon(hit.geometry)
+      const as = (geometry: Geometry, box: GroundBox | undefined) => nearPx({ layer: hit.layer, properties: hit.properties, geometry }, point, project, box)
+      let px: number
+      if (!shape) px = area ? Infinity : as(hit.geometry, ground) // an area with no known outline has no reach
+      else if (!area) px = as(shape, ground)
+      else {
+        // An area's outline: its sides on the ground round the finger, or near where the map found pieces of it.
+        const near = ground ?? groundBoxOf(found.filter((h) => h.layer.id === OWN_LINE_LAYER && String(h.properties?.id) === id).map((h) => h.geometry))
+        px = as(outlineNear(shape, near), near)
+      }
+      known = { px, area }
+      own.set(id, known)
     }
-    return px
+    return known
   }
-  return found.map((hit) => ({ hit, px: isOwnArea(hit) ? measureArea(hit) : nearPx(hit, point, project) }))
+  return found.map((hit) => {
+    if (hit.layer.id !== OWN_LINE_LAYER) return { hit, px: nearPx(hit, point, project, isLine(hit) ? ground : undefined) }
+    const { px, area } = measureOwn(hit)
+    return { hit, px, area }
+  })
 }
 
-/** How far round the finger the ground is worked out for an area's outline: past any reach (22 px, plus half a wide line). */
-const GROUND_AROUND_PX = 30
+const isPolygon = (geometry: Geometry) => geometry.type === 'Polygon' || geometry.type === 'MultiPolygon'
+
+/**
+ * MapView's `shapeOf` for the person's own features: each one's shape as the
+ * app draws it (featureGeometry, what featuresToGeoJSON puts in the map's
+ * source), by its id; nothing for a pin. The look-up by id is made once for
+ * each list of features, and each feature's shape once (a feature is a new
+ * object whenever it changes), so a tap beside many lines costs no copying.
+ */
+export function ownShapeOf(features: readonly UserFeature[]): (id: string) => Geometry | undefined {
+  let byId = BY_ID.get(features)
+  if (!byId) {
+    byId = new Map(features.map((f) => [f.id, f]))
+    BY_ID.set(features, byId)
+  }
+  const found = byId
+  return (id) => {
+    const f = found.get(id)
+    if (!f || f.kind === 'pin') return undefined
+    let shape = SHAPES.get(f)
+    if (!shape) {
+      shape = featureGeometry(f)
+      SHAPES.set(f, shape)
+    }
+    return shape
+  }
+}
+const BY_ID = new WeakMap<readonly UserFeature[], Map<string, UserFeature>>()
+const SHAPES = new WeakMap<UserFeature, Geometry>()
+
+/**
+ * How far round the finger the ground is worked out, for lines and areas'
+ * outlines: past any reach (22 px past a line's edge, plus up to 4 px of its
+ * half width), so the square holds every place drawn within reach.
+ */
+export const GROUND_AROUND_PX = 30
 
 /**
  * The ground under the finger's neighbourhood, on the flat map (no terrain,
@@ -138,7 +188,5 @@ function groundAround(map: MlMap, point: { x: number; y: number }): GroundBox | 
     south = Math.min(south, at.lat)
     north = Math.max(north, at.lat)
   }
-  const padX = (east - west) / 10
-  const padY = (north - south) / 10
-  return { west: west - padX, south: south - padY, east: east + padX, north: north + padY }
+  return { west, south, east, north }
 }
