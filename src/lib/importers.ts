@@ -273,6 +273,19 @@ export function parseCsvText(text: string, ctx: Ctx): ImportResult {
   const attrCols = headers
     .map((h, i) => ({ h: h.replace(/ \(attribute\)$/, ''), i }))
     .filter(({ i }) => !used.has(i) && !kindCols.includes(i) && i !== oldAttrI)
+  // A column name more than once (headers are trimmed, so "Crew" and "Crew "
+  // too; this app writes a column per value when a pin has a name twice):
+  // the later ones are "Crew (2)", "Crew (3)"…, so each value arrives in a
+  // field of its own and none hides behind another of the same name.
+  const taken = new Set<string>()
+  for (const c of attrCols) {
+    if (c.h && taken.has(c.h)) {
+      let n = 2
+      while (taken.has(`${c.h} (${n})`) || attrCols.some((d) => d.h === `${c.h} (${n})`)) n++
+      c.h = `${c.h} (${n})`
+    }
+    taken.add(c.h)
+  }
 
   const fileLayerName = stripExtension(ctx.fileName)
   const b = new ImportBuilder({ kind: 'import', fileName: ctx.fileName, format: 'csv', url: ctx.url })
