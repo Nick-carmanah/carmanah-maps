@@ -60,6 +60,7 @@ export default function ExportSheet({
   // What the file will hold: an empty layer ticked along goes nowhere, so it
   // neither names the file nor turns a KML into a KMZ for Send by QR.
   const going = exportSelection({ layers, features }, chosen)
+  const goingIds = new Set(going.layers.map((l) => l.id))
   const roots = going.tree.filter(({ depth }) => depth === 0)
   const docName = roots.length === 1 ? roots[0].layer.name : 'Carmanah Maps export'
 
@@ -87,6 +88,8 @@ export default function ExportSheet({
               <input type="checkbox" checked={chosen.has(layer.id)} onChange={() => toggle(layer.id)} />
               {layer.name}
               <span className="meta"> · {features.filter((f) => f.layerId === layer.id).length}</span>
+              {/* Ticked, but nothing in it: it stays on this phone. */}
+              {chosen.has(layer.id) && !goingIds.has(layer.id) && <span className="meta"> · empty, not sent</span>}
             </label>
           ))}
         </div>

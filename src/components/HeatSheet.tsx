@@ -27,10 +27,6 @@ interface HeatSheetProps {
   /** More navigation actions (add to route). */
   navigation?: ReactNode
   onNavigate: () => void
-  /** "Mark as a hotspot": a pin of the person's own, where the square's middle is. */
-  onMark: () => void
-  /** The pin is being saved: the button waits. */
-  marking?: boolean
   onClose: () => void
 }
 
@@ -40,8 +36,13 @@ interface HeatSheetProps {
  * the one plain line that the fire is somewhere inside the square. Laid out
  * as a built-in pin's details are (the pin sheet's read view, read-only),
  * with the layer's note along the bottom.
+ *
+ * It saves nothing: no button turns a square into a pin (Nick, 2026-12-29:
+ * a front would fill with them, and a square's middle can be a couple of
+ * hundred metres from the heat). A crew member who finds the heat marks it
+ * with Mark, where they stand.
  */
-export default function HeatSheet({ detection: d, index, source, now, navigation, onNavigate, onMark, marking = false, onClose }: HeatSheetProps) {
+export default function HeatSheet({ detection: d, index, source, now, navigation, onNavigate, onClose }: HeatSheetProps) {
   const step = ageStep(d.t, now)
   const colours = typeof document === 'undefined' ? HEAT_COLOURS_DEFAULT : heatColours()
   const { nominal } = pixelMetres(d)
@@ -75,11 +76,6 @@ export default function HeatSheet({ detection: d, index, source, now, navigation
       navigation={navigation}
       onNavigate={onNavigate}
       onClose={onClose}
-      actions={
-        <button className="btn" onClick={onMark} disabled={marking} title="Save a Hotspot pin of your own at the middle of this square">
-          {marking ? 'Saving…' : 'Mark as a hotspot'}
-        </button>
-      }
       footer={HEAT_NOTE_SHORT}
     />
   )
