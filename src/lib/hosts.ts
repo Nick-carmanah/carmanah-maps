@@ -84,6 +84,8 @@ export function hostSource(url: string, setting: string, { folder }: { folder: b
   } catch {
     throw new Error(`${setting}: "${url}" is not an address`)
   }
+  // A policy reads "*" in a host as "any": a setting names hosts, never patterns.
+  if (url.includes('*')) throw new Error(`${setting}: "${url}" must name one host: no "*"`)
   const local = u.protocol === 'http:' && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname)
   if (u.protocol !== 'https:' && !local) throw new Error(`${setting}: "${url}" must be an https address`)
   if (u.username || u.password) throw new Error(`${setting}: "${url}" must not carry a user name or password`)
@@ -137,7 +139,9 @@ export function pageHosts(settings: HostSettings, { embedded = false }: { embedd
   }
   if (!embedded) {
     // The website: a link or QR code may point at a map file on any website
-    // that lets apps download it.
+    // that lets apps download it. This entry lets the website's page talk to
+    // any https host, so on the website the named hosts above add nothing to
+    // its policy; they stay listed to say what the page uses them for.
     add({ source: 'https:', for: 'Links and QR codes (website only): a map file from any https website', from: 'website', links: true })
   } else {
     for (const link of listOf(settings.CARMANAH_MAPS_LINK_HOSTS)) {

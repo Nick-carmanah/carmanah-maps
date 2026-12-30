@@ -10,6 +10,16 @@ import { join } from 'node:path'
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+/** Remove a folder this run made, trying again while something is still letting go of it; says so if it can't. */
+export function removeFolder(path: string): void {
+  try {
+    rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  } catch (err) {
+    console.error(`Could not remove ${path}: ${(err as Error).message}`)
+  }
+  if (existsSync(path)) console.error(`Left behind, remove it by hand: ${path}`)
+}
+
 const CHROME_PATHS = [
   process.env.CHROME_PATH ?? '',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -75,7 +85,8 @@ export async function launch({ port = 9300 + (process.pid % 600) } = {}): Promis
   }
   if (!version) {
     chrome.kill('SIGKILL')
-    rmSync(profile, { recursive: true, force: true })
+    await sleep(500)
+    removeFolder(profile)
     throw new Error('Chrome did not start')
   }
   const ws = new WebSocket(version.webSocketDebuggerUrl)
@@ -121,10 +132,15 @@ export async function launch({ port = 9300 + (process.pid % 600) } = {}): Promis
     },
     async close() {
       await Promise.race([send('Browser.close').catch(() => {}), sleep(3000)])
+      // Chrome and its helpers gone before its folder goes: they write to it as they close.
+      const exited = chrome.exitCode !== null || chrome.signalCode !== null ? Promise.resolve() : new Promise((r) => chrome.once('exit', r))
       chrome.kill()
-      await sleep(300)
-      if (chrome.exitCode === null && chrome.signalCode === null) chrome.kill('SIGKILL')
-      rmSync(profile, { recursive: true, force: true })
+      await Promise.race([exited, sleep(5000)])
+      if (chrome.exitCode === null && chrome.signalCode === null) {
+        chrome.kill('SIGKILL')
+        await Promise.race([exited, sleep(2000)])
+      }
+      removeFolder(profile)
     },
   }
 }

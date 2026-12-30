@@ -44,7 +44,8 @@ above and `VITE_PACKS_URL` (§8). Two more settings are for this build only:
   itself from inside the map page, that server's https address. Unset: the
   page's policy refuses such calls.
 
-A setting that isn't an https address stops the build with its name.
+A setting that isn't an https address, or that has a `*` in it (a policy
+reads `*` as "any host"), stops the build with its name.
 
 **Which build.** More → Profile and settings ends with the version, the
 short commit and that commit's date, so support can tell which one a phone
@@ -160,7 +161,7 @@ its `path`.
     { "source": "https://services6.arcgis.com/ubm4tcTYICKBpist/", "for": "Live fires: …", "from": "fixed" },
     { "source": "https://<bucket address>/", "for": "Our map bucket: …", "from": "VITE_PACKS_URL", "links": true }
   ],
-  "contentSecurityPolicy": "default-src 'none'; script-src 'self' 'sha256-…' 'sha256-…'; … connect-src 'self' https://tiles.openfreemap.org/ …",
+  "contentSecurityPolicy": "default-src 'none'; script-src 'self' 'sha256-…' 'sha256-…'; … connect-src 'self' blob: https://tiles.openfreemap.org/ …",
   "files": [
     { "url": "/maps/assets/index-CEqlLrPD.js", "path": "assets/index-CEqlLrPD.js", "bytes": 1667660, "sha256": "7177a9ba…" },
     { "url": "/maps/basemap/fonts/Noto%20Sans%20Bold/0-255.pbf", "path": "basemap/fonts/Noto Sans Bold/0-255.pbf", "bytes": 81170, "sha256": "…" },
@@ -181,7 +182,10 @@ its `path`.
   `fixed` in code, or the build setting that gave it). `links: true` marks
   the ones a link or QR code may download a map file from. A `source` is an
   origin and folder ending in `/` (that folder and everything under it) or
-  one file's address. It is made at build time from the one list in
+  one file's address. On the website, where links may download from any
+  https website, the list also holds `https:`, which allows every https
+  host, so there the named hosts only say what the page uses them for. It
+  is made at build time from the one list in
   `src/lib/hosts.ts`, the same one the policy's `connect-src` is made from.
 - `contentSecurityPolicy`: the page's policy, exactly as written in its
   `<meta>` tag (§7 item 9). A server that sends headers may send the same
@@ -2649,9 +2653,12 @@ a feed says, it reaches the page as text and nothing else:
   apps, files sent by QR, and BC Wildfire Service's fire data are shown as
   text (React text, MapLibre labels drawn on the map's canvas, the live-fire
   popup built from text nodes). A KML description written in HTML becomes
-  plain text without being parsed into a document: its tags are taken out
-  by their shape. A map label is cut to 120 characters (`mapLabel` in
-  `src/lib/features.ts`); the lists and the pin sheet keep the whole name.
+  plain text: its tags are taken out by their shape (when in doubt, the
+  text is shown; only what is inside `<script>`, `<style>` and `<template>`
+  is left out), and the browser's own reader then decodes its character
+  references, from text in which no tag is left. A map label is cut to 120
+  characters (`mapLabel` in `src/lib/features.ts`); the lists and the pin
+  sheet keep the whole name.
 - **Colours** from a file are kept only as `#rrggbb`; anything else gives
   the layer's colour. They reach the page through the style properties of
   elements, never as CSS text.
@@ -2671,11 +2678,14 @@ a feed says, it reaches the page as text and nothing else:
   (§1, `CARMANAH_MAPS_LINK_HOSTS`), written plainly: `javascript:`,
   `data:`, `blob:`, `file:`, plain `http:`, a user name, a backslash,
   spaces or control characters inside it, an encoded slash in its path,
-  and addresses relative to the page are
-  refused before anything is asked.
-- **The XML of a KML or GPX file** may not declare entities or carry an
-  internal document type, and nothing in it can set the parsed document's
-  address.
+  and addresses relative to the page are refused before anything is asked.
+  (The website alone lets a `?kml=` link name one of its own files by a
+  short address, as its demo does; this build has none and refuses them.)
+- **The XML of a KML or GPX file** may not carry a document type with an
+  internal part (where entities, attribute lists, elements and notations
+  are declared), wherever in the prolog it stands and whatever comes before
+  it; a plain one is dropped. A file that only mentions one in its text is
+  read as usual. Nothing in the XML can set the parsed document's address.
 - **Turning a description into text, and the checks made before a file's
   XML is parsed,** take time in step with its length, whatever it holds:
   half-written tags or a crafted document type can't hold the page.

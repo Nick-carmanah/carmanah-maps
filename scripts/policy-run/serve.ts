@@ -1,8 +1,8 @@
 /**
  * Serves a build for the policy run (./run.ts), the way the page is served
  * for real: no Content-Security-Policy header (the page's own <meta> tag is
- * the only policy), and for the crew app's build, an empty `/capacitor.js` at
- * the root, as the crew website is asked to answer it
+ * the only policy), and for the crew app's build, an empty script at
+ * `/capacitor.js`, at the root, standing in for the one the page loads there
  * (docs/crew-app-handoff.md §4). Nothing else is answered outside the build.
  */
 import { createServer, type Server } from 'node:http'

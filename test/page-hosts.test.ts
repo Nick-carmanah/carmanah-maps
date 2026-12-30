@@ -103,29 +103,46 @@ describe('every address written in src/', () => {
   })
 })
 
-describe('what turns text into markup, in src/', () => {
-  /** Every place in src/ that writes markup from a string, as file: what. */
-  const sinks = sources().flatMap((path) => {
-    const file = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true, path.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
-    const out: string[] = []
-    const visit = (node: ts.Node) => {
-      const name = ts.isPropertyAccessExpression(node) ? node.name.text : ts.isJsxAttribute(node) ? node.name.getText(file) : ts.isIdentifier(node) && ts.isPropertyAssignment(node.parent) && node.parent.name === node ? node.text : ''
-      if (/^(setHTML|innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|srcdoc|dangerouslySetInnerHTML|write|writeln|parseFromString)$/.test(name)) {
-        if (name === 'write' || name === 'writeln') {
-          if (ts.isPropertyAccessExpression(node) && node.expression.getText(file) === 'document') out.push(`${relative(ROOT, path)}: document.${name}`)
-        } else if (name === 'parseFromString') {
-          const call = node.parent
-          const kind = ts.isCallExpression(call) ? call.arguments[1]?.getText(file) : ''
-          out.push(`${relative(ROOT, path)}: parseFromString ${kind}`)
-        } else out.push(`${relative(ROOT, path)}: ${name}`)
-      }
-      ts.forEachChild(node, visit)
+/** Every place in a file that writes markup from a string, as "file: what". */
+function sinksIn(name: string, code: string): string[] {
+  const file = ts.createSourceFile(name, code, ts.ScriptTarget.Latest, true, name.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+  const out: string[] = []
+  const visit = (node: ts.Node) => {
+    const member = ts.isPropertyAccessExpression(node)
+      ? node.name.text
+      : // el['innerHTML'], el[`innerHTML`]
+        ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)
+        ? node.argumentExpression.text
+        : ts.isJsxAttribute(node)
+          ? node.name.getText(file)
+          : (ts.isIdentifier(node) || ts.isStringLiteral(node)) && ts.isPropertyAssignment(node.parent) && node.parent.name === node
+            ? node.text
+            : ''
+    if (/^(setHTML|innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|srcdoc|dangerouslySetInnerHTML|write|writeln|parseFromString)$/.test(member)) {
+      if (member === 'write' || member === 'writeln') {
+        if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && node.expression.getText(file) === 'document') out.push(`${name}: document.${member}`)
+      } else if (member === 'parseFromString') {
+        const call = node.parent
+        out.push(`${name}: parseFromString ${ts.isCallExpression(call) ? call.arguments[1]?.getText(file) : ''}`)
+      } else out.push(`${name}: ${member}`)
     }
-    visit(file)
-    return out
+    ts.forEachChild(node, visit)
+  }
+  visit(file)
+  return out
+}
+
+describe('what turns text into markup, in src/', () => {
+  const sinks = sources().flatMap((path) => sinksIn(relative(ROOT, path), readFileSync(path, 'utf8')))
+
+  it('sees each way of writing one (the scan itself)', () => {
+    const code = "el.innerHTML = a; el['outerHTML'] = b; el[`insertAdjacentHTML`]('x', c); document.write(d); document['writeln'](d); popup.setHTML(e); x = { srcdoc: f, 'innerHTML': g }; w.write(h)"
+    expect(sinksIn('x.ts', code).sort()).toEqual(
+      ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write', 'document.writeln', 'setHTML', 'srcdoc', 'innerHTML'].map((w) => `x.ts: ${w}`).sort(),
+    )
   })
 
-  it('is only these, each writing the app\u2019s own constants (or reading XML), never text from a file', () => {
+  it('is only these, each writing the app\u2019s own constants, reading XML, or decoding text with no tag in it', () => {
     expect(sinks.sort()).toEqual(
       [
         // A plain pin in a colour checked against #hex, and a field symbol drawn from the symbol set's own constants.
@@ -136,6 +153,8 @@ describe('what turns text into markup, in src/', () => {
         'src/map/compass-control.ts: innerHTML',
         // KML and GPX read as XML (parseXml), never as HTML.
         "src/lib/kml.ts: parseFromString 'application/xml'",
+        // A description's character references, decoded by the browser once its tags are gone and every "<" is "&lt;".
+        "src/lib/html-text.ts: parseFromString 'text/html'",
       ].sort(),
     )
   })
@@ -183,6 +202,11 @@ describe('the host list', () => {
     expect(() => pageHosts({ VITE_PACKS_URL: 'http://bucket.example.test/' })).toThrow('VITE_PACKS_URL: "http://bucket.example.test/" must be an https address')
     expect(() => pageHosts({ VITE_FEEDS_URL: 'bucket' })).toThrow('is not an address')
     expect(() => pageHosts({ VITE_SATELLITE_PMTILES_URL: 'https://user:pw@example.test/x.pmtiles' })).toThrow('user name or password')
+    // A policy reads "*" as "any host": a setting may only name one.
+    for (const wild of ['https://*', 'https://*.example.test/', 'https://*/']) {
+      expect(() => pageHosts({ CARMANAH_MAPS_LINK_HOSTS: wild }, { embedded: true }), wild).toThrow('no "*"')
+    }
+    expect(() => pageHosts({ VITE_PACKS_URL: 'https://*.r2.dev/' })).toThrow('no "*"')
     // This computer, for npm run packs:serve.
     expect(hostSource('http://localhost:8787/packs', 'VITE_PACKS_URL', { folder: true })).toBe('http://localhost:8787/packs/')
   })

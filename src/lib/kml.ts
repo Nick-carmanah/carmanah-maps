@@ -105,29 +105,76 @@ export function decodeXml(bytes: Uint8Array): string {
 export const NOT_KML = 'Not a valid KML file'
 
 /**
+ * The file's text with its document type taken out, or null when it has one
+ * the page won't read. A document type can only stand in the prolog, before
+ * the first element; this walks the prolog the way an XML parser does (the
+ * declaration and other processing instructions, comments, white space),
+ * so a decoy in a comment or an instruction can't stand in for the real
+ * one. A document type with an internal part (`[…]`, where entities,
+ * attribute lists, elements and notations are declared) is refused: KML and
+ * GPX need none, and its declarations would act inside the parser, after
+ * any check of the text. A plain one is dropped. Anything after the first
+ * element is the file's content, where `<!DOCTYPE` or `<!ENTITY` can only
+ * be text (in a comment or CDATA) or an error the parser refuses itself.
+ * One pass, so a crafted prolog can't hold the page.
+ */
+export function withoutDocumentType(text: string): string | null {
+  let n = text.length
+  let i = text.charCodeAt(0) === 0xfeff ? 1 : 0
+  let seen = false
+  while (i < n) {
+    const c = text[i]
+    if (c === ' ' || c === '\t' || c === '\n' || c === '\r') {
+      i++
+    } else if (text.startsWith('<?', i)) {
+      const end = text.indexOf('?>', i + 2)
+      if (end < 0) return null
+      i = end + 2
+    } else if (text.startsWith('<!--', i)) {
+      const end = text.indexOf('-->', i + 4)
+      if (end < 0) return null
+      i = end + 3
+    } else if (text.startsWith('<!DOCTYPE', i)) {
+      if (seen) return null
+      seen = true
+      // To its end, past quoted names (which may hold ">" or "["); an internal part is refused.
+      let j = i + 9
+      for (;;) {
+        if (j >= n) return null
+        const d = text[j]
+        if (d === '[') return null
+        if (d === '>') break
+        if (d === '"' || d === "'") {
+          const close = text.indexOf(d, j + 1)
+          if (close < 0) return null
+          j = close + 1
+        } else j++
+      }
+      // Taken out (once: a second one is refused above), and on through the rest of the prolog.
+      text = text.slice(0, i) + text.slice(j + 1)
+      n = text.length
+    } else {
+      break
+    }
+  }
+  return text
+}
+
+/**
  * A KML or GPX file's text as an XML document, read by our code only. The
  * document is inert (nothing in it runs or loads), but it takes the page's
  * Content-Security-Policy, and two things in a file could still act on it:
  *  - an element named `base` in the HTML namespace (under any prefix) would
  *    set the document's base address, which the policy checks: every
  *    element named `base` is read under another name (KML and GPX have none);
- *  - a document type can declare entities that expand into markup after any
- *    check of the text: a file that declares one, or whose document type
- *    has an internal part (`[…]`), is refused, and a plain document type is
- *    dropped (KML and GPX need none).
+ *  - a document type with an internal part can declare entities and
+ *    attribute lists that act inside the parser: refused, wherever in the
+ *    prolog it stands (withoutDocumentType).
  */
 export function parseXml(text: string, what: string): Document {
-  if (/<!ENTITY/i.test(text)) throw new Error(`Not a valid ${what} file`)
-  // Read by position, never by a pattern that could look back: a crafted
-  // document type must not hold the page.
-  const doctype = text.indexOf('<!DOCTYPE')
-  if (doctype >= 0) {
-    const end = text.indexOf('>', doctype)
-    if (end < 0 || text.slice(doctype, end).includes('[')) throw new Error(`Not a valid ${what} file`)
-    text = text.slice(0, doctype) + text.slice(end + 1)
-  }
-  const safe = text
-    .replace(/<(\/?)((?:[^\s<>/!?:"'=]+:)?)base(?=[\s/>])/g, '<$1$2carmanah-not-base')
+  const plain = withoutDocumentType(text)
+  if (plain === null) throw new Error(`Not a valid ${what} file`)
+  const safe = plain.replace(/<(\/?)((?:[^\s<>/!?:"'=]+:)?)base(?=[\s/>])/g, '<$1$2carmanah-not-base')
   const dom = new DOMParser().parseFromString(safe, 'application/xml')
   if (dom.getElementsByTagName('parsererror').length) throw new Error(`Not a valid ${what} file`)
   return dom

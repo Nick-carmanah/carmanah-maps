@@ -1,9 +1,8 @@
 /**
  * The page's Content-Security-Policy, written into index.html as a
  * `<meta http-equiv="Content-Security-Policy">` tag, first in <head>, above
- * every script: inside the store app no response header can carry one, and
- * GitHub Pages can't send one for the website. Both builds; not the dev
- * server, whose own scripts and styles are inline.
+ * every script: the page carries its own policy and needs no header for it.
+ * Both builds; not the dev server, whose own scripts and styles are inline.
  *
  * What it allows, and why (docs/crew-app-handoff.md §7 item 9):
  *  - scripts: the page's own files ('self', which covers the crew app's

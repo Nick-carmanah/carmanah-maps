@@ -25,10 +25,10 @@
  * build-time hosts are in it and used. Exits 1 if anything is wrong.
  */
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { launch, sleep, type Browser, type Page } from './cdp.ts'
+import { launch, removeFolder, sleep, type Browser, type Page } from './cdp.ts'
 import { serve } from './serve.ts'
 import { ATTACKER, craftedFiles, hostileKml, hostileMarkup, NAME, PWNED, type CraftedFile } from '../../test/fixtures/hostile-files.ts'
 import { fakeBcws } from '../../test/helpers/fake-bcws.ts'
@@ -473,7 +473,7 @@ let cleaning: Promise<void> | null = null
 const cleanUp = () =>
   (cleaning ??= (async () => {
     await browser?.close().catch(() => {})
-    rmSync(out, { recursive: true, force: true })
+    removeFolder(out)
   })())
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
   process.once(signal, () => void cleanUp().finally(() => process.exit(130)))

@@ -29,7 +29,7 @@ import { featuresToGeoJSON, MAP_LABEL_MAX, mapLabel } from '../src/lib/features'
 import { fetchFires, parseFires } from '../src/lib/feeds/fires'
 import { phoneGetJson } from '../src/lib/feeds/client'
 import { readGeoPdfInfo, parseGeoPdfRegions } from '../src/lib/geopdf'
-import { fetchFileFromUrl, linkRefusal, parseImportedFile } from '../src/lib/importers'
+import { fetchFileFromUrl, linkRefusal, ownFileLink, parseImportedFile } from '../src/lib/importers'
 import { decodeHtmlEntities, htmlToText } from '../src/lib/kml'
 import type { ImportResult } from '../src/lib/layers'
 import { pageHosts, listAllows } from '../src/lib/hosts'
@@ -263,13 +263,66 @@ describe('every importer, with a crafted file', () => {
 })
 
 describe('a description written in HTML', () => {
-  it('becomes plain text without ever being parsed into a document', () => {
+  it('becomes plain text, and the browser\u2019s reader only ever sees text that holds no tag', () => {
     const parse = vi.spyOn(DOMParser.prototype, 'parseFromString')
     const text = htmlToText(`<p>Water &amp; road&nbsp;access</p><base href="https://${ATTACKER}/"><style>p{}</style><script>x()</script><a title="a>b" href="javascript:x()">Gate</a> 3 &lt; 4 &#233;t&#xE9; &bogus; &#0;`)
     expect(text).toBe(`Water & road\u00a0access\nGate 3 < 4 été &bogus; \ufffd`)
-    expect(parse).not.toHaveBeenCalled()
+    expect(parse.mock.calls.length).toBeGreaterThan(0)
+    for (const [given] of parse.mock.calls) expect(given).not.toContain('<')
     parse.mockRestore()
     expect(decodeHtmlEntities('&Eacute;&deg;&euro;&#x1F525;')).toBe('É°€🔥')
+  })
+
+  // The same descriptions through main's reader before this change (which let the browser read the whole HTML).
+  const MAIN = (html: string): string => {
+    if (!/[<&]/.test(html)) return html.trim()
+    const marked = html.replace(/<img\b[^>]*>/gi, '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|tr|li|h\d)>/gi, '\n')
+    const text = new DOMParser().parseFromString(marked, 'text/html').body.textContent ?? ''
+    return text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+  }
+
+  it('reads as main read it, for descriptions as Avenza, Google Earth and other tools write them', () => {
+    const descriptions = [
+      // Avenza Maps
+      '<b>Name:</b> Spot fire 3<br><b>Date:</b> 2026-08-14 14:32<br><b>Notes:</b> Crew of 4 on scene&#44; holding',
+      '<html><body><table border="1"><tr><th>Field</th><th>Value</th></tr><tr><td>Type</td><td>Hazard</td></tr><tr><td>Notes</td><td>Snag &gt; 30 m</td></tr></table></body></html>',
+      '<div>Helipad: H1</div><div>Water: creek 200&nbsp;m N</div><div></div><div>Access: 4x4 only</div>',
+      '<p>Line built 5&#150;10 m wide</p><p>Owner&#146;s gate locked</p>',
+      'Elevation &#8776; 1,240 m &#x2013; slope 35&#37;',
+      // Google Earth
+      '<![CDATA[]]><h3>Station 12</h3><ul><li>Wind: 15 km/h</li><li>RH: 22%</li></ul>',
+      '<font color="#ff0000"><b>DANGER</b></font> &mdash; do not enter',
+      '<a href="https://example.test/station">Station page</a> &rarr; weather',
+      '<table><tr><td>Temp</td><td>&le; 25 &deg;C</td></tr><tr><td>Wind</td><td>&ge; 10 km/h</td></tr></table>',
+      'Range: 10 &minus; 20 m, not &ne; 15, about &asymp; 12',
+      'Greek: &alpha;&beta;&Gamma;&delta; &dagger; &Dagger; &AMP; &LT;tag&GT;',
+      // Old tools: names without a semicolon, Windows-style numbers
+      'Copy&copy 2026 &amp so on &nbspand &lt3',
+      '&#128;5 &#133; &#145;quoted&#146; &#147;double&#148; &#151; &#153;',
+      'Bad numbers: &#0; &#55296; &#1114112; &#x110000; &#xD800;',
+      // Line breaks of all kinds
+      'Line one\r\nLine two\rLine three\n\n\n\nLine four<br>',
+      'Trailing spaces   \t<br>next line   <br>   ',
+      // Stray and odd tags: when in doubt, the text shows
+      'Before<svg/>after',
+      'Before<object data="x">fallback text after',
+      '<!-->shown after an empty comment',
+      '<!--->also shown',
+      '<!-- a comment --!>shown after a bang comment',
+      '<!-- note -->kept <!-- another -->words',
+      '<textarea>raw <b>tags</b> &amp; text</textarea> after',
+      '<noscript>shown with no scripts</noscript>',
+      '<xmp>&amp; <b>literal</b></xmp> done',
+      'Unclosed at the end <b',
+      'A < B and C > D, 3 <4',
+      '</> nothing </3 or here',
+      '<a title="x>y">quoted bracket</a> fine',
+      '&am<b></b>p; and &amp<i></i>; split references',
+      '<span style="color:red">red</span><span>plain</span>',
+      '<P>Upper</P><DIV>case</DIV><BR>tags',
+      '<img src="files/photo.jpg"><br>Photo above',
+    ]
+    for (const html of descriptions) expect(htmlToText(html), JSON.stringify(html)).toBe(MAIN(html))
   })
 })
 
@@ -291,6 +344,43 @@ describe('a file made to be slow to read', () => {
     expect(await timed(() => parseImportedFile(file).catch(() => null))).toBeLessThan(1000)
   })
 
+  /** A document type with a long attribute list, behind a decoy in a comment or an instruction. */
+  const attlistKml = (count: number, decoy: string) =>
+    `${decoy}<!DOCTYPE kml [<!ATTLIST a ${Array.from({ length: count }, (_, i) => `z${i} CDATA "v"`).join(' ')}>]>` +
+    `<kml xmlns="http://www.opengis.net/kml/2.2"><Document>${'<a/>'.repeat(count)}</Document></kml>`
+
+  it('a document type with an internal part is refused wherever it stands in the prolog, behind any decoy, at once', async () => {
+    const { parseXml, withoutDocumentType } = await import('../src/lib/kml')
+    for (const decoy of ['<!-- <!DOCTYPE x> -->', '<?x <!DOCTYPE y> ?>', '<?xml version="1.0"?>\n<!-- a -->\n', '\ufeff  ', '<!DOCTYPE kml>']) {
+      for (const count of [500, 1000, 2000, 4000]) {
+        const kml = attlistKml(count, decoy)
+        expect(withoutDocumentType(kml), `${JSON.stringify(decoy)} ${kml.length} chars`).toBeNull()
+        expect(await timed(() => expect(() => parseXml(kml, 'KML')).toThrow('Not a valid KML file')), `${JSON.stringify(decoy)} ${count}`).toBeLessThan(200)
+      }
+    }
+    // Through the whole reader, as a picked file (55 kB took 14 s before).
+    const file = new File([attlistKml(4000, '<!-- <!DOCTYPE x> -->')], 'slow.kml')
+    expect(file.size).toBeGreaterThan(55_000)
+    expect(await timed(() => expect(parseImportedFile(file)).rejects.toThrow())).toBeLessThan(1000)
+    for (const declaration of ['<!ENTITY e "x">', '<!ELEMENT a ANY>', '<!NOTATION n SYSTEM "x">']) {
+      expect(withoutDocumentType(`<?xml version="1.0"?><!DOCTYPE kml [${declaration}]><kml/>`), declaration).toBeNull()
+    }
+  })
+
+  it('an honest file that only mentions a document type in its text, or names one plainly, is read', async () => {
+    const { withoutDocumentType } = await import('../src/lib/kml')
+    const placemark = `<Placemark><name>Gate</name><description><![CDATA[Saved from a page: <!DOCTYPE html> <!ENTITY x "y"> [notes]]]></description><Point><coordinates>-123.37,48.43</coordinates></Point></Placemark>`
+    for (const kml of [
+      `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document>${placemark}</Document></kml>`,
+      `<?xml version="1.0"?><!-- made by a tool [v2] --><!DOCTYPE kml PUBLIC "x" "y"><kml xmlns="http://www.opengis.net/kml/2.2"><Document>${placemark}<!-- <!DOCTYPE z [ ] > --></Document></kml>`,
+    ]) {
+      expect(withoutDocumentType(kml)).not.toBeNull()
+      const result = await parseImportedFile(new File([kml], 'honest.kml'))
+      expect(result.features[0].notes).toBe('Saved from a page:   [notes]')
+    }
+    expect(withoutDocumentType('<!DOCTYPE a><!DOCTYPE b><kml/>')).toBeNull()
+  })
+
   it('descriptions of half-written tags, quotes, comments and spaces are read in a time that grows with their length only', async () => {
     const shapes = [
       '<a "'.repeat(40_000),
@@ -310,6 +400,12 @@ describe('a file made to be slow to read', () => {
       `${' '.repeat(200_000)}x`,
       `${'\t \t'.repeat(60_000)}\n`,
       '<br>'.repeat(40_000),
+      '<!-- --!'.repeat(30_000),
+      '<!-- -- >'.repeat(30_000),
+      '<textarea>'.repeat(40_000),
+      '<script>x</scrip'.repeat(20_000),
+      '<xmp><b>'.repeat(40_000),
+      `${'a\r\n'.repeat(60_000)}`,
     ]
     for (const html of shapes) {
       expect(await timed(() => htmlToText(html)), JSON.stringify(html.slice(0, 12))).toBeLessThan(500)
@@ -472,8 +568,33 @@ describe('links the page downloads a map from', () => {
 
   it('a refused link is never asked for', async () => {
     fetched.length = 0
-    await expect(fetchFileFromUrl(`data:text/plain,<script>window.${PWNED}=1</script>`)).rejects.toThrow("That isn't a web link")
-    await expect(fetchFileFromUrl('/maps/precache-manifest.json')).rejects.toThrow("That isn't a web link")
+    // As in the crew app's build, which has no files a short address may name.
+    await expect(fetchFileFromUrl(`data:text/plain,<script>window.${PWNED}=1</script>`, { ownFiles: null })).rejects.toThrow("That isn't a web link")
+    await expect(fetchFileFromUrl('/maps/precache-manifest.json', { ownFiles: null })).rejects.toThrow("That isn't a web link")
+    await expect(fetchFileFromUrl('test-fire.kml', { ownFiles: null })).rejects.toThrow("That isn't a web link")
     expect(fetched).toEqual([])
+  })
+
+  it("on the website, a ?kml= link may name one of the website's own files by a short address, and nothing outside its folder", () => {
+    const site = { href: 'https://site.example.test/carmanah-maps/?kml=test-fire.kml', base: '/carmanah-maps/' }
+    expect(ownFileLink('test-fire.kml', site)).toBe('https://site.example.test/carmanah-maps/test-fire.kml')
+    expect(ownFileLink('/carmanah-maps/reference/x.kml', site)).toBe('https://site.example.test/carmanah-maps/reference/x.kml')
+    for (const url of [
+      '../other/file.json',
+      '/other/file.json',
+      '%2e%2e/other/file.json',
+      '..%2fother/file.json',
+      '//elsewhere.example.test/carmanah-maps/x.kml',
+      'https://elsewhere.example.test/carmanah-maps/x.kml',
+      'https://user@site.example.test/carmanah-maps/x.kml',
+      `javascript:window.${PWNED}=1`,
+      'data:text/plain,x',
+      'blob:https://site.example.test/0e0c',
+      'test\tfire.kml',
+      'a\\b.kml',
+    ]) {
+      expect(ownFileLink(url, site), url).toBeNull()
+    }
+    expect(ownFileLink('test-fire.kml', null)).toBeNull()
   })
 })
