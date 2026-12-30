@@ -127,6 +127,8 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
         say(appWords ?? 'The crew app didn’t answer, so stopping isn’t confirmed: the crew may still have it. Stop again.', true)
       }
       else if (all.waiting) say('Stopping: the crew app does it when it has signal.', false)
+      // Another share of this pin still shared (a first one not confirmed, the tree beside it): only this one is said stopped.
+      else if (!stays && session.sharedBeside(feature.id, id)) say('Stopped sharing.', false)
       else say(stays ? 'Taken off for the crew. It stays on your map.' : 'Stopped sharing. The crew no longer gets this mark.', false)
       return
     }

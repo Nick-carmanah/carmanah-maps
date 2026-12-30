@@ -25,6 +25,9 @@ import { parseCoordinate } from './coords'
 import { isPdfBytes, PDF_HEADER_WINDOW } from './pdf-sniff'
 import { isOwnCsvHeader, isOwnGpxCreator, symbolFromText, symbolKeyFromName } from './symbols'
 import { ANSWER_WAIT_MS, fetchWithin, netFailure } from './net'
+import { builtHosts, linkMayFetch } from './page-hosts'
+import { EMBEDDED } from './embedded'
+import type { PageHost } from './hosts'
 
 type Ctx = { fileName: string; url?: string }
 
@@ -60,10 +63,14 @@ const num = (v: unknown): number | undefined => {
   return Number.isFinite(n) ? n : undefined
 }
 
+/** The furthest a JavaScript date reaches either side of 1970, in ms. */
+const DATE_LIMIT_MS = 8.64e15
+
+/** A time from a file, in ms; undefined when it isn't one a date can hold (exports write every time out as a date). */
 const toMs = (v: unknown): number | undefined => {
   if (typeof v !== 'string' && typeof v !== 'number') return undefined
   const t = typeof v === 'number' ? v : Date.parse(v)
-  return Number.isFinite(t) ? t : undefined
+  return Number.isFinite(t) && Math.abs(t) <= DATE_LIMIT_MS ? t : undefined
 }
 
 /** Add GeoJSON features to a layer, keeping attributes, simplestyle styles,
@@ -510,7 +517,20 @@ export function linkSlow(url: string): string {
  * than the app's usual 8 s (src/lib/net.ts): `onSlow` is told at 8 s, so the
  * person hears something, and it gives up at LINK_WAIT_MS.
  */
-export async function fetchFileFromUrl(url: string, opts: { onSlow?: () => void } = {}): Promise<File> {
+export async function fetchFileFromUrl(
+  url: string,
+  opts: {
+    onSlow?: () => void
+    /** Where the page's own files are, if a link may name one (ownFileLink); by default, the website's. */
+    ownFiles?: OwnFiles | null
+  } = {},
+): Promise<File> {
+  const own = ownFileLink(url, opts.ownFiles === undefined ? ownFilesHere() : opts.ownFiles)
+  if (!own) {
+    const refused = linkRefusal(url)
+    if (refused) throw new Error(refused)
+  }
+  url = own ?? new URL(url.trim()).href
   let response: Response
   try {
     response = await fetchWithin(url, {}, { ms: LINK_WAIT_MS, strict: true, slowMs: ANSWER_WAIT_MS, onSlow: opts.onSlow })
@@ -534,6 +554,72 @@ export async function fetchFileFromUrl(url: string, opts: { onSlow?: () => void 
     )
   }
   return new File([blob], fileName, { type: blob.type })
+}
+
+/**
+ * Why the page won't download from this link at all, before asking anything
+ * of the network; null when it may. A link comes from a QR code, a `?kml=`
+ * address or someone's typing, so it can be anything: only a whole https
+ * address (plain http could be changed on its way), written plainly (no user
+ * name, no backslash, no spaces or control characters inside it, no encoded
+ * slash in its path), and only from a host this build's list lets links use
+ * (src/lib/hosts.ts: in the crew app, its own map hosts; on the website, any
+ * https website). Never `javascript:`, `data:`, `blob:`, `file:` or an
+ * address relative to the page.
+ */
+export function linkRefusal(url: string, hosts: readonly PageHost[] = builtHosts()): string | null {
+  const notALink = "That isn't a web link: a map can only be downloaded from an address that starts with https://."
+  const written = url.trim()
+  // What a browser would quietly drop or turn round (tabs, line breaks, a backslash) is not taken at all.
+  if (/[\u0000-\u0020\u007f\\]/.test(written)) return notALink
+  let u: URL
+  try {
+    u = new URL(written)
+  } catch {
+    return notALink
+  }
+  if (u.protocol === 'http:') {
+    return "That link isn't secure (it starts with http://, not https://), so the app won't download from it. Ask for an https link, or save the file and use Import."
+  }
+  if (u.protocol !== 'https:' || u.username || u.password || /%(2f|5c)/i.test(u.pathname)) return notALink
+  if (!linkMayFetch(u.href, hosts)) {
+    return `The crew app doesn't download maps from ${hostName(u.href)}. Open the link in your phone's browser, save the file, then use Import.`
+  }
+  return null
+}
+
+/** The page's address and the folder its own files are in. */
+export interface OwnFiles {
+  href: string
+  base: string
+}
+
+/** On the website, the website's own folder; in the crew app's build, none. */
+function ownFilesHere(): OwnFiles | null {
+  return !EMBEDDED && typeof location !== 'undefined' ? { href: location.href, base: import.meta.env.BASE_URL } : null
+}
+
+/**
+ * The website only: a `?kml=` link may name one of the website's own files
+ * by a short address, as the README's demo does (`?kml=test-fire.kml`). It
+ * can reach nothing outside the page's own folder on the page's own address.
+ * The crew app's build has no such files and refuses short addresses
+ * (`ownFiles` null). Returns the whole address, or null.
+ */
+export function ownFileLink(url: string, ownFiles: OwnFiles | null): string | null {
+  if (!ownFiles) return null
+  const written = url.trim()
+  if (/[\u0000-\u0020\u007f\\]/.test(written) || /%(2f|5c)/i.test(written)) return null
+  let u: URL
+  let folder: URL
+  try {
+    u = new URL(written, ownFiles.href)
+    folder = new URL(ownFiles.base, ownFiles.href)
+  } catch {
+    return null
+  }
+  if (u.origin !== folder.origin || u.username || u.password || !u.pathname.startsWith(folder.pathname)) return null
+  return u.href
 }
 
 /** Why a link couldn't be downloaded, in words that say what to do next. */

@@ -10,8 +10,10 @@
  *  - <script src="/capacitor.js"> (the crew app's copy of Capacitor's core
  *    script) is the first script in index.html, so window.Capacitor exists
  *    before the app starts;
- *  - precache-manifest.json also carries what a Content-Security-Policy needs
- *    for the page's inline script (`inlineScripts`);
+ *  - index.html carries its own Content-Security-Policy, as both builds do
+ *    (build/csp.ts); precache-manifest.json repeats it (`contentSecurityPolicy`),
+ *    with the inline scripts' hashes (`inlineScripts`) and the host list it
+ *    was made from (`hosts`, src/lib/hosts.ts);
  *  - website-only files from public/ are left out;
  *  - remove-person.js: a small script of its own that the crew app loads from
  *    its own page to remove one person's map data (src/remove-person.ts).
@@ -21,6 +23,10 @@ import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { Plugin, ResolvedConfig, Rollup } from 'vite'
 import { NOTICES_FILE, shippedPackages } from './notices'
+import { contentSecurityPolicy, hostSettings, inlineScriptSources, policyOf } from './csp'
+import { pageHosts, type PageHost } from '../src/lib/hosts'
+
+export { inlineScriptSources }
 
 export const EMBEDDED_MODE = 'embedded'
 export const EMBEDDED_BASE = '/maps/'
@@ -58,24 +64,26 @@ export interface PrecacheManifest {
   /**
    * One entry for each script written into index.html itself (no `src`), in
    * page order: what a Content-Security-Policy lists in `script-src` to let
-   * that script run, quotes and all (`'sha256-…'`). Today there is one, the
-   * script that picks Dark or Sunlight before the first paint. It changes
-   * whenever that script does, so read it from here at every build.
+   * that script run, quotes and all (`'sha256-…'`). Today there are two, the
+   * script that picks Dark or Sunlight before the first paint and the
+   * old-browser check. They change whenever those scripts do, so read them
+   * from here at every build.
    */
   inlineScripts: string[]
+  /**
+   * Every address outside the page's own files that it may fetch from, with
+   * what each is for (src/lib/hosts.ts), as written in the policy's
+   * `connect-src`. Made at build time from the same list as the policy.
+   */
+  hosts: PageHost[]
+  /**
+   * The page's Content-Security-Policy, exactly as written in index.html's
+   * `<meta http-equiv="Content-Security-Policy">`. A server that can send
+   * headers may send the same policy as a header too.
+   */
+  contentSecurityPolicy: string
   /** Every file in the build except this manifest, sorted by path. */
   files: PrecacheEntry[]
-}
-
-/**
- * The `script-src` source for each inline script of a page, in page order:
- * `'sha256-<base64>'` of exactly the characters between its tags, which is
- * what a browser hashes. Scripts with a `src` are not inline.
- */
-export function inlineScriptSources(html: string): string[] {
-  return [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)]
-    .filter(([, attrs]) => !/(^|\s)src\s*=/i.test(attrs))
-    .map(([, , text]) => `'sha256-${createHash('sha256').update(text, 'utf8').digest('base64')}'`)
 }
 
 /** Every file under dir, as sorted `/`-separated relative paths. */
@@ -92,7 +100,7 @@ export function listFiles(dir: string): string[] {
   return out.sort()
 }
 
-export function precacheManifest(outDir: string, base: string, appVersion: string): PrecacheManifest {
+export function precacheManifest(outDir: string, base: string, appVersion: string, hosts: PageHost[] = []): PrecacheManifest {
   const files = listFiles(outDir)
     .filter((path) => path !== MANIFEST_NAME)
     .map((path): PrecacheEntry => {
@@ -108,13 +116,22 @@ export function precacheManifest(outDir: string, base: string, appVersion: strin
     .update(files.map((f) => `${f.path}\0${f.sha256}\n`).join(''))
     .digest('hex')
     .slice(0, 16)
+  const html = readFileSync(join(outDir, 'index.html'), 'utf8')
+  const inlineScripts = inlineScriptSources(html)
+  const policy = policyOf(html)
+  // The page's policy and this file come from the same list, or the build stops.
+  if (policy !== contentSecurityPolicy({ hosts, inlineScripts })) {
+    throw new Error(`index.html: its Content-Security-Policy is not the one made from the host list and its inline scripts:\n${policy}`)
+  }
   return {
     version: 1,
     base,
     appVersion,
     revision,
     bytes: files.reduce((n, f) => n + f.bytes, 0),
-    inlineScripts: inlineScriptSources(readFileSync(join(outDir, 'index.html'), 'utf8')),
+    inlineScripts,
+    hosts,
+    contentSecurityPolicy: policy,
     files,
   }
 }
@@ -186,13 +203,14 @@ export function embeddedBuild(): Plugin {
         const { version } = JSON.parse(readFileSync(resolve(config.root, 'package.json'), 'utf8')) as {
           version: string
         }
-        const manifest = precacheManifest(outDir, config.base, version)
+        const hosts = pageHosts(await hostSettings(config.mode, config.root), { embedded: true })
+        const manifest = precacheManifest(outDir, config.base, version, hosts)
         writeFileSync(join(outDir, MANIFEST_NAME), JSON.stringify(manifest, null, 2) + '\n')
         config.logger.info(
           `\n${MANIFEST_NAME}: ${manifest.files.length} files, ` +
             `${(manifest.bytes / 1024 / 1024).toFixed(2)} MB, revision ${manifest.revision}` +
-            `\nindex.html has ${manifest.inlineScripts.length} inline script(s); for a Content-Security-Policy, script-src: ` +
-            (manifest.inlineScripts.join(' ') || '(none)'),
+            `\nindex.html has ${manifest.inlineScripts.length} inline script(s), allowed by hash in its Content-Security-Policy:` +
+            `\n${manifest.contentSecurityPolicy}`,
         )
       },
     },

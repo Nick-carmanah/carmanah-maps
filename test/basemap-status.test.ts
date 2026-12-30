@@ -138,7 +138,12 @@ class FakeMap implements StatusMap {
       const errored = held?.[source] ?? []
       const expired = held ? (this.expired[source] ?? []) : []
       const loading = held ? (this.loading[source] ?? []) : []
-      const id = (state: string) => (t: Held) => `${state}|${keyOf(t)}`
+      const entries = new Map<string, Held>()
+      const id = (state: string) => (t: Held) => {
+        const i = `${state}|${keyOf(t)}`
+        entries.set(i, t)
+        return i
+      }
       const ids = [
         ...(source === 'openmaptiles' && drawn ? drawn : []).map(id('loaded')),
         ...errored.map(id('errored')),
@@ -147,17 +152,31 @@ class FakeMap implements StatusMap {
         ...(source === 'openmaptiles' && held ? this.other : []).map((o) => id(o.state)(o.tile)),
       ]
       return {
-        // As MapLibre: a tile being loaded again ('expired') counts as having data, even one that failed and has none.
-        getRenderableIds: () => ids.filter((i) => i.startsWith('loaded|') || i.startsWith('expired|')),
+        // As MapLibre: a tile being loaded again ('expired', 'reloading') counts as having data, even one that failed and has none.
+        getRenderableIds: () => ids.filter((i) => /^(loaded|expired|reloading)\|/.test(i)),
         getIds: held ? () => ids : undefined,
         getTileByID: (i: string) => {
-          const [state, at] = i.split('|')
-          const [z, x, y, oz] = at.split('/')
-          return { state, tileID: { canonical: { z: +z, x: +x, y: +y }, ...(oz ? { overscaledZ: +oz } : {}) } }
+          const entry = entries.get(i)
+          return entry ? this.tileFor(entry, i.split('|')[0]) : undefined
         },
       }
     }
     return { tileManagers: { openmaptiles: manager('openmaptiles'), terrain: manager('terrain'), satellite: manager('satellite') } }
+  }
+  /**
+   * MapLibre's tile object for an entry in these lists: the same one for as
+   * long as the entry is held, whatever its state (a tile asked for afresh is
+   * a new entry, and a new object). Its `sourcedata` event carries it.
+   */
+  private tiles = new WeakMap<Held, { state: string; tileID: { canonical: Tile; overscaledZ?: number } }>()
+  tileFor(t: Held, state = 'loaded') {
+    let tile = this.tiles.get(t)
+    if (!tile) {
+      tile = { state, tileID: { canonical: { z: t.z, x: t.x, y: t.y }, ...(t.oz ? { overscaledZ: t.oz } : {}) } }
+      this.tiles.set(t, tile)
+    }
+    tile.state = state
+    return tile
   }
   /** The streets tiles in view. */
   view() {
@@ -217,7 +236,7 @@ class FakeMap implements StatusMap {
     this.loading.openmaptiles = (this.loading.openmaptiles ?? []).filter((l) => !same(t)(l))
     if (this.held) this.held.openmaptiles = (this.held.openmaptiles ?? []).filter((h) => !same(t)(h))
     this.drawn = [...(this.drawn ?? []), t]
-    this.emit('sourcedata', tileEvent('openmaptiles', t))
+    this.emit('sourcedata', { sourceId: 'openmaptiles', tile: this.tileFor(t, 'loaded') })
   }
 }
 
@@ -672,6 +691,56 @@ describe('"no map" is said only once every streets tile in view has answered', (
     for (const t of [...map.loading.openmaptiles]) await act(() => map.fail(t))
     await wait(200)
     expect(status.cover).toBe('drawn')
+  })
+
+  it('a drawn tile that has loaded stays a map while MapLibre loads it again (Try again, or its cache time running out), where the same server tile failed for another zoom', async () => {
+    map.zoom = 14.3
+    map.held = { openmaptiles: [] }
+    for (const t of map.own().map((t) => ({ ...t, oz: 14 }))) await act(() => map.load(t))
+    await wait(200)
+    expect(status.cover).toBe('drawn')
+    // Signal lost, a step closer: those server tiles asked for zoom 15 fail; the ones for 14 stay on screen.
+    await jump({ zoom: 15.3 }, () => (map.loading.openmaptiles = map.own().map((t) => ({ ...t, oz: 15 }))))
+    await draw()
+    for (const t of [...map.loading.openmaptiles]) await act(() => map.fail(t))
+    await wait(200)
+    expect(status.cover).toBe('drawn')
+    const said = coversFrom()
+    // Every copy of those server tiles is loaded again ('expired', as a retry does), slowly: the ones for 14 that loaded, and the failed ones for 15.
+    map.expired.openmaptiles = [...map.drawn!, ...map.held!.openmaptiles]
+    map.drawn = []
+    map.held!.openmaptiles = []
+    await jump({ center: { lng: map.center.lng + 0.00002, lat: map.center.lat } }, () => {}) // a redraw meanwhile
+    await draw()
+    await wait(3000)
+    expect(status.cover).toBe('drawn')
+    expect(said()).not.toContain('blank')
+  })
+
+  it('a failed tile MapLibre loads again with nothing in it (`reloading`, as its reload of the source does) is no map', async () => {
+    const here = await failHere()
+    // A retry made them 'expired'; then the source is loaded again, which makes every tile that hasn't failed 'reloading'.
+    map.held!.openmaptiles = []
+    map.other = here.map((tile) => ({ tile, state: 'reloading' }))
+    await jump({ center: { lng: map.center.lng + 0.00002, lat: map.center.lat } }, () => {})
+    await draw()
+    await wait(200)
+    expect(status.cover).toBe('blank')
+  })
+
+  it('a tile MapLibre lets go of and asks for again within one gesture, with nothing heard between, starts its 20 s afresh', async () => {
+    const here = map.own()
+    map.held = { openmaptiles: [] }
+    map.loading = { openmaptiles: [...here] }
+    const [slow, ...rest] = here
+    for (const t of rest) await act(() => map.fail(t))
+    await wait(15_000)
+    // Mid-gesture, MapLibre lets go of it and asks for it again: a new tile to it.
+    map.loading.openmaptiles = [{ ...slow }]
+    await wait(6_000) // 21 s after the first was seen: its 20 s are up, the new one's aren't
+    expect(status.cover).toBe('loading')
+    await wait(20_000)
+    expect(status.cover).toBe('blank')
   })
 
   it('right after a move, what MapLibre holds is of the view before: from a drawn place back to where tiles failed, no note until it has drawn there, then none while they load', async () => {

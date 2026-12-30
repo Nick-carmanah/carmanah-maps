@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import type { Map as MlMap } from 'maplibre-gl'
-import type { LocateState } from '../map/locate'
+import { locateHadFix, type LocateState } from '../map/locate'
 import { LayersIcon, LocateIcon, MinusIcon, PlusIcon, TerrainIcon } from './icons'
 
 const LOCATE_LABEL: Record<LocateState, string> = {
@@ -23,6 +23,12 @@ const LOCATE_TITLE: Record<LocateState, string> = {
   lost: 'No GPS position yet. Tap to stop looking',
   'lost-away': 'No GPS position now. Tap to stop looking',
   blocked: 'Location is turned off. Tap to see how to turn it on',
+}
+
+/** No fix, once a position has come this visit: "now", as MapView's note says; before any, "yet". */
+const NO_FIX_TITLE = {
+  now: 'No GPS position now. Tap to stop looking',
+  yet: 'No GPS position yet. Tap to stop looking',
 }
 
 /** 3D: hills raised, and the map tilted so they can be seen. */
@@ -143,7 +149,7 @@ export default function MapButtons({
         <MapButton
           name="locate"
           label={LOCATE_LABEL[locate]}
-          title={LOCATE_TITLE[locate]}
+          title={locate === 'lost' || locate === 'lost-away' ? NO_FIX_TITLE[locateHadFix(map) ? 'now' : 'yet'] : LOCATE_TITLE[locate]}
           // Finding looks the same, whether or not the map will come to you.
           state={locate === 'waiting-away' ? 'waiting' : locate}
           pressed={locate === 'following'}

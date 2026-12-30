@@ -132,16 +132,15 @@ export class BasemapWatch {
    * 3D the view's tiles are at several, and none need be at the view's own),
    * when it can say; else only those this watcher saw fail at the view's zoom.
    */
-  cover(view: ViewTiles, drawn: (Tile & { state?: string })[] | null = null, failed: Tile[] | null = null): MapCover {
+  cover(view: ViewTiles, drawn: (Tile & { hasLoaded?: boolean })[] | null = null, failed: Tile[] | null = null): MapCover {
     if (this.down) return 'blank'
     if (drawn) {
-      // A failed tile being asked for again ('expired') counts as drawable to
-      // MapLibre while it waits; it has nothing to draw. One that is loaded
-      // (or being loaded again from data it holds) is drawn, even when the same
-      // server tile has since failed for another zoom (past zoom 14, the one
-      // drawn for zoom 14 stays on screen when the one for 15 fails).
-      const real = (t: Tile & { state?: string }) =>
-        t.state === 'loaded' || t.state === 'reloading' || !this.failed.has(key(t.z, t.x, t.y))
+      // MapLibre also draws a tile it is loading again ('expired',
+      // 'reloading'), a failed one with nothing in it included. One that has
+      // loaded is a map (past zoom 14, the one drawn for 14 stays when the
+      // same server tile fails for 15, through Try again or its cache time
+      // running out); one whose server tile failed and never loaded isn't.
+      const real = (t: Tile & { hasLoaded?: boolean }) => !!t.hasLoaded || !this.failed.has(key(t.z, t.x, t.y))
       if (drawn.some((t) => t.z >= view.z - COARSER_LEVELS && tileInView(t, view) && real(t))) return 'drawn'
     } else {
       for (const [x, y] of view.tiles) {
