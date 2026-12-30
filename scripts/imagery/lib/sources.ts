@@ -2,18 +2,33 @@
 //
 // cdse     Copernicus Sentinel-2 quarterly cloudless mosaics (the source we
 //          ship). Free, full and open (Copernicus Sentinel data legal notice),
-//          but the files need a free Copernicus Data Space account's S3 keys.
+//          but the files need a free Copernicus Data Space account's S3 keys:
+//          each request is signed in its headers as it is sent (cdseSigner,
+//          range-reader.ts). The endpoint refuses presigned addresses.
 // aws-l2a  Single Sentinel-2 L2A scenes from the AWS Open Data registry
 //          (Element 84 Earth Search). Same Copernicus data and licence, no
 //          account. Used to test the pipeline; not cloud-free mosaics.
 
 import { bboxTouchesArea, type Area } from './area.ts'
-import { parseS3Url, presignGetUrl, type S3Credentials } from './s3-presign.ts'
+import { parseS3Url, s3Signer, type S3Credentials, type Signer } from './s3-sign.ts'
 import type { SourceSpec } from './types.ts'
 
 export const CDSE_STAC = 'https://stac.dataspace.copernicus.eu/v1'
 export const CDSE_COLLECTION = 'sentinel-2-global-mosaics'
 export const CDSE_S3_ENDPOINT = 'https://eodata.dataspace.copernicus.eu'
+/** The region Copernicus's S3 endpoint signs with. */
+export const CDSE_S3_REGION = 'default'
+
+/** A mosaic band's address on Copernicus's S3 endpoint, path-style and unsigned: s3://eodata/<key> → https://eodata.dataspace.copernicus.eu/eodata/<key>. */
+export function cdseBandUrl(s3Url: string): string {
+  const { bucket, key } = parseS3Url(s3Url)
+  return `${CDSE_S3_ENDPOINT}/${bucket}/${key}`
+}
+
+/** Signs each request to Copernicus's S3 endpoint as it is sent; leaves any other address alone. */
+export function cdseSigner(credentials: S3Credentials): Signer {
+  return s3Signer({ origin: CDSE_S3_ENDPOINT, region: CDSE_S3_REGION, credentials })
+}
 export const EARTH_SEARCH_STAC = 'https://earth-search.aws.element84.com/v1'
 export const EARTH_SEARCH_COLLECTION = 'sentinel-2-c1-l2a'
 
@@ -99,31 +114,22 @@ export function previousQuarter(quarter: string): string {
  * Mosaic tiles for an area and quarter ("latest" = the newest quarter that
  * has any tile over the area), plus `fillQuarters` earlier quarters with a
  * lower priority: where a quarter never had a clear view a pixel is empty,
- * and the build fills it from the quarter before. Without credentials the
- * specs keep s3:// band URLs (fine for --estimate, which only needs sizes).
+ * and the build fills it from the quarter before. Band addresses are
+ * unsigned (cdseBandUrl): the reader signs each request as it sends it.
+ * No keys are needed here, so --estimate runs without them.
  */
-export async function cdseMosaicSources(
-  area: Area,
-  quarter: string,
-  credentials: S3Credentials | null,
-  fillQuarters = 0,
-): Promise<{ quarter: string; sources: SourceSpec[] }> {
-  const main = await cdseQuarter(area, quarter, credentials, 0)
+export async function cdseMosaicSources(area: Area, quarter: string, fillQuarters = 0): Promise<{ quarter: string; sources: SourceSpec[] }> {
+  const main = await cdseQuarter(area, quarter, 0)
   const sources = [...main.sources]
   let q = main.quarter
   for (let i = 1; i <= fillQuarters; i++) {
     q = previousQuarter(q)
-    sources.push(...(await cdseQuarter(area, q, credentials, i)).sources)
+    sources.push(...(await cdseQuarter(area, q, i)).sources)
   }
   return { quarter: main.quarter, sources }
 }
 
-async function cdseQuarter(
-  area: Area,
-  quarter: string,
-  credentials: S3Credentials | null,
-  priority: number,
-): Promise<{ quarter: string; sources: SourceSpec[] }> {
+async function cdseQuarter(area: Area, quarter: string, priority: number): Promise<{ quarter: string; sources: SourceSpec[] }> {
   let start: string
   if (quarter === 'latest') {
     const [newest] = await stacSearch(CDSE_STAC, {
@@ -150,16 +156,7 @@ async function cdseQuarter(
       const bands = (['B04', 'B03', 'B02'] as const).map((b) => {
         const href = item.assets[b]?.href
         if (!href) throw new Error(`${item.id}: no ${b}`)
-        if (!credentials) return href
-        const { bucket, key } = parseS3Url(href)
-        return presignGetUrl({
-          endpoint: CDSE_S3_ENDPOINT,
-          bucket,
-          key,
-          region: 'default',
-          credentials,
-          expiresSeconds: 7 * 24 * 3600, // SigV4's maximum
-        })
+        return cdseBandUrl(href)
       }) as [string, string, string]
       return {
         id: item.id,

@@ -10,8 +10,8 @@ import proj4 from 'proj4'
 import { areaFromRings, countTiles, insideRings, tileTouchesArea } from '../scripts/imagery/lib/area'
 import { addImageryEntry, imageryKey, type Catalog, type ImageryEntry } from '../scripts/imagery/lib/catalog'
 import { alphaStats, downsample, drawTile, planTile, type Block, type SourceRaster } from '../scripts/imagery/lib/render'
-import { presignGetUrl, parseS3Url } from '../scripts/imagery/lib/s3-presign'
-import { previousQuarter, quarterOf, quarterStart } from '../scripts/imagery/lib/sources'
+import { parseS3Url, signS3Request } from '../scripts/imagery/lib/s3-sign'
+import { cdseBandUrl, previousQuarter, quarterOf, quarterStart } from '../scripts/imagery/lib/sources'
 import { dnLookup, lutIndex, reflectanceToByte } from '../scripts/imagery/lib/stretch'
 import { SpoolWriter } from '../scripts/imagery/lib/pmtiles-out'
 import { groundResolution, latToY, lonToX, pixelLonLat, xToLon, yToLat } from '../scripts/imagery/lib/tiles'
@@ -95,34 +95,39 @@ describe('colour stretch', () => {
   })
 })
 
-describe('S3 presigned URLs', () => {
-  it("matches AWS's documented example signature", () => {
-    const url = presignGetUrl({
-      endpoint: 'https://examplebucket.s3.amazonaws.com',
-      bucket: '',
-      key: 'test.txt',
+describe('S3 requests signed in their headers (Copernicus refuses presigned addresses)', () => {
+  const EXAMPLE = { accessKeyId: 'AKIAIOSFODNN7EXAMPLE', secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY' }
+
+  it("matches AWS's published example: GET Object with a Range header, signed in the Authorization header", () => {
+    // AWS S3 API reference, "Signature Calculations for the Authorization Header: Transferring Payload in a
+    // Single Chunk (AWS Signature Version 4)", Example: GET Object (Range signed there, so it is signed here).
+    const h = signS3Request({
+      url: 'https://examplebucket.s3.amazonaws.com/test.txt',
       region: 'us-east-1',
-      credentials: { accessKeyId: 'AKIAIOSFODNN7EXAMPLE', secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY' },
-      expiresSeconds: 86400,
+      credentials: EXAMPLE,
       date: new Date('2013-05-24T00:00:00Z'),
+      signHeaders: { Range: 'bytes=0-9' },
     })
-    expect(url).toContain('X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404')
-    expect(url).not.toContain('wJalrXUtnFEMI')
+    expect(h).toEqual({
+      'x-amz-date': '20130524T000000Z',
+      'x-amz-content-sha256': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      authorization:
+        'AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request,' +
+        'SignedHeaders=host;range;x-amz-content-sha256;x-amz-date,' +
+        'Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41',
+    })
+    expect(JSON.stringify(h)).not.toContain('wJalrXUtnFEMI')
   })
 
-  it('builds path-style CDSE URLs', () => {
-    const { bucket, key } = parseS3Url('s3://eodata/Global-Mosaics/Sentinel-2/S2MSI_L3__MCQ/2026/07/01/X/B04.tif')
-    const url = presignGetUrl({
-      endpoint: 'https://eodata.dataspace.copernicus.eu',
-      bucket,
-      key,
-      region: 'default',
-      credentials: { accessKeyId: 'KEY', secretAccessKey: 'SECRET' },
-      expiresSeconds: 3600,
-      date: new Date('2026-11-18T00:00:00Z'),
-    })
-    expect(url.startsWith('https://eodata.dataspace.copernicus.eu/eodata/Global-Mosaics/Sentinel-2/S2MSI_L3__MCQ/2026/07/01/X/B04.tif?')).toBe(true)
-    expect(url).toContain('X-Amz-Credential=KEY%2F20261118%2Fdefault%2Fs3%2Faws4_request')
+  it('signs a Copernicus band read as measured to work: host, x-amz-content-sha256, x-amz-date; Range sent unsigned; no query', () => {
+    const url = cdseBandUrl('s3://eodata/Global-Mosaics/Sentinel-2/S2MSI_L3__MCQ/2026/07/01/X/B04.tif')
+    expect(url).toBe('https://eodata.dataspace.copernicus.eu/eodata/Global-Mosaics/Sentinel-2/S2MSI_L3__MCQ/2026/07/01/X/B04.tif')
+    const h = signS3Request({ url, region: 'default', credentials: { accessKeyId: 'KEY', secretAccessKey: 'SECRET' }, date: new Date('2026-12-29T00:00:00Z') })
+    expect(h.authorization).toMatch(/^AWS4-HMAC-SHA256 Credential=KEY\/20261229\/default\/s3\/aws4_request,SignedHeaders=host;x-amz-content-sha256;x-amz-date,Signature=[0-9a-f]{64}$/)
+    expect(h['x-amz-date']).toBe('20261229T000000Z')
+    // A signature in the address is what Copernicus refuses: none is made.
+    expect(() => signS3Request({ url: `${url}?X-Amz-Signature=x`, region: 'default', credentials: { accessKeyId: 'K', secretAccessKey: 'S' }, date: new Date() })).toThrow(/without a query/)
+    expect(parseS3Url('s3://eodata/a/b.tif')).toEqual({ bucket: 'eodata', key: 'a/b.tif' })
   })
 
   it('names quarters', () => {

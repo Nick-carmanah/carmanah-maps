@@ -8,7 +8,7 @@ export interface SourceSpec {
   id: string
   /** EPSG code of the item's UTM zone, e.g. 32610. */
   epsg: number
-  /** Red, green, blue band COG URLs (https; presigned for CDSE). */
+  /** Red, green, blue band COG URLs: https, unsigned (CDSE's are signed by the reader as each request is sent). */
   bands: [string, string, string]
   encoding: DnEncoding
   /** [west, south, east, north] from the STAC item. */
