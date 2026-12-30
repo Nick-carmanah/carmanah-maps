@@ -102,7 +102,8 @@ this is: the commit it was built from and that commit's date, e.g.
   a long while as the others arrive, and isn't failed for it. A slow answer
   that keeps coming is never cut off. Strict waits keep their own limit
   whatever the server is doing: the map's TileJSON (4 s, so a saved copy is
-  used and saved areas draw), saved-area reads (20 s), and links (30 s,
+  used and saved areas draw), reads while downloading a saved area (20 s),
+  and links (30 s,
   saying "still waiting" at 8 s through `onSlow`). Time comes from
   `performance.now()`, which only moves forward (the phone's date can be
   changed). Coming back to the front gives requests in flight a fresh wait,
@@ -145,14 +146,28 @@ this is: the commit it was built from and that commit's date, e.g.
   failed, a tile on its way for 20 s (counted from when it was first seen
   on its way; each tile MapLibre asks for afresh is a new one to it, so
   one let go of and asked for again starts afresh) no longer holds the
-  note back: network tiles fail at the 8 s limit, but a read from a saved
-  area waits on the phone's storage with none. "No map" means an own tile
-  in view has failed (at any zoom) and nothing is drawn. MapLibre also
-  draws a tile it is loading again (`expired`, `reloading`), even a
-  failed one with nothing in it, so a drawn tile counts as a map when it
-  is `loaded` or was heard to load (its `sourcedata` event): past zoom
-  14, the one drawn for 14 stays a map when the same server tile fails
-  for 15, and through Try again or its cache time running out.
+  note back: network tiles fail at the 8 s limit, but one whose server
+  keeps sending to others can wait up to 90 s. A tile read from a saved
+  area on the phone has 10 s (`PACK_TILE_READ_MS` in
+  `src/lib/packs/protocol.ts`; the phone's storage has no limit of its
+  own, and time the app spends put away doesn't count): past it the tile
+  is looked for as if it weren't saved, on the network, and with no
+  signal it fails, which the note can speak for. "No map" means an own
+  tile in view has failed (at any zoom) and nothing is drawn. MapLibre
+  also draws a tile it is loading again (`expired` after Try again's
+  refresh, `reloading` when the source is loaded again), even a failed
+  one with nothing in it, so a drawn tile counts as a map only when it is
+  `loaded` or was heard to load (its `sourcedata` event), whatever
+  happened to other copies of the same server tile. Past zoom 14 the one
+  drawn for 14 stays a map while Try again loads the server tile again,
+  until MapLibre next updates its tiles (a move): then it lets go of it,
+  as the copy for 15 being loaded again counts as holding data, and the
+  screen is blank until that one answers: with the note, unless another
+  copy of the same server tile loaded meanwhile (the one for 15 is then
+  taken to be on its way). The app's tile protocols hand
+  MapLibre only the data, with no cache time, so it never loads a streets
+  tile again by itself; a tile whose loading again fails is failed and
+  leaves the screen.
   MapLibre takes up a new view's tiles as it next draws, a frame after a
   move without animation has ended (Locate following, closing Go to after
   a preview, any move with Reduce Motion), so its list at `moveend` is
@@ -387,8 +402,12 @@ are those for the tiles in view.
   stops holding the note back, so on a server that answers some tiles
   slowly and keeps the 8 s limit from running out, the note can show while
   one of them is still coming. With every tile on its way and none
-  failed, nothing is said however long it takes: that waits for a time
-  limit on saved-area reads.
+  failed, nothing is said until they answer or fail: network tiles at the
+  8 s limit (up to 90 s while their server keeps sending to others), a
+  saved area's at 10 s.
+- Panning to new ground every few seconds while tiles hang keeps the map
+  blank with no note for as long as it lasts (60 s in a headless Chrome
+  run): each pan asks for new tiles, and they really are on their way.
 - In fast 3D travel these waits can follow one another, as each move asks
   for new ground. Measured in headless Chrome with MapLibre 5.24.2, moving
   a tilted map at a steady speed over streets tiles that fail, the longest

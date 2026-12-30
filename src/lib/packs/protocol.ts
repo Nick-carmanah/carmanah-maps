@@ -1,5 +1,5 @@
 import type { RequestParameters, ResourceType } from 'maplibre-gl'
-import { fetchWithin, netError, netFailure, serverError, type NetFailure } from '../net'
+import { fetchWithin, netError, netFailure, serverError, settleWithin, type NetFailure } from '../net'
 import { getSharedCache, setSharedCache } from '../storage/shared-db'
 import { takePrefetched } from '../tile-prefetch'
 import { packRegistry, type PackRegistry } from './registry'
@@ -119,6 +119,16 @@ export async function savedTileJson(deps: ProtocolDeps = defaultDeps()): Promise
   return tileJsonFromPacks(deps.registry) as { tiles?: string[] } | null
 }
 
+/**
+ * How long the map waits for a tile from a saved area on the phone. A read
+ * takes milliseconds, but one from storage that never ends (it has no limit
+ * of its own) would leave the map blank with nothing said: past this, the
+ * tile is looked for as if it weren't saved, on the network within the app's
+ * limit, and failing there the map says so. Time the app spends asleep or
+ * put away doesn't count (src/lib/net.ts, settleWithin).
+ */
+export const PACK_TILE_READ_MS = 10_000
+
 /** The pack protocol: tiles from packs, then the network; the TileJSON with offline fallbacks. */
 export async function handlePackRequest(
   params: { url: string },
@@ -136,7 +146,8 @@ export async function handlePackRequest(
   if (!own || own.source !== source || own.z !== +z || own.x !== +x || own.y !== +y) {
     throw new Error(`bad pack tile fallback: ${fallback}`)
   }
-  const data = await deps.registry.tile(source as PackSource, +z, +x, +y)
+  // A saved tile, if reading it ends in time: past that, as if it weren't saved.
+  const data = await settleWithin(deps.registry.tile(source as PackSource, +z, +x, +y), PACK_TILE_READ_MS)
   if (data) return { data }
   // Fetched already, ahead of asking the map for it again (src/lib/tile-prefetch.ts).
   const ready = takePrefetched(fallback)

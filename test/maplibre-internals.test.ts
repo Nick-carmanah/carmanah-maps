@@ -7,6 +7,10 @@
  * falls back without them, but "No map saved here" would then go by its own
  * record of tiles instead of what is drawn. Without the location control's
  * camera hook, Locate would follow as MapLibre does: test/locate-follow.)
+ *
+ * These are text matches on the library's code: they catch a rename or a
+ * rewrite of the lines they name, not a change of behaviour made elsewhere
+ * in the library.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -64,6 +68,21 @@ describe('the installed MapLibre', () => {
     expect(tm).toMatch(/if \(tile\.state !== 'loading'\) \{\s*tile\.state = state;/)
     // Loading the source again makes every tile that hasn't failed 'reloading', one with nothing in it included.
     expect(tm).toMatch(/else if \(tile\.state !== 'errored'\) \{\s*this\._reloadTile\(id, 'reloading'\);/)
+  })
+
+  it('a tile taken back from MapLibre’s cache is the same object, its data and state kept; a tile is set to "loading" only when made; an aborted tile’s load is never heard; the map passes a tile’s load on as `sourcedata`', () => {
+    const tm = classBody('TileManager')
+    // From the cache: the same object, its state untouched (its fade, reload timer, id and feature state only).
+    const fromCache = /tile = this\._outOfViewCache\.getAndRemove\(tileID\);\s*if \(tile\) \{([\s\S]*?)\n {8}\}\n\s*const cached = tile;/.exec(tm)
+    expect(fromCache).not.toBeNull()
+    expect(fromCache![1]).not.toMatch(/\.state\s*=/)
+    // 'loading' is set in one place in the whole library: a new tile's constructor.
+    expect(js.match(/\.state = 'loading'/g)).toHaveLength(1)
+    expect(classBody('Tile')).toMatch(/constructor\(tileID, size\) \{[\s\S]*?this\.state = 'loading';/)
+    // An aborted tile's load is never heard.
+    expect(tm).toMatch(/if \(!tile\.aborted\) \{\s*this\._source\.fire\(new symbol_layout\.Event\('data', \{ dataType: 'source', tile, coord: tile\.tileID \}\)\);/)
+    // The map passes each 'data' event on as `${dataType}data`: a tile's load as `sourcedata`, with the tile.
+    expect(classBody('Map')).toMatch(/this\.on\('data', \(event\) => \{[\s\S]{0,120}?this\.fire\(new symbol_layout\.Event\(`\$\{event\.dataType\}data`, event\)\);/)
   })
 
   it('a tile is in one of six states; only "loading" is on its way (the hook counts any other name as answered, so a new one can’t keep "No map" from being said)', () => {

@@ -158,6 +158,48 @@ export interface WaitOptions {
 }
 
 /**
+ * `work`'s result, or null if it hasn't settled after `ms`: for work that
+ * isn't a request, such as a read from the phone's storage. As for a
+ * request, the app coming back to the front, or this timer running far later
+ * than asked (the app was asleep), gives a fresh wait, twice at most. The
+ * work itself carries on; its result is then dropped.
+ */
+export function settleWithin<T>(work: Promise<T>, ms: number): Promise<T | null> {
+  return new Promise<T | null>((resolve, reject) => {
+    const startedAt = clock()
+    let from = startedAt
+    let freshWaits = 0
+    let dueAt = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const arm = (delay: number) => {
+      dueAt = clock() + delay
+      timer = setTimeout(check, delay)
+    }
+    const check = () => {
+      const now = clock()
+      const back = now - dueAt > SUSPENDED_MS ? now : resumedAt > from ? resumedAt : -Infinity
+      if (back > from && freshWaits < MAX_FRESH_WAITS) {
+        from = back
+        freshWaits++
+      }
+      if (now - from >= ms) resolve(null)
+      else arm(Math.max(1, ms - (now - from)))
+    }
+    arm(ms)
+    work.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (err: unknown) => {
+        clearTimeout(timer)
+        reject(err)
+      },
+    )
+  })
+}
+
+/**
  * fetch(), with an end to the wait.
  *
  * It gives up when its server has sent nothing over the network for `ms`, to
