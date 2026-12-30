@@ -173,34 +173,41 @@ export function fieldNameProblem(name: string): string | null {
   return null
 }
 
+/** The values that would end up in the one field `to` if `from` were renamed
+ * to it: every entry under `from`, and every one whose name is `to` with or
+ * without spaces around it. Blank ones (nothing but spaces) left out. */
+function valuesInto(attributes: { k: string; v: string }[], from: string, to: string): string[] {
+  return attributes.filter((a) => (a.k === from || a.k.trim() === to) && a.v.trim() !== '').map((a) => a.v)
+}
+
 /**
  * A feature's fields after the layer field `from` is renamed to `to` (given
- * without spaces around it). A field of the feature's own already called
- * `to`, spaces around it not counting, becomes one with it: one entry stays,
- * in the first place either had, holding the value that isn't empty (the
- * renamed field's if both are, which renameClashes keeps from happening).
+ * without spaces around it). Every entry that ends up under `to` (more than
+ * one `from`, a field of the feature's own called `to`, spaces around it not
+ * counting) becomes one: in the first place any of them had, holding the
+ * value that isn't blank, the renamed field's first. The layer sheet refuses
+ * a rename that would leave two different values for it (renameClashes).
  */
 export function renameAttribute(
   attributes: { k: string; v: string }[],
   from: string,
   to: string,
 ): { k: string; v: string }[] {
-  const renamed = attributes.map((a) => (a.k === from ? { k: to, v: a.v } : a))
-  const same = renamed.flatMap((a, j) => (a.k.trim() === to ? [j] : []))
-  if (same.length < 2) return renamed
-  const held = same.filter((j) => renamed[j].v !== '')
-  const value = (held.find((j) => attributes[j].k === from) ?? held[0] ?? same[0]) as number
-  return renamed.flatMap((a, j) => (!same.includes(j) ? [a] : j === same[0] ? [{ k: to, v: renamed[value].v }] : []))
+  const into = (a: { k: string }) => a.k === from || a.k.trim() === to
+  const first = attributes.findIndex(into)
+  if (first < 0) return attributes
+  const value =
+    attributes.find((a) => a.k === from && a.v.trim() !== '')?.v ??
+    attributes.find((a) => into(a) && a.v.trim() !== '')?.v ??
+    attributes[first].v
+  return attributes.flatMap((a, j) => (!into(a) ? [a] : j === first ? [{ k: to, v: value }] : []))
 }
 
-/** How many of these features hold a value both in the field `from` and in a
- * field of their own called `to`: renaming `from` to `to` would leave one of
- * the two values with nowhere to go. */
+/** How many of these features hold more than one value (not blank, not the
+ * same) that a rename of `from` to `to` would put in the one field: one of
+ * them would be lost. */
 export function renameClashes(features: { attributes?: { k: string; v: string }[] }[], from: string, to: string): number {
-  return features.filter((f) => {
-    const attrs = f.attributes ?? []
-    return attrs.some((a) => a.k === from && a.v !== '') && attrs.some((a) => a.k !== from && a.k.trim() === to && a.v !== '')
-  }).length
+  return features.filter((f) => new Set(valuesInto(f.attributes ?? [], from, to)).size > 1).length
 }
 
 /**

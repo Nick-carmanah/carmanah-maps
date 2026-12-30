@@ -40,20 +40,31 @@ the name is typed, and the name typed is never stored: when its box is left
 it shows the name the field had when the box was entered (blank for a new
 one), and a value already typed stays.
 
-Names are stored without spaces before or after them (the box shows them
-while it is typed in). A layer field with nothing in it on a pin doesn't
-hold on to its name: a name typed by hand for it joins that field, rather
-than being refused because an empty entry was left there earlier. A field of
-the pin's own with no value is still a field, and its name is still taken.
+Names typed are stored without spaces before or after them (the box shows
+them while it is typed in), and a name that matches one of the layer's
+fields that way is stored as that field's exact name (a file's field can be
+"Crew "). Names stored with spaces before this, or from a file (KML and
+GeoJSON keep names as they are), stay as they are until changed: the name
+exactly as it was is always kept, and changing it is checked like any other
+name, so taking the space off "Crew " beside another "Crew" is refused. A
+layer field with nothing in it on a pin doesn't hold on to its name: a name
+typed by hand for it joins that field, rather than being refused because an
+empty entry was left there earlier. A field of the pin's own with no value
+is still a field, and its name is still taken. A name refused because of
+another row is taken once that row is removed.
 
-A value with no name is kept on the phone, but no file has a place for it:
-once its row is left, the pin's form says "Give this field a name, or its
-value isn't sent."
+A value with no name is kept on the phone, but exported files leave it out.
+Once its row is left, the pin's form says so: "No exported file has a place
+for a value with no name." (or, for a name of only spaces from before, which
+a KML keeps, "A CSV has no place for a value whose field name is only
+spaces.").
 
 Renaming a layer field to a name some feature in the layer has as a field of
-its own makes the two one field on that feature, keeping the value that
-isn't empty (`renameAttribute`). If a feature holds values in both, the layer
-sheet refuses the rename and says how many features do (`renameClashes`).
+its own makes them one field on that feature, holding the value that isn't
+blank (`renameAttribute`). If a feature would end up with two different
+values for it (its own field and the renamed one, two of its own that differ
+only by spaces, or the renamed field twice), the layer sheet refuses the
+rename and says how many features do (`renameClashes`).
 
 A field that already has one of these names keeps it, and its values, on this
 phone. In a file it travels as before. A CSV keeps the value (a `Description`
@@ -374,10 +385,12 @@ travels in the metadata alone. `docs/symbols.md` has every route. GPX:
 waypoints, lines/tracks (with times unless "tracks as lines"), areas as
 closed tracks. CSV: placemarks only;
 Name, Latitude, Longitude, Altitude, Description, Layer (path), Symbol (its
-key), Color, Created, then one column per attribute, by name without
-spaces before or after it (a CSV's reader trims headers, so a field stored as
-"Crew " before names were trimmed shares the "Crew" column), holding the
-first value that isn't empty.
+key), Color, Created, then one column per attribute. Names that differ
+only by spaces around them ("Crew" and "Crew ") share one column, headed by
+the trimmed name and holding the value that isn't blank (a CSV's reader
+trims headers), unless a pin holds two different values among them: then
+each name keeps a column of its own, and a name a pin has twice with two
+values gets a column for each, so no value is left out.
 
 ## Evidence used (no decompiling)
 

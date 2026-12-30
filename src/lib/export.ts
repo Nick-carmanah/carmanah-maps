@@ -502,28 +502,23 @@ export function featuresToCsv(input: ExportInput, opts: ExportOptions): string {
   const paths = pathsIn(tree)
   const pins = features.filter((f) => f.kind === 'pin')
   const pinLayers = new Set(pins.map((f) => f.layerId))
-  // Columns by name without spaces around it: a CSV's reader trims headers, so
-  // "Crew " and "Crew" (stored before names were trimmed) are one column.
-  const keys: string[] = []
-  const column = (name: string) => {
-    const k = name.trim()
-    if (k && !keys.includes(k)) keys.push(k)
+  const names: string[] = []
+  const named = (name: string) => {
+    if (name.trim() && !names.includes(name)) names.push(name)
   }
   for (const { layer } of tree) {
     if (!pinLayers.has(layer.id)) continue
-    for (const s of layer.schema) column(s.name)
+    for (const s of layer.schema) named(s.name)
   }
-  for (const f of pins) for (const a of f.attributes ?? []) column(a.k)
+  for (const f of pins) for (const a of f.attributes ?? []) named(a.k)
+  const columns = csvColumns(names, pins)
   const reserved = new Set(CSV_COLUMNS.map((c) => c.toLowerCase()))
   const header = [
     ...CSV_COLUMNS,
-    ...keys.map((k) => (reserved.has(k.toLowerCase()) ? `${k} (attribute)` : k)),
+    ...columns.map(({ header: k }) => (reserved.has(k.trim().toLowerCase()) ? `${k} (attribute)` : k)),
   ]
   const rows = pins.map((f) => {
     const [lng, lat, alt] = f.coordinates as Position
-    // One value per column: the first that isn't empty.
-    const attrs = new Map<string, string>()
-    for (const a of f.attributes ?? []) if (!attrs.get(a.k.trim())) attrs.set(a.k.trim(), a.v)
     return [
       f.name,
       num(lat),
@@ -534,13 +529,47 @@ export function featuresToCsv(input: ExportInput, opts: ExportOptions): string {
       sharedSymbolKey(f),
       f.color,
       iso(f.createdAt),
-      ...keys.map((k) => attrs.get(k) ?? ''),
+      ...columns.map((c) => c.value(f.attributes ?? [])),
     ]
   })
   return toCsv([header, ...rows])
 }
 
 // ---------- One call for the UI ----------
+
+type Attrs = { k: string; v: string }[]
+const blank = (v: string) => v.trim() === ''
+
+/**
+ * The attribute columns of a CSV, from field names in order. A CSV's reader
+ * trims headers, so names that differ only by spaces around them ("Crew" and
+ * "Crew ", stored before names were trimmed, or from a file) share one
+ * column, headed by the trimmed name, holding the value that isn't blank;
+ * unless a pin holds two different values among them, when each name keeps a
+ * column of its own (and a name a pin has more than once, one per value), so
+ * nothing is left out.
+ */
+function csvColumns(names: string[], pins: UserFeature[]): { header: string; value: (attrs: Attrs) => string }[] {
+  const groups = new Map<string, string[]>()
+  for (const n of names) groups.set(n.trim(), [...(groups.get(n.trim()) ?? []), n])
+  const filled = (attrs: Attrs, group: string[]) =>
+    attrs.filter((a) => group.includes(a.k) && !blank(a.v)).map((a) => a.v)
+  const columns: { header: string; value: (attrs: Attrs) => string }[] = []
+  for (const [trimmed, group] of groups) {
+    const apart = pins.some((f) => new Set(filled(f.attributes ?? [], group)).size > 1)
+    if (!apart) {
+      columns.push({ header: trimmed, value: (attrs) => filled(attrs, group)[0] ?? '' })
+      continue
+    }
+    for (const name of group) {
+      const most = Math.max(1, ...pins.map((f) => new Set(filled(f.attributes ?? [], [name])).size))
+      for (let n = 0; n < most; n++) {
+        columns.push({ header: name, value: (attrs) => [...new Set(filled(attrs, [name]))][n] ?? '' })
+      }
+    }
+  }
+  return columns
+}
 
 /** "2026-12-29": the phone's own date, as a person reads it (toISOString's is UTC's: the next day by evening in BC). */
 export function localDay(d: Date = new Date()): string {

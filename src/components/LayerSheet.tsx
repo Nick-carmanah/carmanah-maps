@@ -18,7 +18,7 @@ interface LayerSheetProps {
   /** Features in this layer and its sublayers. */
   featureCount: number
   /** The features in this layer itself: a field's new name is checked against their own fields. */
-  ownFeatures?: UserFeature[]
+  ownFeatures: UserFeature[]
   onChange: (layer: Layer) => void
   /** Rename a schema field and the values stored under it. */
   onRenameField: (layerId: string, from: string, to: string) => void
@@ -34,7 +34,7 @@ export default function LayerSheet({
   layer,
   layers,
   featureCount,
-  ownFeatures = [],
+  ownFeatures,
   onChange,
   onRenameField,
   onDelete,
@@ -72,10 +72,10 @@ export default function LayerSheet({
     const reserved = fieldNameProblem(to)
     if (reserved) return reserved
     // A feature's own field of that name joins this one (renameAttribute),
-    // unless both hold a value: then one of the two would be lost.
+    // unless that would leave it two different values: one would be lost.
     const clashes = renameClashes(ownFeatures, from, to)
     if (clashes) {
-      return `${clashes === 1 ? 'A feature in this layer has values' : `${clashes} features in this layer have values`} in both “${from}” and ${clashes === 1 ? 'its' : 'their'} own field “${to}”, and one would be lost. Pick another name, or empty one of them first.`
+      return `${clashes === 1 ? 'A feature in this layer has' : `${clashes} features in this layer have`} more than one value that would end up in “${to}”, and only one can stay. Pick another name, or empty the others first.`
     }
     return null
   }
