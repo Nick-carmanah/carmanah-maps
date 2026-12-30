@@ -188,6 +188,13 @@ function snapshot(folder: string): Record<string, string> {
 
 const catalogOf = (b: string) => JSON.parse(readFileSync(join(b, 'catalog.json'), 'utf8')) as Live & Record<string, unknown>
 
+/**
+ * For tests that start the command line many times, one after another: each
+ * start takes up to a second or two on a busy two-core runner, past the
+ * suite's 20 s.
+ */
+const CLI_RUNS_TIMEOUT = 90_000
+
 /** `node scripts/imagery/publish.ts ...args`, as the docs run it: plain node, which only strips types. */
 const cli = (args: string[], env: NodeJS.ProcessEnv = {}) =>
   spawnSync(process.execPath, ['scripts/imagery/publish.ts', ...args], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, ...env } })
@@ -434,7 +441,7 @@ describe('refusals: nothing is uploaded, and catalog.json stays as it was', () =
     const c = live()
     c.packs.push({ ...c.packs[0], id: 'bad-pack', bbox: [-122, 50, -121] })
     await stopsBeforeUpload(bucket(c), /packs\[1\] \("bad-pack"\) isn't an entry the app can read, and a catalog written from this one would lose it/)
-  })
+  }, CLI_RUNS_TIMEOUT)
 
   it('a catalog.json without the base map or terrain the app needs', async () => {
     const c = live()
@@ -478,7 +485,7 @@ describe('refusals: nothing is uploaded, and catalog.json stays as it was', () =
     )
     const r = cli([made({ out: 'listed' }).file, '--to', b])
     expect(r.stderr).not.toMatch(/broken or unfinished upload|delete it \(R2/)
-  })
+  }, CLI_RUNS_TIMEOUT)
 
   it('a second build of a period (--revision 2): publishes under its own name, takes the live entry’s place, and leaves the live file', async () => {
     expect(periodWithRevision('2026-q3')).toBe('2026-q3')
@@ -885,7 +892,7 @@ describe('against the bucket, through rclone (the stand-in), as the owner runs i
     expect(uploads().length).toBeGreaterThan(0)
     for (const [file] of uploads()) expect([m.localCatalog, copy, posing]).not.toContain(file)
     expect(catalogOf(b).sources.imagery).toEqual([YUKON])
-  })
+  }, CLI_RUNS_TIMEOUT)
 
   it('an empty --to or --remove (an unset variable) is refused: never the bucket, never a publish', () => {
     const m = made()
@@ -1036,5 +1043,5 @@ describe('check it from outside: scripts/packs/check-hosting.ts on what was publ
     expect((await checkCli('--key', KEY, base)).status).toBe(0)
     expect((await checkCli(base, base)).status).toBe(2)
     expect((await checkCli('--key', KEY)).status).toBe(2)
-  })
+  }, CLI_RUNS_TIMEOUT)
 })
