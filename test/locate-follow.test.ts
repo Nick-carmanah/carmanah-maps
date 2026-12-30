@@ -412,22 +412,53 @@ describe('Showing something the person asked for', () => {
     expect(t.off(next)).toBeLessThan(0.5)
   })
 
-  it('Go to a position (an ease at the same zoom) and a map opened at once (an instant fit) stop it too', async () => {
-    for (const move of [
-      (map: MlMap) => map.easeTo({ center: [FAR.lng, FAR.lat], zoom: Math.max(map.getZoom(), 13), duration: 400 }),
-      (map: MlMap) => map.fitBounds(farBox(), { padding: 24, maxZoom: 18, duration: 0 }),
-    ]) {
+  /** Go to and its preview, as MapView makes them: to at least zoom 13, so from further out they zoom. */
+  const goTo = (map: MlMap) =>
+    map.easeTo({ center: [FAR.lng, FAR.lat], zoom: Math.max(map.getZoom(), 13), duration: 400 })
+  const preview = (map: MlMap) =>
+    map.easeTo({ center: [FAR.lng, FAR.lat], zoom: Math.max(map.getZoom(), 13), offset: [0, 200], duration: 300 })
+
+  it('MapLibre alone keeps following through Go to from further out than 13 (a zooming move), so the next fix pulls the map back', async () => {
+    const t = await setup()
+    await t.locate()
+    t.map.zoomTo(10, { duration: 0 }) // the zoom buttons: following goes on
+    await t.wait(SECOND)
+    goTo(t.map)
+    await t.wait(SECOND)
+    expect(t.map.getZoom()).toBeCloseTo(13, 6)
+    expect(t.state()).toBe('following')
+    t.fix(START)
+    await t.wait(SECOND)
+    expect(t.off(START)).toBeLessThan(0.5)
+  })
+
+  for (const [name, move, zoomedOut] of [
+    ['Go to from zoom 10 (it zooms in to 13)', goTo, true],
+    ['Go to at zoom 15 (no zoom)', goTo, false],
+    ['the preview of a typed position from zoom 10', preview, true],
+    ['a map opened at once (an instant fit)', (map: MlMap) => map.fitBounds(farBox(), { padding: 24, maxZoom: 18, duration: 0 }), false],
+  ] as const) {
+    it(`${name} stops it too`, async () => {
       const t = await setup()
       await t.locate()
+      if (zoomedOut) {
+        t.map.zoomTo(10, { duration: 0 })
+        await t.wait(SECOND)
+        expect(t.state()).toBe('following')
+      }
+      const zoomBefore = t.map.getZoom()
       stopFollowing(t.map)
       move(t.map)
       await t.wait(SECOND)
+      if (zoomedOut) expect(t.map.getZoom()).not.toBeCloseTo(zoomBefore, 1)
       expect(t.state()).toBe('showing')
+      const shown = t.centre()
       t.fix({ lng: START.lng, lat: START.lat + north(10) })
       await t.wait(SECOND)
-      expect(t.off(FAR)).toBeLessThan(50)
-    }
-  })
+      expect(t.centre()).toEqual(shown)
+      expect(t.off(START)).toBeGreaterThan(10_000)
+    })
+  }
 
   it('changes nothing when the map isn’t following: Locate off, or the map already moved away', async () => {
     const off = await setup()
