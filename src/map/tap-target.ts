@@ -286,26 +286,55 @@ export function aheadOf(middle: { lng: number; lat: number }, bearing: number): 
 
 /**
  * The most work the reach round one tap may do, counted, not timed, so the
- * same tap always gives the same answer. Each corner of a line or outline
- * looked at counts 1 (a few comparisons, to see whether it reaches the
- * ground round the finger), each line, outline or pin measured HIT_WORK
- * (setting it up), each place put on the screen PLACE_WORK (the camera's
- * depth there, then the map's projection). The weights are as measured on
- * the map with the CPU 6× slower, where a unit takes 15 to 20 ns. Past
- * REACH_WORK the search stops and the tap gives up its reach altogether
+ * same tap always gives the same answer. Everything whose cost depends on
+ * what is round the finger is counted, at what it costs as measured on the
+ * map with the CPU 6× slower (a unit there is 15 to 20 ns):
+ *
+ *  - each hit the map found round the finger, HIT_WORK (looking at it, and
+ *    setting up its measure);
+ *  - each corner the map works out from its tiles (a crew-mate's track, a
+ *    pin, a heat mark, one of the person's lines it has no shape for),
+ *    DECODE_WORK, counted piece by piece as each is worked out;
+ *  - each corner of one of the person's own lines or outlines, SHAPE_WORK
+ *    (its shape made on the first tap after a change; counted on every tap,
+ *    so the answer never depends on what was made before), and each of the
+ *    person's features looked up by id, INDEX_WORK;
+ *  - each corner of a line or outline looked at, 1 (a few comparisons, to see
+ *    whether it reaches the ground round the finger);
+ *  - each piece cut to that ground, CUT_WORK;
+ *  - each place put on the screen, PLACE_WORK (the camera's depth there, then
+ *    the map's projection).
+ *
+ * Each weight is the most it was measured at, normal or slowed, in corners
+ * looked at: a place 34 to 71, a corner worked out from tiles 14 to 42, a
+ * piece cut 9 to 20 (and the ends it leaves), a feature looked up by id 6
+ * to 16, a corner made into a shape 0.1 to 0.3, setting a hit up 22 to 26.
+ *
+ * Past REACH_WORK the search stops and the tap gives up its reach altogether
  * (nearTap, tap-near.ts): it opens what main opens, what is right under the
  * finger or a heat mark beside it. Nothing found so far is used, since the
- * nearest so far may not be the nearest. Chosen so the worst tap stays under
- * a tenth of a second with the CPU 6× slower, the map's own search for what
- * is round the finger included (tap-near.ts gives the times): measuring up
- * to the bound takes about 40 ms there, on top of about 44 ms for the map's
- * search round 2,000 lines. A 100,000-point track at zoom 8, tilted 60°,
- * uses about a seventh of it; 2,000 lines meeting beside the finger, tens
- * of thousands of corners within reach of it, are past it, and there a
- * reach would mean nothing.
+ * nearest so far may not be the nearest. By then, in the scenes measured
+ * (tap-near.ts), what is counted has taken 18 to 40 ms with the CPU 6×
+ * slower. What the count can't stop is the map's own search for what is
+ * round the finger, done before anything can be counted, so no time is
+ * promised for the whole tap: 400 crew-mates' tracks of 5,000 corners beside
+ * the finger took 378 ms there, 352 of them that search (main's tap: 2 ms).
+ *
+ * Where the reach is given up: every corner of every line the map finds round
+ * the finger counts, however far off the rest of it runs, so with long tracks
+ * a few dozen are enough. 30 day tracks of 28,800 fixes each, walked from
+ * one camp beside the finger, at zoom 14, used 78% of it (about 38 such
+ * tracks give the reach up); 30 loops of 600 fixes, 8 to 40 m round a camp,
+ * at zoom 17, used 20%. Heat marks beside the finger are measured outside
+ * the count, one place each (a square, its four sides), as main put each on
+ * the screen too.
  */
 export const REACH_WORK = 2_000_000
 export const HIT_WORK = 25
+export const DECODE_WORK = 45
+export const SHAPE_WORK = 0.5
+export const INDEX_WORK = 16
+export const CUT_WORK = 30
 export const PLACE_WORK = 75
 
 /** What is left of REACH_WORK for one tap. */
@@ -320,6 +349,18 @@ export class ReachTooCostly extends Error {
   }
 }
 
+/** Counts `n` units of work; past REACH_WORK, throws ReachTooCostly. */
+export function spend(work: Work, n: number): void {
+  if ((work.left -= n) < 0) throw new ReachTooCostly()
+}
+
+/** How many corners a geometry has (its points, and the corners of its lines and rings). */
+export function cornerCount(geometry: Geometry): number {
+  let n = 0
+  for (const part of partsOf(geometry)) n += part.kind === 'place' ? 1 : part.path.length
+  return n
+}
+
 /** Where the finger is and how what is near it is put on the screen (nearPx). */
 export interface Near {
   /** The ground round the finger (tap-near.ts): each piece of a line is cut to it first. */
@@ -329,10 +370,10 @@ export interface Near {
   /** The work left (REACH_WORK); none given, no limit. */
   work?: Work
   /**
-   * With `box`: how far apart two places on the ground are, at most, to lie
-   * within a quarter of a pixel of each other anywhere in it, in degrees of
-   * longitude and of latitude (tap-near.ts). A corner of a line that close
-   * to the last one put on the screen is passed over.
+   * With `box`: a quarter of a pixel on the ground anywhere in it, in degrees
+   * of longitude and of latitude (tap-near.ts). A corner of a line closer
+   * than that to the last one put on the screen (the two as an ellipse of
+   * those half-axes, a circle on the ground) is passed over.
    */
   sameSpot?: { lon: number; lat: number }
 }
@@ -365,8 +406,8 @@ export function nearPx(hit: TapHit, point: Px, project: Project, near: Near = {}
     ahead: near.ahead,
     work: near.work ?? { left: Infinity },
     sameSpot: near.box ? near.sameSpot : undefined,
+    boxY: near.box ? { south: mercatorY(near.box.south), north: mercatorY(near.box.north) } : undefined,
   }
-  if ((m.work.left -= HIT_WORK) < 0) throw new ReachTooCostly()
   let best = Infinity
   for (const part of partsOf(geometry as Geometry)) {
     best = Math.min(best, part.kind === 'place' ? pxToPlace(m, part.at) : pxToPath(m, part.path, part.ring))
@@ -400,7 +441,7 @@ export function outlineNear(shape: Geometry, near: GroundBox, work: Work = { lef
   for (const part of partsOf(shape)) {
     if (part.kind !== 'path') continue
     const n = part.path.length
-    if ((work.left -= n) < 0) throw new ReachTooCostly()
+    spend(work, n)
     // Sides next to each other that both reach into the box go as one run, so the corner they share is put on the
     // screen once.
     let run: Position[] | null = null
@@ -435,11 +476,13 @@ type Measure = {
   ahead: Ahead | undefined
   work: Work
   sameSpot: { lon: number; lat: number } | undefined
+  /** The box's south and north edges in Web Mercator, worked out once. */
+  boxY: { south: number; north: number } | undefined
 }
 
 /** A place put on the screen, its work counted. */
 function put(m: Measure, position: Position): Px | null {
-  if ((m.work.left -= PLACE_WORK) < 0) throw new ReachTooCostly()
+  spend(m.work, PLACE_WORK)
   return m.project(position)
 }
 
@@ -488,7 +531,7 @@ function pxToPlace(m: Measure, position: Position): number {
 function pxToPath(m: Measure, positions: readonly Position[], ring: boolean): number {
   const n = positions.length
   if (!n) return Infinity
-  if ((m.work.left -= n) < 0) throw new ReachTooCostly()
+  spend(m.work, n)
   const placed = new Map<Position, Px | null>()
   const place = (p: Position) => {
     if (!placed.has(p)) placed.set(p, put(m, p))
@@ -503,8 +546,8 @@ function pxToPath(m: Measure, positions: readonly Position[], ring: boolean): nu
   const last = ring ? n : n - 1
   const box = m.box
   const spot = m.sameSpot
-  // The last corner put on the screen, ending a run of pieces wholly in the box: a corner a hair from it on the ground
-  // is passed over, the run going on from it.
+  // The last corner put on the screen, in a run of pieces each wholly in the box: a corner within a quarter pixel of
+  // it is passed over, and the run goes on from it. Any other piece ends the run.
   let kept: Position | null = null
   for (let i = 1; i <= last; i++) {
     const a = positions[i - 1]!
@@ -517,29 +560,31 @@ function pxToPath(m: Measure, positions: readonly Position[], ring: boolean): nu
         Math.min(a[0]!, b[0]!) > box.east ||
         Math.max(a[1]!, b[1]!) < box.south ||
         Math.min(a[1]!, b[1]!) > box.north
-      ) {
-        kept = null
-        continue
+      )
+        span = null
+      else if (!inBox(box, a) || !inBox(box, b)) {
+        spend(m.work, CUT_WORK)
+        span = cutTo(box, m.boxY!, a, b)
       }
-      if (!inBox(box, a) || !inBox(box, b)) span = cutTo(box, a, b)
     }
-    if (!span) {
-      kept = null
-      continue
-    }
-    if (kept && spot && span[0] === 0 && span[1] === 1) {
-      // Wholly in the box, and the run so far ends at `kept`: measured from there. Its far end within a quarter
-      // pixel of `kept`: passed over, so a track of fixes a few metres apart, zoomed out, costs a few places a
-      // pixel, not dozens. What is passed over lies within that quarter pixel of what is measured.
-      if (Math.abs(b[0]! - kept[0]!) < spot.lon && Math.abs(b[1]! - kept[1]!) < spot.lat) continue
-      best = Math.min(best, pxToPiece(m, kept, b, place(kept), place(b)))
+    if (spot && span && span[0] === 0 && span[1] === 1) {
+      // A track of fixes a few metres apart, zoomed out, so costs a few places a pixel, not dozens. What is passed
+      // over lies within that quarter pixel of what is measured.
+      if (kept) {
+        const dx = (b[0]! - kept[0]!) / spot.lon
+        const dy = (b[1]! - kept[1]!) / spot.lat
+        if (dx * dx + dy * dy < 1) continue
+      }
+      const from = kept ?? a
+      best = Math.min(best, pxToPiece(m, from, b, place(from), place(b)))
       kept = b
       continue
     }
+    kept = null
+    if (!span) continue
     const from = span[0] > 0 ? along(a, b, span[0]) : a
     const to = span[1] < 1 ? along(a, b, span[1]) : b
     best = Math.min(best, pxToPiece(m, from, to, place(from), place(to)))
-    kept = span[1] === 1 ? b : null
   }
   return best
 }
@@ -548,8 +593,11 @@ function inBox(box: GroundBox | undefined, [lon, lat]: Position): boolean {
   return !box || (lon! >= box.west && lon! <= box.east && lat! >= box.south && lat! <= box.north)
 }
 
-/** The part of a straight piece (straight in Web Mercator, as the map draws it) within the box: from and to, 0 to 1; null if none. */
-function cutTo(box: GroundBox, a: Position, b: Position): readonly [number, number] | null {
+/**
+ * The part of a straight piece (straight in Web Mercator, as the map draws it) within the box: from and to, 0 to 1;
+ * null if none. `y`: the box's south and north edges in Web Mercator.
+ */
+function cutTo(box: GroundBox, y: { south: number; north: number }, a: Position, b: Position): readonly [number, number] | null {
   const ax = a[0]!
   const ay = mercatorY(a[1]!)
   const dx = b[0]! - ax
@@ -559,8 +607,8 @@ function cutTo(box: GroundBox, a: Position, b: Position): readonly [number, numb
   for (const [p, q] of [
     [-dx, ax - box.west],
     [dx, box.east - ax],
-    [-dy, ay - mercatorY(box.south)],
-    [dy, mercatorY(box.north) - ay],
+    [-dy, ay - y.south],
+    [dy, y.north - ay],
   ] as const) {
     if (p === 0) {
       if (q < 0) return null

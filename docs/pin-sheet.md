@@ -49,11 +49,12 @@ drawn).
 With 3D hills on, and while planning a route, a tap opens what it is right
 on, or the nearest heat mark beside it: in 3D a line behind a ridge can lie
 beside the finger on the screen though the ridge hides it, so only what the
-finger is on opens. The same where there is too much beside the finger to
-measure (thousands of lines meeting there, tens of thousands of corners
-within reach of it): the work for one tap is counted, and past a set amount
-the tap opens what is right under the finger, or a heat mark beside it, as
-before lines had a reach. A double tap to zoom beside a line opens it on the
+finger is on opens. The same where there is too much round the finger to
+measure: the work for one tap is counted, and every corner of every line
+the map finds round the finger counts, however far off the rest of the line
+runs, so a few dozen long tracks walked from one camp are enough. Past a
+set amount the tap opens what is right under the finger, or a heat mark
+beside it, as before lines had a reach. A double tap to zoom beside a line opens it on the
 first tap, as a double tap right on a pin or line always has. The whole rule
 is at the top of `src/map/tap-target.ts`.
 

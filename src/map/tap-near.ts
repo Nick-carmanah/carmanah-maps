@@ -4,7 +4,11 @@ import { featureGeometry, type UserFeature } from '../lib/features'
 import { HEAT_TAP_LAYERS, HEAT_TAP_SLOP_PX } from './heat-layers'
 import {
   aheadOf,
+  cornerCount,
   CREW_TRACK_LAYER,
+  DECODE_WORK,
+  HIT_WORK,
+  INDEX_WORK,
   isPinLayer,
   LINE_REACH_PX,
   nearPx,
@@ -13,6 +17,8 @@ import {
   PIN_REACH_PX,
   REACH_WORK,
   ReachTooCostly,
+  SHAPE_WORK,
+  spend,
   type GroundBox,
   type Near,
   type NearHit,
@@ -42,9 +48,9 @@ export type Hit = ReturnType<MlMap['queryRenderedFeatures']>[number]
  *    finger is on opens, as it always has;
  *  - should the installed MapLibre lose the camera depth this reads (see
  *    test/tap-near.test.ts): no line is measured where it may land mirrored;
- *  - when what is beside the finger is too much to measure (REACH_WORK in
- *    tap-target.ts, a count of corners looked at and places put on the
- *    screen, `work`): the search stops there and nothing it found counts.
+ *  - when what is round the finger is too much to measure (REACH_WORK in
+ *    tap-target.ts, a count of all the reach does whose cost depends on what
+ *    is there, `work`): the search stops there and nothing it found counts.
  *
  * The person's own lines and areas are measured to their own shapes as the
  * app drew them (`shapeOf`, by id: ownShapeOf), never to the tile pieces the
@@ -54,23 +60,36 @@ export type Hit = ReturnType<MlMap['queryRenderedFeatures']>[number]
  * round the finger first (groundAround). An area whose outline isn't known
  * has no reach (a tap right on its edge or inside it still opens it).
  *
- * The work is every corner of the lines and outlines found (looked at to see
- * whether it reaches the ground round the finger), each line, outline and
- * pin measured, and the places put on the screen: those on that ground, a
- * corner within a quarter pixel of the last one put there passed over. Past
- * REACH_WORK, the reach gives up. The map's own search for what is round
- * the finger comes on top. Measured on a
- * laptop with everything beside the finger (not under it), with the CPU 6×
- * slower, the worse of the map flat and tilted 60°, median (worst tap of
- * both): 5,000 pins round the finger 46 ms (50), nearly all the map's own
- * search; a 100,000-point tangle at zoom 18 16 ms (25); a 100,000-point
- * track at zoom 8 13 ms (14); five areas of 40,000 corners 7 ms (8); a
- * 50,000-corner area at zoom 8 8 ms (15); a tap at the top of a view tilted
- * 70° beside a 100,000-point track running on past the far limit 8 ms (10).
- * 2,000 lines of 100 corners meeting beside the finger, 90,000 of their
- * corners within 30 px of it, are past REACH_WORK: 82 ms (90), about 44 of
- * it the map's own search, and the tap opens what main opens; the same lines
- * packed into 60 px, 85 ms (93).
+ * The work is counted as tap-target.ts says (REACH_WORK): every hit, every
+ * corner the map works out from its tiles (piece by piece, so the bound is
+ * checked as each comes), every corner of the person's own shapes and the
+ * look-up by id, every corner of every line and outline found (looked at to
+ * see whether it reaches the ground round the finger), every piece cut to
+ * that ground, and the places put on the screen (a corner within a quarter
+ * pixel of the last one put there passed over). Past REACH_WORK, the reach
+ * gives up. What the count can't stop is the map's own search for what is
+ * round the finger (the up to three square queries above), done before
+ * anything can be counted; no time is promised for the whole tap.
+ *
+ * Measured on a laptop through MapView's tap, everything beside the finger
+ * (not under it), with the CPU 6× slower, the worse of the map flat and
+ * tilted 60°, median (worst tap of both): 5,000 pins in a 50 m square round
+ * the finger 47 ms (50), nearly all the map's own search; a 100,000-point
+ * tangle in a 120 m square at zoom 18, the finger 12 px past its east edge,
+ * 17 ms (19); a 100,000-point track at zoom 8 14 ms (16); five rings 100 m
+ * apart, 4.0 to 4.8 km across, of 40,000 corners each, at zoom 12, the finger
+ * 12 px outside the outermost, 7 ms (11); a 50,000-corner area 20 km across
+ * at zoom 8 9 ms (10); a tap at the top of a view tilted 70° beside a
+ * 100,000-point track running on past the far limit 10 ms (11). 2,000 lines
+ * of 100 corners meeting beside the finger are past REACH_WORK: 89 ms (103),
+ * about 44 of it the map's own search, and the tap opens what main opens.
+ * Timed directly (nearTap), with the map's search alone beside it: 100
+ * crew-mates' tracks of 5,000 corners beside the finger at zoom 16, past the
+ * bound, 120 ms, 89 of it the search; 400 such tracks 378 ms, 352 of it the
+ * search; 60 crew tangles of 30,000 corners 351 ms, 311 of it the search;
+ * five lines of 390,000 corners zigzagging past the corner of the ground
+ * round the finger, past the bound, 171 ms, 145 of it the search; one such
+ * line 48 ms, 30 of it the search (main's tap in each: 1 to 2 ms).
  */
 export function nearTap(
   map: MlMap,
@@ -79,7 +98,7 @@ export function nearTap(
     heatOnly = false,
     shapeOf,
     work = { left: REACH_WORK },
-  }: { heatOnly?: boolean; shapeOf?: (id: string) => Geometry | undefined; work?: Work } = {},
+  }: { heatOnly?: boolean; shapeOf?: ShapeOf; work?: Work } = {},
 ): NearHit<Hit>[] {
   const around = (layerIds: readonly string[], s: number): Hit[] => {
     const layers = layerIds.filter((id) => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none')
@@ -112,7 +131,17 @@ export function nearTap(
   const lines = around([OWN_LINE_LAYER, CREW_TRACK_LAYER], LINE_REACH_PX)
   try {
     const near: Near = { work, ahead: aheadOf(map.getCenter(), map.getBearing()) }
-    const found: NearHit<Hit>[] = [...heat, ...pins.map((hit) => ({ hit, px: nearPx(hit, point, project, near) }))]
+    /** A hit's geometry as the map works it out from its tiles, each corner counted as it comes. */
+    const decoded = (hit: Hit): Geometry => {
+      const geometry = hit.geometry
+      spend(work, cornerCount(geometry) * DECODE_WORK)
+      return geometry
+    }
+    const found: NearHit<Hit>[] = [...heat]
+    for (const hit of pins) {
+      spend(work, HIT_WORK)
+      found.push({ hit, px: nearPx({ layer: hit.layer, properties: hit.properties, geometry: decoded(hit) }, point, project, near) })
+    }
     if (!lines.length) return found
     // The ground round the finger, for every line and area found: each piece is cut to it before it is put on the
     // screen. None drawn there: nothing within reach is.
@@ -121,26 +150,31 @@ export function nearTap(
     const measure = (hit: Hit, geometry: Geometry, box: GroundBox) =>
       nearPx({ layer: hit.layer, properties: hit.properties, geometry }, point, project, { ...near, box, sameSpot: around?.sameSpot })
     // The person's own lines and areas: measured once each, to their own shape as the app drew it (`shapeOf`), never
-    // to the map's tile pieces, whose coordinates are then never asked for (working them out is most of the cost of
-    // a tap beside many lines).
+    // to the map's tile pieces, whose coordinates are then never asked for. The look-up by id counted once a tap.
     const own = new Map<string, { px: number; area: boolean }>()
+    let lookedUp = false
     const measureOwn = (hit: Hit) => {
       const id = String(hit.properties?.id)
       let known = own.get(id)
       if (!known) {
+        if (!lookedUp && shapeOf) spend(work, (shapeOf.size ?? 0) * INDEX_WORK)
+        lookedUp = true
         const shape = shapeOf?.(id)
-        const area = shape ? isPolygon(shape) : isPolygon(hit.geometry)
+        if (shape) spend(work, cornerCount(shape) * SHAPE_WORK)
+        const tiles = shape ? null : decoded(hit)
+        const area = isPolygon(shape ?? tiles!)
         let px = Infinity // an area with no known outline has no reach
         if (ground && shape) px = measure(hit, area ? outlineNear(shape, ground, work) : shape, ground)
-        else if (ground && !area) px = measure(hit, hit.geometry, ground)
+        else if (ground && !area) px = measure(hit, tiles!, ground)
         known = { px, area }
         own.set(id, known)
       }
       return known
     }
     for (const hit of lines) {
+      spend(work, HIT_WORK)
       if (hit.layer.id === OWN_LINE_LAYER) found.push({ hit, ...measureOwn(hit) })
-      else found.push({ hit, px: ground ? measure(hit, hit.geometry, ground) : Infinity })
+      else found.push({ hit, px: ground ? measure(hit, decoded(hit), ground) : Infinity })
     }
     return found
   } catch (error) {
@@ -152,24 +186,26 @@ export function nearTap(
 
 const isPolygon = (geometry: Geometry) => geometry.type === 'Polygon' || geometry.type === 'MultiPolygon'
 
+/** One of the person's features' shape by its id; `size`, how many features it looks among (each counted, INDEX_WORK). */
+export type ShapeOf = ((id: string) => Geometry | undefined) & { readonly size?: number }
+
 /**
  * MapView's `shapeOf` for the person's own features: each one's shape as the
  * app draws it (featureGeometry, what featuresToGeoJSON puts in the map's
  * source, holes and all), by its id; nothing for a pin; of two with the same
- * id, the last, as for any look-up by id. The look-up is made once for each
- * list of features (the list is a new one whenever any feature changes), and
- * each feature's shape once (a feature is a new object whenever it changes),
- * so a tap beside many lines costs no copying.
+ * id, the last, as for any look-up by id. The look-up is made on the first
+ * call for each list of features (the list is a new one whenever any feature
+ * changes), and each feature's shape once (a feature is a new object
+ * whenever it changes), so a tap beside many lines costs no copying.
  */
-export function ownShapeOf(features: readonly UserFeature[]): (id: string) => Geometry | undefined {
-  let byId = BY_ID.get(features)
-  if (!byId) {
-    byId = new Map(features.map((f) => [f.id, f]))
-    BY_ID.set(features, byId)
-  }
-  const found = byId
-  return (id) => {
-    const f = found.get(id)
+export function ownShapeOf(features: readonly UserFeature[]): ShapeOf {
+  const shapeOf = (id: string) => {
+    let byId = BY_ID.get(features)
+    if (!byId) {
+      byId = new Map(features.map((f) => [f.id, f]))
+      BY_ID.set(features, byId)
+    }
+    const f = byId.get(id)
     if (!f || f.kind === 'pin') return undefined
     let shape = SHAPES.get(f)
     if (!shape) {
@@ -178,6 +214,7 @@ export function ownShapeOf(features: readonly UserFeature[]): (id: string) => Ge
     }
     return shape
   }
+  return Object.assign(shapeOf, { size: features.length })
 }
 const BY_ID = new WeakMap<readonly UserFeature[], Map<string, UserFeature>>()
 const SHAPES = new WeakMap<UserFeature, Geometry>()

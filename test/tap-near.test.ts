@@ -18,7 +18,7 @@ import type { Map as MlMap } from 'maplibre-gl'
 import type { Geometry, Position } from 'geojson'
 import { GROUND_AROUND_PX, nearTap, ownShapeOf } from '../src/map/tap-near'
 import { featureGeometry, type UserFeature } from '../src/lib/features'
-import { aheadOf, HIT_WORK, LINE_REACH_PX, nearPx, PIN_REACH_PX, pickTap, PLACE_WORK, REACH_WORK, type TapHit } from '../src/map/tap-target'
+import { aheadOf, DECODE_WORK, HIT_WORK, LINE_REACH_PX, nearPx, PIN_REACH_PX, pickTap, PLACE_WORK, REACH_WORK, type TapHit } from '../src/map/tap-target'
 import { HEAT_TAP_LAYERS, HEAT_TAP_SLOP_PX } from '../src/map/heat-layers'
 import { CREW_LAYERS, CREW_MARK_LAYERS } from '../src/map/crew-layer'
 import { REFERENCE_LAYERS } from '../src/map/reference-layers'
@@ -279,6 +279,38 @@ describe('everything near is measured, nearest wins', () => {
     expect(map.projected).toBeLessThan(600)
   })
 
+  it('a smooth curve of fixes a twentieth of a pixel apart, bulging towards the finger: measured to its bulge (each passed over by its distance from the last put on the screen, never from the last looked at, which would drift)', () => {
+    // y = 100 less a 20 px bulge, x from -50 to 50 in steps of 0.05 px; the finger 15 px from the top of the bulge.
+    const corners = Array.from({ length: 2001 }, (_, i) => {
+      const x = -50 + i * 0.05
+      return [x, 100 - 20 * Math.exp(-((x / 10) ** 2))] as [number, number]
+    })
+    const curve = lineAt('uf-line', 'curve', corners)
+    const finger = { x: 0, y: 65 }
+    const near = nearTap(asMap(new StandIn(ALL_LAYERS, [curve])), finger)
+    expect(near).toHaveLength(1)
+    expect(Math.abs(near[0]!.px - (15 - 1.5))).toBeLessThan(0.25)
+  })
+
+  it('a corner is passed over only within a quarter pixel of the last one put on the screen by distance, on a slant too (not by each way on its own)', () => {
+    // A run along y = 10, with one corner 0.2 px along and 0.1 px down from the one before (a quarter pixel here is
+    // 0.22 px across the screen, 0.14 px up it, as degrees of latitude are drawn): beyond it as a distance, so it is
+    // measured, and it is nearest the finger, 9.9 px below it.
+    const dip = lineAt('uf-line', 'dip', [[-25, 10], [-20, 10], [-19.8, 10.1], [10, 10]])
+    const near = nearTap(asMap(new StandIn(ALL_LAYERS, [dip])), { x: -19.8, y: 20 })
+    expect(near[0]!.px).toBeCloseTo(9.9 - 1.5, 6)
+  })
+
+  it('a track that leaves the ground round the finger and comes back elsewhere: measured as two runs, never joined across the gap', () => {
+    // In on the left 20 px below the finger, out, round far away, and back in on the right: the real track stays 25 px
+    // or more from the finger (23.5 past its edge); a piece joining its two runs would pass 20 px from it.
+    const away = lineAt('uf-line', 'away', [[-25, 20], [-25.05, 20], [-25.05, 100], [25, 100], [25, 20], [25.05, 20], [25.1, 20]])
+    expect(opens(new StandIn(ALL_LAYERS, [away]), { x: 0, y: 0 })).toBeUndefined()
+    // The same shape nearer, its runs 10 px below the finger and 15 px to each side: in reach where it is.
+    const nearer = lineAt('uf-line', 'nearer', [[-15, 10], [-15.05, 10], [-15.05, 100], [15, 100], [15, 10], [15.05, 10], [15.1, 10]])
+    expect(opens(new StandIn(ALL_LAYERS, [nearer]), { x: 0, y: 0 })).toBe('nearer')
+  })
+
   it('a tangled track and a short line beside it: the nearer, the tangle', () => {
     const tangle = lineAt(
       'uf-line',
@@ -387,7 +419,9 @@ describe('the person’s own lines, measured to their own shapes', () => {
       return hit
     })
     const map = new StandIn(ALL_LAYERS, lines)
-    const opened = opens(map, { x: 5, y: 0 }, [], false, (id) => shapes.get(id))
+    // With no bound (past it, nothing is measured and nothing asked for at all).
+    const near = nearTap(asMap(map), { x: 5, y: 0 }, { shapeOf: (id) => shapes.get(id), work: { left: Infinity } })
+    const opened = (pickTap<TapHit>([], () => near) as Feature | undefined)?.name
     expect(opened).toMatch(/^L\d+$/)
     // The stand-in itself reads each line's geometry once to find it (the map works that out in tile coordinates);
     // nearTap asks for none.
@@ -544,6 +578,34 @@ describe('a tilted flat map: measured where the map draws it', () => {
     expect(map.depths).toBeLessThan(120)
   })
 
+  it('aheadOf goes by the way the camera faces: facing east, east is ahead and north level with the middle', () => {
+    const middle = { lng: lon0, lat: lat0 }
+    const east = aheadOf(middle, 90)
+    expect(east([lon0 + 0.1, lat0])).toBeGreaterThan(0)
+    expect(east([lon0 - 0.1, lat0])).toBeLessThan(0)
+    expect(Math.abs(east([lon0, lat0 + 0.1]))).toBeLessThan(1e-9)
+    const north = aheadOf(middle, 0)
+    expect(north([lon0, lat0 + 0.1])).toBeGreaterThan(0)
+    expect(Math.abs(north([lon0 + 0.1, lat0]))).toBeLessThan(1e-9)
+  })
+
+  it('the ground box stops where the drawn ground does, to well under a pixel: a line just short of the far limit, in reach, opens', () => {
+    // The finger 17 px below the far limit (y = -300); the square's top corners lie past it. A line 0.5 px short of
+    // the far limit, 16.5 px from the finger: inside the box only if its edges are halved finely enough.
+    const map = new StandIn(ALL_LAYERS, [lineAt('uf-line', 'just short', [[-50, -299.5], [50, -299.5]])], flat, tilted)
+    expect(opens(map, { x: 0, y: -283 })).toBe('just short')
+  })
+
+  it('no quarter-pixel pass-over when a bottom corner of the square isn’t drawn: every corner on the ground round the finger is put on the screen', () => {
+    // The finger 15 px above the screen's foot (y = 300, behind the camera below it): the square's bottom corners lie
+    // behind the camera. A track of fixes a fiftieth of a pixel apart beside the finger.
+    const dense = lineAt('uf-line', 'dense', Array.from({ length: 5000 }, (_, i) => [i * 0.02 - 50, 280] as [number, number]))
+    const map = new StandIn(ALL_LAYERS, [dense], flat, tilted)
+    expect(opens(map, { x: 0, y: 285 })).toBe('dense')
+    // About 3,000 of its fixes lie on the ground round the finger, each put on the screen.
+    expect(map.projected).toBeGreaterThan(2900)
+  })
+
   it('should the installed MapLibre lose the camera depth: only heat, nothing measured where it may land mirrored', () => {
     const map = new StandIn(ALL_LAYERS, [TRACK, heatAt('heat', 200, 112)], flat, null)
     expect(opens(map, FINGER)).toBe('heat')
@@ -555,24 +617,42 @@ describe('a tilted flat map: measured where the map draws it', () => {
 
 describe('a hard bound on the work round one tap (REACH_WORK): past it, as main', () => {
   /**
-   * A track knotted tight round the finger: `n` corners, in rows of 120 a third of a pixel apart (so none is passed
-   * over as within a quarter pixel of the last), all within 20 px of the finger, each put on the screen once.
+   * A track knotted tight round the finger, as the map gives it (no shape of the person's own to go by): `n`
+   * corners, in rows of 120 a third of a pixel apart (so none is passed over as within a quarter pixel of the last),
+   * all within 20 px of the finger, each put on the screen once.
    */
   const knot = (n: number) => {
     const rows = Math.ceil(n / 120)
     return lineAt('uf-line', 'knot', Array.from({ length: n }, (_, i) => [-20 + (i % 120) / 3, -20 + (Math.floor(i / 120) * 40) / rows] as [number, number]))
   }
-  /** The most corners of it that fit, with a pin beside the finger measured and put on the screen too, and alone. */
-  const most = Math.floor((REACH_WORK - 2 * HIT_WORK - PLACE_WORK) / (1 + PLACE_WORK))
-  const mostAlone = Math.floor((REACH_WORK - HIT_WORK) / (1 + PLACE_WORK))
+  /** A pin's work, and a knot's of `n` corners: the hit, its corners worked out from tiles, looked at, put on the screen. */
+  const PIN = HIT_WORK + DECODE_WORK + PLACE_WORK
+  const KNOT = (n: number) => HIT_WORK + n * (DECODE_WORK + 1 + PLACE_WORK)
+  const most = Math.floor((REACH_WORK - PIN - HIT_WORK) / (DECODE_WORK + 1 + PLACE_WORK))
+  const mostAlone = Math.floor((REACH_WORK - HIT_WORK) / (DECODE_WORK + 1 + PLACE_WORK))
   const pin = pinAt('uf-pts', 'pin', 0, 12, 9) // 3 px past its drawn edge, nearer than any line beside it
   const finger = { x: 0, y: 0 }
 
-  it('just under it, the reach: the pin beside the finger, or with no pin the knot; each corner looked at counted 1, each line or pin HIT_WORK, each place put on the screen PLACE_WORK', () => {
+  it('what each thing costs, counted to the unit in a small scene: a pin, one of the person’s lines (its shape), a crew track cut to the box', () => {
+    const at = (x: number, y: number) => lngLatAt(x, y)
+    // The person's line: 4 corners on the ground round the finger, 10 px apart. A crew-mate's: one corner on it, then off.
+    const line = { id: 'own', kind: 'line', coordinates: [at(-10, 5), at(0, 5), at(10, 5), at(20, 5)] } as unknown as UserFeature
+    const own = lineAt('uf-line', 'own', [[-10, 5], [0, 5], [10, 5], [20, 5]])
+    const crew = lineAt('crew-casing', 'crew', [[5, -10], [5, -50], [60, -50]])
+    const work = { left: REACH_WORK }
+    nearTap(asMap(new StandIn(ALL_LAYERS, [pin, own, crew])), finger, { shapeOf: ownShapeOf([line]), work })
+    // The pin: its hit 25, its one corner worked out 45, put on the screen 75 (145). The line: its hit 25, one feature
+    // looked up by id 16, its 4 corners made into its shape 2, looked at 4, put on the screen 300 (347). The crew
+    // track: its hit 25, its 3 corners worked out 135, looked at 3, its first piece cut to the box 30, both ends of
+    // what is left put on the screen 150, its second piece wholly off the box nothing more (343).
+    expect(REACH_WORK - work.left).toBe(145 + 347 + 343)
+  })
+
+  it('just under it, the reach: the pin beside the finger, or with no pin the knot', () => {
     const work = { left: REACH_WORK }
     const near = nearTap(asMap(new StandIn(ALL_LAYERS, [knot(most), pin])), finger, { work })
     expect((pickTap<TapHit>([], () => near) as Feature | undefined)?.name).toBe('pin')
-    expect(REACH_WORK - work.left).toBe(2 * HIT_WORK + PLACE_WORK + most * (1 + PLACE_WORK))
+    expect(REACH_WORK - work.left).toBe(PIN + KNOT(most))
     expect(opens(new StandIn(ALL_LAYERS, [knot(mostAlone)]), finger)).toBe('knot')
   })
 
@@ -589,7 +669,42 @@ describe('a hard bound on the work round one tap (REACH_WORK): past it, as main'
     expect(opens(new StandIn(ALL_LAYERS, [over, pin]), finger, [over])).toBe('knot')
   })
 
-  it('an outline counts its every side looked at: a 50,000-corner area, wholly beside the finger, is measured; 5 million corners give the reach up', () => {
+  it('crew-mates’ tracks are worked out from the map’s tiles one piece at a time, each counted as it comes: the bound stops it before the rest are', () => {
+    // 50 tracks of 20,000 corners, each starting 15 px right of the finger, the rest of each 45 px off or further.
+    let read = 0
+    const tracks = Array.from({ length: 50 }, (_, k) => {
+      const track = lineAt('crew-casing', `crew ${k}`, Array.from({ length: 20000 }, (_, i) => (i ? [45 + (i % 100), -40 + (i % 80)] : [15, 0]) as [number, number]))
+      const geometry = track.geometry
+      Object.defineProperty(track, 'geometry', { get: () => (read++, geometry) })
+      return track
+    })
+    const map = new StandIn(ALL_LAYERS, tracks)
+    read = 0 // the stand-in reads each once to find it, as the map works that out in tile coordinates
+    expect(opens(map, finger)).toBeUndefined()
+    // Each piece: its hit, 20,000 corners worked out (900,000), looked at, its first piece cut and put on the screen.
+    // The third piece worked out passes the bound, and the rest are never worked out.
+    expect(read - 50).toBe(3)
+    // One alone is measured, and opens.
+    expect(opens(new StandIn(ALL_LAYERS, [tracks[0]!]), finger)).toBe('crew 0')
+  })
+
+  it('a piece cut to the box is counted even when it misses it: a zigzag running past the box’s corner', () => {
+    // Its first corner 15 px right of the finger, then back and forth past the box's south-east corner (30, 30): each
+    // piece's own box overlaps the ground box, but the piece passes outside it.
+    const zigzag = (n: number) => {
+      const corners = Array.from({ length: n }, (_, i) => (i === 0 ? [15, 0] : i % 2 ? [41 + i * 1e-6, 21] : [21, 41 + i * 1e-6]) as [number, number])
+      const feature = { id: 'zig', kind: 'line', coordinates: corners.map(([x, y]) => lngLatAt(x, y)) } as unknown as UserFeature
+      return { hit: lineAt('uf-line', 'zig', corners), shapeOf: ownShapeOf([feature]) }
+    }
+    // 50,000 corners: each made into its shape 0.5, looked at 1, cut 30: under the bound, and it opens.
+    const fifty = zigzag(50_000)
+    expect(opens(new StandIn(ALL_LAYERS, [fifty.hit]), finger, [], false, fifty.shapeOf)).toBe('zig')
+    // 100,000: past it.
+    const hundred = zigzag(100_000)
+    expect(opens(new StandIn(ALL_LAYERS, [hundred.hit]), finger, [], false, hundred.shapeOf)).toBeUndefined()
+  })
+
+  it('an outline counts its every corner made into its shape and every side looked at: a 50,000-corner area beside the finger is measured; 1.6 million corners give the reach up', () => {
     const ring = (n: number, r: number): Geometry => ({
       type: 'Polygon',
       coordinates: [Array.from({ length: n + 1 }, (_, i) => lngLatAt(r * Math.cos((2 * Math.PI * i) / n), r * Math.sin((2 * Math.PI * i) / n)))],
@@ -597,7 +712,8 @@ describe('a hard bound on the work round one tap (REACH_WORK): past it, as main'
     const found = (shape: Geometry): Feature => ({ name: 'big', layer: { id: 'uf-line' }, geometry: shape, properties: { id: 'big', width: 3 } })
     const fifty = ring(50_000, 3000)
     expect(opens(new StandIn(ALL_LAYERS, [found(fifty)]), { x: 3010, y: 0 }, [], false, () => fifty)).toBe('big')
-    const huge = ring(5_000_000, 3000)
+    // 1.6 million corners made into its shape (800,000), 1.6 million sides looked at: past the bound only with both.
+    const huge = ring(1_600_000, 3000)
     expect(opens(new StandIn(ALL_LAYERS, [found(huge)]), { x: 3010, y: 0 }, [], false, () => huge)).toBeUndefined()
   })
 })
