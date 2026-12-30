@@ -2547,13 +2547,21 @@ export class CrewSession {
     if (typeof pinned === 'string' && this.key !== pinned) return { ok: false, message: capitalFirst(ANOTHER_DEPLOYMENT), code: 'crew-changed' }
     const mark = isMark(feature)
     if (mark && !this.takesMarks) return { ok: false, message: 'The crew app on this phone shares tracks only.', code: 'not-valid' }
+    // A Try again sends what its first try sent under that id (§16.9 item 3: the same id is the same item, and a different
+    // Feature or madeAt under it is refused): the same `madeAt` and, for a mark, the same Feature, whatever the pin is now. A
+    // change made meanwhile follows as a new version once the first is settled (followEdits). Only `replaces` may differ: it
+    // names what the note names now (a refused version cleared re-points it). A note kept before these were noted: as before.
+    // A track's note keeps only its id, which track, when and how it stands: a track's Try again is built as before.
+    const asSent: UserFeature =
+      mark && again?.point ? { ...feature, coordinates: again.point, symbol: again.symbol ?? '', iconHref: undefined } : feature
+    const madeAt = mark && again?.madeAt ? new Date(again.madeAt) : new Date(this.now())
     // A type the crew app doesn't take is never sent.
-    const notTaken = mark ? this.problemOf(feature) : null
-    if (notTaken && !markShareProblem(feature, this.now())) return { ok: false, message: notTaken, code: 'not-valid' }
+    const notTaken = mark ? this.problemOf(asSent) : null
+    if (notTaken && !markShareProblem(asSent, this.now())) return { ok: false, message: notTaken, code: 'not-valid' }
     const id = again?.id ?? this.opts.newId()
     const replacing = again?.replaces ?? replaces
     // A mark's new version names the one it replaces, and the crew app takes that one off with it (§16.9).
-    const built = mark ? buildMarkItem(feature, id, new Date(this.now()), replacing) : buildTrackItem(feature, id, new Date(this.now()))
+    const built = mark ? buildMarkItem(asSent, id, madeAt, replacing) : buildTrackItem(feature, id, madeAt)
     if (!built.ok) return { ok: false, message: built.message, code: built.problem }
     // The deployment this write is meant for (§16.9 item 10): a Try again its first try's; else the one the confirm showed;
     // else the one the crew app names (waited for, when it hasn't said yet). None: nothing goes.
@@ -2573,6 +2581,7 @@ export class CrewSession {
       fingerprint: again?.fingerprint ?? this.fingerprintOf(feature),
       ...(replacing ? { replaces: replacing } : {}),
       ...(crewKey ? { crewKey } : {}),
+      ...asNoted(built.item),
     }
     // Shared again by the person: a mark they had stopped on its own is no longer left out of its kind.
     if (mark && !again) await this.unexcept(feature)
@@ -3456,6 +3465,7 @@ export class CrewSession {
             state: 'sending',
             fingerprint: this.fingerprintOf(f),
             crewKey,
+            ...asNoted(built.item),
           }
           try {
             await this.putRecord(rec)
@@ -4148,6 +4158,17 @@ function newerRun(a: RunStamp, b: RunStamp): boolean {
  * or through others (§16.9: the crew app keeps such versions as one mark, its newest live); notes not linked are
  * separate shares (a danger tree given another type here and shared again is two).
  */
+/** What a mark's note keeps of the item first sent under its id, so a Try again sends the same (ShareRecord's madeAt, point). */
+function asNoted(item: { kind: string; madeAt: string; geojson?: unknown }): Pick<ShareRecord, 'madeAt' | 'point'> {
+  if (item.kind !== 'mark') return {}
+  const at = (item.geojson as { geometry?: { type?: string; coordinates?: unknown } } | undefined)?.geometry
+  const point =
+    item.kind === 'mark' && at?.type === 'Point' && Array.isArray(at.coordinates) && at.coordinates.length >= 2
+      ? ([Number(at.coordinates[0]), Number(at.coordinates[1])] as [number, number])
+      : undefined
+  return { madeAt: item.madeAt, ...(point && point.every(Number.isFinite) ? { point } : {}) }
+}
+
 function sharesOf(notes: readonly ShareRecord[], links: readonly ShareRecord[] = notes): ShareRecord[][] {
   // Linked through every note given in `links` (a refused version in the middle still joins the ones on either side).
   const all = [...notes, ...links]

@@ -30,7 +30,7 @@ import { wrapBridge } from '../src/lib/crew/bridge'
 import { memoryChangeStore } from '../src/lib/crew/condition'
 import { memoryKindStore } from '../src/lib/crew/kinds'
 import { CrewSession, LIST_EVERY_MS, STATUS_EVERY_MS, type CrewSessionOptions } from '../src/lib/crew/session'
-import { memoryShareStore, type ShareRecord } from '../src/lib/crew/shares'
+import { memoryShareStore, readShareRecord, type ShareRecord } from '../src/lib/crew/shares'
 import { deletedMarkWords } from '../src/lib/crew/words'
 import type { UserFeature } from '../src/lib/features'
 
@@ -781,5 +781,146 @@ describe('review of 7e82ac1, smaller', () => {
     expect(await remove(v2.id)).toMatchObject({ state: 'removed' })
     await expect(remove(v2.id)).rejects.toMatchObject({ code: 'gone' })
     expect(crewHas(made, v1.id)).toBe(true)
+  })
+})
+
+// ---- §16.9 item 3, the crew app's answer: the same id sent again is the same item ----
+
+describe('the same id sent again (§16.9 item 3): a Try again sends what its first try sent, and is answered as the same item', () => {
+  /** Every item the page handed to share(), in order. */
+  function recordShares(made: ReturnType<typeof setup>) {
+    const sent: { id: string; madeAt: string; geojson: unknown; replaces?: string }[] = []
+    const passOn = made.raw.share
+    let lose: ((item: { id: string; replaces?: string }) => boolean) | null = null
+    made.raw.share = (item: unknown) => {
+      const it = item as { id: string; madeAt: string; geojson: unknown; replaces?: string }
+      sent.push(JSON.parse(JSON.stringify(it)))
+      const answer = passOn(item) as Promise<unknown>
+      // Taken by the crew app, its answer lost on the way back.
+      if (lose?.(it)) {
+        answer.catch(() => {})
+        return never()
+      }
+      return answer
+    }
+    return { sent, loseIf: (f: typeof lose) => void (lose = f) }
+  }
+
+  it('the first try stored, its answer lost; Try again a minute later: the same madeAt and Feature, answered sent, one item', async () => {
+    const h = pin('h1')
+    const made = await started(setup(), [h])
+    const { sent, loseIf } = recordShares(made)
+    loseIf(() => true)
+    const first = made.crew.share(h, undefined, undefined, A)
+    await vi.advanceTimersByTimeAsync(11_000)
+    expect(await first).toMatchObject({ ok: true, state: 'sending' })
+    const note = notesOf(made, h.id)[0]
+    expect(crewHas(made, note.id)).toBe(true)
+    loseIf(null)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(await made.crew.share(h, made.store.records.get(note.id))).toMatchObject({ ok: true, state: 'sent' })
+    const ofNote = sent.filter((i) => i.id === note.id)
+    expect(ofNote.length).toBeGreaterThanOrEqual(2)
+    expect(new Set(ofNote.map((i) => i.madeAt)).size).toBe(1)
+    expect(new Set(ofNote.map((i) => JSON.stringify(i.geojson))).size).toBe(1)
+    expect(made.standin.state.items.filter((i) => i.id === note.id)).toHaveLength(1)
+    expect(made.store.records.get(note.id)).toMatchObject({ state: 'sent' })
+  })
+
+  it('the pin moved before the Try again: the Try again sends the first try’s Feature; the move follows as a new version once it is settled', async () => {
+    let h = pin('h1')
+    const made = await started(setup(), [h])
+    const { sent, loseIf } = recordShares(made)
+    loseIf(() => true)
+    const first = made.crew.share(h, undefined, undefined, A)
+    await vi.advanceTimersByTimeAsync(11_000)
+    await first
+    const note = notesOf(made, h.id)[0]
+    const firstFeature = JSON.stringify(sent[0].geojson)
+    loseIf(null)
+    h = moved(h, 0.002)
+    expect(await made.crew.share(h, made.store.records.get(note.id))).toMatchObject({ ok: true, state: 'sent' })
+    expect(sent.filter((i) => i.id === note.id).map((i) => JSON.stringify(i.geojson))).toEqual([firstFeature, firstFeature])
+    made.crew.setFeatures([h], [])
+    await vi.advanceTimersByTimeAsync(3 * STATUS_EVERY_MS)
+    const next = notesOf(made, h.id).find((r) => r.replaces === note.id)
+    expect(next).toMatchObject({ state: 'sent' })
+    expect(crewHas(made, next!.id)).toBe(true)
+    expect(made.standin.state.items.some((i) => i.id === note.id)).toBe(false)
+  })
+
+  it('re-pointed: T3 stored but its answer lost, the refused V2 cleared meanwhile; Try again sends T3 naming V1, same madeAt and Feature, answered sent, the same item', async () => {
+    let h = pin('h1')
+    const made = await started(setup(), [h])
+    expect((await made.crew.share(h, undefined, undefined, A)).ok).toBe(true)
+    const v1 = notesOf(made, h.id)[0]
+    made.standin.setMode('no-signal')
+    h = moved(h, 0.001)
+    made.crew.setFeatures([h], [])
+    await vi.advanceTimersByTimeAsync(2 * STATUS_EVERY_MS)
+    const v2 = notesOf(made, h.id).find((r) => r.replaces === v1.id)!
+    expect(v2).toMatchObject({ state: 'waiting' })
+    made.standin.setMode('signal')
+    const { sent, loseIf } = recordShares(made)
+    // T3 (naming V2) is stored at once, and its answer lost; the crew app refuses V2 in its queue.
+    loseIf((it) => {
+      if (it.replaces !== v2.id) return false
+      made.standin.state.queue = made.standin.state.queue.map((q) => (q.id === v2.id ? { ...q, refused: { code: 'full', message: 'Stand-in: no room.' } } : q))
+      return true
+    })
+    made.crew.setFeatures([{ ...h, symbol: 'danger-tree' }], [])
+    await vi.advanceTimersByTimeAsync(4 * STATUS_EVERY_MS)
+    const t3 = notesOf(made, h.id).find((r) => r.id !== v1.id && r.id !== v2.id)!
+    expect(crewHas(made, t3.id)).toBe(true)
+    expect(made.store.records.has(v2.id)).toBe(false)
+    expect(made.store.records.get(t3.id)).toMatchObject({ state: 'sending', replaces: v1.id })
+    loseIf(null)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(await made.crew.share({ ...h, symbol: 'danger-tree' }, made.store.records.get(t3.id))).toMatchObject({ ok: true, state: 'sent' })
+    const ofT3 = sent.filter((i) => i.id === t3.id)
+    expect(ofT3[0].replaces).toBe(v2.id)
+    expect(ofT3[ofT3.length - 1].replaces).toBe(v1.id)
+    expect(new Set(ofT3.map((i) => `${i.madeAt} ${JSON.stringify(i.geojson)}`)).size).toBe(1)
+    expect(made.standin.state.items.filter((i) => i.id === t3.id)).toHaveLength(1)
+    expect(crewHas(made, t3.id)).toBe(true)
+  })
+
+  it('the stand-in: under an id already used, another madeAt or Feature, or a `replaces` of another mark, is refused as not valid and nothing changes; a refused entry sent again answers its refusal', async () => {
+    const h = pin('h1')
+    const other = pin('h2')
+    const made = await started(setup(), [h, other])
+    const { sent } = recordShares(made)
+    expect((await made.crew.share(h, undefined, undefined, A)).ok).toBe(true)
+    expect((await made.crew.share(other, undefined, undefined, A)).ok).toBe(true)
+    const [first, second] = sent
+    const raw = made.raw.share as (item: unknown) => Promise<unknown>
+    const items = JSON.stringify(made.standin.state.items)
+    await expect(raw({ ...first, crewKey: A, madeAt: new Date(Date.parse(first.madeAt) + 1).toISOString() })).rejects.toMatchObject({ code: 'not-valid' })
+    await expect(raw({ ...first, crewKey: A, geojson: second.geojson })).rejects.toMatchObject({ code: 'not-valid' })
+    await expect(raw({ ...first, crewKey: A, replaces: second.id })).rejects.toMatchObject({ code: 'not-valid' })
+    expect(JSON.stringify(made.standin.state.items)).toBe(items)
+    await expect(raw({ ...first, crewKey: A })).resolves.toMatchObject({ id: first.id, state: 'sent' })
+    // A refused entry, sent again under its id: the refusal it already has, never a second item.
+    made.standin.setMode('no-signal')
+    const third = pin('h3')
+    made.crew.setFeatures([h, other, third], [])
+    expect((await made.crew.share(third, undefined, undefined, A)).ok).toBe(true)
+    const queued = sent[sent.length - 1]
+    made.standin.state.queue = made.standin.state.queue.map((q) => (q.id === queued.id ? { ...q, refused: { code: 'full', message: 'Stand-in: no room.' } } : q))
+    await expect(raw({ ...queued, crewKey: A })).rejects.toMatchObject({ code: 'full' })
+    expect(made.standin.state.queue.filter((q) => q.id === queued.id)).toHaveLength(1)
+  })
+})
+
+describe('the same id sent again: what a note keeps of its first try', () => {
+  it('a mark’s note keeps its madeAt and place across a reopen; a track’s note keeps neither; damaged ones are left out', () => {
+    const base = { id: '00000000-0000-4000-8000-0000000000a1', featureId: 'f', sharedAt: 5, state: 'sent', fingerprint: 'm1' }
+    const mark = { ...base, kind: 'mark', symbol: 'hotspot', madeAt: '2026-08-02T18:00:00.000Z', point: [-120.61, 50.41] }
+    expect(readShareRecord(JSON.parse(JSON.stringify(mark)))).toMatchObject({ madeAt: mark.madeAt, point: mark.point })
+    const track = readShareRecord({ ...base, madeAt: mark.madeAt, point: mark.point })!
+    expect('madeAt' in track || 'point' in track).toBe(false)
+    const damaged = readShareRecord({ ...mark, madeAt: 'yesterday', point: [1, 'x'] })!
+    expect(damaged).toMatchObject({ id: base.id, kind: 'mark' })
+    expect('madeAt' in damaged || 'point' in damaged).toBe(false)
   })
 })

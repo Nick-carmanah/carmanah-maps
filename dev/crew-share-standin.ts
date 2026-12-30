@@ -750,13 +750,26 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
     const bad = serverCheck(item, now(), state.markTypes)
     if (bad) return refuse(bad.code, bad.message)
     const it = item as { id: string; kind: string; madeAt: string; geojson: unknown; replaces?: string }
-    // The same id twice is one item, and answers the same (a resend with `replaces` too, its old version already gone).
-    // An id is one item, on the deployment it was taken for: the same id for another one is refused, never answered as taken.
+    // The same id twice is one item (§16.9 item 3), and answers what share() answers for it at that moment: `sent`, `waiting`,
+    // or the refusal it already has; never a second item. Its `replaces` may name another earlier version of the same mark
+    // (the one a refused version named) and changes nothing held. Everything else is as the first time: for a mark, a
+    // different Feature or madeAt under an id already used is refused as not valid, nothing touched (what a track's same id
+    // promises beyond one item isn't said). An id is one item, on the deployment it was taken for: the same id for another
+    // one is refused, never answered as taken.
     const taken = state.items.find((i) => i.id === it.id)
-    if (taken) return here(taken) ? { id: it.id, state: 'sent' } : refuse('not-valid', 'Stand-in: that id was taken for another deployment.')
     const inQueue = state.queue.find((q) => q.id === it.id && q.action === 'share')
-    if (inQueue && !inQueue.refused)
-      return here(inQueue) ? { id: it.id, state: 'waiting' } : refuse('not-valid', 'Stand-in: that id was taken for another deployment.')
+    const before = taken ?? inQueue?.item
+    if (before && it.kind === 'mark') {
+      if (before.kind !== it.kind || before.madeAt !== it.madeAt || JSON.stringify(before.geojson) !== JSON.stringify(it.geojson))
+        return refuse('not-valid', 'Stand-in: that id was used for something else.')
+      const ofMark = state.chains[it.id]
+      if (it.replaces !== before.replaces && (it.replaces === undefined || ofMark === undefined || state.chains[it.replaces] !== ofMark))
+        return refuse('not-valid', 'Stand-in: that id was used for something else.')
+    }
+    if (taken) return here(taken) ? { id: it.id, state: 'sent' } : refuse('not-valid', 'Stand-in: that id was taken for another deployment.')
+    if (inQueue && !here(inQueue)) return refuse('not-valid', 'Stand-in: that id was taken for another deployment.')
+    if (inQueue?.refused) return refuse(inQueue.refused.code, inQueue.refused.message)
+    if (inQueue) return { id: it.id, state: 'waiting' }
     // A new version may name any earlier version of the mark; when the mark is no longer shared, or never was this person's, nothing is stored.
     const chain = it.kind === 'mark' ? (it.replaces !== undefined ? state.chains[it.replaces] : it.id) : undefined
     if (it.replaces !== undefined && (chain === undefined || state.stoppedChains.includes(chain)))

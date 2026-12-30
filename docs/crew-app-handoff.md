@@ -1754,9 +1754,12 @@ none of them:
   clear, two refused versions in the middle) or the tree's note stands
   (stored, on its way, not confirmed, naming no deployment), a Stop held
   back for it changing nothing and saying why, and deleting a pin asking
-  for each of its shares apart; with a stand-in that answers a `remove`
-  of a swapped-out version as item 6 describes, and `gone` for a refused
-  version once its entry is cleared.
+  for each of its shares apart; a Try again of a mark sending what its
+  first try sent (its Feature and `madeAt`, whatever the pin is now) and
+  answered as the same item, re-pointed `replaces` too (item 3); with a
+  stand-in that answers a `remove` of a swapped-out version as item 6
+  describes, `gone` for a refused version once its entry is cleared, and
+  the same id sent again as item 3 says.
 - `test/crew-trees-stay.test.ts` (jsdom, §16.9 items 6 and 10): a danger
   tree given another type here and shared again stays with the crew when
   the pin's newer share is stopped (its remove answering gone, or failing)
@@ -2205,8 +2208,20 @@ page.
      at once or after queuing, in `waiting()` with `refused`. The page says
      so in its own words and offers *Share it as it is now*: a plain share,
      with no `replaces`.
-   - The same id sent again, `replaces` and all, answers the same as the
-     first time.
+   - The same id sent again answers the same as the first time, `replaces`
+     and all; it may instead name an earlier version of the same mark (the
+     one a refused version named), and is still the same item. Everything
+     else is as the first time: a different Feature or `madeAt` under an id
+     already used is refused as not valid, and nothing held changes. The
+     answer is what `share()` answers for that id at that moment (`waiting`,
+     `sent`, or the refusal the item already has), never a second item and
+     never a refusal for the changed `replaces` alone: if the first try was
+     stored, `sent`, and the new `replaces` changes nothing; if the script
+     never got it, it is an ordinary edit, answered `nothing-to-replace` if
+     what it names is no longer shared by then. The page's Try again sends
+     the first try's Feature and `madeAt` again, whatever the pin is now (a
+     change made meanwhile follows as a new version once that one is
+     settled), and names in `replaces` what its note names now.
 
    A shared danger tree given another type is not sent at all (the page
    behaviour above). Nothing carries over to a new place: a tree moved
