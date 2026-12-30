@@ -929,6 +929,31 @@ describe('Go to’s sheet: a preview, then Close', () => {
     expect(t.map.getZoom()).toBeCloseTo(15, 1)
   })
 
+  it('Locate off, preview A, a tap on Locate, Close while still finding you (no B): the view from before Go to, then the first fix brings the map to you at 15', async () => {
+    for (const timedOut of [false, true]) {
+      const t = await setup()
+      const before = t.centre()
+      const zoom = t.map.getZoom()
+      await previewAndClose(t, async (view) => {
+        view.tapLocate(t.map)
+        expect(t.state()).toBe('waiting')
+        if (timedOut) {
+          t.lose() // the first wait runs out: "no fix", still no position ever
+          await t.wait(100)
+          expect(t.state()).toBe('lost')
+        }
+      })
+      const label = timedOut ? 'after the first wait ran out' : 'still finding'
+      expect(t.centre().distanceTo(before), label).toBeLessThan(0.5)
+      expect(t.map.getZoom(), label).toBeCloseTo(zoom, 6)
+      t.fix(START)
+      await t.wait(6 * SECOND)
+      expect(t.state(), label).toBe('following')
+      expect(t.off(START), label).toBeLessThan(0.5)
+      expect(t.map.getZoom(), label).toBeCloseTo(15, 1)
+    }
+  })
+
   it('Locate off before: still off', async () => {
     const t = await setup()
     await previewAndClose(t)
