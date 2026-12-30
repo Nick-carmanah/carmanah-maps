@@ -34,7 +34,9 @@ import { CREW_TRACK_WIDTH } from './crew-layer'
  * tap-near.ts) for:
  *
  *  - heat marks (3 to 6 px across zoomed out, or a square up close) in a
- *    square 14 px each way (HEAT_TAP_SLOP_PX), always, as before;
+ *    square 14 px each way (HEAT_TAP_SLOP_PX), always, as before; the
+ *    nearest of them opens, a square measured to its nearest side (before,
+ *    of several squares, the first the map listed);
  *
  * and on the flat map (3D terrain off), as the finger sees them there:
  *
@@ -102,8 +104,10 @@ import { CREW_TRACK_WIDTH } from './crew-layer'
  *    (useNavTools), and a fire's popup opens only from right on its point.
  *
  * Every line and pin found round the finger is measured, each corner put on
- * the screen once (on the flat map that is cheap: a few milliseconds for a
- * 100,000-point track); of everything near, the nearest of each kind wins.
+ * the screen once, and one of the person's areas to its whole outline as the
+ * app drew it, never to the tile pieces the map gives (outlineNear); of
+ * everything near, the nearest of each kind wins. The work grows with the
+ * corners found near the finger: tap-near.ts gives the times measured.
  */
 
 /** 1 to 7 as above; null for a layer a tap doesn't open. */
@@ -269,6 +273,61 @@ export function nearPx(hit: TapHit, point: Px, project: Project): number {
     best = Math.min(best, part.kind === 'place' ? pxToPlace(m, part.at) : pxToPath(m, part.path, part.ring))
   }
   return Math.max(0, best - drawnHalfWidth(hit))
+}
+
+/** A box on the ground, in degrees. */
+export interface GroundBox {
+  west: number
+  south: number
+  east: number
+  north: number
+}
+
+/** The box round some geometries (the pieces of an area the map found), a hair wider. */
+export function groundBoxOf(geometries: readonly Geometry[]): GroundBox {
+  let west = Infinity
+  let south = Infinity
+  let east = -Infinity
+  let north = -Infinity
+  const extend = (p: Position) => {
+    west = Math.min(west, p[0]!)
+    east = Math.max(east, p[0]!)
+    south = Math.min(south, p[1]!)
+    north = Math.max(north, p[1]!)
+  }
+  for (const g of geometries) for (const part of partsOf(g)) part.kind === 'place' ? extend(part.at) : part.path.forEach(extend)
+  const padX = (east - west) / 100 + 1e-6
+  const padY = (north - south) / 100 + 1e-6
+  return { west: west - padX, south: south - padY, east: east + padX, north: north + padY }
+}
+
+/**
+ * An area found near the finger, as the map gives it, is cut to the map's
+ * tiles; cutting a concave area (a horseshoe, a fire outline with a bay)
+ * adds a straight edge across its gap, along the tile's edge, that is never
+ * drawn. So an area is measured to its whole outline as the app drew it
+ * (`shape`, found by its id: MapView), never to the pieces: of that
+ * outline, the sides that reach into `near` (the ground round the finger,
+ * or where the map found pieces of it), as a set of lines, so a long
+ * outline costs only its sides near the finger. (A line cut to tiles only
+ * splits: nothing is added. A heat square is convex, so what cutting adds
+ * lies inside it, further from a finger outside than its own sides.)
+ */
+export function outlineNear(shape: Geometry, near: GroundBox): Geometry {
+  const sides: Position[][] = []
+  for (const part of partsOf(shape)) {
+    if (part.kind !== 'path') continue
+    const n = part.path.length
+    for (let i = 1; i <= n; i++) {
+      const a = part.path[i - 1]!
+      const b = part.path[i % n]!
+      if (i === n && a[0] === b[0] && a[1] === b[1]) continue
+      if (Math.max(a[0]!, b[0]!) < near.west || Math.min(a[0]!, b[0]!) > near.east) continue
+      if (Math.max(a[1]!, b[1]!) < near.south || Math.min(a[1]!, b[1]!) > near.north) continue
+      sides.push([a, b])
+    }
+  }
+  return { type: 'MultiLineString', coordinates: sides }
 }
 
 function drawnHalfWidth(hit: TapHit): number {

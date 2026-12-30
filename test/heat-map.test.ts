@@ -590,7 +590,7 @@ describe('a tap', () => {
     })
     it('is how the map takes a tap', () => {
       const view = readFileSync(join(import.meta.dirname, '../src/map/MapView.tsx'), 'utf8')
-      expect(view).toContain('pickTap(map.queryRenderedFeatures(e.point), () => nearTap(map, e.point, { heatOnly: planningRouteRef.current }))')
+      expect(view).toContain('pickTap(map.queryRenderedFeatures(e.point), () => nearTap(map, e.point, { heatOnly: planningRouteRef.current, shapeOf }))')
     })
   })
 })

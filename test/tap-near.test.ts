@@ -36,6 +36,7 @@ const lon0 = -120.5
 const lat0 = 50.5
 /** 1e-5° is a pixel: x east, y down the screen. */
 const flat = ({ lng, lat }: LngLat): Px => ({ x: (lng - lon0) * 1e5, y: (lat0 - lat) * 1e5 })
+const flatBack = ({ x, y }: Px): LngLat => ({ lng: lon0 + x / 1e5, lat: lat0 - y / 1e5 })
 const lngLatAt = (x: number, y: number): Position => [lon0 + x / 1e5, lat0 - y / 1e5]
 
 class StandIn {
@@ -69,6 +70,11 @@ class StandIn {
   project(ll: LngLat) {
     this.projected++
     return this.place(ll)
+  }
+  /** The map's screen-to-ground answer (exact on a flat map). */
+  ground: (p: Px) => LngLat = flatBack
+  unproject([x, y]: [number, number]) {
+    return this.ground({ x, y })
   }
   queryRenderedFeatures(box: Box, { layers }: { layers: string[] }) {
     this.asked.push({ layers, box })
@@ -105,8 +111,8 @@ const pinAt = (layerId: string, name: string, x: number, y: number, size: number
 const heatAt = (name: string, x: number, y: number): Feature => ({ ...pinAt('heat-pt', name, x, y, 2), properties: { i: 0 } })
 
 /** What a tap at `finger` opens with nothing a finger aims at right under it, as MapView takes a tap. */
-const opens = (map: StandIn, finger: Px, exact: Feature[] = [], heatOnly = false) =>
-  (pickTap<TapHit>(exact, () => nearTap(asMap(map), finger, { heatOnly })) as Feature | undefined)?.name
+const opens = (map: StandIn, finger: Px, exact: Feature[] = [], heatOnly = false, shapeOf?: (id: string) => Geometry | undefined) =>
+  (pickTap<TapHit>(exact, () => nearTap(asMap(map), finger, { heatOnly, shapeOf })) as Feature | undefined)?.name
 
 /** A track across the screen at y = 100. */
 const TRACK = lineAt('uf-line', 'track', [[-400, 100], [400, 100]])
@@ -245,6 +251,63 @@ describe('everything near is measured, nearest wins', () => {
     )
     const short = lineAt('uf-line', 'short', [[-30, 89], [30, 89]])
     expect(opens(new StandIn(ALL_LAYERS, [short, tangle]), { x: 0, y: 97 })).toBe('tangle')
+  })
+})
+
+describe('one of the person’s areas, as the map gives it, cut to its tiles', () => {
+  const ring = (points: [number, number][]): Position[] => points.map(([x, y]) => lngLatAt(x, y))
+  /** A horseshoe: arms x 0–100 and 200–300, joined at y 0–100, the gap open towards y = 300. */
+  const U: Geometry = { type: 'Polygon', coordinates: [ring([[0, 0], [300, 0], [300, 300], [200, 300], [200, 100], [100, 100], [100, 300], [0, 300], [0, 0]])] }
+  /** Its piece in a tile cut along y = 200: the arm tips joined across the gap by an edge never drawn. */
+  const piece = (id: string): Feature => ({
+    name: id,
+    layer: { id: 'uf-line' },
+    geometry: { type: 'Polygon', coordinates: [ring([[0, 200], [0, 300], [100, 300], [100, 200], [200, 200], [200, 300], [300, 300], [300, 200], [0, 200]])] },
+    properties: { id, width: 3 },
+  })
+  const shapes = (id: string) => (id === 'horseshoe' ? U : undefined)
+
+  it('a tap in the gap, beside the edge the map added but never drew, opens nothing (8f04c47 opened the area)', () => {
+    const map = new StandIn(ALL_LAYERS, [piece('horseshoe')])
+    expect(opens(map, { x: 150, y: 215 }, [], false, shapes)).toBeUndefined()
+    // Without its own outline to go by, an area has no reach either: never the tile piece's edges.
+    expect(opens(new StandIn(ALL_LAYERS, [piece('horseshoe')]), { x: 150, y: 215 })).toBeUndefined()
+  })
+
+  it('beside one of its real sides, it opens, as any area just outside its edge', () => {
+    const map = new StandIn(ALL_LAYERS, [piece('horseshoe')])
+    expect(opens(map, { x: 115, y: 250 }, [], false, shapes)).toBe('horseshoe')
+  })
+
+  it('a long outline (50,000 corners) costs only its sides on the ground round the finger, at any zoom the map gives the whole area in one piece', () => {
+    // A ring of radius 3,000 px round (0, 0): 50,000 corners; the map gives it whole (one big tile).
+    const corners: [number, number][] = Array.from({ length: 50001 }, (_, i) => [3000 * Math.cos((2 * Math.PI * i) / 50000), 3000 * Math.sin((2 * Math.PI * i) / 50000)])
+    const big: Geometry = { type: 'Polygon', coordinates: [ring(corners)] }
+    const found: Feature = { name: 'big', layer: { id: 'uf-line' }, geometry: big, properties: { id: 'big', width: 3 } }
+    const map = new StandIn(ALL_LAYERS, [found])
+    expect(opens(map, { x: 3010, y: 0 }, [], false, (id) => (id === 'big' ? big : undefined))).toBe('big')
+    expect(map.projected).toBeLessThan(1000) // about 190 corners near the finger, each side on its own: not 50,000
+    // Where the map's screen-to-ground answer doesn't come back (near the horizon): the pieces' own box, all of it here.
+    const horizon = new StandIn(ALL_LAYERS, [found])
+    horizon.ground = ({ x, y }) => flatBack({ x: x * 3, y })
+    expect(opens(horizon, { x: 3010, y: 0 }, [], false, (id) => (id === 'big' ? big : undefined))).toBe('big')
+    expect(horizon.projected).toBeGreaterThan(40000)
+  })
+
+  it('inside it, a track nearer than its real sides opens, though an edge the map added is nearer still', () => {
+    /** A big square, 0–400, cut by a tile along x = 200; a track inside it at x = 215. */
+    const square: Geometry = { type: 'Polygon', coordinates: [ring([[0, 0], [400, 0], [400, 400], [0, 400], [0, 0]])] }
+    const cut: Feature = {
+      name: 'square',
+      layer: { id: 'uf-line' },
+      geometry: { type: 'Polygon', coordinates: [ring([[0, 0], [200, 0], [200, 400], [0, 400], [0, 0]])] },
+      properties: { id: 'square', width: 3 },
+    }
+    const inside: Feature = { ...cut, layer: { id: 'uf-fill' } }
+    const track = lineAt('uf-line', 'track', [[215, 0], [215, 400]])
+    const map = new StandIn(ALL_LAYERS, [cut, track])
+    const finger = { x: 205, y: 200 } // 5 px from the cut, 10 from the track, 195 from the square's real sides
+    expect(opens(map, finger, [inside], false, (id) => (id === 'square' ? square : undefined))).toBe('track')
   })
 })
 

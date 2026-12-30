@@ -39,10 +39,13 @@ plain pin about 16, before the track; further along, and right on the
 track's drawn line, the track. Of two lines beside the finger the nearer
 opens, yours on a tie. Inside one of your areas the area still opens,
 except beside a line nearer than the area's edge; another area's edge never
-takes a tap from inside one of yours.
+takes a tap from inside one of yours. An area is measured to its whole
+outline as you drew or imported it, never to the pieces the map cuts it into
+(cutting a horseshoe-shaped area adds an edge across its gap that is never
+drawn).
 
 With 3D hills on, and while planning a route, a tap opens what it is right
-on, or a heat mark beside it, as before: in 3D a line behind a ridge can lie
+on, or the nearest heat mark beside it: in 3D a line behind a ridge can lie
 beside the finger on the screen though the ridge hides it, so only what the
 finger is on opens. A double tap to zoom beside a line opens it on the first
 tap, as a double tap right on a pin or line always has. The whole rule is

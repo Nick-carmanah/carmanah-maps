@@ -18,6 +18,7 @@ import { LIVE_FIRES_CREDIT, STATUS_COLORS, STATUS_FALLBACK_COLOR, type LiveFires
 import {
   DEFAULT_FILL_OPACITY,
   DEFAULT_LINE_WIDTH,
+  featureGeometry,
   featuresToGeoJSON,
   type UserFeature,
 } from '../lib/features'
@@ -603,7 +604,12 @@ export default function MapView({
         onDropPinRef.current([e.lngLat.lng, e.lngLat.lat])
         return
       }
-      const rendered = pickTap(map.queryRenderedFeatures(e.point), () => nearTap(map, e.point, { heatOnly: planningRouteRef.current }))
+      // An area beside the finger is measured to its own whole outline, not the map's tile pieces (tap-target.ts, outlineNear).
+      const shapeOf = (id: string) => {
+        const f = userFeaturesRef.current.find((g) => g.id === id)
+        return f?.kind === 'area' ? featureGeometry(f) : undefined
+      }
+      const rendered = pickTap(map.queryRenderedFeatures(e.point), () => nearTap(map, e.point, { heatOnly: planningRouteRef.current, shapeOf }))
       if (!rendered) return
       const kind = tapKind(rendered.layer.id)
       if (kind === 'feature') {

@@ -67,7 +67,9 @@ nothing on it that saves.
   never before a heat mark: with a mark and a pin or line both beside the
   finger, the mark opens, as it did before they had a reach, inside one of
   your areas near its edge too. Of many marks beside the finger, the
-  nearest. With 3D hills on, only heat counts beside the finger, as before.
+  nearest, a square measured to its nearest side (before, of several
+  squares beside the finger, the first the map listed opened). With 3D hills
+  on, only heat counts beside the finger.
 - **A heat square can't be turned into a hotspot.** Nothing on the card
   saves a pin (Nick, 2026-12-29: in a front, a pin for every detection
   would bury the map, and a square's middle can be a couple of hundred

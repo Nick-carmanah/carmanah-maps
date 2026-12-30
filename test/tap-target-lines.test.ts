@@ -32,7 +32,9 @@ import {
   CREW_TRACK_LAYER,
   isPinLayer,
   LINE_REACH_PX,
+  groundBoxOf,
   nearPx,
+  outlineNear,
   OWN_LINE_LAYER,
   PIN_REACH_PX,
   pickTap,
@@ -428,6 +430,42 @@ describe('areas: their edge is a line too', () => {
   })
 })
 
+describe('an area the map gives cut to its tiles', () => {
+  /** A horseshoe: two arms, x 0–100 and 200–300, joined at the bottom (y 0–100), the gap between them open at the top. */
+  const U: Geometry = {
+    type: 'Polygon',
+    coordinates: [[[0, 0], [300, 0], [300, 300], [200, 300], [200, 100], [100, 100], [100, 300], [0, 300], [0, 0]]],
+  }
+  /**
+   * The piece of it in a tile whose edge (and buffer) runs along y = 200: the
+   * map joins the two arm tips along that line, across the gap, with an edge
+   * that is never drawn.
+   */
+  const PIECE: Geometry = {
+    type: 'Polygon',
+    coordinates: [[[0, 200], [0, 300], [100, 300], [100, 200], [200, 200], [200, 300], [300, 300], [300, 200], [0, 200]]],
+  }
+  const asFound: Hit = { name: 'horseshoe', layer: { id: 'uf-line' }, geometry: PIECE, properties: { id: 'horseshoe', width: 3 } }
+  const between = { x: 150, y: 215 } // 15 px from the cut, 50 px from either arm
+
+  it('the piece has an edge across the gap that the map never draws: measured, it would open the area from open ground', () => {
+    expect(nearPx(asFound, between, at())).toBe(15 - 1.5)
+    expect(tap(between, [], [asFound])).toBe('horseshoe')
+  })
+
+  it('its whole outline as the app drew it, the sides where the map found pieces: the gap is open ground, the arms in reach', () => {
+    const near = outlineNear(U, groundBoxOf([PIECE]))
+    expect(near.type).toBe('MultiLineString')
+    const measured: Hit = { ...asFound, geometry: near }
+    expect(nearPx(measured, between, at())).toBe(50 - 1.5)
+    expect(nearPx(measured, { x: 115, y: 250 }, at())).toBe(15 - 1.5) // beside the left arm's inner side
+    // Only the sides where the map found pieces: not the bottom, far from this tile.
+    const sides = (near as { coordinates: Position[][] }).coordinates
+    expect(sides.some(([a, b]) => a![1] === 0 && b![1] === 0)).toBe(false)
+    expect(sides.length).toBeGreaterThan(0)
+  })
+})
+
 describe('two lines near the finger', () => {
   const A = line('a', [[0, 100], [400, 100]])
   const B = line('b', [[0, 130], [400, 130]])
@@ -507,7 +545,9 @@ describe('on the map (MapView)', () => {
 
   it('looks round the finger with tap-near.ts’s nearTap (test/tap-near.test.ts runs it)', () => {
     expect(view).toContain("import { nearTap } from './tap-near'")
-    expect(view).toContain('pickTap(map.queryRenderedFeatures(e.point), () => nearTap(map, e.point, { heatOnly: planningRouteRef.current }))')
+    expect(view).toContain('pickTap(map.queryRenderedFeatures(e.point), () => nearTap(map, e.point, { heatOnly: planningRouteRef.current, shapeOf }))')
+    // The person's own areas by id, their whole outline as drawn (featuresToGeoJSON draws featureGeometry).
+    expect(view).toContain("return f?.kind === 'area' ? featureGeometry(f) : undefined")
     expect(OWN_LINE_LAYER).toBe('uf-line')
   })
 
