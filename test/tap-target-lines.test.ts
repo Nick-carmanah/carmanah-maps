@@ -13,6 +13,10 @@
  *    tap from inside one of the person's areas;
  *  - of two lines near the finger the nearer opens; the person's own line
  *    before a crew-mate's track when both are only near;
+ *  - a line never takes a tap from a heat mark or square beside the finger,
+ *    nor from a pin, built-in pin, crew-mate's mark (a danger tree among
+ *    them), safe tree or fire's point the finger touches: those taps open
+ *    what they did before;
  *  - nothing changes for measuring, dropping a pin, or open ground.
  *
  * The map is stood in for by hits as MapLibre gives them (layer, geometry,
@@ -23,7 +27,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Geometry, Position } from 'geojson'
-import { LINE_REACH_PX, nearPx, OWN_LINE_LAYER, pickTap, tapRank, type NearHit, type TapHit } from '../src/map/tap-target'
+import { isSmallTarget, LINE_REACH_PX, nearPx, OWN_LINE_LAYER, pickTap, tapRank, type NearHit, type TapHit } from '../src/map/tap-target'
 import { HEAT_TAP_SLOP_PX } from '../src/map/heat-layers'
 
 type Hit = TapHit & { name: string }
@@ -269,10 +273,74 @@ describe('two lines near the finger', () => {
     expect(tap({ x: 200, y: 110 }, [], [thin, wide])).toBe('wide') // 9.5 px to the thin one's edge, 4 to the wide one's
   })
 
-  it('one of the person’s lines and a heat mark both beside the finger: the nearer; at the same distance, the heat mark', () => {
-    expect(tap({ x: 200, y: 104 }, [], [heat('heat', 200, 116), A])).toBe('a') // 2.5 px to the line, 12 to the mark
-    expect(tap({ x: 200, y: 112 }, [], [A, heat('heat', 205, 112)])).toBe('heat') // 10.5 px to the line, 5 to the mark
-    expect(pickTap<Hit>([], () => [{ hit: A, px: 6 }, { hit: heat('heat', 0, 0), px: 6 }])?.name).toBe('heat')
+})
+
+describe('a line never takes a tap from something small beside the finger', () => {
+  /** 10 px below the track: within reach of it. */
+  const BESIDE = { x: 120, y: 110 }
+  /** Something small the map's square round the finger found, its middle `px` from the finger. */
+  const small = (layerId: string, name: string, x: number, y: number): Hit => ({
+    name,
+    layer: { id: layerId },
+    geometry: { type: 'Point', coordinates: [x, y] },
+    properties: { id: name },
+  })
+
+  it('a heat mark beside the finger opens, as before, though the line is nearer', () => {
+    expect(tap(BESIDE, [], [TRACK])).toBe('track')
+    expect(tap({ x: 120, y: 103 }, [], [heat('heat', 120, 116), TRACK])).toBe('heat') // 1.5 px to the line's edge, 13 to the mark
+    expect(tap(BESIDE, [under('uf-fill')], [TRACK, heat('heat', 128, 118)])).toBe('heat')
+  })
+
+  it('a heat square beside the finger (up close) opens, as before, though the line is nearer', () => {
+    const square: Hit = {
+      name: 'square',
+      layer: { id: 'heat-sq-fill' },
+      geometry: { type: 'Polygon', coordinates: [[[100, 120], [160, 120], [160, 180], [100, 180], [100, 120]]] },
+      properties: { i: 3 },
+    }
+    expect(tap({ x: 130, y: 103 }, [], [TRACK, square])).toBe('square') // 1.5 px to the line's edge, 17 to the square
+    expect(tap({ x: 130, y: 103 }, [], [TRACK])).toBe('track')
+  })
+
+  const SMALL: [string, string][] = [
+    ['uf-sym', 'the person’s own pin (a danger tree they marked)'],
+    ['uf-pts', 'the person’s own plain pin'],
+    ['ref-sym', 'a built-in pin'],
+    ['ref-pts', 'a built-in plain pin'],
+    ['crew-mark-sym', 'a crew-mate’s mark (a danger tree)'],
+    ['crew-mark-ring', 'the ring round a crew-mate’s mark'],
+    ['crew-mark-pt', 'a crew-mate’s plain pin'],
+    ['crew-own-safe', 'the safe tree beside the person’s danger tree'],
+    ['live-pts', 'a live fire’s point'],
+  ]
+
+  for (const [layerId, what] of SMALL) {
+    it(`${what} within the finger’s 44 px: what opened before opens, not the line`, () => {
+      expect(isSmallTarget(layerId)).toBe(true)
+      const near = small(layerId, 'small', 135, 120) // the finger touches it: 18 px from its middle
+      // Control: the same finger with nothing small near opens the line.
+      expect(tap(BESIDE, [], [TRACK])).toBe('track')
+      expect(tap(BESIDE, [], [TRACK, near])).toBeUndefined()
+      expect(tap(BESIDE, [], [near, TRACK])).toBeUndefined()
+      expect(tap(BESIDE, [under('uf-fill', 'area')], [TRACK, near])).toBe('area')
+      expect(tap(BESIDE, [under('live-perim-fill', 'fire')], [near, TRACK])).toBe('fire')
+      // Right on the line, the line, as before.
+      expect(tap({ x: 120, y: 100 }, [TRACK], [TRACK, near])).toBe('track')
+    })
+  }
+
+  it('the safe tree right under the finger (it opens nothing itself): not the line beside it', () => {
+    expect(tapRank('crew-own-safe')).toBeNull()
+    expect(tap(BESIDE, [under('crew-own-safe')], [TRACK])).toBeUndefined()
+    expect(tap(BESIDE, [under('crew-own-safe'), under('uf-fill', 'area')], [TRACK])).toBe('area')
+  })
+
+  it('names, lines and fills are not small targets: they don’t keep a line’s reach off', () => {
+    for (const id of ['uf-label', 'ref-label', 'crew-mark-label', 'uf-line', 'uf-fill', 'crew-hit', 'crew-line-1', 'live-perim-fill', 'heat-pt', 'roads']) {
+      expect(isSmallTarget(id), id).toBe(false)
+    }
+    expect(tap(BESIDE, [under('uf-label'), under('roads')], [TRACK, under('ref-label')])).toBe('track')
   })
 })
 
@@ -310,9 +378,10 @@ describe('how far: nearPx', () => {
 describe('on the map (MapView)', () => {
   const view = readFileSync(join(import.meta.dirname, '../src/map/MapView.tsx'), 'utf8')
 
-  it('looks for the person’s lines in a square a finger’s width round the tap, with the heat marks', () => {
+  it('looks for the person’s lines, and the small things that keep their reach off, in a square a finger’s width round the tap, with the heat marks', () => {
     expect(view).toContain('pickTap(map.queryRenderedFeatures(e.point), () => nearTap(map, e.point))')
-    expect(view).toContain('around(HEAT_TAP_LAYERS, HEAT_TAP_SLOP_PX), ...around([OWN_LINE_LAYER], LINE_REACH_PX)')
+    expect(view).toContain('const lineAndSmall = [OWN_LINE_LAYER, ...map.getLayersOrder().filter(isSmallTarget)]')
+    expect(view).toContain('around(HEAT_TAP_LAYERS, HEAT_TAP_SLOP_PX), ...around(lineAndSmall, LINE_REACH_PX)')
     expect(OWN_LINE_LAYER).toBe('uf-line')
   })
 
