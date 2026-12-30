@@ -38,8 +38,10 @@ saved, zoomed in to 10 or closer: **Save it** opens Offline maps, **✕** puts
 it away until the app is opened again. It goes by itself on a saved area. It
 lies beside the map's buttons, over the scale bar, so coming or going it
 moves none of them: a tap aimed at Layers never lands on its ✕ (it once sat
-under them and pushed them all up). On a map under 300 px tall it waits for
-more room.
+under them and pushed them all up). Where it is narrow (a 320 or 375 px
+phone upright) its words take a row of their own above its two buttons. On
+a phone on its side under 320 px tall it waits for more room: it would
+reach the crosshair.
 
 ![Beside the map's buttons, over the scale bar: "This view isn't saved for offline use." with "Save it" and ✕](no-signal/hint-port-dark.jpg)
 

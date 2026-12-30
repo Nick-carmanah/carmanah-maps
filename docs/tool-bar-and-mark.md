@@ -100,8 +100,8 @@ One rule set, written at the top of `src/components/toolbar.css`:
    rail of 226 px. Under 300 px (an iPhone's Safari with its bars showing:
    240 px) the bar is two columns, so all five stay whole without
    scrolling. The map's own buttons are 44 px there too, two to a column
-   (`phone-ui.css`), and under 300 px the quiet "not saved" line waits for
-   more room: the map is under 190 px tall, and the line would reach the
+   (`phone-ui.css`), and under 320 px the quiet "not saved" line waits for
+   more room: the map is under 210 px tall, and the line would reach the
    crosshair. Offline maps stays on More.
    ![Short landscape, before and after](phone-ui/short-landscape-874x240.jpg)
 

@@ -476,16 +476,28 @@
 
 .map-hint {
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
   padding: 4px 4px 4px 12px;
 }
 
+/* Beside the buttons there is room for the words and its two buttons in one
+   row on most phones. Narrower (a 320 or 375 px phone upright, or the
+   buttons in two columns), the words take a row of their own above the
+   buttons, rather than one word to a line. */
 .map-hint-text {
-  flex: 1;
+  flex: 1 1 160px;
   min-width: 0;
   font-size: 14px;
   font-weight: 600;
+}
+
+.map-hint-actions {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  margin-left: auto; /* on a row of their own, still at the right */
 }
 
 .map-hint .btn {
@@ -916,11 +928,11 @@
   }
 }
 
-/* Shorter still (under 300 px, the bars of an iPhone's Safari showing): the
-   map is under 190 px tall. The quiet "not saved" line would reach the
-   crosshair, so it waits for more room (on its way back up, or the phone
-   upright); Offline maps is on More. */
-@media (max-height: 299px) and (min-width: 560px) {
+/* Shorter (under 320 px: the bars of a phone's browser showing): the map is
+   under 210 px tall. The quiet "not saved" line would reach the crosshair,
+   so it waits for more room (on its way back up, or the phone upright);
+   Offline maps is on More. */
+@media (max-height: 319px) and (min-width: 560px) {
   .map-hint {
     display: none;
   }

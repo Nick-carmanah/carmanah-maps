@@ -78,12 +78,15 @@ export function UnsavedHint({ onSave, onClose }: { onSave: () => void; onClose: 
   return (
     <div className="map-dock map-hint" role="status">
       <span className="map-hint-text">This view isn't saved for offline use.</span>
-      <button className="btn" onClick={onSave}>
-        Save it
-      </button>
-      <button className="btn map-hint-close" onClick={onClose} aria-label="Hide this until the app is opened again">
-        ✕
-      </button>
+      {/* Together: when the words take a row of their own, both go under them. */}
+      <span className="map-hint-actions">
+        <button className="btn" onClick={onSave}>
+          Save it
+        </button>
+        <button className="btn map-hint-close" onClick={onClose} aria-label="Hide this until the app is opened again">
+          ✕
+        </button>
+      </span>
     </div>
   )
 }
