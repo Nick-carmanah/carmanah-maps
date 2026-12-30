@@ -205,9 +205,13 @@ export function renameAttribute(
 
 /** How many of these features hold more than one value (not blank, not the
  * same) that a rename of `from` to `to` would put in the one field: one of
- * them would be lost. */
+ * them would be lost. A feature without `from` isn't changed by the rename,
+ * so it doesn't count. */
 export function renameClashes(features: { attributes?: { k: string; v: string }[] }[], from: string, to: string): number {
-  return features.filter((f) => new Set(valuesInto(f.attributes ?? [], from, to)).size > 1).length
+  return features.filter((f) => {
+    const attrs = f.attributes ?? []
+    return attrs.some((a) => a.k === from) && new Set(valuesInto(attrs, from, to)).size > 1
+  }).length
 }
 
 /**

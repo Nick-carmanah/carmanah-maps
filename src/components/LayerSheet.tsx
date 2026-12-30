@@ -66,7 +66,8 @@ export default function LayerSheet({
     const to = (names[i] ?? '').trim()
     // A field already called that keeps its name.
     if (!to || to === from) return null
-    if (layer.schema.some((s, j) => j !== i && s.name === to)) {
+    // Compared without spaces around: "Crew " and "Crew" would look like one field.
+    if (layer.schema.some((s, j) => j !== i && s.name.trim() === to)) {
       return `This layer already has a field called “${to}”. Pick another name.`
     }
     const reserved = fieldNameProblem(to)
