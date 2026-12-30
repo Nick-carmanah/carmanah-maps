@@ -119,7 +119,11 @@ const KEPT_MOVED = 'your deployment changed, so the rest weren’t shared: a kin
 export const ANOTHER_DEPLOYMENT = 'the crew app now names another deployment than the one you were shown, so nothing more was sent. Open it again to see who would get them.'
 /** A Stop of a mark's note older than a stored danger tree of the same pin: refused here, so the tree can't be taken off. */
 const TREE_STAYS =
-  'Not stopped: this mark’s danger tree is with the crew (or on its way there), and stopping this could take the tree off too. If you mean to take the tree off, use its own Stop first; then this can be stopped.'
+  'Not stopped: a newer danger tree of this mark is with the crew (or on its way there), and stopping this could take that tree off too. If you mean to take the tree off, use that tree’s own Stop first; then this can be stopped.'
+
+/** `remove()` answered gone before the crew app said which deployment is shown: that proves nothing, and the note stays. */
+const GONE_UNKNOWN_DEPLOYMENT =
+  'The crew app hasn’t said which deployment you’re on yet, so “not there” proves nothing: stopping isn’t confirmed. Stop again in a moment.'
 /** A Stop asked of a mark shared on another deployment than the one shown. */
 const STOP_ELSEWHERE =
   'It was shared on another deployment than the one the crew app shows now, so it can’t be stopped from here: go back to that deployment to stop it.'
@@ -2250,29 +2254,26 @@ export class CrewSession {
    * them that was never sent can't take its own earlier one off).
    */
   private takeOffReplaced(): void {
+    // Nothing is let go before the crew app has said which deployment is shown (a waiting() answer can come first).
+    if (this.key === undefined) return
     for (const rec of this.snap.records) {
       if (rec.state !== 'sent' || !rec.replaces) continue
       if (recordIsMark(rec)) {
         // A mark's new version is stored: the crew has exactly that one (§16.9). Every earlier version's note goes; nothing is asked.
-        // Of the same share only (linked by `replaces`), and only on the same deployment, both notes naming it. Outside the
-        // share, a note left over where a link broke (notes kept by an older page) goes only when nothing of it is with the
-        // crew: sent, not a separate danger tree's share, and not carried at all by a fresh, whole list from the server for
-        // that deployment. Any other separate share keeps its note; and whatever is left, a Stop of it never reaches the
-        // crew's tree (newerTreeBeside).
+        // A version of the same share (linked by `replaces`) goes now only when its note names the deployment. Any other
+        // earlier note of the pin (a separate share, a danger tree's too; one left over where a link broke, as notes kept by an
+        // older page can be; a version whose note names no deployment) goes only once the crew no longer has it: noted as
+        // stored, and not carried at all by a fresh, whole list from the server for this deployment. Never another
+        // deployment's (a version needs both notes naming the same one; "no longer carried" needs a list for this one, of the
+        // note's). Until then, a Stop of it never reaches the crew's tree (newerTreeBeside).
         const pin = this.pinNotes(rec.featureId)
-        const shares = sharesOf(pin, pin)
-        const share = new Set((shares.find((g) => g.some((r) => r.id === rec.id)) ?? [rec]).map((r) => r.id))
-        const trees = new Set(
-          shares
-            .filter((g) => !share.has(g[0].id) && isStayingType(g[0].symbol))
-            .flat()
-            .map((r) => r.id),
-        )
-        const leftover = (old: ShareRecord) => old.state === 'sent' && !trees.has(old.id) && this.listedNow(old.id, old.crewKey, true) === false
+        const share = new Set((sharesOf(pin, pin).find((g) => g.some((r) => r.id === rec.id)) ?? [rec]).map((r) => r.id))
+        const gone = (old: ShareRecord) => old.state === 'sent' && this.carriedNow(old.id, old.crewKey ?? rec.crewKey) === false
         for (const old of this.snap.records) {
           if (old.id === rec.id || old.featureId !== rec.featureId || !recordIsMark(old) || old.sharedAt >= rec.sharedAt) continue
-          if (!old.crewKey || !rec.crewKey || old.crewKey !== rec.crewKey) continue
-          if (!share.has(old.id) && !leftover(old)) continue
+          // (The share is of this deployment's notes, pinNotes, and a note of another deployment is passed over below.)
+          const version = share.has(old.id) && !!old.crewKey
+          if (!version && !gone(old)) continue
           if (!this.onThisDeployment(old) || this.replacing.has(old.id) || this.snap.busy.has(old.id)) continue
           this.replacing.add(old.id)
           this.removedAt.set(old.id, this.epoch + 1)
@@ -2432,6 +2433,18 @@ export class CrewSession {
     if (crewKey && crewKey !== server.crewKey) return null
     const item = server.items.find((i) => i.id === id)
     return item ? item.state === 'sent' : false
+  }
+
+  /**
+   * Does a fresh, whole list from the server for the deployment shown carry this id at all (stored or waiting)? null when
+   * that isn't known: no such list, the deployment not known, or a note of another deployment.
+   */
+  private carriedNow(id: string, crewKey: string | undefined): boolean | null {
+    if (!this.takesMarks) return null
+    const server = this.freshServerList(id)
+    if (!server || server.skipped > 0 || server.crewKey === null || server.crewKey !== this.key) return null
+    if (crewKey && crewKey !== server.crewKey) return null
+    return server.items.some((i) => i.id === id)
   }
 
   /** Everything this person shared that this phone knows of, newest first: their notes, and the crew's list. */
@@ -2672,15 +2685,14 @@ export class CrewSession {
     return out.ok ? { ok: true, removed: out.removed } : out
   }
 
-  private async stopOne(id: string, opts: { byPerson?: boolean; treeAsked?: boolean } = {}): Promise<StopOne> {
+  private async stopOne(id: string, opts: { byPerson?: boolean } = {}): Promise<StopOne> {
     // A second tap while the first is on its way sends nothing: one remove(), one answer.
     if (this.stoppingNow.has(id)) return { ok: false, code: 'busy', message: 'Stopping is already on its way.' }
     const found = this.snap.records.find((r) => r.id === id)
-    // Never a remove() that could take off the crew's danger tree: a mark's note older than a stored danger tree of the same
-    // pin on the same deployment may be a version of that tree on the crew app's side (§16.9 item 6: a remove on any version
-    // takes off whichever is live), however the page's own links say. Only the tree's own Stop (`treeAsked`) goes on.
-    if (found && recordIsMark(found) && !isStayingType(found.symbol) && !opts.treeAsked && this.newerTreeBeside(found))
-      return { ok: false, code: 'tree-stays', message: TREE_STAYS }
+    // Never a remove() that could take off the crew's danger tree: a mark's note (a tree's too) older than a danger tree of the
+    // same pin outside its own share may be a version of that tree on the crew app's side (§16.9 item 6: a remove on any
+    // version takes off whichever is live), however the page's own links say. Only that tree's own Stop takes it off.
+    if (found && recordIsMark(found) && this.newerTreeBeside(found)) return { ok: false, code: 'tree-stays', message: TREE_STAYS }
     if (opts.byPerson && found && recordIsMark(found) && found.featureId) await this.except(found.featureId)
     this.stoppingNow.add(id)
     this.setBusy(id, true)
@@ -2689,13 +2701,16 @@ export class CrewSession {
       ? { ...rec, state: 'stopping' }
       : { id, featureId: '', sharedAt: this.now(), state: 'stopping', fingerprint: '', ...(this.key ? { crewKey: this.key } : {}) }
     await this.putRecord(marked).catch(() => {})
+    // The note as it is now, in the state this call says: what it names may have changed while the call was out (a refused
+    // version cleared re-points it), so never the copy from before the call.
+    const asNow = (state: ShareState): ShareRecord => ({ ...(this.snap.records.find((r) => r.id === id) ?? marked), state })
     try {
       const answer = await this.bridge.remove(id)
       if (answer.state === 'removed') {
         await this.confirmedStopped(id, rec)
         return { ok: true, removed: true }
       }
-      await this.putRecord({ ...marked, state: 'removing' }).catch(() => {})
+      await this.putRecord(asNow('removing')).catch(() => {})
       return { ok: true, removed: false }
     } catch (err) {
       const problem = crewProblem(err)
@@ -2703,9 +2718,14 @@ export class CrewSession {
         // Its share is still on its way: "not there" proves nothing yet.
         if (this.sharing.has(id))
           return { ok: false, code: 'gone', message: 'The crew app hasn’t got it yet, so stopping isn’t confirmed. Stop again in a moment.' }
+        // The deployment shown isn't known yet: "not there" proves nothing. The note stays as it was.
+        if (rec && this.key === undefined) {
+          await this.putRecord(asNow(rec.state)).catch(() => {})
+          return { ok: false, code: 'gone', message: GONE_UNKNOWN_DEPLOYMENT }
+        }
         // Shared on another deployment than the one shown: "not there" is about this one only. The note stays as it was.
-        if (rec?.crewKey && this.key !== undefined && rec.crewKey !== this.key) {
-          await this.putRecord(rec).catch(() => {})
+        if (rec?.crewKey && rec.crewKey !== this.key) {
+          await this.putRecord(asNow(rec.state)).catch(() => {})
           return {
             ok: false,
             code: 'gone',
@@ -2719,7 +2739,7 @@ export class CrewSession {
       }
       // Refused outright: still shared as it was. Silence, nonsense or a fault: not confirmed, and the note stays (Stop again).
       if (wasRefused(problem)) {
-        if (rec) await this.putRecord(rec).catch(() => {})
+        if (rec) await this.putRecord(asNow(rec.state)).catch(() => {})
         else await this.dropRecord(id)
       }
       return { ok: false, message: (err as Error).message, code: problem }
@@ -2784,8 +2804,6 @@ export class CrewSession {
     }
     const versions = () => listed().filter((r) => chosen.has(r.id))
     const all = versions()
-    /** The share stopped is a danger tree's (its newest version is one: the tree's own Stop): its versions may be asked. */
-    const treeAsked = !!all[0] && isStayingType(all[0].symbol)
     if (!all.length) {
       // Nothing of it on the deployment shown: never "stopped".
       const elsewhere = this.snap.records.some((r) => r.featureId === featureId && recordIsMark(r) && !r.refused)
@@ -2800,7 +2818,7 @@ export class CrewSession {
     }
     // The share a button showed, held back by the crew's tree beside it (newerTreeBeside, as in stopOne): said before anything
     // of it is noted, so a Stop that isn't done changes nothing.
-    if (opts.forId && !treeAsked && this.newerTreeBeside(all[0]))
+    if (opts.forId && this.newerTreeBeside(all[0]))
       return { ok: false, removed: 0, waiting: 0, notConfirmed: all.length, code: 'tree-stays', message: TREE_STAYS, held: 1, others: 0 }
     if (opts.byPerson) for (const r of all) if (!r.stopAsked) await this.putRecord({ ...r, stopAsked: true }).catch(() => {})
     // A separate share of the pin not confirmed (it may or may not have reached the crew; never a danger tree's): nothing of
@@ -2825,7 +2843,7 @@ export class CrewSession {
       for (const r of share) {
         if (this.stopped) break
         if (!this.snap.records.some((x) => x.id === r.id)) continue
-        const one = await this.stopOne(r.id, { treeAsked })
+        const one = await this.stopOne(r.id)
         if (one.ok && one.removed && one.gone) {
           // Not there: this one is done; the next older is asked.
           removed++
@@ -3794,17 +3812,19 @@ export class CrewSession {
   }
 
   /**
-   * A danger tree of the same pin newer than this note, in any state but refused (stored, or on its way, or not confirmed:
-   * the crew app may have it), on the same deployment or one not known to be another (either note naming none).
+   * A danger tree of the same pin newer than this note and outside its own share (by `replaces`): in any state but refused
+   * or already on its way off (stored, or on its way, or not confirmed: the crew app may have it), on the same deployment or
+   * one not known to be another (either note naming none). Then a remove() of this note could take that tree off.
    */
   private newerTreeBeside(note: ShareRecord): boolean {
-    return this.snap.records.some(
+    const pin = this.snap.records.filter((r) => r.featureId === note.featureId && recordIsMark(r))
+    const share = new Set((sharesOf(pin, pin).find((g) => g.some((r) => r.id === note.id)) ?? [note]).map((r) => r.id))
+    return pin.some(
       (r) =>
-        r.id !== note.id &&
-        r.featureId === note.featureId &&
-        recordIsMark(r) &&
+        !share.has(r.id) &&
         isStayingType(r.symbol) &&
         !r.refused &&
+        r.state !== 'removing' &&
         r.sharedAt > note.sharedAt &&
         (!r.crewKey || !note.crewKey || r.crewKey === note.crewKey),
     )
@@ -3896,11 +3916,22 @@ export class CrewSession {
         if (g[0].state === 'sent') out.stayed++
         else if (isLive(g[0])) out.stayedPending++
       }
-      for (const r of shares.filter((g) => !isStayingType(g[0].symbol)).flat()) {
-        const each = await this.stopSharing(r.id)
-        if (!each.ok) one = each
-        else if (!each.removed && one.ok) one = each
+      // Each share apart; one held back by a newer danger tree (newerTreeBeside) is said as such, not as "stop it again".
+      let held = 0
+      let asked = 0
+      for (const g of shares.filter((x) => !isStayingType(x[0].symbol))) {
+        let heldHere = false
+        for (const r of g) {
+          const each = await this.stopSharing(r.id)
+          if (!each.ok && each.code === 'tree-stays') heldHere = true
+          else if (!each.ok) one = each
+          else if (!each.removed && one.ok) one = each
+        }
+        if (heldHere) held++
+        else asked++
       }
+      if (held) out.heldByTree = (out.heldByTree ?? 0) + held
+      if (!asked) continue
       if (one.ok && one.removed) out.stopped++
       else if (one.ok) out.waiting++
       else out.notConfirmed++

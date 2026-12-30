@@ -151,11 +151,6 @@ export interface StandinState {
    * nothing. Otherwise (and never with tracksOnly) every write must name the deployment it is for.
    */
   ignoresCrewKey: boolean
-  /**
-   * remove(id) of a version already swapped out takes off whichever version of its mark is live (§16.9 item 6), as a
-   * crew app may; off, such a remove answers `gone`, as before.
-   */
-  removeAnyVersion: boolean
   /** Crew-mates' marks in the made-up deployment (and hostile ones in mode hostile): on the dev page, and in tests that ask. */
   withMarks: boolean
   /** People (by key) whose name is no longer available at all: their items stay, shown with `by: { left: true }`. */
@@ -303,7 +298,6 @@ function defaults(now: number, withMarks: boolean): StandinState {
     mode: 'signal',
     tracksOnly: false,
     ignoresCrewKey: false,
-    removeAnyVersion: false,
     withMarks,
     nameGone: [],
     markTypes: [...STANDIN_MARK_TYPES],
@@ -931,17 +925,20 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
         // By id alone (§16.9 item 10): an earlier version kept for another deployment is stopped this way too.
         const item = state.items.find((i) => i.id === id)
         const queued = state.queue.find((q) => q.id === id && q.action === 'share')
-        const anyVersion = state.removeAnyVersion && state.chains[String(id)] !== undefined
+        // Any version of a mark, one swapped out too, takes off whichever version is live (§16.9 item 6).
+        const anyVersion = state.chains[String(id)] !== undefined
         if (!item && !queued && !anyVersion) return refuse('gone', 'Stand-in: that isn’t shared.')
         // Only its maker takes an item off; a tree's condition is changed, never taken off by others.
         if (item && item.by.key !== state.me.key) return refuse('not-allowed', 'Stand-in: only its maker can take this off.')
-        // A version of a mark: whichever version is live comes off, and every queued version is cancelled, never sent.
+        // A version of a mark: whichever version is live comes off, and every queued version is cancelled, never sent. A
+        // refused entry is no part of the mark (§16.9 item 6): it stays until remove(id) clears it.
         const chain = state.chains[String(id)]
         if (chain !== undefined && !queued?.refused) {
           const live = state.items.find((i) => i.kind === 'mark' && state.chains[i.id] === chain)
-          const hadQueued = state.queue.some((q) => q.action === 'share' && q.item && state.chains[q.id] === chain)
+          const ofMark = (q: Queued) => q.action === 'share' && !!q.item && !q.refused && state.chains[q.id] === chain
+          const hadQueued = state.queue.some(ofMark)
           if (!live && !hadQueued) return refuse('gone', 'Stand-in: that isn’t shared.')
-          state.queue = state.queue.filter((q) => !(q.action === 'share' && q.item && state.chains[q.id] === chain))
+          state.queue = state.queue.filter((q) => !ofMark(q))
           state.stoppedChains = [...state.stoppedChains, chain]
           if (!live || sends()) {
             if (live) state.items = state.items.filter((i) => i !== live)
