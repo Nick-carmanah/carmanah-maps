@@ -20,7 +20,7 @@ import {
   type UserFeature,
 } from './features'
 import { NWCG_SYMBOLS } from './nwcg'
-import { FIELD_SYMBOLS, SYMBOL_GROUPS } from './symbol-set'
+import { FIELD_SYMBOLS, ICON_PREFIX, isImportedIcon, SYMBOL_GROUPS } from './symbol-set'
 import { TRACK_TYPES } from './naming'
 import type { FeaturePhoto, IconAsset } from './store'
 import { startsOfParts } from './track'
@@ -143,6 +143,49 @@ export function subtreeIds(layers: Layer[], id: string): Set<string> {
         out.add(l.id)
         grew = true
       }
+    }
+  }
+  return out
+}
+
+/** Avenza's built-in schema fields: the placemark's notes and its photos.
+ * Every layer a KML from this app carries has them, and the reader takes
+ * them as notes and photos, never as fields of the layer (kml.ts). */
+export const NOTES_FIELD = 'Description'
+export const PHOTOS_FIELD = 'pdfmaps_photos'
+
+/**
+ * Does a field with this name make a layer a form, wherever the layer is?
+ * Not one of the two built-ins above (no file carries them as a field), nor
+ * one of Avenza's seven photo fields (Avenza puts them in every layer, so on
+ * a layer from a file they say nothing). Asked the same way of a layer made
+ * here and of one from a file: a layer an export sends as a form is a form
+ * on the phone that opens the file too, never sent and then dropped there.
+ */
+export function isFormField(name: string): boolean {
+  return name.trim() !== '' && name !== NOTES_FIELD && name !== PHOTOS_FIELD && !AVENZA_PHOTO_FIELDS.has(name)
+}
+
+/**
+ * The layers that hold something: features of their own, attribute fields
+ * someone set up (a form to fill in, which is what Avenza's "schema only"
+ * export sends, so it counts even with nothing in it yet: isFormField), or
+ * a sublayer that holds something. The rest are empty, and are left out of
+ * a file going to someone else and out of a file coming in: they would only
+ * arrive as "Placemarks · 0". Parents are looked up among `layers` only.
+ */
+export function layersThatHold(layers: Layer[], features: Iterable<{ layerId: string }>): Set<string> {
+  const holding = new Set<string>()
+  for (const f of features) holding.add(f.layerId)
+  for (const l of layers) if (l.schema.some((f) => isFormField(f.name))) holding.add(l.id)
+  const byId = new Map(layers.map((l) => [l.id, l]))
+  const out = new Set<string>()
+  for (const id of holding) {
+    // Up through the parents; `out` also ends a parent cycle.
+    let l = byId.get(id)
+    while (l && !out.has(l.id)) {
+      out.add(l.id)
+      l = l.parentId ? byId.get(l.parentId) : undefined
     }
   }
   return out
@@ -613,6 +656,29 @@ export class ImportBuilder {
     return out
   }
 
+  /**
+   * Leave out the file's empty layers (layersThatHold): a folder with no
+   * features, no attribute fields and nothing beneath it would only arrive
+   * as an empty layer. An icon only an empty layer used goes with it.
+   */
+  dropEmptyLayers() {
+    const keep = layersThatHold(this.layers, this.features)
+    if (keep.size === this.layers.length) return
+    this.layers = this.layers.filter((l) => keep.has(l.id))
+    // Siblings numbered 0, 1, 2… again.
+    const next = new Map<string | undefined, number>()
+    for (const l of [...this.layers].sort((a, b) => a.order - b.order)) {
+      const n = next.get(l.parentId) ?? 0
+      l.order = n
+      next.set(l.parentId, n + 1)
+    }
+    const used = new Set<string>()
+    for (const x of [...this.layers.map((l) => l.style), ...this.features]) {
+      for (const s of [x.symbol, x.symbolIcon]) if (isImportedIcon(s)) used.add(s!.slice(ICON_PREFIX.length))
+    }
+    this.icons = this.icons.filter((i) => used.has(i.id))
+  }
+
   /** Give unnamed features "<Kind> <n>" names, per layer. */
   private nameUnnamed() {
     const counts = new Map<string, number>()
@@ -626,13 +692,16 @@ export class ImportBuilder {
     }
   }
 
+  /** "3 items without usable coordinates skipped", or nothing if none were. */
+  skippedText(): string | undefined {
+    if (!this.dropped) return undefined
+    return `${this.dropped} item${this.dropped === 1 ? '' : 's'} without usable coordinates skipped`
+  }
+
   result(name: string): ImportResult {
     this.nameUnnamed()
-    if (this.dropped) {
-      this.warnings.push(
-        `${this.dropped} item${this.dropped === 1 ? '' : 's'} without usable coordinates skipped`,
-      )
-    }
+    const skipped = this.skippedText()
+    if (skipped) this.warnings.push(skipped)
     return {
       // File names from Avenza end in a space ("Name of layer .kml").
       name: name.trim() || this.layers[0]?.name || 'Imported file',

@@ -55,8 +55,17 @@ with one sublayer each).
 KML/KMZ:
 - `<Folder>` (or nested `<Document>`) → layer; nesting → sublayers. Hidden
   folders (`<visibility>0`) come in hidden. Placemarks directly under the
-  Document go into a layer named after the Document. Empty folders with a
-  schema still make a layer (that's Avenza's "schema only" export).
+  Document go into a layer named after the Document. A folder with nothing
+  in it (no placemarks, no attribute fields of its own, no sublayer with
+  something in it) makes no layer, and neither does a CSV layer path whose
+  rows have no usable coordinates or an empty shapefile in a zip. An empty
+  folder *with* attribute fields still makes a layer: that's Avenza's
+  "schema only" export, a form to fill in. Fields named like Avenza's seven
+  photo fields don't make a form, since every Avenza layer has them, and
+  neither do its two built-ins, `Description` and `pdfmaps_photos`, which
+  are read as notes and photos, not as fields. Exports ask exactly the same
+  question (`isFormField`), so a layer that goes out as a form arrives as
+  one. (`layersThatHold` in `layers.ts`, `ImportBuilder.dropEmptyLayers`.)
 - Attributes from `<SchemaData>/<SimpleData>` (typed by the `<Schema>`'s
   `SimpleField type`) and from `<ExtendedData><Data>` (per-feature, text).
   A schema that only placemarks point at (QGIS, ArcGIS) becomes the layer's.
@@ -239,7 +248,23 @@ in") is separate work.
 Export sheet: pick layers (a parent ticks its sublayers), format, include
 photos (KMZ), tracks as lines. The ✎ row's **Share** sends that layer and its
 sublayers as KMZ with photos. Sharing goes through `shareOrDownload` (Web
-Share → AirDrop on iPhone, download elsewhere).
+Share → AirDrop on iPhone, download elsewhere). The Web Share call carries
+the file alone: Safari turns a `title` into a second item (a `text.txt`
+beside the file in "Save to Files").
+
+A ticked layer that holds nothing (the same rule as reading: no features, no
+attribute fields that make a form, no sublayer with something in it) is left
+out of every format and of Send by QR, so ticking **All** doesn't send the
+default "Placemarks" layer empty. The export sheet says "empty, not sent" on
+its row.
+
+A form (a layer with attribute fields and no features yet) goes in a KML, a
+KMZ or Send by QR only alongside at least one feature from another ticked
+layer. It never goes in a GPX (no layers or fields) or a CSV (placemarks
+only, so its fields aren't columns). A form can't be sent on its own: every
+file needs a feature, so the sheet's buttons stay disabled, and if the ticked
+layers hold no features (no placemarks, for CSV) `buildExport` makes no file
+and the app says there is nothing to export.
 
 KMZ = `doc.kml` (first entry) + `files/` (icons) + `images/` (photos):
 

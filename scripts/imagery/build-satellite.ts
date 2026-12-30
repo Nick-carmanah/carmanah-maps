@@ -8,9 +8,9 @@
 // Output goes under samples/bucket/ (git ignores samples/), a local copy of
 // the R2 bucket (docs/hosting-r2.md): the file at its bucket key,
 // imagery/s2-quarterly/<area>/<year>-q<n>.pmtiles, and its entry added to
-// catalog.json "sources.imagery". Nothing is uploaded; the build prints how
-// to publish (README.md, "Publish"). That catalog.json is never uploaded over
-// the bucket's: the entry goes into the bucket's own catalog.
+// catalog.json "sources.imagery". Nothing is uploaded; publish.ts does that
+// (README.md, "Publish"). That catalog.json is never uploaded over the
+// bucket's: publish.ts puts the entry into the bucket's own catalog.
 //
 // Credentials (CDSE S3 keys) are read only from the environment:
 //   CDSE_S3_ACCESS_KEY, CDSE_S3_SECRET_KEY
@@ -298,15 +298,15 @@ async function build(area: Area): Promise<void> {
   })
   writeFileSync(catalogPath, JSON.stringify(updated, null, 2) + '\n')
   console.log(`  Catalog: ${relative(REPO, catalogPath)} (sources.imagery, ${area.name} ${product} ${period})`)
-  // Publishing (docs/hosting-r2.md): the file first, the catalog last, so a
-  // phone never sees an entry before its file.
+  // Publishing (README.md, "Publish"): publish.ts uploads the file first and
+  // then adds this entry to the bucket's own catalog.json.
   const local = (p: string) => `"${relative(REPO, p)}"`
   console.log(
-    `\nTo publish (nothing was uploaded):\n` +
-      `  node scripts/packs/upload.ts ${local(outPath)} ${key}\n` +
-      `  Then add its entry (sources.imagery in ${local(catalogPath)}) to the bucket's own catalog.json,\n` +
-      `  as scripts/imagery/README.md "Publish" says. Never upload ${local(catalogPath)} itself over the\n` +
-      `  bucket's catalog.json: it would drop the maps that one lists.\n` +
+    `\nTo publish (nothing was uploaded), from the repo folder. First a dry run, which changes nothing:\n` +
+      `  node scripts/imagery/publish.ts ${local(outPath)}\n` +
+      `  If it shows what you expect, the same with --publish:\n` +
+      `  node scripts/imagery/publish.ts ${local(outPath)} --publish\n` +
+      `  Never upload ${local(catalogPath)} itself: it would drop the maps the bucket's catalog.json lists.\n` +
       `  App: VITE_SATELLITE_PMTILES_URL=<bucket URL>/${key} in .github/workflows/deploy.yml (website)\n` +
       `       and for npm run build:embedded (crew app, docs/crew-app-handoff.md)`,
   )

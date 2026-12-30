@@ -143,14 +143,21 @@ export function addGeoJsonFeatures(b: ImportBuilder, layer: Layer, features: Fea
   }
 }
 
+/** `mustHaveFeatures`: a file someone opened, where nothing usable is an
+ * error (saying how many items were skipped) rather than an empty layer. */
 export function geojsonToImport(
   name: string,
   data: unknown,
   source: Omit<LayerSource, 'importedAt'> & { importedAt?: number },
+  mustHaveFeatures = false,
 ): ImportResult {
   const b = new ImportBuilder(source)
   const layer = b.addLayer(name)
   addGeoJsonFeatures(b, layer, geojsonFeatures(data))
+  if (mustHaveFeatures && !b.features.length) {
+    const skipped = b.skippedText()
+    throw new Error(`GeoJSON contains no map features${skipped ? `: ${skipped}` : ''}`)
+  }
   return b.result(name)
 }
 
@@ -350,6 +357,8 @@ export function parseCsvText(text: string, ctx: Ctx): ImportResult {
   }
   if (swapped) b.warnings.push(`${swapped} row(s) had latitude and longitude swapped; fixed`)
   if (oldShapes) b.warnings.push(`${oldShapes} line/area row(s) skipped (CSV only holds their first point)`)
+  // A layer path whose rows had no usable coordinates makes no layer.
+  b.dropEmptyLayers()
   const result = b.result(fileLayerName)
   if (!result.features.length) throw new Error('CSV has no rows with usable coordinates')
   return result
@@ -372,6 +381,8 @@ async function parseShapefile(buffer: ArrayBuffer, ctx: Ctx): Promise<ImportResu
       collections.length === 1 ? root : b.addLayer(fc.fileName?.split('/').pop() || 'Layer', root.id)
     addGeoJsonFeatures(b, layer, fc.features)
   }
+  // A shapefile with no shapes in a zip of several makes no sublayer.
+  b.dropEmptyLayers()
   const result = b.result(name)
   if (!result.features.length) throw new Error('Shapefile contains no map features')
   return result
@@ -442,12 +453,13 @@ async function parseBytes(bytes: Uint8Array, ctx: Ctx): Promise<ImportResult> {
     } catch {
       throw new Error('Not a valid GeoJSON file')
     }
-    return geojsonToImport(stripExtension(ctx.fileName), data, {
-      kind: 'import',
-      fileName: ctx.fileName,
-      format: 'geojson',
-      url: ctx.url,
-    })
+    // As GPX, CSV and shapefiles: no empty layer from a file with nothing in it.
+    return geojsonToImport(
+      stripExtension(ctx.fileName),
+      data,
+      { kind: 'import', fileName: ctx.fileName, format: 'geojson', url: ctx.url },
+      true,
+    )
   }
   if (ext === 'gpx' || /<gpx[\s>]/.test(head)) return parseGpxBytes(bytes, ctx)
   // What is left is KML, if it is anything. A file named .kml (or .xml) gets

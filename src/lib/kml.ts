@@ -16,6 +16,8 @@ import {
   DEFAULT_LAYER_COLOR,
   ImportBuilder,
   normalizeToSchema,
+  NOTES_FIELD,
+  PHOTOS_FIELD,
   type AttrField,
   type ImportResult,
   type Layer,
@@ -36,9 +38,8 @@ export const AVENZA_NS = 'http://www.avenza.com'
  * to hold any namespaced XML; other apps ignore it. */
 export const CARMANAH_NS = 'https://carmanahwildfire.com/ns/maps/1'
 
-/** Avenza's built-in schema fields: the placemark's notes and its photos. */
-export const NOTES_FIELD = 'Description'
-export const PHOTOS_FIELD = 'pdfmaps_photos'
+// Avenza's built-in schema fields (layers.ts, with the rule for what makes a form).
+export { NOTES_FIELD, PHOTOS_FIELD }
 /** Older Avenza versions also list photo names here (";"-separated, no extension). */
 const PHOTO_NAME_FIELD = 'Photo Name'
 
@@ -694,13 +695,16 @@ export function parseKmlDocument(dom: Document, ctx: KmlContext): ImportResult {
     }
   }
 
+  // A folder with nothing in it is left out. One with attribute fields stays
+  // even with no placemarks: that is Avenza's "schema only" export, a form
+  // for the crew to fill in.
+  b.dropEmptyLayers()
+
   if (skippedOverlays) b.warnings.push(`${skippedOverlays} image overlay(s) not imported (use GeoPDF import for maps)`)
   if (skippedLinks) b.warnings.push(`${skippedLinks} network link(s) not followed`)
   if (missingIcons) b.warnings.push(`${missingIcons} icon image(s) not found in the file`)
   const result = b.result(docName)
-  if (!result.features.length && !result.layers.some((l) => l.schema.length)) {
-    throw new Error('KML contains no map features')
-  }
+  if (!result.features.length && !result.layers.length) throw new Error('KML contains no map features')
   return result
 }
 

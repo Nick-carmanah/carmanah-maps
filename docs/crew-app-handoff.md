@@ -446,7 +446,10 @@ shares, "Send this area as a map" PDFs and map originals from the library:
    (`writeFile`, then `appendFile`), so a large map original never becomes
    one huge string on the bridge.
 2. It calls `Share.share` with the file's `file://` URI. This brings up
-   AirDrop, Quick Share, Save to Files and "Open in …".
+   AirDrop, Quick Share, Save to Files and "Open in …". The `title` it
+   passes too is only the subject line (iOS sets the sheet's `subject`,
+   Android `EXTRA_SUBJECT`) and adds no item, unlike a title given to the
+   website's Web Share API, which Safari shares as a second, text item.
 3. It deletes the folder. That's at once if the share was cancelled or
    failed, and 2 minutes after a completed share, because on Android the
    receiving app may read the file after the person comes back.
