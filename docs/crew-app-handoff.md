@@ -1864,8 +1864,14 @@ none of them:
   shareChanged never calling each other without end (another deployment
   shown, or older notes on this one); with a
   stand-in that answers a `remove` of a swapped-out version as item 6
-  describes, `gone` for a refused version once its entry is cleared, and
-  the same id sent again as item 3 says.
+  describes (`gone` while a danger tree is the live version, which only
+  its own remove takes off), `gone` for a refused version once its entry
+  is cleared, a list entry naming the version it actually took the place
+  of (item 9), and the same id sent again as item 3 says; a run in which a
+  moved mark comes twice, the new version naming one never stored, never
+  held with both; a row with no note answered `gone` saying nothing was
+  taken off, letting go of nothing held, and asking the list again, at its
+  pace, so the tree's own row shows.
 - `test/crew-trees-stay.test.ts` (jsdom, §16.9 items 6 and 10): a danger
   tree given another type here and shared again stays with the crew when
   the pin's newer share is stopped (its remove answering gone, or failing)
@@ -2359,7 +2365,14 @@ page.
 
    **`remove(id)` on any version of a mark** takes off whichever version is
    live and cancels the queued ones after it; a queued newer version is
-   cancelled, never sent. So Stop is one call on the newest version: asked
+   cancelled, never sent. **But a type that stays comes off only by
+   `remove(id)` asked of that very version, by its maker**: asked of any
+   other version of the mark (an older one, or one queued) while a version
+   of a type that stays is the live one, `remove(id)` answers `gone`, takes
+   nothing off and cancels nothing queued. When a row the page holds no note
+   for (a row that is no longer the live version) is answered `gone`, the
+   page says nothing was taken off, lets go of nothing it holds, and asks
+   the list again, so that the live version's own row shows. So Stop is one call on the newest version: asked
    of a version (live, or queued and not refused), `removed` means every
    version is off and `waiting` that every one is on its way off; asked of
    an entry `waiting()` shows as refused, `removed` means only that entry is
@@ -2544,9 +2557,13 @@ page.
      exactly once; one stored while the run is going appears in it too, at
      the end; one taken off while it is going may or may not appear. A mark
      moved during a run can appear twice: the old version and, later in the
-     same run, the new one, which carries `replaces` (the id it replaced);
-     the page keeps the newer and drops the one it names, so a moved mark is
-     never missing from a whole run. An id that comes twice in one run with
+     same run, the new one, which carries `replaces`; the page keeps the
+     newer and drops the one it names, so a moved mark is never missing from
+     a whole run. A mark's entry carries in `replaces` the id of the version
+     it actually took the place of, which need not be the one the page named
+     (sent naming a version that was never stored, it takes the place of the
+     live one before that, and names that one); a version that was never
+     stored is named in no list. An id that comes twice in one run with
      different bodies (which the script doesn't do) reads danger over safe.
    - **Danger trees as a run of their own, first.** For one ask the page
      asks `list({ kinds: ["mark"], markTypes: ["danger-tree"] })` first, and

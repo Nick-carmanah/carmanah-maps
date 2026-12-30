@@ -121,6 +121,9 @@ export const ANOTHER_DEPLOYMENT = 'the crew app now names another deployment tha
 const TREE_STAYS =
   'Not stopped: a newer danger tree of this mark is with the crew (or on its way there), and stopping this could take that tree off too. If you mean to take the tree off, use that tree’s own Stop first; then this can be stopped.'
 
+/** A row with no note here whose Stop was answered gone: nothing was taken off, and the list is read again. */
+const STALE_ROW = 'Nothing was taken off: this row is no longer what the crew has. The crew’s list is read again.'
+
 /** What a newer danger tree of the same pin makes of a Stop of a note (treeHold). */
 type TreeHold = 'free' | 'held' | 'not-there'
 
@@ -2777,6 +2780,15 @@ export class CrewSession {
             message:
               'The crew app can’t find it from this deployment. It may still be shared on the one it was made on: stop it from there.',
           }
+        }
+        // A row this page holds no note for (one of the list's): `gone` says only that this id isn't the live version of its
+        // mark (one of a type that stays is live in its place, §16.9 item 6), or isn't shared at all. Nothing was taken off,
+        // and it isn't said stopped: the note made for this call goes, and the list is asked again, so that the live
+        // version's own row shows.
+        if (!rec) {
+          await this.dropRecord(id, false)
+          if (this.wantsList()) this.listSooner()
+          return { ok: false, code: 'gone', message: STALE_ROW }
         }
         // Not there: nothing is shared under this id.
         await this.confirmedStopped(id, rec)

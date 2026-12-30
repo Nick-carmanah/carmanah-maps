@@ -683,9 +683,10 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
           q.refused = { code: 'nothing-to-replace', message: 'Stand-in: nothing of this mark is shared any more.' }
           continue
         }
-        // A new version and whichever version of the mark is live: stored and taken out together.
+        // A new version and whichever version of the mark is live: stored and taken out together. Its entry names the
+        // version it actually took the place of (§16.9 item 9).
         const live = chain === undefined ? undefined : state.items.find((i) => i.kind === 'mark' && i.id !== q.id && state.chains[i.id] === chain)
-        state.items = [...state.items.filter((i) => i.id !== q.id && i !== live), q.item]
+        state.items = [...state.items.filter((i) => i.id !== q.id && i !== live), { ...q.item, ...(live ? { replaces: live.id } : {}) }]
       }
       if (q.action === 'remove') state.items = state.items.filter((i) => i.id !== q.id && !(state.chains[q.id] !== undefined && state.chains[i.id] === state.chains[q.id]))
     }
@@ -793,14 +794,14 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
       sharedAt: iso(now()),
       madeAt: it.madeAt,
       geojson: it.geojson,
-      ...(it.replaces !== undefined ? { replaces: it.replaces } : {}),
       deployment: state.crewKey,
     }
     if (chain !== undefined) state.chains = { ...state.chains, [it.id]: chain }
     if (sends()) {
-      // Stored, and whichever version of the mark was live taken out, together.
+      // Stored, and whichever version of the mark was live taken out, together. Its entry names the version it actually
+      // took the place of (§16.9 item 9), not necessarily the one named; a version never stored is named by none.
       const live = liveOf(chain)
-      state.items = [...state.items.filter((i) => i !== live), shared]
+      state.items = [...state.items.filter((i) => i !== live), { ...shared, ...(live ? { replaces: live.id } : {}) }]
       changed()
       return { id: it.id, state: 'sent' }
     }
@@ -935,6 +936,10 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
         const chain = state.chains[String(id)]
         if (chain !== undefined && !queued?.refused) {
           const live = state.items.find((i) => i.kind === 'mark' && state.chains[i.id] === chain)
+          // A type that stays comes off only by remove(id) of that very version, by its maker (§16.9 item 6): asked of any
+          // other version of the mark (an older one, or one queued) while it is live, gone; nothing taken off or cancelled.
+          if (live && live.id !== String(id) && STANDIN_STAYING.includes(typeOf(live)))
+            return refuse('gone', 'Stand-in: that isn’t the live version of the mark.')
           const ofMark = (q: Queued) => q.action === 'share' && !!q.item && !q.refused && state.chains[q.id] === chain
           const hadQueued = state.queue.some(ofMark)
           if (!live && !hadQueued) return refuse('gone', 'Stand-in: that isn’t shared.')
