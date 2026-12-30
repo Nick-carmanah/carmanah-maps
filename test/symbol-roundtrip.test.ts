@@ -69,13 +69,31 @@ function pin(i: number, layerId: string, p: Partial<UserFeature>): UserFeature {
   }
 }
 
+/** A line in a layer: what keeps a layer from being an empty one, which no file carries. */
+function line(i: number, layerId: string): UserFeature {
+  return {
+    id: `line-${i}`,
+    kind: 'line',
+    name: `Line ${i}`,
+    notes: '',
+    color: '#22c55e',
+    coordinates: [
+      [-121.4 - i * 0.001, 51.1],
+      [-121.4 - i * 0.001, 51.1005],
+    ],
+    layerId,
+    createdAt: T0 + i * 60000,
+    updatedAt: T0 + i * 60000,
+  }
+}
+
 /** The PNG the app would draw for a symbol; here, bytes that name it. */
 const pictureOf = (key: string) => fakeImage('png', `picture of ${key}`)
 
 /**
  * One pin for every symbol, a plain pin, and one layer for every symbol with
- * that symbol as its default. `icons` stands in for the phone's stored
- * pictures ('icon-…').
+ * that symbol as its default (each with a line in it: an empty layer isn't
+ * sent). `icons` stands in for the phone's stored pictures ('icon-…').
  */
 function everySymbol(icons = new Map<string, Blob>()): ExportInput {
   const pins = newLayer('Every symbol', { order: 0, style: { color: '#3b82f6' } })
@@ -83,6 +101,7 @@ function everySymbol(icons = new Map<string, Blob>()): ExportInput {
   const features = [
     ...ALL_KEYS.map((key, i) => pin(i, pins.id, { name: `Made-up ${key}`, symbol: key })),
     pin(ALL_KEYS.length, pins.id, { name: 'Plain pin', color: '#a855f7' }),
+    ...defaults.map((l, i) => line(i, l.id)),
   ]
   return {
     layers: [pins, ...defaults],
@@ -441,7 +460,8 @@ describe('older versions of the app reading these files', () => {
   })
 
   it('gives another app a pin in the right colour for every symbol pin in a plain KML', () => {
-    const marks = [...dom.getElementsByTagName('Placemark')]
+    // The pins (each default-symbol layer has a line in it as well).
+    const marks = [...dom.getElementsByTagName('Placemark')].filter((m) => m.getElementsByTagName('Point').length)
     expect(marks).toHaveLength(ALL_KEYS.length + 1)
     const styles = new Map([...dom.getElementsByTagName('Style')].map((s) => [s.getAttribute('id'), s]))
     for (const mark of marks) {

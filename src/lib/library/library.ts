@@ -157,7 +157,9 @@ export async function shareOrDownloadFile(file: File): Promise<'shared' | 'downl
   if (native) return native
   if (navigator.canShare?.({ files: [file] })) {
     try {
-      await navigator.share({ files: [file], title: file.name })
+      // The file alone: Safari makes a title a second item (a text.txt
+      // beside the map in "Save to Files"). See shareOrDownload in export.ts.
+      await navigator.share({ files: [file] })
       return 'shared'
     } catch (err) {
       const name = (err as DOMException).name
