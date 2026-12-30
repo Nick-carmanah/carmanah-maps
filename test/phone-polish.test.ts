@@ -123,6 +123,38 @@ describe('the "not saved" note on the map', () => {
       shows: false,
     },
     {
+      // The note was up; then navigating, and the fix turned weak: the panel grew a line and
+      // the banner below it moved down 18 px, the same size, over the note's words.
+      name: '320 × 568, navigating while recording, a weak fix: the banner moved down over it',
+      at: place(
+        box(0, 61, 320, 503),
+        box(8, 369, 248, 461),
+        [box(21, 374, 243, 408), box(122, 412, 193, 456), box(199, 412, 243, 456)],
+        [box(8, 69, 312, 117), box(256, 439, 312, 495), box(256, 375, 312, 431), box(256, 255, 312, 367), box(8, 125, 248, 225), box(8, 231, 248, 378)],
+      ),
+      shows: false,
+    },
+    {
+      name: '320 × 568, Go to a position open with a position typed: over its buttons',
+      at: place(
+        box(0, 61, 320, 503),
+        box(8, 369, 248, 461),
+        [box(21, 374, 243, 408), box(122, 412, 193, 456), box(199, 412, 243, 456)],
+        [box(8, 69, 312, 117), box(256, 439, 312, 495), box(256, 375, 312, 431), box(0, 0, 320, 430)],
+      ),
+      shows: false,
+    },
+    {
+      name: '360 × 640, Go to a position open with a position typed: under it, clear',
+      at: place(
+        box(0, 61, 360, 575),
+        box(8, 458, 288, 533),
+        [box(21, 463, 283, 480), box(162, 484, 233, 528), box(239, 484, 283, 528)],
+        [box(8, 69, 352, 117), box(296, 511, 352, 567), box(296, 447, 352, 503), box(0, 0, 360, 430)],
+      ),
+      shows: true,
+    },
+    {
       name: '640 × 360, recording: the banner above it, clear',
       at: place(
         box(72, 53, 640, 360),
