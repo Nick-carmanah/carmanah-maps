@@ -136,11 +136,12 @@ export class BasemapWatch {
     if (this.down) return 'blank'
     if (drawn) {
       // MapLibre also draws a tile it is loading again ('expired',
-      // 'reloading'), a failed one with nothing in it included. One that has
-      // loaded is a map (past zoom 14, the one drawn for 14 stays when the
-      // same server tile fails for 15, through Try again or its cache time
-      // running out); one whose server tile failed and never loaded isn't.
-      const real = (t: Tile & { hasLoaded?: boolean }) => !!t.hasLoaded || !this.failed.has(key(t.z, t.x, t.y))
+      // 'reloading'), a failed one with nothing in it included. Where it is
+      // known whether the tile has loaded, that alone decides: past zoom 14,
+      // the one drawn for 14 stays a map while Try again loads it again, and
+      // an empty copy is no map even once another copy of the same server
+      // tile has loaded. Else, one whose server tile failed isn't a map.
+      const real = (t: Tile & { hasLoaded?: boolean }) => t.hasLoaded ?? !this.failed.has(key(t.z, t.x, t.y))
       if (drawn.some((t) => t.z >= view.z - COARSER_LEVELS && tileInView(t, view) && real(t))) return 'drawn'
     } else {
       for (const [x, y] of view.tiles) {
