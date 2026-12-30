@@ -1,10 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { displaySymbol } from '../lib/avenza-icons'
 import { FEATURE_COLORS, type UserFeature } from '../lib/features'
 import { DEFAULT_FENCE_RADIUS_M } from '../lib/fences'
 import {
   attrValueValid,
+  fieldNameProblem,
   isAutoLayer,
+  isAvenzaPhotoField,
   layerTree,
   normalizeAttrValue,
   sheetSchema,
@@ -210,10 +212,48 @@ function FeatureEditForm({
   const photoInputRef = useRef<HTMLInputElement>(null)
 
   const layer = layers.find((l) => l.id === feature.layerId)
-  // Avenza's photo fields stay in the layer's schema but aren't shown empty.
-  const schema = sheetSchema(layer, feature)
-  const schemaNames = new Set((layer?.schema ?? []).map((f) => f.name))
+  // Avenza's photo fields stay in the layer's schema but aren't shown empty
+  // (sheetSchema). Which of them are shown is decided when the form opens on
+  // this pin in this layer, not at every key: a value typed into one by hand
+  // ("+ Add field") stays in the row it is typed in.
+  const photoFieldsShown = useMemo(
+    () => new Set(sheetSchema(layer, feature).map((f) => f.name)),
+    // Once per pin and layer, on purpose.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [feature.id, layer?.id],
+  )
+  const schema = (layer?.schema ?? []).filter((f) => !isAvenzaPhotoField(layer, f.name) || photoFieldsShown.has(f.name))
+  const listed = new Set(schema.map((f) => f.name))
   const attributes = feature.attributes ?? []
+  /** The field row being typed in: it stays where it is, whatever name it is given. */
+  const [typingIn, setTypingIn] = useState<number | null>(null)
+  /** The field's name when its name box was entered. A name typed that can't
+   * be taken is never stored: the pin keeps this one meanwhile, and it is
+   * what the box shows again when it is left. */
+  const nameAtFocus = useRef('')
+  /** A name in a field's box that the pin doesn't take, and why. */
+  const [draft, setDraft] = useState<{ i: number; text: string; problem: string } | null>(null)
+  /** Why the last name typed wasn't taken, once its box was left, and the row it was typed in. */
+  const [refused, setRefused] = useState<{ i: number; problem: string } | null>(null)
+  const nameProblem = draft?.problem ?? refused?.problem ?? null
+  /**
+   * Why field `i` can't be given `name`, or null. The name it had when its box
+   * was entered is always fine (a field keeps the name it has). Not one of
+   * Avenza's two built-ins (fieldNameProblem), and not a name another of the
+   * pin's fields has: two values under one name don't both survive a file.
+   */
+  const nameRefusal = (i: number, name: string): string | null => {
+    if (name === nameAtFocus.current) return null
+    const reserved = fieldNameProblem(name)
+    if (reserved) return reserved
+    // Compared without spaces around: a phone's keyboard adds one after a word
+    // it suggests, and a CSV's reader takes "Crew " and "Crew" as one column.
+    const trimmed = name.trim()
+    if (trimmed !== '' && attributes.some((a, j) => j !== i && a.k.trim() === trimmed)) {
+      return `This pin already has a field called “${trimmed}”. Pick another name.`
+    }
+    return null
+  }
   // The symbol the map draws: the pin's own, or the one standing in for an
   // Avenza built-in icon (the pin then still has no `symbol` of its own).
   const shownSymbol = displaySymbol(feature)
@@ -429,12 +469,36 @@ function FeatureEditForm({
               </div>
             )
           })}
-          {attributes.map((a, i) => schemaNames.has(a.k) ? null : (
-            <div className="attr-row" key={i}>
+          {attributes.map((a, i) => listed.has(a.k) && typingIn !== i ? null : (
+            <div
+              className="attr-row"
+              key={i}
+              onFocus={() => setTypingIn(i)}
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setTypingIn(null)
+              }}
+            >
               <input
-                value={a.k}
+                value={draft?.i === i ? draft.text : a.k}
                 placeholder="Field"
-                onChange={(e) => setAttr(i, { k: e.target.value })}
+                className={draft?.i === i ? 'invalid' : ''}
+                onFocus={() => {
+                  nameAtFocus.current = a.k
+                }}
+                onChange={(e) => {
+                  const text = e.target.value
+                  const problem = nameRefusal(i, text)
+                  setRefused(null)
+                  setDraft(problem ? { i, text, problem } : null)
+                  // Stored as typed while it can be taken; meanwhile the name it had.
+                  const k = problem ? nameAtFocus.current : text
+                  if (k !== a.k) setAttr(i, { k })
+                }}
+                onBlur={() => {
+                  if (draft?.i !== i) return
+                  setRefused({ i, problem: draft.problem })
+                  setDraft(null)
+                }}
               />
               <input
                 value={a.v}
@@ -442,15 +506,35 @@ function FeatureEditForm({
                 onChange={(e) => setAttr(i, { v: e.target.value })}
               />
               <button
-                onClick={() =>
+                // Safari doesn't focus a button it is tapped on: without this,
+                // the tap takes the focus out of the row, a row named like one
+                // of the layer's fields moves into it, and the tap lands on nothing.
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  // Out of the box being typed in, now that the tap has landed:
+                  // rows are kept by position, so a box left focused would show
+                  // the next field after the removal and type into that one.
+                  const focused = document.activeElement
+                  if (focused instanceof HTMLElement && e.currentTarget.closest('.attr-section')?.contains(focused)) {
+                    focused.blur()
+                  }
+                  setTypingIn(null)
+                  setDraft(null)
+                  // What was said about this row's name goes with it; another row's stays (and moves up with it).
+                  setRefused((r) => (!r || r.i === i ? null : r.i > i ? { ...r, i: r.i - 1 } : r))
                   update({ attributes: attributes.filter((_, j) => j !== i) })
-                }
+                }}
                 aria-label={`Remove the field ${a.k}`}
               >
                 ✕
               </button>
             </div>
           ))}
+          {nameProblem && (
+            <div className="settings-hint error" role="alert">
+              {nameProblem}
+            </div>
+          )}
           <button
             className="btn small"
             onClick={() => update({ attributes: [...attributes, { k: '', v: '' }] })}

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { UserFeature } from '../lib/features'
-import { layerTree, subtreeIds, type Layer } from '../lib/layers'
+import { isFormField, layerTree, subtreeIds, type Layer } from '../lib/layers'
 import { exportSelection, type ExportFormat, type ExportOptions } from '../lib/export'
 import { qrSendFormatFor } from '../lib/qr/send'
 
@@ -63,6 +63,37 @@ export default function ExportSheet({
   const goingIds = new Set(going.layers.map((l) => l.id))
   const roots = going.tree.filter(({ depth }) => depth === 0)
   const docName = roots.length === 1 ? roots[0].layer.name : 'Carmanah Maps export'
+  /**
+   * What a ticked row says when what the layer itself holds (the features it
+   * counts, and its fields) won't all be in the file the Share button makes.
+   * Its sublayers' rows speak for theirs. Send by QR is always KML or KMZ.
+   */
+  const rowNote = (layer: Layer): string | null => {
+    if (!chosen.has(layer.id)) return null
+    // Nothing in it: it stays on this phone, whatever the format.
+    if (!goingIds.has(layer.id)) return 'empty, not sent'
+    const own = going.features.filter((f) => f.layerId === layer.id)
+    const fields = layer.schema.some((f) => isFormField(f.name))
+    // Nothing of its own: a parent, in the file only through what its sublayers put there.
+    const within = subtreeIds(going.layers, layer.id)
+    const below = going.features.filter((f) => within.has(f.layerId))
+    if (format === 'csv') {
+      // Placemarks only, and a layer's fields are columns only with its own placemarks.
+      const pins = own.filter((f) => f.kind === 'pin').length
+      if (!pins && (own.length || fields)) return 'not in a CSV'
+      if (pins < own.length) return 'lines and areas not in a CSV'
+      if (!own.length && !below.some((f) => f.kind === 'pin')) return 'not in a CSV'
+    }
+    if (format === 'gpx') {
+      // Every feature, but no fields: not the layer's, not a pin's own, not Avenza's.
+      const values = own.some((f) => (f.attributes ?? []).some((a) => a.k.trim() !== '' && a.v !== ''))
+      if (fields || values) return own.length ? 'fields not in a GPX' : 'not in a GPX'
+      if (!below.length) return 'not in a GPX'
+    }
+    // Only forms (fields, no features yet) ticked: a KML or KMZ has no feature to take them with.
+    if ((format === 'kml' || format === 'kmz') && !going.features.length) return 'sent only along with features'
+    return null
+  }
 
   return (
     <div className="feature-sheet export-sheet">
@@ -88,8 +119,7 @@ export default function ExportSheet({
               <input type="checkbox" checked={chosen.has(layer.id)} onChange={() => toggle(layer.id)} />
               {layer.name}
               <span className="meta"> · {features.filter((f) => f.layerId === layer.id).length}</span>
-              {/* Ticked, but nothing in it: it stays on this phone. */}
-              {chosen.has(layer.id) && !goingIds.has(layer.id) && <span className="meta"> · empty, not sent</span>}
+              {rowNote(layer) && <span className="meta"> · {rowNote(layer)}</span>}
             </label>
           ))}
         </div>
