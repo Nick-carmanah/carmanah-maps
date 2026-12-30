@@ -117,6 +117,7 @@ let watchLocate: typeof import('../src/map/locate').watchLocate
 let keepMapFilled: typeof import('../src/map/map-size').keepMapFilled
 let stopFollowing: typeof import('../src/map/locate').stopFollowing
 let followAgain: typeof import('../src/map/locate').followAgain
+let tapLocate: typeof import('../src/map/locate').tapLocate
 
 beforeAll(async () => {
   // MapLibre reads the clock when it loads: the test's clock from the start.
@@ -125,7 +126,7 @@ beforeAll(async () => {
     return type.startsWith('webgl') ? fakeGl(this) : null
   } as never
   maplibregl = (await import('maplibre-gl')).default
-  ;({ watchLocate, stopFollowing, followAgain } = await import('../src/map/locate'))
+  ;({ watchLocate, stopFollowing, followAgain, tapLocate } = await import('../src/map/locate'))
   ;({ keepMapFilled } = await import('../src/map/map-size'))
 })
 
@@ -336,21 +337,21 @@ describe('Locate following, one fix a second', () => {
   })
 })
 
-describe('Locate, moved by hand', () => {
-  /** A drag with the mouse across the middle of the map. */
-  async function drag(map: MlMap, dx: number) {
-    const canvas = map.getCanvas()
-    const at = (type: string, x: number, target: EventTarget) =>
-      target.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, buttons: type === 'mouseup' ? 0 : 1, clientX: x, clientY: 300 }))
-    at('mousedown', 200, canvas)
-    for (let i = 1; i <= 5; i++) {
-      at('mousemove', 200 + (dx * i) / 5, document)
-      await vi.advanceTimersByTimeAsync(20)
-    }
-    at('mouseup', 200 + dx, document)
-    await vi.advanceTimersByTimeAsync(SECOND)
+/** A drag with the mouse across the middle of the map. */
+async function drag(map: MlMap, dx: number) {
+  const canvas = map.getCanvas()
+  const at = (type: string, x: number, target: EventTarget) =>
+    target.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, buttons: type === 'mouseup' ? 0 : 1, clientX: x, clientY: 300 }))
+  at('mousedown', 200, canvas)
+  for (let i = 1; i <= 5; i++) {
+    at('mousemove', 200 + (dx * i) / 5, document)
+    await vi.advanceTimersByTimeAsync(20)
   }
+  at('mouseup', 200 + dx, document)
+  await vi.advanceTimersByTimeAsync(SECOND)
+}
 
+describe('Locate, moved by hand', () => {
   it('a pan by hand stops the following; a tap brings the map back to you at 15', async () => {
     const t = await setup()
     await t.locate()
@@ -527,7 +528,8 @@ describe('Showing something the person asked for', () => {
     expect(stopFollowing(t.map)).toBe(true)
     goTo(t.map)
     await t.wait(SECOND)
-    expect(t.state()).toBe('lost-away')
+    // Still "Finding" (not "No fix"): the GPS hasn't failed, it hasn't answered yet.
+    expect(t.state()).toBe('waiting-away')
     const shown = t.centre()
     t.fix(START)
     await t.wait(SECOND)
@@ -539,6 +541,34 @@ describe('Showing something the person asked for', () => {
     expect(t.state()).toBe('following')
     expect(t.off(START)).toBeLessThan(0.5)
     expect(t.map.getZoom()).toBeCloseTo(15, 6)
+  })
+
+  it('still finding you after a show: one tap (tapLocate) follows again, and the first fix brings the map to you', async () => {
+    const t = await setup()
+    t.control.trigger()
+    await t.wait(100)
+    stopFollowing(t.map)
+    goTo(t.map)
+    await t.wait(SECOND)
+    expect(t.state()).toBe('waiting-away')
+    tapLocate(t.map)
+    expect(t.state()).toBe('waiting')
+    expect(t.control._watchState).toBe('WAITING_ACTIVE')
+    t.fix(START)
+    await t.wait(6 * SECOND)
+    expect(t.state()).toBe('following')
+    expect(t.off(START)).toBeLessThan(0.5)
+  })
+
+  it('a tap anywhere else is MapLibre’s own: with the GPS lost after a show, it stops looking', async () => {
+    const t = await setup()
+    await t.locate()
+    t.lose()
+    await t.wait(100)
+    stopFollowing(t.map)
+    expect(t.state()).toBe('lost-away')
+    tapLocate(t.map)
+    expect(t.state()).toBe('off')
   })
 
   it('still finding you, then the wait runs out after the show: still no fix and away; a fix only moves the dot', async () => {
@@ -622,6 +652,65 @@ describe('A preview closed without going', () => {
     t.fix(next)
     await t.wait(SECOND)
     expect(t.off(next)).toBeLessThan(0.5)
+  })
+
+  for (const zoom of [17, 10]) {
+    it(`following at zoom ${zoom}: closed, the view and zoom as they were, no flight; the next fix moves the map, the zoom stays`, async () => {
+      const t = await setup()
+      await t.locate()
+      t.map.zoomTo(zoom, { duration: 0 })
+      await t.wait(SECOND)
+      const before = t.centre()
+      expect(await previewAndClose(t)).toBe(true)
+      expect(t.state()).toBe('following')
+      await t.wait(3 * SECOND)
+      // Not MapLibre's flight to the last fix (at most 15): the map is where it was.
+      expect(t.map.getZoom()).toBeCloseTo(zoom, 6)
+      expect(t.centre().distanceTo(before)).toBeLessThan(0.5)
+      const next = { lng: START.lng, lat: START.lat + north(40) }
+      t.fix(next)
+      await t.wait(SECOND)
+      expect(t.off(next)).toBeLessThan(0.5)
+      expect(t.map.getZoom()).toBeCloseTo(zoom, 6)
+    })
+  }
+
+  it('following at zoom 17, the GPS lost, a preview closed: the next fix brings the map to you at 17', async () => {
+    const t = await setup()
+    await t.locate()
+    t.map.zoomTo(17, { duration: 0 })
+    await t.wait(SECOND)
+    t.lose()
+    await t.wait(100)
+    expect(await previewAndClose(t)).toBe(true)
+    expect(t.state()).toBe('lost')
+    const next = { lng: START.lng, lat: START.lat + north(40) }
+    t.fix(next)
+    await t.wait(6 * SECOND)
+    expect(t.state()).toBe('following')
+    expect(t.off(next)).toBeLessThan(0.5)
+    expect(t.map.getZoom()).toBeCloseTo(17, 6)
+  })
+
+  it('a tap on Locate, then a drag, while the sheet is open: closed, it doesn’t follow again (the last act was the person’s)', async () => {
+    const t = await setup()
+    await t.locate()
+    const before = { center: t.map.getCenter(), zoom: t.map.getZoom() }
+    expect(stopFollowing(t.map)).toBe(true)
+    preview(t.map)
+    await t.wait(SECOND)
+    t.control.trigger() // Locate: following again
+    await t.wait(6 * SECOND)
+    expect(t.state()).toBe('following')
+    await drag(t.map, 120) // and away again, by hand
+    expect(t.state()).toBe('showing')
+    t.map.jumpTo(before)
+    followAgain(t.map) // what MapView's closeSearch calls, the first preview having stopped following
+    expect(t.state()).toBe('showing')
+    const there = t.centre()
+    t.fix({ lng: START.lng, lat: START.lat + north(30) })
+    await t.wait(SECOND)
+    expect(t.centre()).toEqual(there)
   })
 
   it('Locate off before: still off', async () => {

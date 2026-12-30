@@ -60,7 +60,7 @@ import { Crosshair, SearchIcon } from '../components/icons'
 import { useBackLayer } from '../hooks/useBackLayer'
 import { searchPlaces } from '../lib/place-search'
 import { fixFromPosition, noteFix, retryPosition } from '../lib/position'
-import { followAgain, LOCATION_HELP_LAYER, locateCanTurnOn, stopFollowing, watchLocate, type LocateState } from './locate'
+import { followAgain, LOCATION_HELP_LAYER, locateCanTurnOn, stopFollowing, tapLocate, watchLocate, type LocateState } from './locate'
 import { keepMapFilled } from './map-size'
 import { formatMB } from '../lib/packs/format'
 
@@ -85,6 +85,8 @@ interface MapViewProps {
     bounds?: LngLatBoundsLike | null
     maxZoom?: number
     instant?: boolean
+    /** A fit the app makes by itself (a map reopened at launch): Locate goes on as it was. */
+    keepFollowing?: boolean
   } | null
   measureMode: boolean
   onExitMeasure: () => void
@@ -363,7 +365,10 @@ export default function MapView({
     if (before.following) followAgain(map)
   }
 
-  const onLocate = () => geolocateRef.current?.trigger()
+  const onLocate = () => {
+    const map = mapRef.current
+    if (map) tapLocate(map)
+  }
 
   // The tool bar's Mark needs to know whether location is on, and can turn it on.
   const onLocateStateRef = useRef(onLocateState)
@@ -656,7 +661,7 @@ export default function MapView({
           ? boundsOf(featuresToGeoJSON([feature]))
           : null)
     if (bounds) {
-      stopFollowing(map)
+      if (!focusRequest.keepFollowing) stopFollowing(map)
       map.fitBounds(bounds, {
         padding: focusRequest.instant ? 24 : 60,
         maxZoom: focusRequest.maxZoom ?? 14,

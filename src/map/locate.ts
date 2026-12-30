@@ -9,6 +9,8 @@ export type LocateState =
   | 'off'
   /** On, no position yet. */
   | 'waiting'
+  /** The same after the map was moved to show something: the first fix only shows the dot. A tap follows. */
+  | 'waiting-away'
   /** The map follows the dot. */
   | 'following'
   /** The dot shows, but the map was moved away. */
@@ -53,7 +55,7 @@ export function nextLocateState(state: LocateState, event: LocateEvent): LocateS
       return 'following'
     case 'fix':
       if (state === 'off' || state === 'showing') return state
-      return state === 'lost-away' ? 'showing' : 'following'
+      return state === 'lost-away' || state === 'waiting-away' ? 'showing' : 'following'
     case 'moved-away':
       return 'showing'
     case 'end':
@@ -62,12 +64,14 @@ export function nextLocateState(state: LocateState, event: LocateEvent): LocateS
       return 'blocked'
     case 'no-fix':
       if (state === 'off' || state === 'blocked') return state
-      return state === 'showing' || state === 'lost-away' ? 'lost-away' : 'lost'
+      return state === 'showing' || state === 'lost-away' || state === 'waiting-away' ? 'lost-away' : 'lost'
     case 'shown':
-      if (state === 'following') return 'showing'
       // No fix, and the map moved away from where one would be: the next one only moves the dot.
-      return state === 'waiting' || state === 'lost' ? 'lost-away' : state
+      if (state === 'following') return 'showing'
+      if (state === 'waiting') return 'waiting-away'
+      return state === 'lost' ? 'lost-away' : state
     case 'refollow':
+      if (state === 'waiting-away') return 'waiting'
       return state === 'lost-away' ? 'lost' : state
   }
 }
@@ -97,7 +101,22 @@ const CLOSER = 0.01
  * alone: the next fix catches up. Course-up turns the map apart from this
  * (compass-control.ts).
  */
-function followWithoutZooming(control: GeolocateControl, map: MlMap): () => void {
+/** Where following was, to take it up again as it was (followAgain). */
+interface FollowPoint {
+  starting: boolean
+  zoomYours: boolean
+}
+
+interface Following {
+  /** The next fix that brings the map to you flies there, as a tap's does. */
+  restart(): void
+  /** Where following is now. */
+  point(): FollowPoint
+  /** Take following up again from there: no flight, the zoom as it was. */
+  resume(at: FollowPoint): void
+}
+
+function followWithoutZooming(control: GeolocateControl, map: MlMap): Following {
   const flyTo = control._updateCamera
   /** Following is starting (Locate was tapped): its first move is MapLibre's flight to you. */
   let starting = true
@@ -140,28 +159,40 @@ function followWithoutZooming(control: GeolocateControl, map: MlMap): () => void
     // Marked as the control's own move, so it keeps following.
     map.jumpTo({ center: [position.coords.longitude, position.coords.latitude], ...zoom }, { geolocateSource: true })
   }
-  return stopped
+  return {
+    restart: stopped,
+    point: () => ({ starting, zoomYours }),
+    resume: (at) => {
+      starting = at.starting
+      zoomYours = at.zoomYours
+    },
+  }
 }
 
 /** Each map's Locate control and what watchLocate keeps of it, for stopFollowing and followAgain. */
 interface Follow {
   control: GeolocateControl
-  /** The next fix, when it brings the map to you, flies there as a tap's does. */
-  restart: () => void
+  following: Following
   /** Tell the Locate button (nextLocateState). */
   tell: (event: LocateEvent) => void
-  /** stopFollowing moved it to BACKGROUND_ERROR from here, and nothing has happened since. */
+  /** stopFollowing moved it to BACKGROUND_ERROR from here, and no fix or timeout has come since. */
   awayFrom: 'WAITING_ACTIVE' | 'ACTIVE_ERROR' | null
+  /**
+   * Where following was when stopFollowing stopped it, until the person
+   * changes it themselves (a tap on Locate, a drag, location refused):
+   * followAgain takes it up from here, or does nothing.
+   */
+  stoppedAt: FollowPoint | null
 }
 const follows = new WeakMap<MlMap, Follow>()
 
 /**
  * Stop following, as moving the map by hand does: the dot keeps showing
- * where you are, the button says the map was moved away, and one tap on it
- * follows again. Call it just before the app moves the map to show
- * something the person asked for (an import, a position, a saved area, a
- * feature or map chosen from a list). True if it was following (or about to:
- * Locate on with no fix yet, or none now) and now isn't.
+ * where you are, and the button says the map was moved away. Call it just
+ * before the app moves the map to show something the person asked for (an
+ * import, a position, a saved area, a feature or map chosen from a list),
+ * not for a move the app makes by itself. True if it was following (or
+ * about to: Locate on with no fix yet, or none now) and now isn't.
  *
  * MapLibre keeps following through any move that zooms (a pinch must not
  * stop it), and fitBounds always zooms, so on its own the next fix pulled
@@ -170,14 +201,20 @@ const follows = new WeakMap<MlMap, Follow>()
  * while zooming". With no fix (still finding you, or the GPS lost: MapLibre
  * would bring the map to the next one), it is MapLibre's own state for "moved
  * away, no fix" (BACKGROUND_ERROR), told to the button as such: the "moved
- * away" events would say there is a fix. Nothing else changes: a track
- * records from its own watch.
+ * away" events would say there is a fix.
+ *
+ * After it, one tap on Locate (tapLocate): with a fix, the map comes to you
+ * and follows; still finding you, the first fix will bring it (and the
+ * button says "Finding" throughout); with the GPS lost, a tap stops looking,
+ * as "No fix" always has. Nothing else changes: a track records from its own
+ * watch.
  */
 export function stopFollowing(map: MlMap): boolean {
   const follow = follows.get(map)
   if (!follow) return false
   const { control } = follow
   const button = control._geolocateButton
+  const at = follow.following.point()
   switch (control._watchState) {
     case 'ACTIVE_LOCK':
       control._watchState = 'BACKGROUND'
@@ -185,6 +222,7 @@ export function stopFollowing(map: MlMap): boolean {
       button?.classList.remove('maplibregl-ctrl-geolocate-active')
       control.fire('trackuserlocationend')
       control.fire('userlocationlostfocus')
+      follow.stoppedAt = at
       return true
     case 'WAITING_ACTIVE':
     case 'ACTIVE_ERROR':
@@ -192,7 +230,8 @@ export function stopFollowing(map: MlMap): boolean {
       control._watchState = 'BACKGROUND_ERROR'
       button?.classList.remove('maplibregl-ctrl-geolocate-active', 'maplibregl-ctrl-geolocate-active-error')
       button?.classList.add('maplibregl-ctrl-geolocate-background-error', 'maplibregl-ctrl-geolocate-waiting')
-      follow.restart()
+      follow.following.restart()
+      follow.stoppedAt = at
       follow.tell('shown')
       return true
     default:
@@ -200,19 +239,19 @@ export function stopFollowing(map: MlMap): boolean {
   }
 }
 
-/**
- * Follow again after stopFollowing, when what was shown is put away unused
- * (a position previewed in Go to, the sheet closed without going). With a
- * fix, MapLibre's own step for a tap on Locate: to you, following. With none
- * yet, back to waiting for one, so the next fix brings the map to you.
- */
-export function followAgain(map: MlMap): void {
-  const follow = follows.get(map)
-  if (!follow) return
+/** Following again, from where `at` says it was. */
+function resume(follow: Follow, at: FollowPoint): void {
   const { control } = follow
   const button = control._geolocateButton
   if (control._watchState === 'BACKGROUND') {
-    control.trigger()
+    // MapLibre's own step for a tap here, but for its flight to the last
+    // fix: the map stays as it is, and the next fix moves it, as following does.
+    control._watchState = 'ACTIVE_LOCK'
+    button?.classList.remove('maplibregl-ctrl-geolocate-background')
+    button?.classList.add('maplibregl-ctrl-geolocate-active')
+    follow.following.resume(at)
+    control.fire('trackuserlocationstart')
+    control.fire('userlocationfocus')
   } else if (control._watchState === 'BACKGROUND_ERROR') {
     // As it was, or (the GPS lost meanwhile) following with no fix.
     const to = follow.awayFrom ?? 'ACTIVE_ERROR'
@@ -220,7 +259,40 @@ export function followAgain(map: MlMap): void {
     control._watchState = to
     button?.classList.remove('maplibregl-ctrl-geolocate-background-error')
     button?.classList.add(to === 'WAITING_ACTIVE' ? 'maplibregl-ctrl-geolocate-active' : 'maplibregl-ctrl-geolocate-active-error')
-    follow.tell(to === 'WAITING_ACTIVE' ? 'start' : 'refollow')
+    follow.following.resume(at)
+    follow.tell('refollow')
+  }
+}
+
+/**
+ * Follow again after stopFollowing, when what was shown is put away unused
+ * (a position previewed in Go to, the sheet closed without going): from the
+ * view the map is put back to, at its zoom, with no flight; the next fix
+ * moves it, as following does. With no fix yet, back to waiting for one.
+ * Nothing if the person has changed it since (a tap on Locate, a drag).
+ */
+export function followAgain(map: MlMap): void {
+  const follow = follows.get(map)
+  const at = follow?.stoppedAt
+  if (!follow || !at) return
+  follow.stoppedAt = null
+  resume(follow, at)
+}
+
+/**
+ * A tap on the Locate button. Still finding you after a show, it follows
+ * again (the first fix brings the map to you), where MapLibre's tap would
+ * stop looking; everywhere else, MapLibre's own tap.
+ */
+export function tapLocate(map: MlMap): void {
+  const follow = follows.get(map)
+  if (!follow) return
+  if (follow.control._watchState === 'BACKGROUND_ERROR' && follow.awayFrom === 'WAITING_ACTIVE') {
+    const at = follow.stoppedAt ?? { starting: true, zoomYours: false }
+    follow.stoppedAt = null
+    resume(follow, at)
+  } else {
+    follow.control.trigger()
   }
 }
 
@@ -258,14 +330,29 @@ export function watchLocate(
     on(e.code === 1 ? 'denied' : 'no-fix')()
     onError(e.code ?? 2)
   })
-  const follow: Follow = { control, restart: followWithoutZooming(control, map), tell: (event) => on(event)(), awayFrom: null }
-  // A fix, or Locate off: what stopFollowing did is over. A wait run out: no longer just waiting.
+  const follow: Follow = {
+    control,
+    following: followWithoutZooming(control, map),
+    tell: (event) => on(event)(),
+    awayFrom: null,
+    stoppedAt: null,
+  }
+  // A fix: no longer without one. A wait run out: no longer just waiting.
   control.on('geolocate', () => (follow.awayFrom = null))
-  control.on('trackuserlocationend', () => (follow.awayFrom = null))
   control.on('error', (e: { code?: number }) => {
-    if (e.code === 1) follow.awayFrom = null
-    else if (follow.awayFrom === 'WAITING_ACTIVE') follow.awayFrom = 'ACTIVE_ERROR'
+    if (e.code === 1) {
+      follow.awayFrom = null
+      follow.stoppedAt = null
+    } else if (follow.awayFrom === 'WAITING_ACTIVE') follow.awayFrom = 'ACTIVE_ERROR'
   })
+  // The person's own change (a tap, off, a drag): what stopFollowing did is over.
+  // (stopFollowing sets stoppedAt after its own "end".)
+  const personal = () => {
+    follow.awayFrom = null
+    follow.stoppedAt = null
+  }
+  control.on('trackuserlocationstart', personal)
+  control.on('trackuserlocationend', personal)
   follows.set(map, follow)
   control.onAdd(map)
 }

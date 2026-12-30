@@ -306,11 +306,12 @@ export default function App() {
     bounds?: LngLatBoundsLike | null
     maxZoom?: number
     instant?: boolean
+    keepFollowing?: boolean
   } | null>(null)
   // My Maps → pick a map → view only that map (Avenza's model).
   const fitMap = useCallback(
-    (bounds: LngLatBoundsLike, maxZoom: number) =>
-      setFocusRequest({ id: '', nonce: Date.now(), bounds, maxZoom, instant: true }),
+    (bounds: LngLatBoundsLike, maxZoom: number, asked = true) =>
+      setFocusRequest({ id: '', nonce: Date.now(), bounds, maxZoom, instant: true, keepFollowing: !asked }),
     [],
   )
   const viewer = useMapViewer(maps, fitMap, (m, e) => showToastRef.current(m, e))
