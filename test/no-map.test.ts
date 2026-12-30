@@ -149,6 +149,18 @@ describe('what the map says', () => {
     expect(n.kind === 'no-map' && Math.round(n.nearest!.metres / 1000)).toBe(104)
   })
 
+  it('the saved map still opening (the phone slow to read it): said as that, never "No map saved here" nor advice to save it; nothing once the map is drawn', () => {
+    for (const cover of ['blank', 'loading'] as const) {
+      const n = mapNotice(input({ cover, center: INSIDE, opening: true }))!
+      expect(n.kind).toBe('opening')
+      expect(n.title).toBe('The saved map is still opening')
+      expect(n.text).toBe('The phone is slow to read its saved maps. The map will show here as soon as they open.')
+    }
+    expect(mapNotice(input({ cover: 'drawn', opening: true }))).toBeNull()
+    expect(mapNotice(input({ basemap: 'satellite', opening: true }))).toBeNull()
+    expect(mapNotice(input({ importedCovers: true, opening: true }))).toBeNull()
+  })
+
   it('one weak bar that never answers says so', () => {
     expect(mapNotice(input({ why: 'no-answer' }))!.text).toBe('The signal is too weak to load the map. Save an area when you have signal.')
   })
@@ -280,6 +292,16 @@ describe('on the map', () => {
     act(() => root.render(createElement(NoMapCard, { notice: mapNotice(input({ center: INSIDE, zoom: 5 }))!, ...h, short: true })))
     expect(host.querySelector('.map-notice-text')!.textContent).toBe('Zoom in for the map.')
     expect([...host.querySelectorAll('.map-notice button')].map((b) => b.textContent)).toEqual(['Zoom in', 'Offline maps'])
+  })
+
+  it('the saved map still opening: the title and Offline maps, no Try again (it shows when it opens), and one line under the track banner', () => {
+    const h = { onShowArea: vi.fn(), onZoomIn: vi.fn(), onOffline: vi.fn(), onRetry: vi.fn() }
+    const notice = mapNotice(input({ center: INSIDE, opening: true }))!
+    act(() => root.render(createElement(NoMapCard, { notice, ...h })))
+    expect(host.querySelector('[role=status]')!.textContent).toContain('The saved map is still opening.')
+    expect([...host.querySelectorAll('.map-notice button')].map((b) => b.textContent)).toEqual(['Offline maps'])
+    act(() => root.render(createElement(NoMapCard, { notice, ...h, short: true })))
+    expect(host.querySelector('.map-notice-text')!.textContent).toBe('Saved map still opening.')
   })
 
   it('the quiet line: Save it opens Offline maps, ✕ puts it away', () => {

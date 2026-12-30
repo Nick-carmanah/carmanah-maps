@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { heardFromLately, netFailure, type NetFailure } from '../lib/net'
+import { heardFromLately, lastResumed, netFailure, type NetFailure } from '../lib/net'
 import { BasemapWatch, movedEnough, tileAt, tileInView, viewTiles, type MapCover, type Tile } from '../lib/no-map'
-import { TILEJSON_URL } from '../lib/packs/protocol'
+import { savedReads, TILEJSON_URL } from '../lib/packs/protocol'
 import { prefetchTile } from '../lib/tile-prefetch'
 
 /**
@@ -68,6 +68,13 @@ export interface BasemapStatus {
   retry: () => void
   /** A try is under way (until something answers, or ~12 s). */
   retrying: boolean
+  /**
+   * A read of the streets map from the saved areas on the phone has been
+   * under way 10 s or more with the app in front: the saved map is still
+   * opening. It is never failed for taking long (src/lib/packs/protocol.ts,
+   * SavedReads): it is drawn when it comes, and this goes.
+   */
+  opening: boolean
 }
 
 const BASEMAP = 'openmaptiles'
@@ -94,6 +101,8 @@ const RETRY_ROUNDS = 5
  * that never ends would otherwise keep "No map" from ever being said.
  */
 const STUCK_MS = 20_000
+/** A saved-area read under way this long, with the app in front, has the map say the saved map is still opening. */
+const OPENING_NOTE_MS = 10_000
 
 type TileEvent = { sourceId?: string; sourceDataType?: string; tile?: { tileID?: { canonical?: Tile } }; error?: unknown }
 /** A tile as MapLibre holds it: its state, the server's tile (`canonical`), and the zoom it is drawn for (`overscaledZ`). */
@@ -291,6 +300,7 @@ export function useBasemapStatus(): BasemapStatus {
   const [down, setDown] = useState(false)
   const [why, setWhy] = useState<NetFailure | null>(null)
   const [retrying, setRetrying] = useState(false)
+  const [opening, setOpening] = useState(false)
   const retryRef = useRef<() => void>(() => {})
 
   const attach = useCallback((map: StatusMap) => {
@@ -693,6 +703,24 @@ export function useBasemapStatus(): BasemapStatus {
     map.on('error', onError)
     map.on('sourcedata', onData)
     map.on('idle', onIdle)
+    // Saved-area reads: "still opening" once one has been under way 10 s with
+    // the app in front (time put away doesn't count: coming back to the front
+    // starts the 10 s again). Looked at afresh each time, so a read that has
+    // ended counts as ended, however late a timer runs.
+    let openingTimer: ReturnType<typeof setTimeout> | undefined
+    const lookAtReads = () => {
+      clearTimeout(openingTimer)
+      timers.delete(openingTimer!)
+      const oldest = savedReads.oldest()
+      if (oldest === null) return setOpening(false)
+      const left = Math.max(oldest, lastResumed()) + OPENING_NOTE_MS - performance.now()
+      if (left <= 0) return setOpening(true)
+      setOpening(false)
+      openingTimer = later(lookAtReads, left)
+    }
+    const stopHearingReads = savedReads.subscribe(lookAtReads)
+    lookAtReads()
+
     map.on('moveend', onMoveEnd)
     map.on('styledata', onStyleData)
     window.addEventListener('online', onOnline)
@@ -702,6 +730,7 @@ export function useBasemapStatus(): BasemapStatus {
       map.off('sourcedata', onData)
       map.off('idle', onIdle)
       map.off('moveend', onMoveEnd)
+      stopHearingReads()
       map.off('styledata', onStyleData)
       map.off('render', onRender)
       window.removeEventListener('online', onOnline)
@@ -718,7 +747,7 @@ export function useBasemapStatus(): BasemapStatus {
     if (!retrying) retryRef.current()
   }, [retrying])
 
-  return { attach, cover, look, online, why: online ? why : 'offline', down, retry, retrying }
+  return { attach, cover, look, online, why: online ? why : 'offline', down, retry, retrying, opening }
 }
 
 /**

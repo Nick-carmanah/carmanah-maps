@@ -125,6 +125,11 @@ export function noteResumed(): void {
   resumedAt = clock()
 }
 
+/** When the app last came back to the front (`performance.now()`), or -Infinity. */
+export function lastResumed(): number {
+  return resumedAt
+}
+
 /** When each outside server last sent anything over the network, to any request (clock()). */
 const heardFrom = new Map<string, number>()
 

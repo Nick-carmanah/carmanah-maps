@@ -50,13 +50,19 @@
 
 /* ---- Fields ---- */
 
-/* A field with no style of its own (the search box of a list) gets the same
-   outline as the rest. :where() so any rule of the field's own still wins. */
-:where(:root[data-theme='sunlight'])
-  :where(input:not([type='checkbox'], [type='radio'], [type='range'], [type='file']), select, textarea) {
-  border: var(--line-w) solid var(--line);
-  background-color: var(--bg-control);
-  color: var(--text);
+/* A field with no style of its own gets the same outline as the rest.
+   :where() so any rule of the field's own still wins; it can't be written
+   out, since written out it would outrank those rules. Chrome before 88
+   can't read :where(), so it is kept for those that can: the floor (Chrome
+   87) skips this rule on purpose and nothing else with it. Every field the
+   app has today has a rule of its own, so none relies on this one. */
+@supports selector(:where(a)) {
+  :where(:root[data-theme='sunlight'])
+    :where(input:not([type='checkbox'], [type='radio'], [type='range'], [type='file']), select, textarea) {
+    border: var(--line-w) solid var(--line);
+    background-color: var(--bg-control);
+    color: var(--text);
+  }
 }
 
 :root[data-theme='sunlight'] ::placeholder {
@@ -65,37 +71,50 @@
 }
 
 /* The field being typed in. */
-:root[data-theme='sunlight']
-  :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='file']), textarea):focus {
+:root[data-theme='sunlight'] input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):focus,
+:root[data-theme='sunlight'] textarea:focus {
   outline: 3px solid var(--focus-glow);
   outline-offset: 0;
 }
 
 /* A button reached with a keyboard. Alone in its rule: iPhones before 15.4
    don't know :focus-visible and skip the whole rule. */
-:root[data-theme='sunlight'] :is(button, a, summary, select, input, [tabindex]):focus-visible {
+:root[data-theme='sunlight'] button:focus-visible,
+:root[data-theme='sunlight'] a:focus-visible,
+:root[data-theme='sunlight'] summary:focus-visible,
+:root[data-theme='sunlight'] select:focus-visible,
+:root[data-theme='sunlight'] input:focus-visible,
+:root[data-theme='sunlight'] [tabindex]:focus-visible {
   outline: 3px solid var(--focus-glow);
   outline-offset: 2px;
 }
 
 /* The phone's own tick boxes: their edge is pale grey on some phones. */
-:root[data-theme='sunlight'] :is(.feature-sheet, .offline-sheet, .my-maps, .qr-send) input[type='checkbox'] {
+:root[data-theme='sunlight'] .feature-sheet input[type='checkbox'],
+:root[data-theme='sunlight'] .offline-sheet input[type='checkbox'],
+:root[data-theme='sunlight'] .my-maps input[type='checkbox'],
+:root[data-theme='sunlight'] .qr-send input[type='checkbox'] {
   outline: 2px solid var(--line);
   outline-offset: -2px;
 }
 
-:root[data-theme='sunlight'] :is(.feature-sheet, .offline-sheet, .my-maps, .qr-send) input[type='checkbox']:focus-visible {
+:root[data-theme='sunlight'] .feature-sheet input[type='checkbox']:focus-visible,
+:root[data-theme='sunlight'] .offline-sheet input[type='checkbox']:focus-visible,
+:root[data-theme='sunlight'] .my-maps input[type='checkbox']:focus-visible,
+:root[data-theme='sunlight'] .qr-send input[type='checkbox']:focus-visible {
   outline: 3px solid var(--focus-glow);
   outline-offset: 2px;
 }
 
 /* Wrong or missing: a frame twice as thick, as well as red. */
-:root[data-theme='sunlight'] :is(input[aria-invalid='true'], .attr-row input.invalid) {
+:root[data-theme='sunlight'] input[aria-invalid='true'],
+:root[data-theme='sunlight'] .attr-row input.invalid {
   box-shadow: inset 0 0 0 2px var(--invalid-line);
 }
 
 /* ---- Can't be tapped now: dashed, and grey that still reads ---- */
-:root[data-theme='sunlight'] :is(.btn, .tool-row):disabled,
+:root[data-theme='sunlight'] .btn:disabled,
+:root[data-theme='sunlight'] .tool-row:disabled,
 :root[data-theme='sunlight'] .btn.primary:disabled {
   opacity: 1;
   background: var(--bg-control);
@@ -123,7 +142,8 @@
   opacity: 1;
 }
 
-:root[data-theme='sunlight'] .layer-panel .layer-row.dimmed :is(.name, .meta) {
+:root[data-theme='sunlight'] .layer-panel .layer-row.dimmed .name,
+:root[data-theme='sunlight'] .layer-panel .layer-row.dimmed .meta {
   color: var(--text-disabled);
   font-style: italic;
 }
@@ -188,11 +208,13 @@
    the button it sits on: white on white here, so each gets an edge (its
    border is there in Dark too, see-through), and the one picked is yellow
    with the frame twice as thick. */
-:root[data-theme='sunlight'] :is(.symbol-quick-btn, .symbol-tile) {
+:root[data-theme='sunlight'] .symbol-quick-btn,
+:root[data-theme='sunlight'] .symbol-tile {
   border-color: var(--line);
 }
 
-:root[data-theme='sunlight'] :is(.symbol-quick-btn, .symbol-tile).selected {
+:root[data-theme='sunlight'] .symbol-quick-btn.selected,
+:root[data-theme='sunlight'] .symbol-tile.selected {
   border-color: var(--selected-line);
   box-shadow: inset 0 0 0 2px var(--selected-line);
 }
@@ -245,7 +267,9 @@
 /* Showing where you are, finding you, saving a map: a yellow band with a
    second line around it. In Dark these turn yellow; yellow on white is too
    faint to carry it. */
-:root[data-theme='sunlight'] .map-btn:is([data-state='showing'], [data-state='waiting'], [data-state='busy']) {
+:root[data-theme='sunlight'] .map-btn[data-state='showing'],
+:root[data-theme='sunlight'] .map-btn[data-state='waiting'],
+:root[data-theme='sunlight'] .map-btn[data-state='busy'] {
   box-shadow:
     0 0 0 3px var(--chrome-on-bg),
     0 0 0 5px var(--chrome-line),
@@ -261,7 +285,8 @@
 
 /* Location off, or no fix: white on the red, and a white line around the
    black edge, so the button has an edge over dark satellite too. */
-:root[data-theme='sunlight'] .map-btn:is([data-state='blocked'], [data-state^='lost']) {
+:root[data-theme='sunlight'] .map-btn[data-state='blocked'],
+:root[data-theme='sunlight'] .map-btn[data-state^='lost'] {
   color: var(--on-accent);
   box-shadow:
     0 0 0 2px var(--on-accent),

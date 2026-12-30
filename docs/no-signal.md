@@ -15,7 +15,10 @@ it asks again only for what failed (never for what is already drawn), or
 starts the map again; signal coming back does the same by itself. Pins,
 tracks, imported maps and the blue dot carry on as usual. It isn't shown
 over an imported map, nor while the map is still loading (moving to a new
-place takes it back until that place's tiles have answered). A very coarse
+place takes it back until that place's tiles have answered). When the phone
+is slow to read a saved map (10 s or more), the note says **The saved map is
+still opening** instead, with no advice to save it, and goes when the map
+shows; there is nothing to try again. A very coarse
 map drawn in place (more than two zooms out, such as a saved area's
 zoom-6 tile seen at zoom 11) counts as no map. While a track's banner is up
 (recording, paused, or offered back after Maps closed), the note keeps to one
@@ -171,7 +174,8 @@ this is: the commit it was built from and that commit's date, e.g.
   one let go of and asked for again starts afresh) no longer holds the
   note back: network tiles fail at the 8 s limit, but one whose server
   keeps sending to others can wait up to 90 s, and a read from a saved
-  area on the phone has no limit (see "Not yet"). "No map" means an own
+  area on the phone has no limit: once one has taken 10 s the note says
+  the saved map is still opening instead (see "Not yet"). "No map" means an own
   tile in view has failed (at any zoom) and nothing is drawn. MapLibre
   also draws a tile it is loading again (`expired` after Try again's
   refresh, `reloading` when the source is loaded again), even a failed
@@ -427,12 +431,19 @@ are those for the tiles in view.
   phone's storage has none, and the first tile also waits for the list of
   saved areas to be read (`registry.load()`: opening storage and reading
   every saved area's `pack.json`, many calls one after another, over the
-  native bridge in the crew app). A read that never ends leaves the map
-  blank with nothing said. Failing such a read by a clock was tried and
-  is wrong: a slow saved map then stays blank, as MapLibre never asks
-  again for a tile that failed. What is wanted is the note saying the
-  saved map isn't open yet while the read goes on, and the map drawing
-  when it ends.
+  native bridge in the crew app). Failing such a read by a clock was
+  tried and is wrong: a slow saved map then stays blank, as MapLibre never
+  asks again for a tile that failed. So the read goes on however long it
+  takes, the map protocol keeps the streets map's reads under way
+  (`SavedReads` in `src/lib/packs/protocol.ts`, each from when the map
+  asked for the tile, the wait for the list included, and ended when the
+  read ends or the map lets the tile go), and once one has been under way
+  10 s with the app in front (time put away doesn't count: coming back to
+  the front starts the 10 s again), the note says the saved map is still
+  opening, in place of "No map saved here". When the read ends, the tile
+  is drawn and the note goes. A read that never ends keeps that note up
+  for as long as it lasts. Before 10 s nothing is said, as for any tile on
+  its way.
 - The map's description offline (`savedTileJson()`) also waits for the
   list of saved areas and for a read from the phone's database, with no
   limit: if those hang, no tile is ever asked for and nothing is said.

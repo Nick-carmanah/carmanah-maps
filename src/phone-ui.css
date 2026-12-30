@@ -43,7 +43,10 @@
   pointer-events: none;
 }
 
-.map-chrome :is(button, a, summary, .map-dock) {
+.map-chrome button,
+.map-chrome a,
+.map-chrome summary,
+.map-chrome .map-dock {
   pointer-events: auto;
 }
 
@@ -679,7 +682,10 @@
   flex-shrink: 0;
 }
 
-.app :is(.feature-sheet, .tool-sheet, .offline-sheet, .nav-dock) {
+.app .feature-sheet,
+.app .tool-sheet,
+.app .offline-sheet,
+.app .nav-dock {
   padding-left: max(12px, env(safe-area-inset-left));
   padding-right: max(12px, env(safe-area-inset-right));
 }
@@ -734,19 +740,35 @@
 }
 
 /* ---- Targets and fields in the sheets ---- */
-.app :is(.feature-sheet, .offline-sheet, .my-maps, .track-chip, .map-picker, .qr-send) .btn {
+.app .feature-sheet .btn,
+.app .offline-sheet .btn,
+.app .my-maps .btn,
+.app .track-chip .btn,
+.app .map-picker .btn,
+.app .qr-send .btn {
   min-height: 44px;
   min-width: 44px;
   justify-content: center;
   font-size: 14px;
 }
 
-.app :is(.feature-sheet, .offline-sheet, .my-maps) :is(input, select, textarea):not([type='checkbox'], [type='range']) {
+.app .feature-sheet input:not([type='checkbox']):not([type='range']),
+.app .feature-sheet select:not([type='checkbox']):not([type='range']),
+.app .feature-sheet textarea:not([type='checkbox']):not([type='range']),
+.app .offline-sheet input:not([type='checkbox']):not([type='range']),
+.app .offline-sheet select:not([type='checkbox']):not([type='range']),
+.app .offline-sheet textarea:not([type='checkbox']):not([type='range']),
+.app .my-maps input:not([type='checkbox']):not([type='range']),
+.app .my-maps select:not([type='checkbox']):not([type='range']),
+.app .my-maps textarea:not([type='checkbox']):not([type='range']) {
   min-height: 44px;
   font-size: 16px; /* and Safari doesn't zoom in on the field */
 }
 
-.app :is(.feature-sheet, .offline-sheet, .my-maps, .qr-send) input[type='checkbox'] {
+.app .feature-sheet input[type='checkbox'],
+.app .offline-sheet input[type='checkbox'],
+.app .my-maps input[type='checkbox'],
+.app .qr-send input[type='checkbox'] {
   width: 24px;
   height: 24px;
   flex: none;
@@ -799,11 +821,14 @@
 }
 
 /* ---- A pin's form, and Export ---- */
-.app :is(.feature-edit, .export-sheet) .sheet-scroll {
+.app .feature-edit .sheet-scroll,
+.app .export-sheet .sheet-scroll {
   max-height: 60vh;
 }
 
-.app :is(.sheet-actions, .read-actions, .export-actions) .btn {
+.app .sheet-actions .btn,
+.app .read-actions .btn,
+.app .export-actions .btn {
   font-size: 15px;
 }
 

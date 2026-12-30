@@ -310,7 +310,8 @@
 }
 
 /* The number keys are up: fields and buttons only, on the smallest phones too. */
-html:is(.keyboard-open, .keyboard-short) .coord-sheet .coord-caption:not(.from-map) {
+html.keyboard-open .coord-sheet .coord-caption:not(.from-map),
+html.keyboard-short .coord-sheet .coord-caption:not(.from-map) {
   position: absolute;
   clip-path: inset(50%);
 }
