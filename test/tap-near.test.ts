@@ -10,6 +10,8 @@
  * where they are draped, at their height, and, with pickTap (tap-target.ts),
  * what a tap then opens.
  */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Map as MlMap } from 'maplibre-gl'
 import type { Geometry, Position } from 'geojson'
@@ -308,5 +310,27 @@ describe('measured where the map draws it', () => {
     const chord = new StandIn(ALL_LAYERS, [crossing], valley)
     chord.ground = null
     expect(opens(chord, onTheFloor)).toBeUndefined()
+  })
+})
+
+describe('the installed MapLibre: what nearTap reads beyond its documented API (as test/maplibre-internals.test.ts does for the rest)', () => {
+  const DIST = join(import.meta.dirname, '..', 'node_modules', 'maplibre-gl', 'dist')
+  const js = readFileSync(join(DIST, 'maplibre-gl-dev.js'), 'utf8')
+  const types = readFileSync(join(DIST, 'maplibre-gl.d.ts'), 'utf8')
+
+  it('map.transform.lngLatToCameraDepth(lngLat, elevation) is z over w in clip space: within -1 to 1 in view, over 1 behind the camera', () => {
+    expect(types).toMatch(/\n\ttransform: ITransform;/)
+    expect(types).toMatch(/lngLatToCameraDepth\(lngLat: LngLat, elevation: number\): number;/)
+    expect(js).toMatch(
+      /lngLatToCameraDepth\(lngLat, elevation\) \{\s*const coord = [\w.]*MercatorCoordinate\.fromLngLat\(lngLat\);\s*const p = \[coord\.x \* this\.worldSize, coord\.y \* this\.worldSize, elevation, 1\];\s*[\w.]*transformMat4\(p, p, this\._viewProjMatrix\);\s*return \(p\[2\] \/ p\[3\]\);/,
+    )
+  })
+
+  it('map.project divides by w with no check, so a place behind the camera lands mirrored (why the depth is checked first)', () => {
+    expect(js).toMatch(/coordinatePoint\(coord, elevation = 0, pixelMatrix = this\._pixelMatrix\) \{[\s\S]{0,200}return new [\w.]*Point\(p\[0\] \/ p\[3\], p\[1\] \/ p\[3\]\);/)
+  })
+
+  it('with terrain, each elevation (and so each map.project) works out the view’s whole tile list again: why few places are asked about', () => {
+    expect(js).toMatch(/getElevationForLngLat\(lnglat, transform\) \{\s*const terrainCoveringTiles = coveringTiles\(transform/)
   })
 })
