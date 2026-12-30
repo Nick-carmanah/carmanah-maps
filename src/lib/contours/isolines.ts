@@ -21,6 +21,10 @@
  * there is crossed at that point: a line keeps it once, and a single point
  * exactly at a level (the very top of a hill) is no line at all.
  *
+ * A height that is NaN is ground with no terrain (grid.ts): no square that
+ * touches it is drawn, so a line stops at the edge of what is known rather
+ * than running on through made-up ground.
+ *
  * Positions come out in grid units: x and y from 0 to side − 1.
  */
 
@@ -77,8 +81,7 @@ export function isolines(grid: Float32Array, side: number, every: number, maxLev
   let high = -Infinity
   for (let i = 0; i < side * side; i++) {
     const h = grid[i]
-    if (!(h === h)) return [] // a height that isn't a number: no ground to draw
-    if (h < low) low = h
+    if (h < low) low = h // NaN is neither: ground with no terrain is left out
     if (h > high) high = h
   }
   // Levels k × every with low < level <= high, from 1 up.
@@ -102,6 +105,7 @@ export function isolines(grid: Float32Array, side: number, every: number, maxLev
       const br = grid[p + side + 1]
       const lo = Math.min(tl, tr, bl, br)
       const hi = Math.max(tl, tr, bl, br)
+      if (!(lo === lo)) continue // a corner with no terrain (Math.min of a NaN is NaN): not drawn
       const k0 = Math.max(firstK, Math.floor(lo / every) + 1)
       const k1 = Math.min(lastK, Math.floor(hi / every))
       if (k1 < k0) continue

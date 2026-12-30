@@ -57,16 +57,18 @@ export interface PngOptions {
   interlace?: number
   /** Cut the compressed rows into this many IDAT chunks. */
   idats?: number
+  /** The rows as stored, each a filter byte and its bytes, written as they are (`pixels` and `filter` unused). */
+  rawRows?: Uint8Array
 }
 
 const CHANNELS = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 } as const
 
 /** A PNG file with those pixels, every row written with the filter asked for. */
-export function pngOf({ width, height, colourType, pixels, filter = 0, palette, bitDepth = 8, interlace = 0, idats = 1 }: PngOptions): Uint8Array {
+export function pngOf({ width, height, colourType, pixels, filter = 0, palette, bitDepth = 8, interlace = 0, idats = 1, rawRows }: PngOptions): Uint8Array {
   const bpp = CHANNELS[colourType]
   const stride = width * bpp
-  const raw = new Uint8Array((stride + 1) * height)
-  for (let y = 0; y < height; y++) {
+  const raw = rawRows ?? new Uint8Array((stride + 1) * height)
+  for (let y = 0; y < height && !rawRows; y++) {
     const f = typeof filter === 'function' ? filter(y) : filter
     const row = y * (stride + 1)
     raw[row] = f
@@ -122,6 +124,23 @@ export function terrainPng(height: (px: number, py: number) => number, filter: P
     }
   }
   return pngOf({ width: 256, height: 256, colourType: 2, pixels, filter })
+}
+
+/** Each chunk of a PNG: its type, where its data starts, and its length. */
+export function chunksOf(png: Uint8Array): { type: string; start: number; length: number }[] {
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength)
+  const out: { type: string; start: number; length: number }[] = []
+  for (let at = 8; at + 12 <= png.length; ) {
+    const length = view.getUint32(at)
+    out.push({ type: String.fromCharCode(...png.subarray(at + 4, at + 8)), start: at + 8, length })
+    at += 12 + length
+  }
+  return out
+}
+
+/** Write a chunk's checksum again after its data was changed: so only what is inside is wrong. */
+export function fixChunkCrc(png: Uint8Array, chunkStart: number, length: number): void {
+  new DataView(png.buffer, png.byteOffset, png.byteLength).setUint32(chunkStart + length, crc(png.subarray(chunkStart - 4, chunkStart + length)))
 }
 
 /** The same bytes as an ArrayBuffer of their own (what a download gives). */

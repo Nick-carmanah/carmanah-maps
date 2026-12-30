@@ -15,7 +15,7 @@ them. These two are at zoom 13.
 
 ## What a crew member sees
 
-- **Thin lines, a heavier one every fifth, and the height written along the
+- **Thin lines, heavier ones among them, and the height written along the
   heavier ones**, with its unit: "1250 m", "4000 ft".
 - **The step follows the zoom**, so the map never fills in solid. From each
   zoom in:
@@ -23,45 +23,62 @@ them. These two are at zoom 13.
   | Zoom | Metres: every / heavier every | Feet: every / heavier every |
   |---|---|---|
   | under 10 | no lines | no lines |
-  | 10 | 500 m / 2500 m | 2,000 ft / 10,000 ft |
-  | 11 | 200 m / 1000 m | 1,000 ft / 5,000 ft |
+  | 10 | 500 m / 1000 m | 1,000 ft / 2,000 ft |
+  | 11 | 200 m / 400 m | 500 ft / 1,000 ft |
   | 12 | 100 m / 500 m | 500 ft / 2,500 ft |
   | 13 | 50 m / 250 m | 200 ft / 1,000 ft |
   | 14 and closer | 20 m / 100 m | 100 ft / 500 ft |
 
   On a 45° slope at BC's latitude the lines are never closer than 6 px
-  (`test/contours-steps.test.ts` works it out for every zoom).
+  (`test/contours-steps.test.ts` works it out for every zoom). From zoom 12
+  every fifth line is heavier; at zooms 10 and 11 every second is, because
+  with every fifth an ordinary mountain view had no height written on it
+  (see Measured).
 - **Metres or feet** follow Profile and settings → Altitude. The steps are
   round numbers in the unit chosen: in feet the lines are at 100 ft, 200 ft…,
   not metre lines relabelled.
-- **The row in Layers says what is on the map in this view**: "A line every
-  20 m, a heavier one every 100 m." It changes as the map is zoomed.
+- **One step for the whole view**, flat or in 3D: every line on the screen
+  is at the step the row under the switch states, "A line every 20 m, a
+  heavier one every 100 m." When the map comes to rest at a zoom with
+  another step, the lines are all made again with it.
 - **On the streets map** the lines are brown, as on a paper map, and sit
   under the map's water, roads and names. **On Satellite** they are a light
   line on a dark casing, so they show over dark forest and over snow.
-- **In 3D** they lie on the ground like the rest of the base map.
-
-| In feet (zoom 13: every 200 ft) | In 3D | The row in Layers |
-|---|---|---|
-| ![Lines every 200 ft, heavier and labelled every 1,000 ft](contour-lines/feet.jpg) | ![Contour lines lying on the raised ground in 3D](contour-lines/3d.jpg) | ![Layers: Contour lines, "A line every 100 ft, a heavier one every 500 ft."](contour-lines/layers-row.jpg) |
+- **In 3D** they lie on the ground like the rest of the base map, at the
+  same step as flat. Tilted, MapLibre draws far ground from coarser tiles,
+  where that step would run together into a solid mass: tiles more than one
+  zoom coarser than the view's own get no lines, and the row adds "None on
+  the far ground, where they would crowd."
 - **Imported maps are drawn over them.** A fire map's own contours are not
   doubled by ours where the map covers the ground.
+
+| In feet (zoom 13: every 200 ft) | In 3D (zoom 14.2, tilted 55°: every 20 m) | The row in Layers |
+|---|---|---|
+| ![Lines every 200 ft, heavier and labelled every 1,000 ft](contour-lines/feet.jpg) | ![Contour lines lying on the raised ground in 3D, every one 20 m apart, running on from tile to tile](contour-lines/3d.jpg) | ![Layers: Contour lines, "A line every 100 ft, a heavier one every 500 ft."](contour-lines/layers-row.jpg) |
+
+## What the row says
+
+The switch being on never means lines are on the map; the row under it says
+what is, for the view on the screen:
+
+| In this view | The row says |
+|---|---|
+| Zoomed out past zoom 10 | Zoom in to see them: none are drawn this far out. |
+| No tile of lines made yet (the terrain still coming) | Drawing the lines for this view… |
+| Lines for all of it | A line every 50 m, a heavier one every 250 m. |
+| Lines for part of it, no terrain for the rest | A line every 50 m, a heavier one every 250 m. No terrain for part of this view: no lines there. (in the warning colour) |
+| No terrain, with signal | No lines here yet: the terrain for this view hasn’t loaded. (warning colour) |
+| No terrain, no signal | No lines here: no terrain is saved for this view, and there is no signal. They draw wherever an offline area is saved. (warning colour) |
+| Tilted, far ground left without lines | … None on the far ground, where they would crowd. |
+| A custom map open on its own (no base map round it) | Not drawn while a map is open on its own: they belong to the base map. |
+
+A step is said only once a tile on the screen has been made with it.
 
 ## Where there is no terrain
 
 The lines are made from terrain heights. Where the phone has none for a
 place (no signal, and no offline area saved that covers it), **no lines are
-drawn there and nothing stands in for them**. The switch being on never
-means lines are on the map; the row under it says what is:
-
-| In this view | The row says |
-|---|---|
-| Zoomed out past zoom 10 | Zoom in to see them: none are drawn this far out. |
-| Terrain for all of it | A line every 50 m, a heavier one every 250 m. |
-| Terrain for part of it | A line every 50 m, a heavier one every 250 m. No terrain for part of this view: no lines there. (in the warning colour) |
-| No terrain, with signal | No lines here yet: the terrain for this view hasn’t loaded. (warning colour) |
-| No terrain, no signal | No lines here: no terrain is saved for this view, and there is no signal. They draw wherever an offline area is saved. (warning colour) |
-| A custom map open on its own (no base map round it) | Not drawn while a map is open on its own: they belong to the base map. |
+drawn there and nothing stands in for them**.
 
 | Terrain for part of the view, no signal | No terrain anywhere in the view, no signal |
 |---|---|
@@ -70,38 +87,44 @@ means lines are on the map; the row under it says what is:
 Both were taken with the web server stopped and every outside host
 unreachable, after one visit with signal to the place on the left.
 
-When terrain may have arrived (signal comes back, an offline area finishes
-saving, or the map is moved 15 s or more later with signal), the places that
-came out empty are made again without the person doing anything.
+When terrain for a place arrives later (signal back and the base map's own
+retry, or the map moved there), the tiles of lines that lacked it are made
+again without the person doing anything.
 
-A tile whose own terrain is there but whose neighbour's is not (the edge of
-a saved area) is drawn from its own terrain. Lines there can sit up to half
-a terrain pixel (about 12 m at zoom 13) off at that one edge until the
-neighbour arrives.
+## Offline first: the map's own terrain
 
-## Offline first
+Contour lines are made **on the phone**, from **the terrain tiles the map
+itself loads** for hill shading and 3D (Terrarium tiles, zooms 6 to 12), at
+the zoom the map chose for each place. Every terrain tile MapLibre asks for
+goes through one of the app's own tile protocols (a saved area first, then
+the network, where on the website the service worker answers from its copy
+when there is no signal), and while the switch is on a copy of each is kept
+for the lines (`src/lib/map-terrain.ts`).
 
-Contour lines are made **on the phone**, from the same terrain tiles the app
-already uses for hill shading, the height under the crosshair and 3D
-(Terrarium tiles, zooms 6 to 12). Nothing new is hosted, nothing more is
-downloaded or saved for them, and the site's content security policy is
-unchanged.
+So:
 
-Terrain is read from where the rest of the app reads it
-(`src/lib/elevation.ts` does the same):
+- **The lines draw wherever the map has terrain for the view**, with signal
+  or without, at every zoom from 10 up: in a saved offline area, and on the
+  website wherever terrain was kept from looking with signal.
+- **The layer adds no terrain request of its own.** Over the same eight
+  views from zoom 10.3 to 16.4, with the browser's cache and the service
+  worker bypassed, the map asked for the same 20 terrain tiles (1.48 MB)
+  with the layer off and with it on.
+- The one read of its own: when the switch is turned on with a view already
+  on screen, the map has that view's terrain and asks for none, so the
+  terrain tiles the map uses for the view are read once more from where the
+  map got them (the saved area, else the same address, which the phone's
+  cache or service worker usually answers). Nothing else is ever read.
 
-1. an offline area saved on the phone (`terrain.pmtiles` in the area);
-2. otherwise the network, within the app's time limit. On the website the
-   service worker answers from the tiles it has kept when there is no signal.
-
-So with an offline area saved, the lines draw in it at every zoom with no
-signal. On the website, places only *looked at* with signal have the terrain
-for the zooms they were looked at: lines draw there offline at those zooms.
-
-A tile of lines at zoom *z* reads the terrain tile at zoom *z* − 1 that
-covers it (zoom 12 for *z* 13 and closer), and up to three neighbours for the
-one row of pixels beyond its edge, so that lines leave one tile exactly where
-they enter the next.
+A tile of lines (512 px) at zoom *z* covers the ground of the 256 px terrain
+tile at zoom *z*. Flat, below zoom 12, the map's terrain is one or two zooms
+finer than its tiles of lines, so a tile is read from four or sixteen
+terrain tiles; from zoom 12 on, from one terrain tile or a part of one; in
+3D, often from a coarser one. A tile waits for the terrain the map is
+loading, and its neighbours' too where they are in view, so that lines leave
+one tile exactly where they enter the next. Where a neighbour isn't there
+(the edge of what the map loaded), the samples on that edge are the mean of
+this side's terrain alone; when the neighbour comes, the tile is made again.
 
 ## Zoomed in past the terrain
 
@@ -131,36 +154,44 @@ stretches the zoom 15 lines.
 
 | File | What it does |
 |---|---|
-| `steps.ts` | The step for each zoom, in metres and feet |
-| `png.ts` | Opens a terrain tile's PNG byte by byte (fflate, already in the app) and gives its heights. A worker on iOS 15 has no canvas to read pixels with |
-| `grid.ts` | Which terrain tiles a tile of lines reads, and its 129 × 129 heights (one every 4 px of screen) |
-| `isolines.ts` | Marching squares: the lines through a grid of heights, joined into whole lines and rings |
+| `steps.ts` | The steps for each zoom, in metres and feet |
+| `png.ts` | Opens a terrain tile's PNG byte by byte (fflate, already in the app) and gives its heights. A worker on iOS 15 has no canvas to read pixels with. Every chunk's checksum and the packed rows' own are checked, and nothing but 256 × 256 is opened, so a damaged tile is refused, never read as wrong heights. Terrarium's "no height here" (0, 0, 0) is left out of every sum |
+| `grid.ts` | Which terrain tiles a tile of lines reads at each zoom, and its 129 × 129 heights (one every 4 px of screen), each the mean of the terrain under it |
+| `isolines.ts` | Marching squares: the lines through a grid of heights, joined into whole lines and rings; none through ground with no heights |
 | `tile.ts`, `mvt.ts` | Thins the lines (to half a pixel) and writes them as a vector tile |
 | `engine.ts`, `contour-worker.ts` | The queue that makes tiles, one per turn, in a worker |
-| `client.ts` | The page's side: gets the terrain, hands it to the worker, keeps what comes back |
+| `client.ts` | The page's side: keeps the map's terrain, picks the zoom of it for each tile, hands it to the worker, keeps what comes back, and asks the map for a tile again when terrain for it arrives |
 | `status.ts` | The switch's remembered state, and what the row says |
 
-`src/map/contour-layers.ts` gives MapLibre the tiles through the
-`carmanah-contour://` protocol and adds one vector source and three layers
-(casing, lines, heights) right above the hill shading. MapLibre then treats
-them as any other vector lines: it draws, labels, drapes and stretches them.
+`src/lib/map-terrain.ts` is where the app's tile protocols
+(`src/lib/packs/protocol.ts`, `src/lib/outside-tiles.ts`) tell the client of
+each terrain tile the map loads. `src/map/contour-layers.ts` gives MapLibre
+the tiles through the `carmanah-contour://` protocol and adds one vector
+source and three layers (casing, lines, heights) right above the hill
+shading. The tiles' address carries the unit, the view's steps and the
+coarsest tile drawn, so every tile on the screen is made the same way; a new
+address (another step, unit or tilt) has every tile made again. MapLibre
+then treats them as any other vector lines: it draws, labels, drapes and
+stretches them.
 
 **Off means off.** Until the switch is on, the source, the layers, the
-protocol, the client and the worker do not exist
-(`test/contours-switch.test.ts`). Switching off removes them and stops the
-worker.
+protocol, the client and the worker do not exist, and no terrain is copied
+or kept (`test/contours-switch.test.ts`, `test/map-terrain.test.ts`).
+Switching off removes them and stops the worker.
 
 **Bounded.**
 
-- The worker opens PNGs and traces lines; the page only waits for bytes. One
+- The worker opens PNGs and traces lines; the page only keeps bytes. One
   tile is made per turn, so a tile the map no longer wants is dropped before
-  it is made, and its terrain download is cancelled when nobody else waits
-  for it.
+  it is made.
 - Where a worker can't start, or falls over, the same code runs on the page,
-  still one tile per turn.
-- At most 20 terrain tiles are held open (0.26 MB each: 5 MB), at most 96
-  made tiles are kept (a few kB each), and a grid that would need more than
-  400 levels or 200,000 pieces of line (noise, not ground) gives no lines.
+  still one tile per turn. The page keeps its own copy of every terrain tile
+  it hands over, so nothing is lost when a worker falls over.
+- At most 128 of the map's terrain PNGs are kept (16 MB at most, about 10 MB
+  in practice), at most 40 terrain tiles are held open in the engine (0.26 MB
+  each), at most 192 made tiles are kept (a few kB each), and a grid that
+  would need more than 400 levels or 200,000 pieces of line (noise, not
+  ground) gives no lines. A tile waits no more than 12 s for terrain.
 - Sea level and below are never drawn: the terrain tiles carry the sea
   floor, which is no part of a fire map.
 
@@ -170,22 +201,67 @@ map under them doesn't change with the look).
 ## Measured
 
 Headless Chrome 159 on a Mac (M4 Pro), phone-size window, the production
-build with its service worker, CPU slowed 6x on the page. The same 13 s of
-panning and zooming between zoom 12.2 and 14.5 over mountains, 7 runs each
-way, medians:
+build with its service worker. Scripts and logs are kept with the project's
+working notes, not in the repo.
+
+**No signal, where the map has the terrain.** With signal and the layer
+off, four places were looked at; then the web server was stopped, every
+outside host made unreachable, `navigator.onLine` set false, and the layer
+turned on:
+
+| View | Lines on screen | The row |
+|---|---|---|
+| -123.03, 49.9 at zoom 12.4 | 20 | A line every 100 m, a heavier one every 500 m. |
+| -122.2, 50.4 at zoom 10.4 | 9 | A line every 500 m, a heavier one every 1,000 m. |
+| -122.2, 50.0 at zoom 11.3 | 33 | A line every 200 m, a heavier one every 400 m. |
+| -122.5, 49.75 at zoom 13.3 | 30 | A line every 50 m, a heavier one every 250 m. |
+| A place never looked at, zoom 13 | 0 | No lines here: no terrain is saved for this view, and there is no signal. … |
+
+**Terrain requests.** Eight views from zoom 10.3 to 16.4, browser cache and
+service worker bypassed: 20 terrain requests (1.48 MB) with the layer off,
+the same 20 with it on.
+
+**3D.** At -122.5, 49.75, zoom 14.2, tilted 55° and 60° with the 3D
+button's terrain: every line on screen at a multiple of 20 m (the smallest
+gap between two heights on screen: 20 m), the row "A line every 20 m, a
+heavier one every 100 m. None on the far ground, where they would crowd."
+
+**Old phones: CPU slowed 6x.** The same 13 s of panning and zooming between
+zoom 12.2 and 14.5 over mountains, tiles from the service worker's cache, 7
+runs each way, medians:
 
 | | Layer off | Layer on | Layer on, no worker (the page makes the lines) |
 |---|---|---|---|
-| Script time per frame | 8.2 ms | 8.5 ms | 10.4 ms |
-| Frames over 50 ms, of about 790 | 1 | 0 | 2 |
-| Frames over 100 ms | 0 | 0 | 0 |
-| Longest frame | 50 ms | 50 ms | 100 ms |
+| Script time per frame | 4.5 ms | 5.2 ms | 5.9 ms |
+| Frames over 50 ms, of about 800 | 0 | 0 | 0 |
+| Frames over 50 ms, all 7 runs | 0 of 5,554 | 0 of 5,667 | 2 of 5,692 |
+| Frames over 100 ms, all 7 runs | 0 | 0 | 0 |
 
-Making a tile took the worker 1.2 ms (median) and 8.8 ms at most, at full
+Making a tile took the worker 0.8 ms (median) and 3.8 ms at most, at full
 speed: Chrome won't slow a worker, so the last column, where the same work
-runs on the slowed page, is the one that bounds it. The Mac was busy with
-other work during these runs (load average over 80), so slow frames turn
-up with the layer off too. Real phones have not been measured.
+runs on the slowed page, is the one that bounds it. Real phones have not
+been measured.
+
+**The worker's file missing** (answering 404): 4 of 4 loads drew the same 62
+lines as with the worker, every tile made on the page.
+
+**Heights written** (the heavier lines' labels on screen), five BC places,
+in a phone's view, metres / feet:
+
+| Place | Zoom 10.2 | 11.2 | 12.2 | 13.2 | 14.2 |
+|---|---|---|---|---|---|
+| Whistler | 2 / 3 | 6 / 4 | 7 / 3 | 5 / 5 | 4 / 3 |
+| Revelstoke | 2 / 6 | 5 / 8 | 3 / 2 | 2 / 1 | 1 / 1 |
+| Kamloops | 1 / 1 | 2 / 3 | 0 / 0 | 0 / 1 | 2 / 1 |
+| Smithers | 1 / 3 | 1 / 3 | 1 / 1 | 2 / 1 | 1 / 0 |
+| Golden | 2 / 4 | 4 / 5 | 1 / 0 | 0 / 1 | 1 / 0 |
+
+Before (a heavier line every fifth at zooms 10 and 11, a label bending no
+more than 30° between letters, one every 320 px along a line), Kamloops and
+Golden had none at either zoom in metres. At 45°, Kamloops at zoom 10.2
+still had none: lines traced from real ground wiggle. A view with no height written from zoom 12 on has no heavier
+line in it, or only short pieces of one (Golden at 13.2: the valley floor,
+800 to 950 m, between the 750 m and 1000 m lines).
 
 ## Not done yet
 
@@ -193,3 +269,5 @@ up with the layer off too. Real phones have not been measured.
 - Slope or aspect shading.
 - Contour lines in an exported KML.
 - Terrain finer than zoom 12.
+- Heights written on thinner lines: a view with no heavier line in it (a
+  valley floor at zoom 13, say) has none written.

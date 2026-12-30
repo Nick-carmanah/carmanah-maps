@@ -1,7 +1,7 @@
 import { GRID_CELLS, sampleGrid, type DemLookup, type TileId } from './grid'
 import { isolines } from './isolines'
 import { ELE, encodeLineTile, EXTENT, HEAVY, type LineFeature } from './mvt'
-import { CONTOUR_MAX_ZOOM, contourSteps, METRES_PER, type HeightUnit } from './steps'
+import { CONTOUR_TILE_MAX, METRES_PER, type ContourSteps, type HeightUnit } from './steps'
 
 /**
  * One map tile of contour lines, from terrain heights to the bytes MapLibre
@@ -12,13 +12,14 @@ import { CONTOUR_MAX_ZOOM, contourSteps, METRES_PER, type HeightUnit } from './s
 
 export interface ContourTile {
   /**
-   * The tile's bytes: empty where no line crosses (flat ground, or zoomed
-   * out too far for any). Null when the tile's own terrain can't be had: no
-   * heights, no lines.
+   * The tile's bytes: empty where no line crosses (flat ground). Null when
+   * none of the tile's own terrain can be had: no heights, no lines.
    */
   data: Uint8Array | null
+  /** Some of the tile's own terrain was missing: no lines on that part. */
+  part: boolean
   /** A neighbouring terrain tile was missing: this tile's edge points were worked out from its own pixels. */
-  clamped: boolean
+  edge: boolean
   /** How many lines, and how many points they have in all, as written. */
   lines: number
   points: number
@@ -27,9 +28,9 @@ export interface ContourTile {
 /**
  * How far a point may sit from the line that replaces it, in tile units
  * (8 to a pixel at the tile's own zoom): half a pixel, and an eighth for the
- * closest zoom, whose tiles the map stretches up to zoom 22.
+ * deepest tiles, which the map stretches up to zoom 22.
  */
-export const thinTolerance = (z: number) => (z >= CONTOUR_MAX_ZOOM ? 1 : 4)
+export const thinTolerance = (z: number) => (z >= CONTOUR_TILE_MAX ? 1 : 4)
 
 /**
  * Fewer points along a line, none moved (Douglas and Peucker's way): a point
@@ -81,12 +82,13 @@ export function thinLine(points: number[], tolerance: number): number[] {
   return out
 }
 
-/** The lines of one tile, in the unit asked for. `dems` gives each terrain tile's heights in metres. */
-export function buildContourTile(tile: TileId, unit: HeightUnit, dems: DemLookup): ContourTile {
-  const steps = contourSteps(tile.z, unit)
-  if (!steps) return { data: new Uint8Array(0), clamped: false, lines: 0, points: 0 }
-  const sampled = sampleGrid(tile, dems, 1 / METRES_PER[unit])
-  if (!sampled) return { data: null, clamped: false, lines: 0, points: 0 }
+/**
+ * The lines of one tile at `steps`, in the unit asked for, from terrain at
+ * `zoom` (grid.ts). `dems` gives each terrain tile's heights in metres.
+ */
+export function buildContourTile(tile: TileId, zoom: number, steps: ContourSteps, unit: HeightUnit, dems: DemLookup): ContourTile {
+  const sampled = sampleGrid(tile, zoom, dems, 1 / METRES_PER[unit])
+  if (!sampled) return { data: null, part: true, edge: false, lines: 0, points: 0 }
   const traced = isolines(sampled.grid, GRID_CELLS + 1, steps.every)
 
   const scale = EXTENT / GRID_CELLS
@@ -110,5 +112,5 @@ export function buildContourTile(tile: TileId, unit: HeightUnit, dems: DemLookup
     lines++
     points += thinned.length / 2
   }
-  return { data: encodeLineTile([...byLevel.values()]), clamped: sampled.clamped, lines, points }
+  return { data: encodeLineTile([...byLevel.values()]), part: sampled.part, edge: sampled.edge, lines, points }
 }

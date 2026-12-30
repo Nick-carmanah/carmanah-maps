@@ -146,10 +146,22 @@ describe('a saddle', () => {
 })
 
 describe('bounds', () => {
-  it('a height that is not a number means no lines at all', () => {
-    const grid = ground((x) => x)
-    grid[500] = NaN
-    expect(isolines(grid, SIDE, 10)).toEqual([])
+  it('ground with no terrain (NaN) gets no line through it: lines stop at its edge, and go on beyond', () => {
+    // A slope rising to the east, every 10 a line from top to bottom; a block in the middle has no terrain.
+    const grid = ground((x, y) => (x >= 40 && x <= 80 && y >= 50 && y <= 70 ? NaN : x * 1.5))
+    const lines = isolines(grid, SIDE, 30)
+    // No point of any line inside the block (its edges are the last known ground).
+    for (const line of lines) for (const [x, y] of pairs(line)) expect(x > 40 && x < 80 && y > 50 && y < 70, `${x},${y}`).toBe(false)
+    // A level that crosses the block (60 at x = 40, 90 at x = 60) is two pieces, one each side of it; one that misses it is whole.
+    expect(lines.filter((l) => l.level === 90)).toHaveLength(2)
+    expect(lines.filter((l) => l.level === 30)).toHaveLength(1)
+    expect(lines.every((l) => !l.closed)).toBe(true)
+  })
+
+  it('ground with no terrain anywhere gets no lines, not lines at 0', () => {
+    expect(isolines(ground(() => NaN), SIDE, 10)).toEqual([])
+    const holes = ground((x, y) => ((x + y) % 2 ? NaN : 500))
+    expect(isolines(holes, SIDE, 10)).toEqual([])
   })
 
   it('more levels than real ground can have at these steps means no lines', () => {
@@ -169,6 +181,11 @@ describe('bounds', () => {
     expect(isolines(noise, SIDE, 20)).toEqual([])
     expect(performance.now() - started).toBeLessThan(500)
     expect(MAX_PIECES).toBeLessThanOrEqual(200_000)
+  })
+
+  it('noise with ground of no terrain in it is refused all the same: a hole doesn’t stop the count', () => {
+    const noise = ground((x, y) => (x === 0 && y === 0 ? NaN : (x + y) % 2 ? 8000 : 0))
+    expect(isolines(noise, SIDE, 20)).toEqual([])
   })
 
   it('nothing for a step of zero, or a grid too small to have a square', () => {

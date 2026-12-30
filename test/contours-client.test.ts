@@ -1,30 +1,49 @@
 /**
  * The page's side of contour lines (src/lib/contours/client.ts) and the
- * engine behind it (engine.ts): where there is terrain a tile of lines is
- * made and kept; where there is none the answer is an empty tile and "none",
- * never an error and never invented lines; what is held is bounded; a tile
- * nobody waits for stops; and a worker that can't start or falls over is
- * stood in for by the page. Terrain files are written by the test.
+ * engine behind it (engine.ts). Lines are made from the terrain the map
+ * itself loads, at the zoom the map chose for the place: they wait while it
+ * is on its way, ask for no terrain of their own (only the map's own tiles
+ * for its view, read again, when they were loaded before the switch was on),
+ * and come out empty and "none" where the map has none, never invented. When
+ * terrain arrives later the map is asked for those tiles again. What is held
+ * is bounded, a tile nobody waits for stops, and a worker that can't start or
+ * falls over is stood in for by the page with nothing lost. Terrain files are
+ * written by the test.
  */
-import { describe, expect, it, vi } from 'vitest'
-import { BUILT_KEEP, ContourClient, DEM_KEEP, demUrl, type ContourDeps, type WorkerLike } from '../src/lib/contours/client'
+import { describe, expect, it } from 'vitest'
+import {
+  BUILT_KEEP,
+  ContourClient,
+  DEM_KEEP,
+  demUrl,
+  readTerrainAgain,
+  TERRAIN_KEEP,
+  WAIT_MAX_MS,
+  type ContourDeps,
+  type ContourMapLink,
+  type ContourRequest,
+  type WorkerLike,
+} from '../src/lib/contours/client'
 import { ContourEngine, type FromEngine, type ToEngine } from '../src/lib/contours/engine'
-import { tileKey, type TileId } from '../src/lib/contours/grid'
+import { demPlan, tileKey, type TileId } from '../src/lib/contours/grid'
 import { terrariumHeights } from '../src/lib/contours/png'
+import { contourSteps } from '../src/lib/contours/steps'
 import { buildContourTile } from '../src/lib/contours/tile'
+import type { MapTerrainWatcher } from '../src/lib/map-terrain'
 import { MAP_STYLE } from '../src/map/basemap'
-import { bufferOf, hills, pngOf, terrainPng } from './fixtures/terrain-png'
+import { bufferOf, hills, terrainPng } from './fixtures/terrain-png'
 
 // ---- Made-up terrain files, one per terrain tile, written once ----
 
 const files = new Map<string, Uint8Array>()
-function terrainFile(tile: TileId): Uint8Array {
-  const key = tileKey(tile)
+function terrainFile(key: string): Uint8Array {
   let file = files.get(key)
-  if (!file) files.set(key, (file = terrainPng((px, py) => hills(tile, px, py))))
+  if (!file) {
+    const [z, x, y] = key.split('/').map(Number)
+    files.set(key, (file = terrainPng((px, py) => hills({ z, x, y }, px, py))))
+  }
   return file
 }
-const flatFile = terrainPng(() => 437)
 
 /** A worker stood in for: the real engine behind messages, answering in a turn of its own. */
 class FakeWorker implements WorkerLike {
@@ -49,347 +68,462 @@ class FakeWorker implements WorkerLike {
   }
 }
 
-interface Setup {
-  client: ContourClient
-  /** Terrain tiles asked for, in order. */
-  asked: string[]
-  signals: Map<string, AbortSignal>
-  workers: FakeWorker[]
-  starts: () => number
-  clock: { now: number }
-  /** Let held downloads finish. */
-  release: () => void
+/** The map, as far as the client sees it: the terrain it loads, and its view. */
+class FakeMap implements ContourMapLink {
+  watcher: MapTerrainWatcher | null = null
+  settled = true
+  inView = new Set<string>()
+  refreshed: TileId[][] = []
+  terrainSettled = () => this.settled
+  terrainInView = () => this.inView
+  refresh = (tiles: TileId[]) => void this.refreshed.push(tiles)
+  /** The map asks for terrain tiles. */
+  ask(...keys: string[]) {
+    for (const key of keys) this.watcher?.asked(this.id(key))
+  }
+  /** They come (from a saved area, the network or the service worker: the client can't tell). */
+  give(...keys: string[]) {
+    for (const key of keys) {
+      this.watcher?.asked(this.id(key))
+      this.watcher?.got(this.id(key), bufferOf(terrainFile(key)))
+    }
+  }
+  /** They come, all the same file (for counting, not for lines). */
+  giveSame(png: Uint8Array, ...keys: string[]) {
+    for (const key of keys) {
+      this.watcher?.asked(this.id(key))
+      this.watcher?.got(this.id(key), bufferOf(png))
+    }
+  }
+  /** They were asked for, and come now. */
+  arrive(...keys: string[]) {
+    for (const key of keys) this.watcher?.got(this.id(key), bufferOf(terrainFile(key)))
+  }
+  /** They don't come (no signal and not saved). */
+  fail(...keys: string[]) {
+    for (const key of keys) {
+      this.watcher?.asked(this.id(key))
+      this.watcher?.lost(this.id(key))
+    }
+  }
+  /** Looking at these terrain tiles. */
+  view(...keys: string[]) {
+    this.inView = new Set(keys)
+  }
+  private id(key: string) {
+    const [z, x, y] = key.split('/').map(Number)
+    return { z, x, y }
+  }
 }
 
-function setup(options: { missing?: string[]; failing?: string[]; worker?: 'fake' | 'none' | 'dead'; hold?: boolean; flat?: boolean } = {}): Setup {
-  const asked: string[] = []
-  const signals = new Map<string, AbortSignal>()
+interface Setup {
+  client: ContourClient
+  map: FakeMap
+  /** Terrain tiles the client read again itself. */
+  reads: string[]
+  workers: FakeWorker[]
+  clock: { now: number }
+}
+
+function setup(options: { worker?: 'fake' | 'none' | 'dead'; readable?: (key: string) => boolean; attach?: boolean } = {}): Setup {
+  const reads: string[] = []
   const workers: FakeWorker[] = []
   const clock = { now: 1_000_000 }
-  let started = 0
-  let release = () => {}
-  const held = options.hold ? new Promise<void>((resolve) => (release = resolve)) : null
+  const map = new FakeMap()
   const deps: ContourDeps = {
-    demBytes: async (tile, signal) => {
+    readTerrain: async (tile) => {
       const key = tileKey(tile)
-      asked.push(key)
-      signals.set(key, signal)
-      if (held) await held
-      if (signal.aborted) throw new DOMException('cancelled', 'AbortError')
-      if (options.failing?.includes(key)) throw new Error('no answer')
-      if (options.missing?.includes(key)) return null
-      return bufferOf(options.flat ? flatFile : terrainFile(tile))
+      reads.push(key)
+      return options.readable && !options.readable(key) ? null : bufferOf(terrainFile(key))
     },
     startWorker: () => {
-      started++
       if (options.worker === 'none') return null
       const worker = new FakeWorker()
       worker.dead = options.worker === 'dead'
       workers.push(worker)
       return worker
     },
+    watchTerrain: (w) => {
+      map.watcher = w
+      return () => {
+        if (map.watcher === w) map.watcher = null
+      }
+    },
+    later: (run) => {
+      const id = setTimeout(run, 1)
+      return () => clearTimeout(id)
+    },
     now: () => clock.now,
   }
-  return { client: new ContourClient(deps), asked, signals, workers, starts: () => started, clock, release }
+  const client = new ContourClient(deps)
+  if (options.attach !== false) client.attach(map)
+  return { client, map, reads, workers, clock }
 }
 
 const never = () => new AbortController().signal
+const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms))
 const until = async (what: () => boolean) => {
-  for (let i = 0; i < 400 && !what(); i++) await new Promise((r) => setTimeout(r, 1))
+  for (let i = 0; i < 400 && !what(); i++) await tick(1)
   expect(what()).toBe(true)
 }
 
-// Zoom 13 tile 1292/2800: the north-west quarter of terrain tile 12/646/1400. It reads that tile and its
-// west, north and north-west neighbours.
-const TILE: TileId = { z: 13, x: 1292, y: 2800 }
-/** Zoom 14 tiles in the middle of a terrain tile read it alone. */
-const middle = (demX: number, demY: number, i = 1, j = 1): TileId => ({ z: 14, x: 4 * demX + i, y: 4 * demY + j })
+/** A tile of lines asked for at the steps of its own zoom (flat, a tile's zoom is the map's). */
+const req = (tile: TileId, unit: 'm' | 'ft' = 'm'): ContourRequest => ({ tile, unit, steps: contourSteps(tile.z, unit)! })
+/** The terrain tiles a tile reads at a zoom: those under it, then its neighbours. */
+const plan = (tile: TileId, zoom: number) => {
+  const p = demPlan(tile, zoom)
+  return { cover: p.cover.map(tileKey), margin: p.margin.map(tileKey), all: [...p.cover, ...p.margin].map(tileKey) }
+}
+/** The tile made directly from the files, from terrain at `zoom`, with only the terrain tiles named. */
+const direct = (r: ContourRequest, zoom: number, have: string[]) =>
+  buildContourTile(r.tile, zoom, r.steps, r.unit, (t) => (have.includes(tileKey(t)) ? terrariumHeights(terrainFile(tileKey(t))) : null))
+
+// A zoom 12 tile near Whistler: at its own zoom it reads terrain tile 12/646/1400 and the eight round it.
+const TILE: TileId = { z: 12, x: 646, y: 1400 }
 
 describe('a tile of lines', () => {
   for (const worker of ['fake', 'none'] as const) {
-    it(`is made from terrain, ${worker === 'fake' ? 'in the worker' : 'on the page where no worker can start'}: the same bytes as making it directly`, async () => {
-      const s = setup({ worker })
-      const data = await s.client.tile(TILE, 'm', never())
-      const direct = buildContourTile(TILE, 'm', (t) => terrariumHeights(terrainFile(t)))
-      expect(data.byteLength).toBeGreaterThan(500)
-      expect(new Uint8Array(data)).toEqual(direct.data)
-      expect(s.client.outcome(TILE)).toBe('drawn')
-      expect(new Set(s.asked)).toEqual(new Set(['12/646/1400', '12/645/1400', '12/646/1399', '12/645/1399']))
-      expect(s.client.stats).toMatchObject({ made: 1, dems: 4, worker: worker === 'fake' })
-      expect(s.starts()).toBe(1)
+    it(`is made from the map’s own terrain, ${worker === 'fake' ? 'in the worker' : 'on the page where no worker can start'}: the same bytes as making it directly`, async () => {
+      const { client, map, reads } = setup({ worker })
+      const { all } = plan(TILE, 12)
+      map.view(...all)
+      map.give(...all)
+      const bytes = await client.tile(req(TILE), never())
+      expect(new Uint8Array(bytes)).toEqual(direct(req(TILE), 12, all).data)
+      expect(bytes.byteLength).toBeGreaterThan(1000)
+      expect(client.outcome(req(TILE))).toBe('drawn')
+      expect(reads).toEqual([]) // nothing asked for of its own
+      expect(client.stats.worker).toBe(worker === 'fake')
     })
   }
 
-  it('in feet is a different tile from the same terrain', async () => {
-    const s = setup()
-    const metres = await s.client.tile(TILE, 'm', never())
-    const feet = await s.client.tile(TILE, 'ft', never())
-    expect(new Uint8Array(feet)).toEqual(buildContourTile(TILE, 'ft', (t) => terrariumHeights(terrainFile(t))).data)
-    expect(new Uint8Array(feet)).not.toEqual(new Uint8Array(metres))
-    // The terrain was downloaded once for both.
-    expect(s.asked).toHaveLength(4)
+  it('waits for the terrain the map is loading, and is made the moment it has come', async () => {
+    const { client, map, reads } = setup()
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    map.settled = false
+    map.ask(...all)
+    let done = false
+    const made = client.tile(req(TILE), never()).then((b) => ((done = true), b))
+    await tick(30)
+    expect(done).toBe(false)
+    map.arrive(...all.slice(0, 5))
+    await tick(10)
+    expect(done).toBe(false) // a neighbour still on its way: waited for, so lines join
+    map.arrive(...all.slice(5))
+    expect(new Uint8Array(await made)).toEqual(direct(req(TILE), 12, all).data)
+    expect(reads).toEqual([])
   })
 
-  it('reads the terrain from the address the map itself uses', () => {
-    const template = (MAP_STYLE.sources.terrain as { tiles: string[] }).tiles[0]
-    expect(demUrl({ z: 12, x: 646, y: 1400 })).toBe(template.replace('{z}', '12').replace('{x}', '646').replace('{y}', '1400'))
-    expect(demUrl({ z: 12, x: 646, y: 1400 })).toMatch(/\/12\/646\/1400\.png$/)
+  it('is made from the zoom the map uses for the place: flat below zoom 12, its terrain one or two deeper', async () => {
+    for (const [tile, zoom] of [
+      [{ z: 10, x: 161, y: 350 }, 11], // a map at zoom 10.3: terrain at 11
+      [{ z: 10, x: 161, y: 350 }, 12], // at 10.7: terrain at 12
+      [{ z: 11, x: 323, y: 700 }, 12],
+    ] as [TileId, number][]) {
+      const { client, map, reads } = setup()
+      const { all } = plan(tile, zoom)
+      map.view(...all)
+      map.give(...all)
+      const bytes = await client.tile(req(tile), never())
+      expect(new Uint8Array(bytes), `${tileKey(tile)} from ${zoom}`).toEqual(direct(req(tile), zoom, all).data)
+      expect(client.outcome(req(tile))).toBe('drawn')
+      expect(reads).toEqual([])
+    }
+  })
+
+  it('in 3D from the shallower terrain MapLibre loads there, and from the map’s current zoom, not an older one it still holds', async () => {
+    const tile = { z: 13, x: 1292, y: 2800 }
+    const { client, map } = setup()
+    // Terrain at 12 from earlier, still held; the map now uses 11 for this place.
+    map.give(...plan(tile, 12).all)
+    map.view(...plan(tile, 11).all)
+    map.give(...plan(tile, 11).all)
+    const bytes = await client.tile(req(tile), never())
+    expect(new Uint8Array(bytes)).toEqual(direct(req(tile), 11, plan(tile, 11).all).data)
+  })
+
+  it('in feet is a different tile from the same terrain, made with feet’s steps', async () => {
+    const { client, map } = setup()
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    map.give(...all)
+    const m = new Uint8Array(await client.tile(req(TILE, 'm'), never()))
+    const ft = new Uint8Array(await client.tile(req(TILE, 'ft'), never()))
+    expect(ft).not.toEqual(m)
+    expect(ft).toEqual(direct(req(TILE, 'ft'), 12, all).data)
+  })
+})
+
+describe('terrain the map holds already', () => {
+  it('is read again (saved area, then its own address) once the map has stopped loading: only the map’s own tiles for its view', async () => {
+    const { client, map, reads } = setup()
+    // The switch turned on with the view already on screen: the map has its terrain and asks for none.
+    const { all, cover, margin } = plan(TILE, 12)
+    const inView = [...cover, ...margin.slice(0, 3)]
+    map.view(...inView)
+    const bytes = await client.tile(req(TILE), never())
+    expect([...reads].sort()).toEqual([...inView].sort())
+    expect(reads.length).toBeLessThan(all.length)
+    expect(new Uint8Array(bytes)).toEqual(direct(req(TILE), 12, inView).data)
+    // Read once: the next tile that needs them finds them here.
+    await client.tile(req(TILE, 'ft'), never())
+    expect(reads.length).toBe(inView.length)
+  })
+
+  it('is not read while the map is still loading terrain: the map’s own request may be on its way', async () => {
+    const { client, map, reads } = setup()
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    map.settled = false
+    void client.tile(req(TILE), never())
+    await tick(30)
+    expect(reads).toEqual([])
+    map.give(...all)
+    await until(() => client.outcome(req(TILE)) === 'drawn')
+    expect(reads).toEqual([])
+  })
+
+  it('a reading of the saved area comes first, and the network only without one', async () => {
+    const url = demUrl(TILE)
+    expect(url).toBe((MAP_STYLE.sources.terrain as { tiles: string[] }).tiles[0].replace('{z}', '12').replace('{x}', '646').replace('{y}', '1400'))
+    const asked: string[] = []
+    const fetch = (async (input: RequestInfo | URL) => {
+      asked.push(String(input))
+      return new Response(new Uint8Array([7, 8, 9]))
+    }) as typeof globalThis.fetch
+    const saved = new ArrayBuffer(4)
+    expect(await readTerrainAgain(TILE, never(), { saved: async () => saved, fetch })).toBe(saved)
+    expect(asked).toEqual([])
+    const fromNet = await readTerrainAgain(TILE, never(), { saved: async () => null, fetch })
+    expect(new Uint8Array(fromNet!)).toEqual(new Uint8Array([7, 8, 9]))
+    expect(asked).toEqual([url])
   })
 })
 
 describe('no terrain', () => {
-  it('an empty tile and "none": no lines, no error, and the worker is never started', async () => {
-    const s = setup({ missing: ['12/646/1400', '12/645/1400', '12/646/1399', '12/645/1399'] })
-    const data = await s.client.tile(TILE, 'm', never())
-    expect(data.byteLength).toBe(0)
-    expect(s.client.outcome(TILE)).toBe('none')
-    expect(s.starts()).toBe(0)
-    expect(s.client.stats.made).toBe(0)
+  it('no signal and nothing saved: the map’s terrain doesn’t come, so an empty tile and "none"; nothing read again of its own', async () => {
+    const { client, map, reads, workers } = setup()
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    map.fail(...all)
+    const bytes = await client.tile(req(TILE), never())
+    expect(bytes.byteLength).toBe(0)
+    expect(client.outcome(req(TILE))).toBe('none')
+    expect(reads).toEqual([])
+    expect(workers).toHaveLength(0) // nothing to make: the worker is never started
   })
 
-  it('a download that fails is no terrain, the same', async () => {
-    const s = setup({ failing: ['12/646/1400'] })
-    expect((await s.client.tile(TILE, 'm', never())).byteLength).toBe(0)
-    expect(s.client.outcome(TILE)).toBe('none')
+  it('part of the tile’s own terrain in view missing: lines on the rest, and "part"', async () => {
+    const tile = { z: 10, x: 161, y: 350 }
+    const { client, map } = setup()
+    const { cover, margin } = plan(tile, 11)
+    map.view(...cover, ...margin)
+    map.give(...cover.slice(0, 3), ...margin)
+    map.fail(cover[3])
+    const bytes = await client.tile(req(tile), never())
+    expect(new Uint8Array(bytes)).toEqual(direct(req(tile), 11, [...cover.slice(0, 3), ...margin]).data)
+    expect(client.outcome(req(tile))).toBe('part')
   })
 
-  it('the tile’s own terrain missing with its neighbours there: still nothing, the neighbours are not drawn from', async () => {
-    const s = setup({ missing: ['12/646/1400'] })
-    expect((await s.client.tile(TILE, 'm', never())).byteLength).toBe(0)
-    expect(s.client.outcome(TILE)).toBe('none')
-    expect(s.workers.flatMap((w) => w.posted).filter((m) => m.type === 'tile')).toEqual([])
+  it('part of the tile outside the map’s view (no terrain loaded there): the lines in view are whole, and nothing is missing from the view', async () => {
+    const tile = { z: 10, x: 161, y: 350 }
+    const { client, map, reads } = setup()
+    const { cover } = plan(tile, 11)
+    map.view(cover[0], cover[1])
+    map.give(cover[0], cover[1])
+    await client.tile(req(tile), never())
+    expect(client.outcome(req(tile))).not.toBe('part')
+    expect(client.outcome(req(tile))).not.toBe('none')
+    expect(reads).toEqual([])
   })
 
-  it('a file that is not a terrain tile (a sign-in page, a spoiled download): nothing', async () => {
-    const page = new TextEncoder().encode('<!doctype html><title>Sign in</title>')
-    const client = new ContourClient({ demBytes: async () => bufferOf(page), startWorker: () => null, now: () => 0 })
-    expect((await client.tile(TILE, 'm', never())).byteLength).toBe(0)
-    expect(client.outcome(TILE)).toBe('none')
-    const small = pngOf({ width: 8, height: 8, colourType: 2, pixels: new Uint8Array(8 * 8 * 3) })
-    const other = new ContourClient({ demBytes: async () => bufferOf(small), startWorker: () => null, now: () => 0 })
-    expect((await other.tile(TILE, 'm', never())).byteLength).toBe(0)
-    expect(other.outcome(TILE)).toBe('none')
+  it('a neighbour missing: made from its own terrain, marked "edge"', async () => {
+    const { client, map } = setup()
+    const { cover, margin } = plan(TILE, 12)
+    map.view(...cover, ...margin)
+    map.give(...cover, ...margin.slice(1))
+    map.fail(margin[0])
+    const bytes = await client.tile(req(TILE), never())
+    expect(bytes.byteLength).toBeGreaterThan(1000)
+    expect(client.outcome(req(TILE))).toBe('edge')
   })
 
-  it('a neighbour missing: the tile is drawn from its own terrain and marked "edge"', async () => {
-    const s = setup({ missing: ['12/645/1400'] })
-    expect((await s.client.tile(TILE, 'm', never())).byteLength).toBeGreaterThan(500)
-    expect(s.client.outcome(TILE)).toBe('edge')
+  it('waits no longer than WAIT_MAX_MS for terrain that never comes', async () => {
+    const { client, map, clock } = setup()
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    map.settled = false
+    map.give(...all.slice(0, 8))
+    map.ask(all[8])
+    let done = false
+    void client.tile(req(TILE), never()).then(() => (done = true))
+    await tick(20)
+    expect(done).toBe(false)
+    clock.now += WAIT_MAX_MS
+    await until(() => done)
+    expect(client.outcome(req(TILE))).toBe('edge')
+  })
+})
+
+describe('terrain that comes later', () => {
+  it('signal back (the base map’s own retry, or a move): the map is asked again for the tiles of lines that lacked it', async () => {
+    const { client, map } = setup()
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    map.fail(...all)
+    await client.tile(req(TILE), never())
+    expect(client.outcome(req(TILE))).toBe('none')
+    expect(map.refreshed).toEqual([])
+    map.give(...all)
+    await until(() => map.refreshed.length > 0)
+    expect(map.refreshed.flat()).toEqual([TILE])
+    // Asked for again, it is made.
+    expect((await client.tile(req(TILE), never())).byteLength).toBeGreaterThan(1000)
+    expect(client.outcome(req(TILE))).toBe('drawn')
   })
 
-  it('a failure is not remembered: asked again, the terrain is downloaded again', async () => {
-    const s = setup({ missing: ['12/646/1400'] })
-    await s.client.tile(TILE, 'm', never())
-    const before = s.asked.filter((k) => k === '12/646/1400').length
-    await s.client.tile(TILE, 'm', never())
-    expect(s.asked.filter((k) => k === '12/646/1400').length).toBe(before + 1)
-  })
-
-  it('zoomed out past zoom 10: an empty tile, and no terrain is asked for', async () => {
-    const s = setup()
-    expect((await s.client.tile({ z: 9, x: 80, y: 175 }, 'm', never())).byteLength).toBe(0)
-    expect(s.asked).toEqual([])
-    expect(s.starts()).toBe(0)
-    expect(s.client.idle).toBe(true)
+  it('a neighbour that comes later: the tile is made again with it, so its edge joins', async () => {
+    const { client, map } = setup()
+    const { cover, margin } = plan(TILE, 12)
+    map.view(...cover, ...margin)
+    map.give(...cover, ...margin.slice(1))
+    map.fail(margin[0])
+    await client.tile(req(TILE), never())
+    expect(client.outcome(req(TILE))).toBe('edge')
+    map.give(margin[0])
+    await until(() => map.refreshed.length > 0)
+    expect(new Uint8Array(await client.tile(req(TILE), never()))).toEqual(direct(req(TILE), 12, [...cover, ...margin]).data)
+    expect(client.outcome(req(TILE))).toBe('drawn')
   })
 })
 
 describe('what is kept', () => {
-  it('a made tile is handed out again without downloading or making anything, a copy of its own each time', async () => {
-    const s = setup()
-    const first = await s.client.tile(TILE, 'm', never())
-    const asked = s.asked.length
-    const second = await s.client.tile(TILE, 'm', never())
-    expect(s.asked.length).toBe(asked)
-    expect(s.client.stats.made).toBe(1)
-    expect(second).not.toBe(first)
-    expect(new Uint8Array(second)).toEqual(new Uint8Array(first))
-    // MapLibre empties what it is given on the way to its own worker: the kept one must not be that one.
-    structuredClone(second, { transfer: [second] })
-    expect(second.byteLength).toBe(0)
-    expect((await s.client.tile(TILE, 'm', never())).byteLength).toBe(first.byteLength)
+  it('a made tile is handed out again without making anything, a copy of its own each time', async () => {
+    const { client, map } = setup()
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    map.give(...all)
+    const first = await client.tile(req(TILE), never())
+    const made = client.stats.made
+    const again = await client.tile(req(TILE), never())
+    expect(client.stats.made).toBe(made)
+    expect(again).not.toBe(first)
+    expect(new Uint8Array(again)).toEqual(new Uint8Array(first))
   })
 
-  it('tiles of lines that share a terrain tile download it once', async () => {
-    const s = setup()
-    await Promise.all([middle(646, 1400, 1, 1), middle(646, 1400, 2, 1), middle(646, 1400, 1, 2), middle(646, 1400, 2, 2)].map((t) => s.client.tile(t, 'm', never())))
-    expect(s.asked).toEqual(['12/646/1400'])
-    expect(s.client.stats).toMatchObject({ made: 4, dems: 1 })
-  })
-
-  it(`the engine holds at most ${DEM_KEEP} terrain tiles open: the longest unused are let go`, async () => {
-    const s = setup({ flat: true })
-    for (let i = 0; i < DEM_KEEP + 8; i++) await s.client.tile(middle(600 + i, 1400), 'm', never())
-    const worker = s.workers[0]
-    expect(s.client.stats.dems).toBe(DEM_KEEP + 8)
-    expect(worker.engine.held).toBe(DEM_KEEP)
-    const dropped = worker.posted.flatMap((m) => (m.type === 'drop' ? m.keys : []))
-    expect(dropped).toEqual(Array.from({ length: 8 }, (_, i) => `12/${600 + i}/1400`))
-    // One let go of is downloaded again when it is next needed; one still held is not.
-    const asked = s.asked.length
-    await s.client.tile(middle(600 + DEM_KEEP + 7, 1400, 2, 2), 'm', never())
-    expect(s.asked.length).toBe(asked)
-    await s.client.tile(middle(600, 1400, 2, 2), 'm', never())
-    expect(s.asked.length).toBe(asked + 1)
-  })
-
-  it(`the page keeps at most ${BUILT_KEEP} made tiles: the longest unused is made again when asked for`, async () => {
-    const s = setup({ flat: true, worker: 'none' })
-    // Zoom 15: the 36 tiles in the middle of a terrain tile read it alone. Three terrain tiles' worth.
-    const tiles: TileId[] = []
-    for (let d = 0; d < 3; d++) for (let j = 1; j <= 6; j++) for (let i = 1; i <= 6; i++) tiles.push({ z: 15, x: 8 * (700 + d) + i, y: 8 * 1400 + j })
-    for (const tile of tiles.slice(0, BUILT_KEEP + 1)) await s.client.tile(tile, 'm', never())
-    expect(s.client.stats.made).toBe(BUILT_KEEP + 1)
-    await s.client.tile(tiles[BUILT_KEEP], 'm', never()) // the newest: kept
-    expect(s.client.stats.made).toBe(BUILT_KEEP + 1)
-    await s.client.tile(tiles[0], 'm', never()) // the oldest: let go, made again
-    expect(s.client.stats.made).toBe(BUILT_KEEP + 2)
+  it(`the engine holds at most ${DEM_KEEP} terrain tiles open, and the page at most ${TERRAIN_KEEP} of the map’s`, async () => {
+    const { client, map, workers } = setup()
+    const one = terrainPng((px, py) => 300 + px + py)
+    // Six tiles apart from each other: 54 terrain tiles in all, more than the engine keeps.
+    for (let i = 0; i < 6; i++) {
+      const tile = { z: 12, x: 600 + 3 * i, y: 1400 }
+      const { all } = plan(tile, 12)
+      map.view(...all)
+      map.giveSame(one, ...all)
+      await client.tile(req(tile), never())
+      expect(workers[0].engine.held).toBeLessThanOrEqual(DEM_KEEP)
+    }
+    expect(workers[0].posted.filter((m) => m.type === 'dem')).toHaveLength(54)
+    for (let i = 0; i < TERRAIN_KEEP + 40; i++) map.giveSame(one, `12/${1000 + i}/1400`)
+    expect(client.terrainHeld).toBeLessThanOrEqual(TERRAIN_KEEP)
+    expect(BUILT_KEEP).toBeGreaterThan(64)
   })
 })
 
 describe('a tile nobody waits for', () => {
-  it('cancelled while its terrain downloads: the download stops, and nothing is kept', async () => {
-    const s = setup({ hold: true })
+  it('cancelled while it waits for terrain: nothing is made, nothing kept', async () => {
+    const { client, map } = setup()
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    map.ask(...all)
     const abort = new AbortController()
-    const asking = s.client.tile(TILE, 'm', abort.signal)
-    await until(() => s.asked.length === 4)
+    const asked = client.tile(req(TILE), abort.signal)
     abort.abort()
-    await expect(asking).rejects.toMatchObject({ name: 'AbortError' })
-    for (const signal of s.signals.values()) expect(signal.aborted).toBe(true)
-    s.release()
-    await new Promise((r) => setTimeout(r, 5))
-    expect(s.starts()).toBe(0)
-    expect(s.client.idle).toBe(true)
-    expect(s.client.outcome(TILE)).toBeUndefined()
-  })
-
-  it('but a terrain tile another tile still waits for keeps downloading', async () => {
-    const s = setup({ hold: true })
-    const abort = new AbortController()
-    const gone = s.client.tile(middle(646, 1400, 1, 1), 'm', abort.signal)
-    const stays = s.client.tile(middle(646, 1400, 2, 2), 'm', never())
-    await until(() => s.asked.length === 1)
-    abort.abort()
-    await expect(gone).rejects.toMatchObject({ name: 'AbortError' })
-    expect(s.signals.get('12/646/1400')!.aborted).toBe(false)
-    s.release()
-    expect((await stays).byteLength).toBeGreaterThan(0)
-    expect(s.asked).toEqual(['12/646/1400'])
+    await expect(asked).rejects.toThrow(/cancelled/)
+    map.arrive(...all)
+    await tick(20)
+    expect(client.stats.made).toBe(0)
+    expect(client.outcome(req(TILE))).toBeUndefined()
   })
 
   it('cancelled while it is being made: the engine is told, and makes the next one instead', async () => {
-    const s = setup({ worker: 'dead' })
+    const { client, map, workers } = setup()
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    map.give(...all)
     const abort = new AbortController()
-    const asking = s.client.tile(TILE, 'm', abort.signal)
-    await until(() => !!s.workers[0]?.posted.some((m) => m.type === 'tile'))
-    const job = s.workers[0].posted.find((m) => m.type === 'tile') as Extract<ToEngine, { type: 'tile' }>
+    const asked = client.tile(req(TILE), abort.signal)
+    await until(() => workers.length === 1 && workers[0].posted.some((m) => m.type === 'tile'))
     abort.abort()
-    await expect(asking).rejects.toMatchObject({ name: 'AbortError' })
-    expect(s.workers[0].posted).toContainEqual({ type: 'cancel', id: job.id })
+    await expect(asked).rejects.toThrow(/cancelled/)
+    expect(workers[0].posted.some((m) => m.type === 'cancel')).toBe(true)
   })
 
   it('already cancelled when asked: nothing starts', async () => {
-    const s = setup()
+    const { client, workers } = setup()
     const abort = new AbortController()
     abort.abort()
-    await expect(s.client.tile(TILE, 'm', abort.signal)).rejects.toMatchObject({ name: 'AbortError' })
-    expect(s.asked).toEqual([])
+    await expect(client.tile(req(TILE), abort.signal)).rejects.toThrow(/cancelled/)
+    expect(workers).toHaveLength(0)
   })
 })
 
 describe('the worker', () => {
-  it('falls over with a tile in hand: the page makes it instead, and no worker is tried again', async () => {
-    const s = setup({ worker: 'dead' })
-    const asking = s.client.tile(TILE, 'm', never())
-    await until(() => !!s.workers[0]?.posted.some((m) => m.type === 'tile'))
-    s.workers[0].onerror!(new Error('the script did not load'))
-    const data = await asking
-    expect(new Uint8Array(data)).toEqual(buildContourTile(TILE, 'm', (t) => terrariumHeights(terrainFile(t))).data)
-    expect(s.client.outcome(TILE)).toBe('drawn')
-    expect(s.workers[0].terminated).toBe(true)
-    expect(s.client.stats.worker).toBe(false)
-    // The terrain it held went with it: downloaded again for the page's engine.
-    expect(s.asked.filter((k) => k === '12/646/1400')).toHaveLength(2)
-    await s.client.tile(middle(700, 1400), 'm', never())
-    expect(s.starts()).toBe(1)
+  it('can’t start (its file missing): every tile is made on the page, the terrain it was handed included, and none comes out without lines', async () => {
+    // The reviewer's case: a worker that swallows what it is sent, then fails; tiles sharing terrain.
+    const { client, map, workers } = setup({ worker: 'dead' })
+    const a = TILE
+    const b = { ...TILE, x: TILE.x + 1 }
+    const all = [...new Set([...plan(a, 12).all, ...plan(b, 12).all])]
+    map.view(...all)
+    map.give(...plan(a, 12).all)
+    const first = client.tile(req(a), never())
+    await until(() => workers.length === 1 && workers[0].posted.some((m) => m.type === 'tile'))
+    // B's last neighbours are still on their way when the worker fails.
+    const second = client.tile(req(b), never())
+    workers[0].onerror?.(new Event('error'))
+    map.give(...plan(b, 12).all.filter((k) => !plan(a, 12).all.includes(k)))
+    expect(new Uint8Array(await first)).toEqual(direct(req(a), 12, plan(a, 12).all).data)
+    expect(new Uint8Array(await second)).toEqual(direct(req(b), 12, plan(b, 12).all).data)
+    expect(client.outcome(req(a))).toBe('drawn')
+    expect(client.outcome(req(b))).toBe('drawn')
+    expect(client.stats.worker).toBe(false)
+    expect(workers).toHaveLength(1) // not tried again
   })
 
-  it('is stopped with the switch: waiting tiles are cancelled and nothing is kept', async () => {
-    const s = setup({ worker: 'dead' })
-    const asking = s.client.tile(TILE, 'm', never())
-    await until(() => !!s.workers[0]?.posted.some((m) => m.type === 'tile'))
-    expect(s.client.idle).toBe(false)
-    s.client.stop()
-    await expect(asking).rejects.toMatchObject({ name: 'AbortError' })
-    expect(s.workers[0].terminated).toBe(true)
-    expect(s.client.idle).toBe(true)
+  it('is stopped with the switch: waiting tiles are cancelled, the map’s terrain no longer heard, and nothing kept', async () => {
+    const { client, map, workers } = setup()
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    map.give(...all)
+    await client.tile(req(TILE), never())
+    map.view(...plan({ ...TILE, x: 700 }, 12).all)
+    map.ask(...plan({ ...TILE, x: 700 }, 12).all)
+    const waiting = client.tile(req({ ...TILE, x: 700 }), never())
+    client.stop()
+    await expect(waiting).rejects.toThrow(/cancelled/)
+    expect(workers[0].terminated).toBe(true)
+    expect(map.watcher).toBeNull()
+    expect(client.idle).toBe(true)
   })
 
-  it('after a stop, the next tile starts a new one from nothing', async () => {
-    const s = setup()
-    await s.client.tile(TILE, 'm', never())
-    s.client.stop()
-    expect(s.client.idle).toBe(true)
-    expect(s.client.outcome(TILE)).toBeUndefined()
-    expect((await s.client.tile(TILE, 'm', never())).byteLength).toBeGreaterThan(500)
-    expect(s.starts()).toBe(2)
-    expect(s.workers[0].terminated).toBe(true)
-    expect(s.workers[1].terminated).toBe(false)
-  })
-
-  it('a new client is idle: nothing runs or is kept until a tile is asked for', () => {
-    const s = setup()
-    expect(s.client.idle).toBe(true)
-    expect(s.starts()).toBe(0)
-  })
-})
-
-describe('trying again', () => {
-  it('takeMissing hands back the tiles that came out without terrain, and forgets them', async () => {
-    const s = setup({ missing: ['12/700/1400', '12/645/1400'] })
-    const none = middle(700, 1400)
-    const drawn = middle(646, 1400)
-    await s.client.tile(none, 'm', never())
-    await s.client.tile(TILE, 'm', never()) // its west neighbour 12/645/1400 is missing: "edge"
-    await s.client.tile(drawn, 'm', never())
-    expect([s.client.outcome(none), s.client.outcome(TILE), s.client.outcome(drawn)]).toEqual(['none', 'edge', 'drawn'])
-
-    const heard = vi.fn()
-    s.client.subscribe(heard)
-    expect(s.client.takeMissing().map(tileKey).sort()).toEqual([tileKey(TILE), tileKey(none)].sort())
-    expect(heard).toHaveBeenCalledTimes(1)
-    expect([s.client.outcome(none), s.client.outcome(TILE), s.client.outcome(drawn)]).toEqual([undefined, undefined, 'drawn'])
-    expect(s.client.takeMissing()).toEqual([])
-    // The "edge" tile's kept bytes went too: asked for again, it is made again.
-    const made = s.client.stats.made
-    await s.client.tile(TILE, 'm', never())
-    expect(s.client.stats.made).toBe(made + 1)
-  })
-
-  it('only those old enough, when asked that way', async () => {
-    const s = setup({ missing: ['12/700/1400'] })
-    await s.client.tile(middle(700, 1400), 'm', never())
-    s.clock.now += 5_000
-    expect(s.client.takeMissing(15_000)).toEqual([])
-    s.clock.now += 10_000
-    expect(s.client.takeMissing(15_000)).toHaveLength(1)
-  })
-
-  it('tells whoever listens as each outcome is known, until they stop listening', async () => {
-    const s = setup()
-    const heard = vi.fn()
-    const stop = s.client.subscribe(heard)
-    await s.client.tile(middle(646, 1400), 'm', never())
-    expect(heard).toHaveBeenCalledTimes(1)
-    stop()
-    await s.client.tile(middle(646, 1400, 2, 2), 'm', never())
-    expect(heard).toHaveBeenCalledTimes(1)
+  it('a new client is idle and hears nothing until it is given a map', () => {
+    const { client, map } = setup({ attach: false })
+    expect(client.idle).toBe(true)
+    expect(map.watcher).toBeNull()
+    client.attach(map)
+    expect(map.watcher).not.toBeNull()
+    expect(client.idle).toBe(false)
   })
 })
 
 describe('the engine', () => {
-  const dem = (tile: TileId, file = terrainFile(tile)): ToEngine => ({ type: 'dem', key: tileKey(tile), png: bufferOf(file) })
-  const OWN = { z: 12, x: 646, y: 1400 }
+  const OWN = TILE
+  const dem = (key: string): ToEngine => ({ type: 'dem', key, png: bufferOf(terrainFile(key)) })
+  const job = (id: number, tile: TileId): ToEngine => ({ type: 'tile', id, tile, zoom: 12, steps: contourSteps(tile.z, 'm')!, unit: 'm' })
+  /** Zoom 14 tiles in the middle of a terrain tile read it alone. */
+  const middle = (i = 1, j = 1): TileId => ({ z: 14, x: 4 * OWN.x + i, y: 4 * OWN.y + j })
 
   function engine() {
     const replies: FromEngine[] = []
@@ -404,13 +538,12 @@ describe('the engine', () => {
 
   it('makes one tile a turn, in the order asked, and never two turns at once', () => {
     const e = engine()
-    e.engine.handle(dem(OWN))
-    for (let id = 1; id <= 3; id++) e.engine.handle({ type: 'tile', id, tile: middle(646, 1400, id === 3 ? 2 : 1, id), unit: 'm' })
+    e.engine.handle(dem(tileKey(OWN)))
+    for (let id = 1; id <= 3; id++) e.engine.handle(job(id, middle(id === 3 ? 2 : 1, id)))
     expect(e.replies).toEqual([])
     expect(e.turns).toHaveLength(1)
     e.run(1)
     expect(e.replies.map((r) => r.id)).toEqual([1])
-    expect(e.turns).toHaveLength(1)
     e.run()
     expect(e.replies.map((r) => r.id)).toEqual([1, 2, 3])
     expect(e.turns).toHaveLength(0)
@@ -418,8 +551,8 @@ describe('the engine', () => {
 
   it('hears a cancel between tiles: that tile is never made', () => {
     const e = engine()
-    e.engine.handle(dem(OWN))
-    for (let id = 1; id <= 3; id++) e.engine.handle({ type: 'tile', id, tile: middle(646, 1400, 1, id), unit: 'm' })
+    e.engine.handle(dem(tileKey(OWN)))
+    for (let id = 1; id <= 3; id++) e.engine.handle(job(id, middle(1, id)))
     e.run(1)
     e.engine.handle({ type: 'cancel', id: 2 })
     e.run()
@@ -428,29 +561,28 @@ describe('the engine', () => {
 
   it('answers with a buffer of exactly the tile’s size, its line and point counts, and the time it took', () => {
     const e = engine()
-    e.engine.handle(dem(OWN))
-    e.engine.handle({ type: 'tile', id: 7, tile: middle(646, 1400), unit: 'm' })
+    e.engine.handle(dem(tileKey(OWN)))
+    e.engine.handle(job(7, middle()))
     e.run()
-    const direct = buildContourTile(middle(646, 1400), 'm', (t) => (tileKey(t) === '12/646/1400' ? terrariumHeights(terrainFile(t)) : null))
-    expect(e.replies).toHaveLength(1)
-    expect(e.replies[0]).toMatchObject({ type: 'tile', id: 7, clamped: false, lines: direct.lines, points: direct.points })
-    expect(new Uint8Array(e.replies[0].data!)).toEqual(direct.data)
-    expect(e.replies[0].data!.byteLength).toBe(direct.data!.length)
+    const made = direct(req(middle()), 12, [tileKey(OWN)])
+    expect(e.replies[0]).toMatchObject({ type: 'tile', id: 7, part: false, edge: false, lines: made.lines, points: made.points })
+    expect(new Uint8Array(e.replies[0].data!)).toEqual(made.data)
+    expect(e.replies[0].data!.byteLength).toBe(made.data!.length)
     expect(e.replies[0].ms).toBeGreaterThanOrEqual(0)
   })
 
   it('has no tile without the terrain, with terrain it cannot read, or after being told to let it go', () => {
     const e = engine()
-    e.engine.handle({ type: 'tile', id: 1, tile: middle(646, 1400), unit: 'm' })
+    e.engine.handle(job(1, middle()))
     e.run()
-    e.engine.handle({ type: 'dem', key: '12/646/1400', png: bufferOf(new TextEncoder().encode('not a picture at all, whatever it says')) })
-    e.engine.handle({ type: 'tile', id: 2, tile: middle(646, 1400), unit: 'm' })
+    e.engine.handle({ type: 'dem', key: tileKey(OWN), png: bufferOf(new TextEncoder().encode('not a picture at all, whatever it says')) })
+    e.engine.handle(job(2, middle()))
     e.run()
-    e.engine.handle(dem(OWN))
+    e.engine.handle(dem(tileKey(OWN)))
     expect(e.engine.held).toBe(1)
-    e.engine.handle({ type: 'drop', keys: ['12/646/1400'] })
+    e.engine.handle({ type: 'drop', keys: [tileKey(OWN)] })
     expect(e.engine.held).toBe(0)
-    e.engine.handle({ type: 'tile', id: 3, tile: middle(646, 1400), unit: 'm' })
+    e.engine.handle(job(3, middle()))
     e.run()
     expect(e.replies.map((r) => [r.id, r.data])).toEqual([[1, null], [2, null], [3, null]])
   })

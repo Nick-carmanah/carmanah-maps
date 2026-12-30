@@ -1,5 +1,6 @@
 import type { RequestParameters, ResourceType } from 'maplibre-gl'
 import { fetchWithin, netError, serverError } from './net'
+import { seeMapTerrain } from './map-terrain'
 import { packTransformRequest, tileOfUrl } from './packs/protocol'
 import { takePrefetched } from './tile-prefetch'
 
@@ -58,18 +59,23 @@ export async function handleNetRequest(
   const m = NET_URL.exec(params.url)
   const target = m ? safeDecode(m[1]) : null
   if (!target || !isOutsideTile(target)) throw new Error(`bad outside tile: ${params.url}`)
-  // Fetched already, ahead of asking the map for it again (src/lib/tile-prefetch.ts).
-  const ready = takePrefetched(target)
-  if (ready) return { data: ready }
-  const res = await fetchWithin(target, { signal: abort.signal }, { fetch: deps.fetch })
-  if (!res.ok) throw serverError(res, new URL(target).host)
-  try {
-    return { data: await res.arrayBuffer() }
-  } catch (err) {
-    // A NetError from the clock, or the caller cancelling: pass it on as it is.
-    if ((err as { failure?: unknown }).failure || (err as Error).name === 'AbortError') throw err
-    throw netError('offline', 'The connection dropped')
+  const load = async (): Promise<ArrayBuffer> => {
+    // Fetched already, ahead of asking the map for it again (src/lib/tile-prefetch.ts).
+    const ready = takePrefetched(target)
+    if (ready) return ready
+    const res = await fetchWithin(target, { signal: abort.signal }, { fetch: deps.fetch })
+    if (!res.ok) throw serverError(res, new URL(target).host)
+    try {
+      return await res.arrayBuffer()
+    } catch (err) {
+      // A NetError from the clock, or the caller cancelling: pass it on as it is.
+      if ((err as { failure?: unknown }).failure || (err as Error).name === 'AbortError') throw err
+      throw netError('offline', 'The connection dropped')
+    }
   }
+  // The map's terrain is what contour lines are made from (src/lib/map-terrain.ts).
+  const tile = tileOfUrl(target)
+  return { data: tile?.source === 'terrain' ? await seeMapTerrain(tile, load) : await load() }
 }
 
 function safeDecode(s: string): string | null {

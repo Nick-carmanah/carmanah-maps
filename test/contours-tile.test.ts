@@ -7,8 +7,9 @@
  * enter the next, across terrain tiles and across the antimeridian.
  */
 import { describe, expect, it } from 'vitest'
-import { tileKey, type TileId } from '../src/lib/contours/grid'
+import { DEM_MAX_ZOOM, tileKey, type TileId } from '../src/lib/contours/grid'
 import { CONTOUR_LAYER, encodeLineTile, EXTENT } from '../src/lib/contours/mvt'
+import { contourSteps } from '../src/lib/contours/steps'
 import { buildContourTile, thinLine, thinTolerance } from '../src/lib/contours/tile'
 import { hills, madeUpTerrain, noise } from './fixtures/terrain-png'
 
@@ -116,8 +117,10 @@ function prefixed(packed: Uint8Array): Uint8Array {
   return Uint8Array.from(out)
 }
 
-const build = (tile: TileId, unit: 'm' | 'ft', dems: ReturnType<typeof madeUpTerrain>) => buildContourTile(tile, unit, dems)
-const read = (tile: TileId, unit: 'm' | 'ft', dems: ReturnType<typeof madeUpTerrain>) => readTile(build(tile, unit, dems).data!)!
+/** A tile at the steps of its own zoom (flat, a tile's zoom is the map's), from terrain at `zoom` (its own by default). */
+const build = (tile: TileId, unit: 'm' | 'ft', dems: ReturnType<typeof madeUpTerrain>, zoom = Math.min(tile.z, DEM_MAX_ZOOM)) =>
+  buildContourTile(tile, zoom, contourSteps(tile.z, unit)!, unit, dems)
+const read = (tile: TileId, unit: 'm' | 'ft', dems: ReturnType<typeof madeUpTerrain>, zoom?: number) => readTile(build(tile, unit, dems, zoom).data!)!
 
 // ---- The tests ----
 
@@ -133,7 +136,8 @@ describe('a tile of lines over a cone', () => {
     expect(got.name).toBe(CONTOUR_LAYER)
     expect(got.extent).toBe(EXTENT)
     expect(got.version).toBe(2)
-    expect(made.clamped).toBe(false)
+    expect(made.part).toBe(false)
+    expect(made.edge).toBe(false)
   })
 
   it('has a line every 50 m and no other height, lowest first, each height once', () => {
@@ -206,8 +210,8 @@ describe('units', () => {
       return { every: Math.min(...eles.slice(1).map((e, i) => e - eles[i])), eles }
     }
     for (const [tile, m, ft] of [
-      [{ z: 10, x: 161, y: 350 }, 500, 2000],
-      [{ z: 11, x: 323, y: 700 }, 200, 1000],
+      [{ z: 10, x: 161, y: 350 }, 500, 1000],
+      [{ z: 11, x: 323, y: 700 }, 200, 500],
       [{ z: 12, x: 646, y: 1400 }, 100, 500],
       [{ z: 13, x: 1292, y: 2800 }, 50, 200],
       [{ z: 14, x: 2584, y: 5600 }, 20, 100],
@@ -227,9 +231,9 @@ describe('lines join from tile to tile', () => {
   const ground = madeUpTerrain(hills)
 
   /** Where lines end on one edge of a tile: "height:place along the edge", sorted. */
-  function ends(tile: TileId, edge: 'west' | 'east' | 'north' | 'south', unit: 'm' | 'ft' = 'm'): string[] {
+  function ends(tile: TileId, edge: 'west' | 'east' | 'north' | 'south', unit: 'm' | 'ft' = 'm', zoom?: number): string[] {
     const out: string[] = []
-    for (const feature of read(tile, unit, ground).features) {
+    for (const feature of read(tile, unit, ground, zoom).features) {
       for (const line of feature.lines) {
         const first = line[0]
         const last = line[line.length - 1]
@@ -277,6 +281,20 @@ describe('lines join from tile to tile', () => {
     }
   })
 
+  it('from whichever zoom of terrain the map has for them: one or two deeper, or shallower', () => {
+    for (const [west, east, zooms] of [
+      [{ z: 10, x: 161, y: 350 }, { z: 10, x: 162, y: 350 }, [11, 12]], // flat at zoom 10: the map's terrain is 11 or 12
+      [{ z: 11, x: 322, y: 700 }, { z: 11, x: 323, y: 700 }, [12, 10]],
+      [{ z: 13, x: 1293, y: 2800 }, { z: 13, x: 1294, y: 2800 }, [11, 10]], // tilted: shallower terrain
+    ] as [TileId, TileId, number[]][]) {
+      for (const zoom of zooms) {
+        const leaving = ends(west, 'east', 'm', zoom)
+        expect(leaving.length, `${tileKey(west)} from ${zoom}`).toBeGreaterThan(2)
+        expect(leaving, `${tileKey(west)} | ${tileKey(east)} from ${zoom}`).toEqual(ends(east, 'west', 'm', zoom))
+      }
+    }
+  })
+
   it('in feet too', () => {
     expect(ends({ z: 13, x: 1293, y: 2800 }, 'east', 'ft')).toEqual(ends({ z: 13, x: 1294, y: 2800 }, 'west', 'ft'))
     expect(ends({ z: 13, x: 1293, y: 2800 }, 'east', 'ft').length).toBeGreaterThan(2)
@@ -288,8 +306,10 @@ describe('lines join from tile to tile', () => {
       expect(leaving.length).toBeGreaterThan(2)
       expect(leaving).toEqual(ends({ z: 13, x: 0, y }, 'west'))
     }
-    // Zoom 15 as well, where a tile reads a small part of its terrain tile.
+    // Zoom 15 as well, where a tile reads a small part of its terrain tile; and zoom 10 from terrain two deeper.
     expect(ends({ z: 15, x: 32767, y: 11200 }, 'east')).toEqual(ends({ z: 15, x: 0, y: 11200 }, 'west'))
+    expect(ends({ z: 10, x: 1023, y: 350 }, 'east', 'm', 12)).toEqual(ends({ z: 10, x: 0, y: 350 }, 'west', 'm', 12))
+    expect(ends({ z: 10, x: 1023, y: 350 }, 'east', 'm', 12).length).toBeGreaterThan(2)
   })
 
   it('keeps every point inside its tile', () => {
@@ -306,12 +326,26 @@ describe('no terrain, no lines', () => {
 
   it('without the tile’s own terrain there is no tile at all: nothing is invented from the neighbours', () => {
     const made = build(tile, 'm', madeUpTerrain(hills, ['12/646/1400']))
-    expect(made).toEqual({ data: null, clamped: false, lines: 0, points: 0 })
+    expect(made).toEqual({ data: null, part: true, edge: false, lines: 0, points: 0 })
+  })
+
+  it('with part of its own terrain missing, lines only where there is terrain, and it says so', () => {
+    // Zoom 11 from zoom 12 terrain, its south-east quarter missing (the map hadn't that part in view).
+    const quarter = { z: 11, x: 323, y: 700 }
+    const made = build(quarter, 'm', madeUpTerrain(hills, ['12/647/1401']), 12)
+    expect(made.part).toBe(true)
+    expect(made.lines).toBeGreaterThan(0)
+    const got = readTile(made.data!)!
+    // Nothing more than a cell (32 units) inside the missing quarter: that ground isn't known.
+    for (const feature of got.features) for (const line of feature.lines) for (const [x, y] of line) expect(x > 2048 + 32 && y > 2048 + 32).toBe(false)
+    // The rest is the same ground as with it there: lines in the other three quarters.
+    expect(got.features.some((f) => f.lines.some((l) => l.some(([x, y]) => x > 2200 && y < 1800)))).toBe(true)
   })
 
   it('with a neighbour missing the tile is made from its own terrain, and says its edge was stood in for', () => {
     const made = build(tile, 'm', madeUpTerrain(hills, ['12/645/1400']))
-    expect(made.clamped).toBe(true)
+    expect(made.edge).toBe(true)
+    expect(made.part).toBe(false)
     expect(made.lines).toBeGreaterThan(0)
     // Away from the missing side the lines are the very same as with it there.
     const whole = read(tile, 'm', madeUpTerrain(hills))
@@ -328,12 +362,6 @@ describe('no terrain, no lines', () => {
   it('the sea gives an empty tile: nothing at zero or below it', () => {
     expect(build(tile, 'm', madeUpTerrain((_t, px) => -200 + px)).data).toEqual(new Uint8Array(0))
     expect(build(tile, 'ft', madeUpTerrain(() => 0)).data).toEqual(new Uint8Array(0))
-  })
-
-  it('zoomed out past zoom 10 there are no lines, and no terrain is even looked at', () => {
-    const ground = madeUpTerrain(hills)
-    expect(build({ z: 9, x: 80, y: 175 }, 'm', ground)).toEqual({ data: new Uint8Array(0), clamped: false, lines: 0, points: 0 })
-    expect(ground.asked).toEqual([])
   })
 
   it('noise instead of ground (a spoiled tile) gives an empty tile, quickly', () => {

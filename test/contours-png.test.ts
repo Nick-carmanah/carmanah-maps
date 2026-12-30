@@ -5,8 +5,8 @@
  * wrong ones. Every file here is written by the test.
  */
 import { describe, expect, it } from 'vitest'
-import { DEM_SIZE, pngRgb, terrariumHeights } from '../src/lib/contours/png'
-import { noise, pngOf, terrainPng, terrariumBytes } from './fixtures/terrain-png'
+import { DEM_SIZE, PNG_MAX_SIDE, pngRgb, terrariumHeights } from '../src/lib/contours/png'
+import { chunksOf, fixChunkCrc, noise, pngOf, terrainPng, terrariumBytes } from './fixtures/terrain-png'
 
 /** Made-up pixels: smooth in places and rough in others, so every row filter has work to do. */
 function pixels(width: number, height: number, channels: number): Uint8Array {
@@ -86,6 +86,75 @@ describe('pngRgb', () => {
     expect(pngRgb(short)).toBeNull()
   })
 
+  it('refuses a file damaged anywhere: a changed byte in any chunk fails its checksum', () => {
+    const good = pngOf({ width: 12, height: 9, colourType: 2, pixels: pixels(12, 9, 3), filter: 4 })
+    for (const { type, start, length } of chunksOf(good)) {
+      for (const at of [start, start + Math.floor(length / 2), start + length - 1].filter((i) => i >= start && i < start + length)) {
+        const bad = good.slice()
+        bad[at] ^= 0x04
+        expect(pngRgb(bad), `${type} byte ${at - start}`).toBeNull()
+      }
+    }
+  })
+
+  it('refuses a changed palette: only its checksum shows it, and every pixel would read as another colour', () => {
+    const palette = new Uint8Array([10, 20, 30, 40, 50, 60, 70, 80, 90])
+    const good = pngOf({ width: 6, height: 4, colourType: 3, pixels: Uint8Array.from({ length: 24 }, (_, i) => i % 3), palette })
+    expect(pngRgb(good)).not.toBeNull()
+    const plte = chunksOf(good).find((c) => c.type === 'PLTE')!
+    const bad = good.slice()
+    bad[plte.start + 4] ^= 0x01
+    expect(pngRgb(bad)).toBeNull()
+  })
+
+  it('refuses packed rows changed under a good chunk checksum, rather than reading other pixels: every bit of them', () => {
+    const want = pixels(16, 12, 3)
+    const good = pngOf({ width: 16, height: 12, colourType: 2, pixels: want, filter: 1 })
+    const idat = chunksOf(good).find((c) => c.type === 'IDAT')!
+    let refused = 0
+    let wrong = 0
+    // Past the zlib header (2 bytes), up to its checksum (the last 4): the packed rows themselves.
+    for (let at = idat.start + 2; at < idat.start + idat.length - 4; at++) {
+      for (let bit = 0; bit < 8; bit++) {
+        const bad = good.slice()
+        bad[at] ^= 1 << bit
+        fixChunkCrc(bad, idat.start, idat.length)
+        const got = pngRgb(bad)
+        if (!got) refused++
+        else if (got.rgb.some((v, i) => v !== want[i])) wrong++
+      }
+    }
+    expect(wrong).toBe(0)
+    expect(refused).toBeGreaterThan(0)
+  })
+
+  it('refuses a picture bigger than a terrain tile at its header, before unpacking anything', () => {
+    expect(PNG_MAX_SIDE).toBe(256)
+    // A tiny file that says it is 4096 × 4096 RGBA (64 MB of pixels).
+    const tiny = pngOf({ width: 1, height: 1, colourType: 6, pixels: new Uint8Array(4) })
+    const ihdr = chunksOf(tiny)[0]
+    new DataView(tiny.buffer).setUint32(ihdr.start, 4096)
+    new DataView(tiny.buffer).setUint32(ihdr.start + 4, 4096)
+    fixChunkCrc(tiny, ihdr.start, ihdr.length)
+    expect(pngRgb(tiny)).toBeNull()
+    expect(pngRgb(pngOf({ width: 257, height: 4, colourType: 2, pixels: new Uint8Array(257 * 4 * 3) }))).toBeNull()
+    expect(pngRgb(pngOf({ width: 256, height: 256, colourType: 2, pixels: new Uint8Array(256 * 256 * 3) }))).not.toBeNull()
+    // Asked for one size, it is that size or nothing.
+    expect(pngRgb(pngOf({ width: 8, height: 8, colourType: 2, pixels: pixels(8, 8, 3) }), { width: 8, height: 9 })).toBeNull()
+    expect(pngRgb(pngOf({ width: 8, height: 8, colourType: 2, pixels: pixels(8, 8, 3) }), { width: 8, height: 8 })).not.toBeNull()
+  })
+
+  it('breaks Paeth ties in the order the PNG standard gives: left, then up, then up-left', () => {
+    // Two 2 × 2 grey pictures, the second row Paeth-filtered, written byte by byte here. The last pixel's
+    // three neighbours tie: up and up-left (100, 80 up, 110 left: up wins); left and up-left (100, 110 up, 80 left: left wins).
+    const rows = (topLeft: number, top: number, left: number) =>
+      new Uint8Array([0, topLeft, top, 4, (left - topLeft) & 0xff, (50 - (topLeft === 100 && top === 80 ? 80 : left)) & 0xff])
+    const upWins = pngRgb(pngOf({ width: 2, height: 2, colourType: 0, pixels: new Uint8Array(0), rawRows: rows(100, 80, 110) }))!
+    expect(upWins.rgb[3 * 3]).toBe(50)
+    const leftWins = pngRgb(pngOf({ width: 2, height: 2, colourType: 0, pixels: new Uint8Array(0), rawRows: rows(100, 110, 80) }))!
+    expect(leftWins.rgb[3 * 3]).toBe(50)
+  })
+
   it('reads a file that sits part-way into a bigger buffer', () => {
     const want = pixels(8, 8, 3)
     const png = pngOf({ width: 8, height: 8, colourType: 2, pixels: want, filter: 2 })
@@ -98,7 +167,7 @@ describe('pngRgb', () => {
 describe('terrariumHeights', () => {
   it('gives each pixel the height written into it: red × 256 + green + blue / 256 − 32768', () => {
     // Heights with exact Terrarium values, from the sea floor to above Everest.
-    const known = [-32768, -10994, -0.25, 0, 0.5, 1, 255.99609375, 256, 1234.5, 4810.25, 8848.75, 32767.99609375]
+    const known = [-32767.99609375, -10994, -0.25, 0, 0.5, 1, 255.99609375, 256, 1234.5, 4810.25, 8848.75, 32767.99609375]
     const heights = terrariumHeights(terrainPng((x, y) => known[(x + y * 3) % known.length]))!
     expect(heights).toHaveLength(DEM_SIZE * DEM_SIZE)
     for (const [x, y] of [[0, 0], [1, 0], [255, 0], [0, 255], [255, 255], [17, 201], [128, 128], [3, 1]]) {
@@ -106,6 +175,13 @@ describe('terrariumHeights', () => {
     }
     expect(terrariumBytes(0)).toEqual([128, 0, 0])
     expect(terrariumBytes(-32768)).toEqual([0, 0, 0])
+  })
+
+  it('gives NaN for Terrarium’s "no height here" (0, 0, 0), not a place 32 km down', () => {
+    const heights = terrariumHeights(terrainPng((x, y) => (x === 40 && y === 30 ? -32768 : 500)))!
+    expect(heights[30 * DEM_SIZE + 40]).toBeNaN()
+    expect(heights[30 * DEM_SIZE + 41]).toBe(500)
+    expect(heights.filter((h) => h !== h)).toHaveLength(1)
   })
 
   it('reads every pixel of a tile of rough ground, whichever filter wrote it', () => {

@@ -1,6 +1,6 @@
 import { tileKey, type TileId } from './grid'
 import { terrariumHeights } from './png'
-import type { HeightUnit } from './steps'
+import type { ContourSteps, HeightUnit } from './steps'
 import { buildContourTile } from './tile'
 
 /**
@@ -13,7 +13,9 @@ import { buildContourTile } from './tile'
  * One tile is made per turn, so a message that takes a tile back ("cancel":
  * the map moved on) or hands over terrain is heard between tiles. A terrain
  * tile is opened the first time a tile of lines needs it, and kept open
- * until the page says to let it go.
+ * until the page says to let it go. The page keeps its own copy of every
+ * terrain tile it hands over, so it can hand them to another engine if this
+ * one stops.
  */
 
 /** Page → engine. */
@@ -22,17 +24,20 @@ export type ToEngine =
   | { type: 'dem'; key: string; png: ArrayBuffer }
   /** Terrain tiles to let go of. */
   | { type: 'drop'; keys: string[] }
-  /** Make this tile of lines. */
-  | { type: 'tile'; id: number; tile: TileId; unit: HeightUnit }
+  /** Make this tile of lines, from the terrain at `zoom` (grid.ts), with these steps. */
+  | { type: 'tile'; id: number; tile: TileId; zoom: number; steps: ContourSteps; unit: HeightUnit }
   /** That tile isn't wanted any more. */
   | { type: 'cancel'; id: number }
 
-/** Engine → page: a tile, made. `data` null: its own terrain wasn't there, or couldn't be read. */
+/** Engine → page: a tile, made. `data` null: none of its own terrain was there, or none could be read. */
 export interface FromEngine {
   type: 'tile'
   id: number
   data: ArrayBuffer | null
-  clamped: boolean
+  /** Some of its own terrain was missing, or couldn't be read. */
+  part: boolean
+  /** A neighbouring terrain tile was missing. */
+  edge: boolean
   lines: number
   points: number
   /** How long opening the terrain and making the tile took here. */
@@ -99,13 +104,13 @@ export class ContourEngine {
     const start = now()
     let made: ReturnType<typeof buildContourTile>
     try {
-      made = buildContourTile(job.tile, job.unit, this.heights)
+      made = buildContourTile(job.tile, job.zoom, job.steps, job.unit, this.heights)
     } catch {
       // Never leave the page waiting for a tile: no lines is the answer to anything unforeseen.
-      made = { data: null, clamped: false, lines: 0, points: 0 }
+      made = { data: null, part: true, edge: false, lines: 0, points: 0 }
     }
     // A buffer of its own, exactly the tile's size, to hand over whole.
     const data = made.data ? (made.data.buffer.slice(made.data.byteOffset, made.data.byteOffset + made.data.byteLength) as ArrayBuffer) : null
-    this.reply({ type: 'tile', id: job.id, data, clamped: made.clamped, lines: made.lines, points: made.points, ms: now() - start }, data ? [data] : [])
+    this.reply({ type: 'tile', id: job.id, data, part: made.part, edge: made.edge, lines: made.lines, points: made.points, ms: now() - start }, data ? [data] : [])
   }
 }

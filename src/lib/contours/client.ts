@@ -1,30 +1,41 @@
 import type { RasterDEMSourceSpecification } from 'maplibre-gl'
 import { MAP_STYLE } from '../../map/basemap'
+import { watchMapTerrain, type MapTerrainWatcher } from '../map-terrain'
 import { fetchWithin } from '../net'
 import { packTileForUrl } from '../packs/protocol'
 import { ContourEngine, type FromEngine, type ToEngine } from './engine'
-import { demTilesFor, tileKey, type TileId } from './grid'
-import { contourSteps, type HeightUnit } from './steps'
+import { demPlan, demZooms, tileKey, type DemPlan, type TileId } from './grid'
+import type { ContourSteps, HeightUnit } from './steps'
 
 /**
- * The page's side of contour lines: it gets the terrain tiles, hands them to
- * the worker that makes the lines, and keeps what comes back.
+ * The page's side of contour lines: it takes the terrain tiles the map
+ * itself loads, hands them to the worker that makes the lines, and keeps
+ * what comes back.
  *
- * Terrain comes from where the rest of the app gets it (src/lib/elevation.ts
- * does the same for heights): a saved area on the phone first, then the
- * network within the app's time limit, where on the website the service
- * worker answers with saved tiles when there is no signal. Nothing new is
- * hosted, downloaded or kept for contour lines: with terrain saved for a
- * place they draw with no signal, and without it there are none.
+ * The terrain is the map's own (src/lib/map-terrain.ts): every terrain tile
+ * MapLibre loads for hill shading or 3D passes through the app's protocols,
+ * from a saved area, the network, or (on the website, with no signal) the
+ * service worker's copy, and a copy is kept here while the switch is on. A
+ * tile of lines waits for the terrain the map is loading for its place and is
+ * made from the zoom the map chose (grid.ts lists the ones it can use). So
+ * the lines draw wherever the map has terrain, with signal or without, and
+ * the layer adds no terrain tile to what the map asks for. The one read of its
+ * own: terrain the map already held when the switch was turned on (or that
+ * was let go of here) is read again from where the map got it, and only for
+ * the tiles the map is using for its view.
  *
- * Getting a tile's bytes is waiting, not work, so it stays on the page (a
- * worker can't read the crew app's files). Opening the PNG and tracing the
- * lines is work, and goes to the worker; where one can't start, the same code
- * runs here, one tile per turn.
+ * Where the map has no terrain for a place, its tile of lines is empty and
+ * says so (the Layers row). When terrain for it arrives later (signal back,
+ * the base map's own retry), the map is asked for that tile of lines again.
  *
- * Bounded: the worker holds at most DEM_KEEP terrain tiles open (0.26 MB
- * each), the page keeps at most BUILT_KEEP made tiles (a few kB each), and a
- * terrain tile nobody is waiting for any more stops downloading.
+ * Opening the PNG and tracing the lines is work, and goes to the worker;
+ * where one can't start, or falls over, the same code runs here, one tile per
+ * turn. The page keeps its own copy of every terrain tile it hands over, so
+ * a worker that falls over takes nothing with it.
+ *
+ * Bounded: TERRAIN_KEEP terrain PNGs kept here (and no more than
+ * TERRAIN_KEEP_BYTES), DEM_KEEP opened in the engine (0.26 MB each),
+ * BUILT_KEEP made tiles (a few kB each).
  */
 
 /** What became of a tile of lines the map asked for. */
@@ -33,15 +44,35 @@ export type ContourOutcome =
   | 'drawn'
   /** Made, but a neighbouring terrain tile was missing: lines right at its edge may sit a little off. */
   | 'edge'
+  /** Made, but the map has no terrain for part of it in view: no lines there. */
+  | 'part'
   /** No terrain for it (no signal and none saved): nothing drawn. */
   | 'none'
 
-/** Terrain tiles the worker holds open at once. */
-export const DEM_KEEP = 20
-/** Made tiles kept on the page (MapLibre asks for the same tile again at each closer zoom). */
-export const BUILT_KEEP = 96
+/** A tile of lines, as the map asks for it. */
+export interface ContourRequest {
+  tile: TileId
+  unit: HeightUnit
+  steps: ContourSteps
+}
+
+export const requestKey = (r: ContourRequest) => `${r.unit}/${r.steps.every}/${r.steps.heavy}/${tileKey(r.tile)}`
+
+/** Terrain tiles opened in the engine at once (a tile of lines reads at most 36, with its neighbours). */
+export const DEM_KEEP = 40
+/** Made tiles kept on the page. */
+export const BUILT_KEEP = 192
+/** The map's terrain PNGs kept on the page: more than MapLibre itself keeps for a phone's screen. */
+export const TERRAIN_KEEP = 128
+export const TERRAIN_KEEP_BYTES = 16 * 1024 * 1024
 /** Outcomes remembered, for the Layers row and for trying again. */
-const OUTCOMES_KEEP = 400
+const OUTCOMES_KEEP = 800
+/** A tile of lines waits no longer than this for the map's terrain (the app's own limit for a tile is 8 s). */
+export const WAIT_MAX_MS = 12_000
+/** While a tile waits, the map is looked at this often to see whether it has stopped loading terrain. */
+export const LOOK_EVERY_MS = 200
+/** Terrain that couldn't be read again isn't tried again for this long. */
+const READ_AGAIN_AFTER_MS = 15_000
 
 /** The worker, as far as this file uses it. */
 export interface WorkerLike {
@@ -51,11 +82,25 @@ export interface WorkerLike {
   onerror: ((e: unknown) => void) | null
 }
 
+/** What the client needs of the map it draws on (src/map/contour-layers.ts). */
+export interface ContourMapLink {
+  /** Has the map stopped loading terrain for its view? */
+  terrainSettled(): boolean
+  /** The terrain tiles ("z/x/y") the map uses for its view. */
+  terrainInView(): Set<string>
+  /** Ask the map for these tiles of lines again. */
+  refresh(tiles: TileId[]): void
+}
+
 export interface ContourDeps {
-  /** A terrain tile's PNG, or null when it can't be had. May reject for the same. */
-  demBytes: (tile: TileId, signal: AbortSignal) => Promise<ArrayBuffer | null>
+  /** Read again a terrain tile the map holds: a saved area first, then the address the map fetched it from. */
+  readTerrain: (tile: TileId, signal: AbortSignal) => Promise<ArrayBuffer | null>
   /** Start the worker, or null where one can't start. */
   startWorker: () => WorkerLike | null
+  /** Hear the terrain the map loads (src/lib/map-terrain.ts). */
+  watchTerrain: (watcher: MapTerrainWatcher) => () => void
+  /** Run something later; the function returned stops it. */
+  later: (run: () => void, ms: number) => () => void
   now: () => number
 }
 
@@ -64,12 +109,21 @@ const template = (MAP_STYLE.sources.terrain as RasterDEMSourceSpecification).til
 /** The terrain tile's address: the style's own (src/map/basemap.ts). */
 export const demUrl = (t: TileId) => template.replace('{z}', String(t.z)).replace('{x}', String(t.x)).replace('{y}', String(t.y))
 
-async function demBytes(tile: TileId, signal: AbortSignal): Promise<ArrayBuffer | null> {
+/**
+ * A terrain tile the map holds, read again from where the map got it: a saved
+ * area first (the crew app has no service worker), then its own address,
+ * where the website's service worker, or the browser's cache, answers with
+ * the copy it kept. `from` is for the tests.
+ */
+export async function readTerrainAgain(
+  tile: TileId,
+  signal: AbortSignal,
+  from: { saved?: (url: string) => Promise<ArrayBuffer | null>; fetch?: typeof fetch } = {},
+): Promise<ArrayBuffer | null> {
   const url = demUrl(tile)
-  // A saved area first (the crew app has no service worker), then the network.
-  const packed = await packTileForUrl(url).catch(() => null)
+  const packed = await (from.saved ?? packTileForUrl)(url).catch(() => null)
   if (packed) return packed
-  const res = await fetchWithin(url, { signal })
+  const res = await fetchWithin(url, { signal }, from.fetch ? { fetch: from.fetch } : undefined)
   return res.ok ? res.arrayBuffer() : null
 }
 
@@ -82,46 +136,42 @@ function startWorker(): WorkerLike | null {
   }
 }
 
-const defaultDeps = (): ContourDeps => ({ demBytes, startWorker, now: () => Date.now() })
+const defaultDeps = (): ContourDeps => ({
+  readTerrain: (tile, signal) => readTerrainAgain(tile, signal),
+  startWorker,
+  watchTerrain: watchMapTerrain,
+  later: (run, ms) => {
+    const id = setTimeout(run, ms)
+    return () => clearTimeout(id)
+  },
+  now: () => Date.now(),
+})
 
 const cancelled = () => new DOMException('The request was cancelled', 'AbortError')
-/** `work`'s answer, or a rejection the moment `signal` is cancelled, whichever comes first. */
-function unlessCancelled<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
-  if (signal.aborted) return Promise.reject(cancelled())
-  return new Promise((resolve, reject) => {
-    const onAbort = () => reject(cancelled())
-    signal.addEventListener('abort', onAbort, { once: true })
-    const done = () => signal.removeEventListener('abort', onAbort)
-    work.then(
-      (value) => {
-        done()
-        resolve(value)
-      },
-      (why) => {
-        done()
-        reject(why)
-      },
-    )
-  })
-}
 
-/** The worker stopped with tiles in hand: they are asked for again, from the page's own engine. */
-const AGAIN = Symbol('again')
-
-interface DemEntry {
-  /** True once the worker has it; false if it couldn't be had. */
-  ready: Promise<boolean>
-  held: boolean
-  /** Tiles of lines being made from it: not let go of meanwhile. */
-  users: number
-  /** Requests still waiting for it to download. */
-  waiting: number
-  abort: AbortController
+interface Job {
+  req: ContourRequest
+  key: string
+  since: number
+  stage: 'waiting' | 'making'
+  plan: DemPlan | null
+  /** Terrain kept for this job until it is made. */
+  pinned: string[]
+  id: number
+  resolve: (data: ArrayBuffer) => void
+  reject: (why: unknown) => void
 }
 
 interface Port {
   post(message: ToEngine, transfer: Transferable[]): void
   stop(): void
+}
+
+interface Outcome {
+  tile: TileId
+  outcome: ContourOutcome
+  /** Terrain tiles it lacked: when one arrives, the map is asked for this tile again. */
+  missing: Set<string>
 }
 
 export interface ContourStats {
@@ -130,97 +180,106 @@ export interface ContourStats {
   engineMs: number
   /** Terrain tiles handed to the engine. */
   dems: number
+  /** Terrain tiles read again (held by the map before the switch was on, or let go of here). */
+  reads: number
   /** Running in a worker (false: on the page). */
   worker: boolean
 }
 
 export class ContourClient {
   private deps: ContourDeps
+  private link: ContourMapLink | null = null
+  private unwatch: (() => void) | null = null
   private port: Port | null = null
   private workerBroken = false
   private nextId = 1
-  private pending = new Map<number, { resolve: (reply: FromEngine) => void; reject: (why: unknown) => void }>()
-  private dems = new Map<string, DemEntry>()
+  /** The map's terrain PNGs, oldest first. */
+  private terrain = new Map<string, ArrayBuffer>()
+  private terrainBytes = 0
+  private pins = new Map<string, number>()
+  /** The map's terrain requests under way. */
+  private asking = new Map<string, number>()
+  private reading = new Map<string, AbortController>()
+  private readFailed = new Map<string, number>()
+  /** Terrain tiles the engine holds, oldest first. */
+  private engineHeld = new Map<string, true>()
+  private jobs = new Set<Job>()
+  private making = new Map<number, Job>()
   private built = new Map<string, ArrayBuffer>()
-  private outcomes = new Map<string, { tile: TileId; outcome: ContourOutcome; at: number }>()
+  private outcomes = new Map<string, Outcome>()
   private listeners = new Set<() => void>()
-  readonly stats: ContourStats = { made: 0, engineMs: 0, dems: 0, worker: false }
+  private stopLooking: (() => void) | null = null
+  private toRefresh = new Map<string, TileId>()
+  private stopRefresh: (() => void) | null = null
+  readonly stats: ContourStats = { made: 0, engineMs: 0, dems: 0, reads: 0, worker: false }
 
   constructor(deps: Partial<ContourDeps> = {}) {
     this.deps = { ...defaultDeps(), ...deps }
   }
 
+  /** Draw on this map: from now on, hear the terrain it loads. */
+  attach(link: ContourMapLink): void {
+    this.link = link
+    this.unwatch ??= this.deps.watchTerrain({
+      asked: (t) => this.asking.set(tileKey(t), (this.asking.get(tileKey(t)) ?? 0) + 1),
+      got: (t, png) => {
+        const key = tileKey(t)
+        this.settle(key)
+        this.hold(key, png)
+        this.arrived(key)
+      },
+      lost: (t) => {
+        // Not read again here for a while: it would fail the same way, or the map let it go.
+        this.settle(tileKey(t))
+        this.readFailed.set(tileKey(t), this.deps.now())
+        this.reconsider()
+      },
+    })
+  }
+
   /**
    * A tile of lines for the map: its bytes, empty when there is nothing to
-   * draw (flat ground, zoomed out too far, or no terrain for it). Rejects
-   * only when cancelled.
+   * draw (flat ground, or no terrain for it). Rejects only when cancelled.
    */
-  async tile(tile: TileId, unit: HeightUnit, signal: AbortSignal): Promise<ArrayBuffer> {
-    const key = `${unit}/${tileKey(tile)}`
+  tile(req: ContourRequest, signal: AbortSignal): Promise<ArrayBuffer> {
+    const key = requestKey(req)
     const have = this.built.get(key)
     if (have) {
       this.built.delete(key)
       this.built.set(key, have) // newest last
       // A copy each time: MapLibre hands the bytes to its own worker and the original is emptied on the way.
-      return have.slice(0)
+      return Promise.resolve(have.slice(0))
     }
-    if (!contourSteps(tile.z, unit)) return new ArrayBuffer(0)
-    for (;;) {
-      if (signal.aborted) throw cancelled()
-      const { own, neighbours } = demTilesFor(tile)
-      const entries = [own, ...neighbours.map((n) => n.tile)].map((t) => this.want(t, signal))
-      try {
-        // Cancelled means cancelled now, however long a download takes to notice.
-        const got = await unlessCancelled(signal, Promise.all(entries.map((e) => e.ready)))
-        if (!got[0]) {
-          this.note(tile, 'none')
-          return new ArrayBuffer(0)
-        }
-        let reply: FromEngine
-        try {
-          reply = await this.make(tile, unit, signal)
-        } catch (why) {
-          if (why === AGAIN) continue
-          throw why
-        }
-        this.stats.made++
-        this.stats.engineMs += reply.ms
-        if (!reply.data) {
-          this.note(tile, 'none')
-          return new ArrayBuffer(0)
-        }
-        this.note(tile, reply.clamped ? 'edge' : 'drawn')
-        this.built.set(key, reply.data)
-        if (this.built.size > BUILT_KEEP) this.built.delete(this.built.keys().next().value!)
-        return reply.data.slice(0)
-      } finally {
-        for (const e of entries) e.users--
-        this.trimDems()
+    if (signal.aborted) return Promise.reject(cancelled())
+    return new Promise((resolve, reject) => {
+      const onAbort = () => this.drop(job, cancelled())
+      const job: Job = {
+        req,
+        key,
+        since: this.deps.now(),
+        stage: 'waiting',
+        plan: null,
+        pinned: [],
+        id: 0,
+        resolve: (data) => {
+          signal.removeEventListener('abort', onAbort)
+          resolve(data)
+        },
+        reject: (why) => {
+          signal.removeEventListener('abort', onAbort)
+          reject(why)
+        },
       }
-    }
+      signal.addEventListener('abort', onAbort, { once: true })
+      this.jobs.add(job)
+      this.consider(job)
+      this.look()
+    })
   }
 
   /** What became of a tile the map asked for, if it has been asked for lately. */
-  outcome(tile: TileId): ContourOutcome | undefined {
-    return this.outcomes.get(tileKey(tile))?.outcome
-  }
-
-  /**
-   * Tiles that came out with terrain missing at least `olderThanMs` ago: worth
-   * asking for again once there may be terrain for them (signal back, an area
-   * saved). They are forgotten here, so the next ask starts from nothing.
-   */
-  takeMissing(olderThanMs = 0): TileId[] {
-    const now = this.deps.now()
-    const out: TileId[] = []
-    for (const [key, o] of this.outcomes) {
-      if (o.outcome === 'drawn' || Math.abs(now - o.at) < olderThanMs) continue
-      out.push(o.tile)
-      this.outcomes.delete(key)
-      for (const unit of ['m', 'ft']) this.built.delete(`${unit}/${key}`)
-    }
-    if (out.length) this.tell()
-    return out
+  outcome(req: ContourRequest): ContourOutcome | undefined {
+    return this.outcomes.get(requestKey(req))?.outcome
   }
 
   /** Hear when a tile's outcome is known. */
@@ -229,104 +288,273 @@ export class ContourClient {
     return () => void this.listeners.delete(listener)
   }
 
-  /** Switched off: stop the worker and let go of everything. Tiles being made are cancelled. */
+  /** Switched off: stop hearing the map's terrain, stop the worker, and let go of everything. Tiles waiting are cancelled. */
   stop(): void {
+    this.unwatch?.()
+    this.unwatch = null
+    this.link = null
     this.port?.stop()
     this.port = null
-    for (const { reject } of this.pending.values()) reject(cancelled())
-    this.pending.clear()
-    for (const entry of this.dems.values()) if (!entry.held) entry.abort.abort()
-    this.dems.clear()
+    for (const job of [...this.jobs]) this.drop(job, cancelled())
+    for (const read of this.reading.values()) read.abort()
+    this.reading.clear()
+    this.stopLooking?.()
+    this.stopLooking = null
+    this.stopRefresh?.()
+    this.stopRefresh = null
+    this.toRefresh.clear()
+    this.terrain.clear()
+    this.terrainBytes = 0
+    this.pins.clear()
+    this.asking.clear()
+    this.readFailed.clear()
+    this.engineHeld.clear()
     this.built.clear()
     this.outcomes.clear()
     this.tell()
   }
 
-  /** Is anything running or kept (tests: nothing is, while the switch is off)? */
+  /** Is anything running, kept or listened to (tests: nothing is, while the switch is off)? */
   get idle(): boolean {
-    return !this.port && !this.pending.size && !this.dems.size && !this.built.size
+    return !this.port && !this.unwatch && !this.jobs.size && !this.terrain.size && !this.built.size && !this.reading.size
   }
 
-  // ---- Terrain tiles ----
+  /** How many terrain tiles are kept here (tests). */
+  get terrainHeld(): number {
+    return this.terrain.size
+  }
 
-  /** A terrain tile, for one tile of lines: loading it if need be, and holding it until that tile is made. */
-  private want(tile: TileId, signal: AbortSignal): DemEntry {
-    const key = tileKey(tile)
-    let entry = this.dems.get(key)
-    if (entry) {
-      this.dems.delete(key)
-      this.dems.set(key, entry) // newest last
-    } else {
-      const abort = new AbortController()
-      const made: DemEntry = { ready: Promise.resolve(false), held: false, users: 0, waiting: 0, abort }
-      const gone = () => {
-        if (this.dems.get(key) === made) this.dems.delete(key)
-        return false
+  // ---- Choosing the terrain ----
+
+  private state(key: string): 'held' | 'coming' | 'none' {
+    if (this.terrain.has(key)) return 'held'
+    return (this.asking.get(key) ?? 0) > 0 || this.reading.has(key) ? 'coming' : 'none'
+  }
+
+  /**
+   * Make the tile now, wait, or read again what the map holds.
+   *
+   * The terrain the map uses for its view decides: the deepest zoom of it
+   * under this tile (grid.ts demZooms lists the zooms a tile can be read
+   * from). The tile is made as soon as every one of those terrain tiles in
+   * view is here, its neighbours in view included, so lines join; it waits
+   * while any is on its way, or while the map is still loading terrain. Once
+   * the map has stopped, what it holds for its view and isn't kept here is
+   * read again, and the tile is made from what there is. A tile with none of
+   * the map's terrain in view (a tilted view's edge) is made from any
+   * terrain here for it. With none at all, it is empty, and says so.
+   */
+  private consider(job: Job, view = this.mapNow()): void {
+    if (job.stage !== 'waiting' || !this.jobs.has(job)) return
+    const tile = job.req.tile
+    const plans = demZooms(tile).map((zoom) => demPlan(tile, zoom))
+    const { inView, settled } = view
+    const waited = this.deps.now() - job.since >= WAIT_MAX_MS
+    const held = (key: string) => this.terrain.has(key)
+    const current = plans.filter((p) => p.cover.some((t) => inView.has(tileKey(t)))).sort((a, b) => b.zoom - a.zoom)[0]
+    if (current) {
+      const wanted = [...current.cover, ...current.margin].map(tileKey).filter((k) => inView.has(k))
+      if (wanted.every(held)) return this.make(job, current)
+      if (!waited && (!settled || wanted.some((k) => this.state(k) === 'coming'))) return
+      // The map has stopped loading terrain: what it holds for its view and isn't here is read again.
+      const toRead = wanted.filter((k) => !held(k) && !this.reading.has(k) && !this.failedLately(k))
+      if (toRead.length && !waited) {
+        for (const key of toRead) this.read(key)
+        return
       }
-      made.ready = Promise.resolve()
-        .then(() => this.deps.demBytes(tile, abort.signal))
-        .then((png) => {
-          // Let go of while it loaded (switched off, or nobody waiting): not handed over.
-          if (this.dems.get(key) !== made) return false
-          if (!png || !png.byteLength) return gone() // a failure isn't remembered: it may be there next time
-          this.send({ type: 'dem', key, png }, [png])
-          this.stats.dems++
-          made.held = true
-          return true
-        }, gone)
-      this.dems.set(key, made)
-      entry = made
+      if (!waited && wanted.some((k) => this.reading.has(k))) return
+      if (current.cover.some((t) => held(tileKey(t)))) return this.make(job, current)
+    } else if (!waited && (!settled || plans.some((p) => p.cover.some((t) => this.state(tileKey(t)) === 'coming')))) return
+    // None of the map's terrain for its view here: any terrain kept for this place, whole first.
+    const whole = plans.find((p) => p.cover.every((t) => held(tileKey(t))))
+    const some = whole ?? plans.find((p) => p.cover.some((t) => held(tileKey(t))))
+    if (some) return this.make(job, some)
+    this.finish(job, null, 'none', new Set(plans.flatMap((p) => p.cover.map(tileKey))))
+  }
+
+  /** The map's terrain for its view, and whether it has stopped loading: asked once for all the tiles looked at together. */
+  private mapNow(): { inView: Set<string>; settled: boolean } {
+    return { inView: this.link?.terrainInView() ?? new Set<string>(), settled: this.link?.terrainSettled() ?? true }
+  }
+
+  private reconsider(): void {
+    const waiting = [...this.jobs].filter((j) => j.stage === 'waiting')
+    if (!waiting.length) return
+    const view = this.mapNow()
+    for (const job of waiting) this.consider(job, view)
+  }
+
+  /** While tiles wait, look at the map now and then: it may have stopped loading terrain. */
+  private look(): void {
+    if (this.stopLooking || ![...this.jobs].some((j) => j.stage === 'waiting')) return
+    this.stopLooking = this.deps.later(() => {
+      this.stopLooking = null
+      this.reconsider()
+      this.look()
+    }, LOOK_EVERY_MS)
+  }
+
+  // ---- The map's terrain ----
+
+  private settle(key: string): void {
+    const n = (this.asking.get(key) ?? 0) - 1
+    if (n > 0) this.asking.set(key, n)
+    else this.asking.delete(key)
+  }
+
+  private hold(key: string, png: ArrayBuffer): void {
+    const had = this.terrain.get(key)
+    if (had) {
+      this.terrain.delete(key)
+      this.terrainBytes -= had.byteLength
     }
-    entry.users++
-    if (!entry.held) {
-      // Still downloading: if everyone waiting for it gives up, so does the download.
-      const loading = entry
-      loading.waiting++
-      const leave = () => {
-        if (--loading.waiting > 0 || loading.held || this.dems.get(key) !== loading) return
-        this.dems.delete(key)
-        loading.abort.abort()
+    this.terrain.set(key, png)
+    this.terrainBytes += png.byteLength
+    for (const [k, bytes] of this.terrain) {
+      if (this.terrain.size <= TERRAIN_KEEP && this.terrainBytes <= TERRAIN_KEEP_BYTES) break
+      if (this.pins.has(k) || k === key) continue
+      this.terrain.delete(k)
+      this.terrainBytes -= bytes.byteLength
+    }
+  }
+
+  private failedLately(key: string): boolean {
+    const at = this.readFailed.get(key)
+    return at !== undefined && Math.abs(this.deps.now() - at) < READ_AGAIN_AFTER_MS
+  }
+
+  private read(key: string): void {
+    if (this.reading.has(key)) return
+    const [z, x, y] = key.split('/').map(Number)
+    const abort = new AbortController()
+    this.reading.set(key, abort)
+    this.stats.reads++
+    const done = (png: ArrayBuffer | null) => {
+      if (this.reading.get(key) !== abort) return // switched off meanwhile
+      this.reading.delete(key)
+      if (png && png.byteLength) {
+        this.readFailed.delete(key)
+        this.hold(key, png)
+        this.arrived(key)
+      } else {
+        this.readFailed.set(key, this.deps.now())
+        this.reconsider()
       }
-      signal.addEventListener('abort', leave, { once: true })
-      const done = () => signal.removeEventListener('abort', leave)
-      void loading.ready.then(done, done)
     }
-    return entry
+    void Promise.resolve()
+      .then(() => this.deps.readTerrain({ z, x, y }, abort.signal))
+      .then(done, () => done(null))
+  }
+
+  /** Terrain came: tiles waiting for it go on, and tiles made without it are asked for again. */
+  private arrived(key: string): void {
+    this.reconsider()
+    for (const [k, o] of this.outcomes) {
+      if (!o.missing.has(key)) continue
+      this.outcomes.delete(k)
+      this.built.delete(k)
+      this.toRefresh.set(tileKey(o.tile), o.tile)
+    }
+    if (this.toRefresh.size && !this.stopRefresh) {
+      // Together, a moment later: terrain comes in bursts.
+      this.stopRefresh = this.deps.later(() => {
+        this.stopRefresh = null
+        const tiles = [...this.toRefresh.values()]
+        this.toRefresh.clear()
+        this.link?.refresh(tiles)
+      }, 50)
+    }
+  }
+
+  // ---- Making ----
+
+  private make(job: Job, plan: DemPlan): void {
+    job.stage = 'making'
+    job.plan = plan
+    const keys = [...plan.cover, ...plan.margin].map(tileKey).filter((k) => this.terrain.has(k))
+    for (const k of keys) this.pins.set(k, (this.pins.get(k) ?? 0) + 1)
+    job.pinned = keys
+    for (const k of keys) this.toEngine(k)
+    job.id = this.nextId++
+    this.making.set(job.id, job)
+    this.send({ type: 'tile', id: job.id, tile: job.req.tile, zoom: plan.zoom, steps: job.req.steps, unit: job.req.unit }, [])
+    this.trimEngine()
+  }
+
+  private toEngine(key: string): void {
+    if (this.engineHeld.has(key)) {
+      this.engineHeld.delete(key)
+      this.engineHeld.set(key, true) // newest last
+      return
+    }
+    // Copied, not handed over: the page keeps its own, for another engine if this one stops.
+    this.send({ type: 'dem', key, png: this.terrain.get(key)! }, [])
+    this.engineHeld.set(key, true)
+    this.stats.dems++
   }
 
   /** Keep at most DEM_KEEP terrain tiles open in the engine: the longest unused go first, never one in use. */
-  private trimDems(): void {
-    let held = 0
-    for (const e of this.dems.values()) if (e.held) held++
-    if (held <= DEM_KEEP) return
+  private trimEngine(): void {
+    if (this.engineHeld.size <= DEM_KEEP) return
+    const inUse = new Set([...this.making.values()].flatMap((j) => j.pinned))
     const drop: string[] = []
-    for (const [key, e] of this.dems) {
-      if (held - drop.length <= DEM_KEEP) break
-      if (e.held && e.users <= 0) drop.push(key)
+    for (const key of this.engineHeld.keys()) {
+      if (this.engineHeld.size - drop.length <= DEM_KEEP) break
+      if (!inUse.has(key)) drop.push(key)
     }
-    for (const key of drop) this.dems.delete(key)
+    for (const key of drop) this.engineHeld.delete(key)
     if (drop.length) this.send({ type: 'drop', keys: drop }, [])
   }
 
-  // ---- The engine ----
-
-  private make(tile: TileId, unit: HeightUnit, signal: AbortSignal): Promise<FromEngine> {
-    return new Promise((resolve, reject) => {
-      const id = this.nextId++
-      const onAbort = () => {
-        if (!this.pending.delete(id)) return
-        this.send({ type: 'cancel', id }, [])
-        reject(cancelled())
-      }
-      const settle = <T,>(fn: (value: T) => void) => (value: T) => {
-        signal.removeEventListener('abort', onAbort)
-        fn(value)
-      }
-      this.pending.set(id, { resolve: settle(resolve), reject: settle(reject) })
-      signal.addEventListener('abort', onAbort, { once: true })
-      this.send({ type: 'tile', id, tile, unit }, [])
-    })
+  private unpin(job: Job): void {
+    for (const k of job.pinned) {
+      const n = (this.pins.get(k) ?? 0) - 1
+      if (n > 0) this.pins.set(k, n)
+      else this.pins.delete(k)
+    }
+    job.pinned = []
   }
+
+  private heard(reply: FromEngine): void {
+    const job = this.making.get(reply.id)
+    if (!job) return // cancelled meanwhile
+    this.making.delete(reply.id)
+    this.stats.made++
+    this.stats.engineMs += reply.ms
+    const plan = job.plan!
+    const missingCover = plan.cover.map(tileKey).filter((k) => !job.pinned.includes(k))
+    const missingMargin = plan.margin.map(tileKey).filter((k) => !job.pinned.includes(k))
+    this.unpin(job)
+    this.trimEngine()
+    if (!reply.data) return this.finish(job, null, 'none', new Set(plan.cover.map(tileKey)))
+    // Part of the tile with no terrain counts against the view only where the map wanted terrain for it.
+    const inView = this.link?.terrainInView() ?? new Set<string>()
+    const outcome: ContourOutcome = reply.part && (missingCover.some((k) => inView.has(k)) || !missingCover.length) ? 'part' : reply.edge ? 'edge' : 'drawn'
+    this.finish(job, reply.data, outcome, new Set([...missingCover, ...missingMargin]))
+  }
+
+  private finish(job: Job, data: ArrayBuffer | null, outcome: ContourOutcome, missing: Set<string>): void {
+    this.jobs.delete(job)
+    const { key } = job
+    this.outcomes.delete(key)
+    this.outcomes.set(key, { tile: job.req.tile, outcome, missing })
+    if (this.outcomes.size > OUTCOMES_KEEP) this.outcomes.delete(this.outcomes.keys().next().value!)
+    if (data) {
+      this.built.set(key, data)
+      if (this.built.size > BUILT_KEEP) this.built.delete(this.built.keys().next().value!)
+    }
+    job.resolve(data ? data.slice(0) : new ArrayBuffer(0))
+    this.tell()
+  }
+
+  private drop(job: Job, why: unknown): void {
+    if (!this.jobs.delete(job)) return
+    if (job.stage === 'making' && this.making.delete(job.id) && this.port) this.port.post({ type: 'cancel', id: job.id }, [])
+    this.unpin(job)
+    job.reject(why)
+  }
+
+  // ---- The engine ----
 
   private send(message: ToEngine, transfer: Transferable[]): void {
     if (!this.port) this.port = this.open()
@@ -350,32 +578,23 @@ export class ContourClient {
     const port: Port = { post: (message, transfer) => worker.postMessage(message, transfer), stop: () => worker.terminate() }
     worker.onmessage = (e) => this.heard(e.data)
     worker.onerror = () => {
-      // It didn't start, or fell over. Carry on here on the page: what it held is gone with it.
+      // It didn't start, or fell over. Carry on here on the page: the terrain it was handed is still
+      // kept here, so every tile it had is made again by the page's own engine.
       if (this.port !== port) return
       worker.terminate()
       this.workerBroken = true
       this.port = null
-      for (const [key, entry] of this.dems) if (entry.held) this.dems.delete(key)
-      const waiting = [...this.pending.values()]
-      this.pending.clear()
-      for (const { reject } of waiting) reject(AGAIN)
+      this.engineHeld.clear()
+      const again = [...this.making.values()]
+      this.making.clear()
+      for (const job of again) {
+        this.unpin(job)
+        job.stage = 'waiting'
+        job.plan = null
+      }
+      this.reconsider()
     }
     return port
-  }
-
-  private heard(reply: FromEngine): void {
-    const waiting = this.pending.get(reply.id)
-    if (!waiting) return // cancelled meanwhile
-    this.pending.delete(reply.id)
-    waiting.resolve(reply)
-  }
-
-  private note(tile: TileId, outcome: ContourOutcome): void {
-    const key = tileKey(tile)
-    this.outcomes.delete(key)
-    this.outcomes.set(key, { tile, outcome, at: this.deps.now() })
-    if (this.outcomes.size > OUTCOMES_KEEP) this.outcomes.delete(this.outcomes.keys().next().value!)
-    this.tell()
   }
 
   private tell(): void {

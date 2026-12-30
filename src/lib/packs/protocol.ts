@@ -1,6 +1,7 @@
 import type { RequestParameters, ResourceType } from 'maplibre-gl'
 import { fetchWithin, netError, netFailure, serverError, type NetFailure } from '../net'
 import { getSharedCache, setSharedCache } from '../storage/shared-db'
+import { seeMapTerrain } from '../map-terrain'
 import { takePrefetched } from '../tile-prefetch'
 import { packRegistry, type PackRegistry } from './registry'
 import type { PackSource } from './manifest'
@@ -210,26 +211,30 @@ export async function handlePackRequest(
   if (!own || own.source !== source || own.z !== +z || own.x !== +x || own.y !== +y) {
     throw new Error(`bad pack tile fallback: ${fallback}`)
   }
-  // However long it takes: a late saved tile is drawn when it comes (see
-  // SavedReads), the list of saved areas read first if it isn't yet.
-  const reads = deps.reads ?? savedReads
-  const ended = source === 'basemap' ? reads.start(deps.registry.ready ? undefined : deps.registry.load()) : () => {}
-  abort.signal.addEventListener('abort', ended, { once: true })
-  let data: ArrayBuffer | null
-  try {
-    data = await deps.registry.tile(source as PackSource, +z, +x, +y)
-  } finally {
-    abort.signal.removeEventListener('abort', ended)
-    ended()
+  const load = async (): Promise<ArrayBuffer> => {
+    // However long it takes: a late saved tile is drawn when it comes (see
+    // SavedReads), the list of saved areas read first if it isn't yet.
+    const reads = deps.reads ?? savedReads
+    const ended = source === 'basemap' ? reads.start(deps.registry.ready ? undefined : deps.registry.load()) : () => {}
+    abort.signal.addEventListener('abort', ended, { once: true })
+    let data: ArrayBuffer | null
+    try {
+      data = await deps.registry.tile(source as PackSource, +z, +x, +y)
+    } finally {
+      abort.signal.removeEventListener('abort', ended)
+      ended()
+    }
+    if (data) return data
+    // Fetched already, ahead of asking the map for it again (src/lib/tile-prefetch.ts).
+    const ready = takePrefetched(fallback)
+    if (ready) return ready
+    // Not in a pack: the network, within the app's time limit (src/lib/net.ts).
+    const res = await fetchWithin(fallback, { signal: abort.signal }, { fetch: deps.fetch })
+    if (!res.ok) throw serverError(res, new URL(fallback).host)
+    return res.arrayBuffer()
   }
-  if (data) return { data }
-  // Fetched already, ahead of asking the map for it again (src/lib/tile-prefetch.ts).
-  const ready = takePrefetched(fallback)
-  if (ready) return { data: ready }
-  // Not in a pack: the network, within the app's time limit (src/lib/net.ts).
-  const res = await fetchWithin(fallback, { signal: abort.signal }, { fetch: deps.fetch })
-  if (!res.ok) throw serverError(res, new URL(fallback).host)
-  return { data: await res.arrayBuffer() }
+  // The map's terrain is what contour lines are made from (src/lib/map-terrain.ts).
+  return { data: source === 'terrain' ? await seeMapTerrain(own, load) : await load() }
 }
 
 /** A tile from the packs for a network tile URL, or null (no network). For elevation and the PDF export. */

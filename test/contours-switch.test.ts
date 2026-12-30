@@ -36,6 +36,21 @@ const nothing: unknown = new Proxy(function () {}, { get: () => nothing, apply: 
 /** The base map's layers, as far as this test cares: the hill shading and what is under and over it. */
 const STYLE = ['background', 'satellite', 'landcover', 'hillshade', 'waterway_tunnel', 'road', 'place-label']
 
+/** The stand-in map's view: a box west, south, east, north. */
+const BOX: [number, number, number, number] = [-122.05, 54.07, -121.95, 54.13]
+const tileX = (lng: number, z: number) => Math.floor(((lng + 180) / 360) * 2 ** z)
+const tileY = (lat: number, z: number) => Math.floor(((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * 2 ** z)
+
+/** The tiles over a box, as MapLibre's coveringTiles picks them for a flat view: the zoom for the tile size, floored or rounded. */
+function boxTiles(box: [number, number, number, number], zoom: number, o: { tileSize: number; minzoom?: number; maxzoom?: number; roundZoom?: boolean }): TileId[] {
+  const wanted = (o.roundZoom ? Math.round : Math.floor)(zoom + Math.log2(512 / o.tileSize))
+  const z = Math.min(o.maxzoom ?? 22, wanted)
+  if (z < (o.minzoom ?? 0)) return []
+  const out: TileId[] = []
+  for (let y = tileY(box[3], z); y <= tileY(box[1], z); y++) for (let x = tileX(box[0], z); x <= tileX(box[2], z); x++) out.push({ z, x, y })
+  return out
+}
+
 /** A stand-in for MapLibre's map that keeps sources and the order of layers. */
 class FakeMap {
   static last: FakeMap
@@ -46,7 +61,18 @@ class FakeMap {
   added: string[] = []
   /** Each refresh asked of the map: the source, and the tiles named (none: the whole source). */
   refreshed: [string, TileId[] | undefined][] = []
+  /** Each new address the contour source was given. */
+  retiled: string[][] = []
   zoom = 12
+  pitch = 0
+  /** MapLibre's terrain in 3D (set by the 3D button). */
+  terrain: unknown = undefined
+  /** Has the map stopped loading terrain? */
+  terrainLoaded = true
+  /** Each coveringTiles asked: its options. */
+  covered: Record<string, unknown>[] = []
+  /** A tilted view's tiles, where a test gives them: else those over the box. */
+  covering: ((o: { tileSize: number; minzoom?: number; maxzoom?: number; roundZoom?: boolean }) => TileId[]) | null = null
   canvas = document.createElement('canvas')
   constructor() {
     FakeMap.last = this
@@ -75,8 +101,17 @@ class FakeMap {
   }
   addSource(id: string, spec: Record<string, unknown> = {}) {
     if (id === 'contours' && this.sources.has(id)) throw new Error('the contour source is already on the map')
-    this.sources.set(id, { ...spec, setData: () => {}, setUrl: vi.fn() })
+    const source: Record<string, unknown> = { ...spec, setData: () => {}, setUrl: vi.fn() }
+    source.setTiles = (tiles: string[]) => {
+      source.tiles = tiles
+      this.retiled.push(tiles)
+    }
+    this.sources.set(id, source)
     this.added.push(id)
+  }
+  coveringTiles(o: { tileSize: number; minzoom?: number; maxzoom?: number; roundZoom?: boolean }) {
+    this.covered.push({ ...o })
+    return (this.covering ? this.covering(o) : boxTiles(BOX, this.zoom, o)).map((t) => ({ canonical: t }))
   }
   getSource(id: string) {
     if (id === 'openmaptiles' && !this.sources.has(id)) this.addSource(id)
@@ -139,7 +174,7 @@ class FakeMap {
     return 0
   }
   getPitch() {
-    return 0
+    return this.pitch
   }
   getMaxZoom() {
     return 22
@@ -148,10 +183,13 @@ class FakeMap {
     return 0
   }
   getBounds() {
-    return { getWest: () => -122.05, getEast: () => -121.95, getSouth: () => 54.07, getNorth: () => 54.13 }
+    return { getWest: () => BOX[0], getEast: () => BOX[2], getSouth: () => BOX[1], getNorth: () => BOX[3] }
   }
-  isSourceLoaded() {
-    return false
+  /** Have the contour tiles all come? */
+  contoursLoaded = true
+  isSourceLoaded(id: string) {
+    if (id === 'contours') return this.contoursLoaded
+    return id === 'terrain' ? this.terrainLoaded : false
   }
   triggerRepaint() {}
   getTerrain() {
@@ -216,12 +254,25 @@ const layers = await import('../src/map/contour-layers')
 const status = await import('../src/lib/contours/status')
 const { contourClientMade } = await import('../src/lib/contours/client')
 const { setUnitSettings } = await import('../src/lib/units')
-const { packRegistry } = await import('../src/lib/packs/registry')
 const { TERRAIN_CREDIT } = await import('../src/map/basemap')
+const { netTransformRequest } = await import('../src/lib/outside-tiles')
+const { demUrl } = await import('../src/lib/contours/client')
 const realFetch = globalThis.fetch
 
-const { CONTOUR_COLOURS_DEFAULT, contourLayerSpecs, contourTileOf, contourTileUrl, handleContourRequest, resetContourProtocol, stopContours, syncContours } = layers
-const { CONTOUR_KEY, contourStatus, readContoursOn, viewTiles, writeContoursOn } = status
+const {
+  CONTOUR_COLOURS_DEFAULT,
+  contourLayerSpecs,
+  contourParams,
+  contourTileOf,
+  contourTileUrl,
+  contourTilesInView,
+  handleContourRequest,
+  resetContourProtocol,
+  stopContours,
+  syncContours,
+  terrainInView,
+} = layers
+const { CONTOUR_KEY, contourStatus, readContoursOn, writeContoursOn } = status
 
 let root: Root
 let host: HTMLElement
@@ -408,12 +459,10 @@ describe('the switch is remembered on the phone', () => {
 // ---------- On the map ----------
 
 describe('syncContours, switched on', () => {
-  const tile: TileId = { z: 13, x: 1292, y: 2800 }
-
   function start() {
     resetContourProtocol()
     const map = new FakeMap()
-    const client = { stop: vi.fn(), takeMissing: vi.fn((): TileId[] => []), tile: vi.fn(async () => new ArrayBuffer(0)) }
+    const client = { stop: vi.fn(), attach: vi.fn(), tile: vi.fn(async () => new ArrayBuffer(0)) }
     const deps = { addProtocol: vi.fn(), client: vi.fn(() => client as unknown as ContourClient), colours: () => CONTOUR_COLOURS_DEFAULT }
     const sync = (view: Partial<Parameters<typeof syncContours>[1]> = {}) => syncContours(map as unknown as MlMap, { on: true, unit: 'm', basemap: 'streets', ...view }, deps)
     return { map, client, deps, sync }
@@ -421,11 +470,11 @@ describe('syncContours, switched on', () => {
   const paint = (map: FakeMap, id: string) => map.specs.get(id)!.paint as Record<string, unknown>
   const layout = (map: FakeMap, id: string) => map.specs.get(id)!.layout as Record<string, unknown>
 
-  it('adds one source of made tiles: zoom 10 to 15, in metres, with the terrain’s credit', () => {
+  it('adds one source of made tiles: zooms 10 to 15, at the view’s steps, in metres, with the terrain’s credit', () => {
     const { map, sync } = start()
     sync()
-    const { setData: _d, setUrl: _u, ...source } = map.sources.get('contours')!
-    expect(source).toEqual({ type: 'vector', tiles: ['carmanah-contour://tile/m/{z}/{x}/{y}'], minzoom: 10, maxzoom: 15, attribution: TERRAIN_CREDIT })
+    const { setData: _d, setUrl: _u, setTiles: _t, ...source } = map.sources.get('contours')!
+    expect(source).toEqual({ type: 'vector', tiles: ['carmanah-contour://tile/m/100/500/10/{z}/{x}/{y}'], minzoom: 10, maxzoom: 15, attribution: TERRAIN_CREDIT })
   })
 
   it('puts the lines right above the hill shading: under the streets map’s water, roads and names', () => {
@@ -435,15 +484,22 @@ describe('syncContours, switched on', () => {
     for (const id of map.contourLayers()) expect(map.specs.get(id)).toMatchObject({ source: 'contours', 'source-layer': 'contours', minzoom: 10 })
   })
 
-  it('registers the protocol once, and makes no client until a tile is asked for', () => {
-    const { map, deps, sync } = start()
+  it('registers the protocol once, and gives the client the map, to hear its terrain, before any tile is asked for', () => {
+    const { map, client, deps, sync } = start()
     sync()
+    expect(client.attach).toHaveBeenCalledTimes(1)
+    const link = client.attach.mock.calls[0][0] as { terrainSettled(): boolean; terrainInView(): Set<string>; refresh(t: TileId[]): void }
+    expect(link.terrainSettled()).toBe(true)
+    map.terrainLoaded = false
+    expect(link.terrainSettled()).toBe(false)
+    link.refresh([{ z: 12, x: 1, y: 2 }])
+    expect(map.refreshed).toEqual([['contours', [{ z: 12, x: 1, y: 2 }]]])
     sync({ basemap: 'satellite' })
     sync({ unit: 'ft' })
     syncContours(new FakeMap() as unknown as MlMap, { on: true, unit: 'm', basemap: 'streets' }, deps)
     expect(deps.addProtocol).toHaveBeenCalledTimes(1)
     expect(deps.addProtocol.mock.calls[0][0]).toBe('carmanah-contour')
-    expect(deps.client).not.toHaveBeenCalled()
+    expect(client.tile).not.toHaveBeenCalled()
     expect(map.sources.has('contours')).toBe(true)
   })
 
@@ -453,6 +509,7 @@ describe('syncContours, switched on', () => {
     sync()
     sync()
     expect(map.added).toEqual(['contours'])
+    expect(map.retiled).toEqual([])
     expect(map.contourLayers()).toEqual(['contour-casing', 'contour-line', 'contour-label'])
   })
 
@@ -469,6 +526,7 @@ describe('syncContours, switched on', () => {
     sync()
     sync({ basemap: 'satellite' })
     expect(map.added).toEqual(['contours'])
+    expect(map.retiled).toEqual([])
     expect(layout(map, 'contour-casing').visibility).toBe('visible')
     expect(paint(map, 'contour-casing')['line-color']).toBe('#1a1206')
     expect(paint(map, 'contour-line')['line-color']).toBe('#fff3c4')
@@ -479,15 +537,71 @@ describe('syncContours, switched on', () => {
     expect(paint(map, 'contour-line')['line-color']).toBe('#7a4a21')
   })
 
-  it('the Altitude setting changed to feet: the lines are made again in feet, in the same place, and say "ft"', () => {
+  it('the Altitude setting changed to feet: every tile is made again in feet’s steps, and the heights say "ft"', () => {
     const { map, sync } = start()
     sync()
     expect(layout(map, 'contour-label')['text-field']).toEqual(['concat', ['to-string', ['get', 'ele']], ' m'])
     sync({ unit: 'ft' })
-    expect(map.added).toEqual(['contours', 'contours'])
-    expect(map.sources.get('contours')!.tiles).toEqual(['carmanah-contour://tile/ft/{z}/{x}/{y}'])
+    expect(map.added).toEqual(['contours'])
+    expect(map.retiled).toEqual([['carmanah-contour://tile/ft/500/2500/10/{z}/{x}/{y}']])
     expect(layout(map, 'contour-label')['text-field']).toEqual(['concat', ['to-string', ['get', 'ele']], ' ft'])
     expect(map.order.slice(3, 8)).toEqual(['hillshade', 'contour-casing', 'contour-line', 'contour-label', 'waterway_tunnel'])
+  })
+
+  it('one step for the whole view: when the map comes to rest at a zoom with another step, every tile is made again with it', () => {
+    const { map, sync } = start()
+    map.zoom = 13.5
+    sync()
+    expect(map.sources.get('contours')!.tiles).toEqual(['carmanah-contour://tile/m/50/250/10/{z}/{x}/{y}'])
+    map.zoom = 13.9
+    map.emit('moveend')
+    expect(map.retiled).toEqual([]) // the same step: nothing made again
+    map.zoom = 14.2
+    map.emit('moveend')
+    expect(map.retiled).toEqual([['carmanah-contour://tile/m/20/100/10/{z}/{x}/{y}']])
+    map.zoom = 16.8
+    map.emit('moveend')
+    expect(map.retiled).toHaveLength(1) // 20 m from 14 in
+    map.zoom = 12.1
+    map.emit('moveend')
+    expect(map.retiled[1]).toEqual(['carmanah-contour://tile/m/100/500/10/{z}/{x}/{y}'])
+  })
+
+  it('tiles that were loading when the address changed (MapLibre keeps their old data) are all asked for again once every tile has come', () => {
+    const { map, sync } = start()
+    map.zoom = 13.5
+    sync()
+    map.zoom = 14.2
+    map.contoursLoaded = false
+    map.emit('moveend')
+    expect(map.retiled).toHaveLength(1)
+    map.emit('sourcedata', { sourceId: 'contours' }) // a tile came; others still loading
+    expect(map.refreshed).toEqual([])
+    map.contoursLoaded = true
+    map.emit('sourcedata', { sourceId: 'terrain' }) // not the lines
+    expect(map.refreshed).toEqual([])
+    map.emit('sourcedata', { sourceId: 'contours' })
+    expect(map.refreshed).toEqual([['contours', undefined]])
+    // Once only: after that, tiles coming change nothing.
+    map.emit('sourcedata', { sourceId: 'contours' })
+    expect(map.refreshed).toHaveLength(1)
+    // No address change, no asking again.
+    map.zoom = 14.5
+    map.emit('moveend')
+    map.emit('sourcedata', { sourceId: 'contours' })
+    expect(map.refreshed).toHaveLength(1)
+  })
+
+  it('tilted: the same step on every tile, and none on tiles more than a zoom shallower than the view’s own (the far ground)', () => {
+    const { map, sync } = start()
+    map.zoom = 14.2
+    map.pitch = 55
+    sync()
+    expect(map.sources.get('contours')!.tiles).toEqual(['carmanah-contour://tile/m/20/100/13/{z}/{x}/{y}'])
+    // Flat again: every tile drawn.
+    map.pitch = 0
+    map.emit('moveend')
+    expect(map.retiled).toEqual([['carmanah-contour://tile/m/20/100/10/{z}/{x}/{y}']])
   })
 
   it('a custom map open on its own: the lines go, with the hill shading, and the worker is stopped', () => {
@@ -508,18 +622,27 @@ describe('syncContours, switched on', () => {
     const { map, client, sync } = start()
     sync()
     expect(map.listeners.get('moveend')).toHaveLength(1)
+    expect(map.listeners.get('sourcedata')).toHaveLength(1)
     sync({ on: false })
     expect(map.order).toEqual(STYLE)
     expect(map.sources.size).toBe(0)
     expect(client.stop).toHaveBeenCalledTimes(1)
     expect(map.listeners.get('moveend')).toEqual([])
-    client.takeMissing.mockClear()
-    window.dispatchEvent(new Event('online'))
-    packRegistry.notify()
-    expect(client.takeMissing).not.toHaveBeenCalled()
+    expect(map.listeners.get('sourcedata')).toEqual([])
+    // Moving the map now changes nothing.
+    map.zoom = 14.5
+    map.emit('moveend')
+    expect(map.sources.size).toBe(0)
     // Off again when already off: nothing more is stopped.
     sync({ on: false })
     expect(client.stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('another map going away (one that never showed them) leaves the lines on this one', () => {
+    const { client, sync } = start()
+    sync()
+    stopContours(new FakeMap() as unknown as MlMap)
+    expect(client.stop).not.toHaveBeenCalled()
   })
 
   it('the style read again (the map started over): the lines go back on', () => {
@@ -532,72 +655,94 @@ describe('syncContours, switched on', () => {
     expect(map.contourLayers()).toEqual(['contour-casing', 'contour-line', 'contour-label'])
     expect(map.listeners.get('moveend')).toHaveLength(1)
   })
+})
 
-  it('tiles that came out with no terrain are asked for again when signal comes back or an area is saved', () => {
-    const { map, client, sync } = start()
-    sync()
-    client.takeMissing.mockReturnValue([tile])
-    window.dispatchEvent(new Event('online'))
-    expect(client.takeMissing).toHaveBeenLastCalledWith(0)
-    // The whole source, so that an empty tile MapLibre kept from a place no longer in view goes too.
-    expect(map.refreshed).toEqual([['contours', undefined]])
-    packRegistry.notify()
-    expect(map.refreshed).toHaveLength(2)
-    // Nothing missing: nothing asked of the map.
-    client.takeMissing.mockReturnValue([])
-    window.dispatchEvent(new Event('online'))
-    expect(map.refreshed).toHaveLength(2)
-    sync({ on: false })
+describe('the view', () => {
+  it('flat: the step for the map’s zoom, and every tile drawn', () => {
+    const map = new FakeMap()
+    map.zoom = 13.4
+    expect(contourParams(map as unknown as MlMap, 'm')).toEqual({ unit: 'm', steps: { every: 50, heavy: 250 }, from: 10 })
+    const { tiles, far } = contourTilesInView(map as unknown as MlMap, contourParams(map as unknown as MlMap, 'm'))
+    expect(far).toBe(false)
+    expect(tiles.length).toBeGreaterThan(0)
+    expect(tiles.every((t) => t.z === 13)).toBe(true)
+    // Asked as MapLibre asks for 512 px vector tiles, flat.
+    expect(map.covered.at(-1)).toMatchObject({ tileSize: 512, maxzoom: 15 })
   })
 
-  it('and when the map is moved a while later with signal, but not while the phone says it has none', () => {
-    const { map, client, sync } = start()
-    sync()
-    client.takeMissing.mockReturnValue([tile])
-    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-    map.emit('moveend')
-    expect(client.takeMissing).toHaveBeenLastCalledWith(layers.RETRY_AFTER_MS)
-    expect(layers.RETRY_AFTER_MS).toBe(15_000)
-    expect(map.refreshed).toEqual([['contours', undefined]])
-    online.mockReturnValue(false)
-    client.takeMissing.mockClear()
-    map.emit('moveend')
-    expect(client.takeMissing).not.toHaveBeenCalled()
-    sync({ on: false })
+  it('tilted: the far ground’s shallower tiles are left out, and said to be', () => {
+    const map = new FakeMap()
+    map.zoom = 14.2
+    map.pitch = 55
+    // What MapLibre gives at that tilt: 14 near, 13 further, 12 far (test of the real map: docs/contour-lines.md).
+    map.covering = () => [{ z: 15, x: 1, y: 1 }, { z: 14, x: 1, y: 1 }, { z: 13, x: 1, y: 1 }, { z: 12, x: 1, y: 1 }, { z: 12, x: 2, y: 1 }]
+    const params = contourParams(map as unknown as MlMap, 'm')
+    expect(params).toEqual({ unit: 'm', steps: { every: 20, heavy: 100 }, from: 13 })
+    const { tiles, far } = contourTilesInView(map as unknown as MlMap, params)
+    expect(tiles.map((t) => t.z)).toEqual([15, 14, 13])
+    expect(far).toBe(true)
+  })
+
+  it('the terrain the map uses for its view: 256 px, rounded, 12 at most; in 3D, 512 px and floored', () => {
+    const map = new FakeMap()
+    map.zoom = 10.3
+    expect([...terrainInView(map as unknown as MlMap)].every((k) => k.startsWith('11/'))).toBe(true)
+    expect(map.covered.at(-1)).toMatchObject({ tileSize: 256, maxzoom: 12, roundZoom: true })
+    map.zoom = 10.7
+    expect([...terrainInView(map as unknown as MlMap)].every((k) => k.startsWith('12/'))).toBe(true)
+    map.zoom = 14.6
+    expect([...terrainInView(map as unknown as MlMap)].every((k) => k.startsWith('12/'))).toBe(true)
+    map.terrain = {}
+    map.zoom = 13.3
+    terrainInView(map as unknown as MlMap)
+    expect(map.covered.at(-1)).toMatchObject({ tileSize: 512, maxzoom: 12, roundZoom: false })
   })
 })
 
 describe('the protocol', () => {
-  it('names a unit and a tile, zoom 10 to 15 only', () => {
-    expect(contourTileUrl('m')).toBe('carmanah-contour://tile/m/{z}/{x}/{y}')
-    expect(contourTileOf('carmanah-contour://tile/m/13/1292/2800')).toEqual({ unit: 'm', tile: { z: 13, x: 1292, y: 2800 } })
-    expect(contourTileOf('carmanah-contour://tile/ft/10/0/1023')).toEqual({ unit: 'ft', tile: { z: 10, x: 0, y: 1023 } })
+  const params = { unit: 'm' as const, steps: { every: 50, heavy: 250 }, from: 10 }
+
+  it('names the unit, the view’s steps, the shallowest tile drawn, and a tile of zooms 10 to 15', () => {
+    expect(contourTileUrl(params)).toBe('carmanah-contour://tile/m/50/250/10/{z}/{x}/{y}')
+    expect(contourTileOf('carmanah-contour://tile/m/50/250/10/13/1292/2800')).toEqual({ params, tile: { z: 13, x: 1292, y: 2800 } })
+    expect(contourTileOf('carmanah-contour://tile/ft/1000/2000/10/10/0/1023')).toEqual({ params: { unit: 'ft', steps: { every: 1000, heavy: 2000 }, from: 10 }, tile: { z: 10, x: 0, y: 1023 } })
     for (const bad of [
-      'carmanah-contour://tile/m/9/80/175', // zoomed out too far
-      'carmanah-contour://tile/m/16/1/1', // closer than tiles are made for
-      'carmanah-contour://tile/m/13/8192/0', // off the east of the world
-      'carmanah-contour://tile/m/13/0/8192',
-      'carmanah-contour://tile/yd/13/1/1',
-      'carmanah-contour://tile/m/13/1/1?x=1',
-      'carmanah-contour://tile/m/13/-1/1',
+      'carmanah-contour://tile/m/50/250/10/9/80/175', // zoomed out too far
+      'carmanah-contour://tile/m/50/250/10/16/1/1', // closer than tiles are made for
+      'carmanah-contour://tile/m/50/250/10/13/8192/0', // off the east of the world
+      'carmanah-contour://tile/m/50/250/10/13/0/8192',
+      'carmanah-contour://tile/m/1/5/10/13/1/1', // steps that aren't the table's: nothing else is made
+      'carmanah-contour://tile/ft/20/100/10/13/1/1',
+      'carmanah-contour://tile/m/50/250/9/13/1/1',
+      'carmanah-contour://tile/yd/50/250/10/13/1/1',
+      'carmanah-contour://tile/m/13/1292/2800', // the old address
+      'carmanah-contour://tile/m/50/250/10/13/1/1?x=1',
       'https://example.com/13/1/1',
     ]) {
       expect(contourTileOf(bad), bad).toBeNull()
     }
   })
 
-  it('hands the tile to the client with the request’s own cancel signal, and its bytes back to the map', async () => {
+  it('hands the tile to the client with the view’s steps (not its own zoom’s) and the request’s own cancel signal, and its bytes back to the map', async () => {
     const bytes = new ArrayBuffer(12)
     const tile = vi.fn(async () => bytes)
     const abort = new AbortController()
-    const answer = await handleContourRequest({ url: 'carmanah-contour://tile/ft/14/2585/5601' }, abort, { tile } as unknown as ContourClient)
+    // A zoom 13 tile of a tilted view at 14.2: made at the view's 20 m, not zoom 13's 50 m.
+    const answer = await handleContourRequest({ url: 'carmanah-contour://tile/m/20/100/13/13/1292/2800' }, abort, { tile } as unknown as ContourClient)
     expect(answer).toEqual({ data: bytes })
-    expect(tile).toHaveBeenCalledWith({ z: 14, x: 2585, y: 5601 }, 'ft', abort.signal)
+    expect(tile).toHaveBeenCalledWith({ tile: { z: 13, x: 1292, y: 2800 }, unit: 'm', steps: { every: 20, heavy: 100 } }, abort.signal)
+  })
+
+  it('the far ground of a tilted view: an empty tile, without asking the client', async () => {
+    const tile = vi.fn()
+    const answer = await handleContourRequest({ url: 'carmanah-contour://tile/m/20/100/13/12/646/1400' }, new AbortController(), { tile } as unknown as ContourClient)
+    expect(answer.data.byteLength).toBe(0)
+    expect(tile).not.toHaveBeenCalled()
   })
 
   it('refuses an address that names no tile, without asking the client', async () => {
     const tile = vi.fn()
-    await expect(handleContourRequest({ url: 'carmanah-contour://tile/m/9/80/175' }, new AbortController(), { tile } as unknown as ContourClient)).rejects.toThrow(/bad contour tile/)
+    await expect(handleContourRequest({ url: 'carmanah-contour://tile/m/500/1000/10/9/80/175' }, new AbortController(), { tile } as unknown as ContourClient)).rejects.toThrow(/bad contour tile/)
     expect(tile).not.toHaveBeenCalled()
   })
 })
@@ -693,8 +838,12 @@ describe('colours', () => {
 // ---------- What the row says ----------
 
 describe('contourStatus', () => {
-  const view = (zoom: number) => ({ zoom, box: [-122.05, 54.07, -121.95, 54.13] as [number, number, number, number] })
-  const all = (outcome: 'drawn' | 'edge' | 'none' | undefined) => () => outcome
+  const TILES: TileId[] = [0, 1, 2, 3].map((i) => ({ z: 13, x: 1292 + i, y: 2800 }))
+  const view = (zoom: number, unit: 'm' | 'ft' = 'm', far = false) => ({ steps: zoom >= 10 ? { m: [[10, 500, 1000], [11, 200, 400], [12, 100, 500], [13, 50, 250], [14, 20, 100]], ft: [[10, 1000, 2000], [11, 500, 1000], [12, 500, 2500], [13, 200, 1000], [14, 100, 500]] }[unit].filter(([z]) => zoom >= z).map(([, every, heavy]) => ({ every, heavy })).at(-1)! : null, tiles: TILES, far })
+  type O = 'drawn' | 'edge' | 'part' | 'none' | undefined
+  const all = (outcome: O) => () => outcome
+  /** One outcome for each of the four tiles in view. */
+  const each = (...outcomes: O[]) => (t: TileId) => outcomes[t.x - 1292]
   const base = { on: true, basemap: 'streets' as const, unit: 'm' as const, online: true }
 
   it('off: what the lines are, in the unit chosen, and no warning', () => {
@@ -702,16 +851,20 @@ describe('contourStatus', () => {
     expect(contourStatus({ ...base, on: false, unit: 'ft', view: null, outcome: all(undefined) })).toEqual({ line: 'Lines of equal height, in feet', warn: false })
   })
 
-  it('on, lines made for the view: the step at this zoom, in the unit', () => {
+  it('on, lines made for the view: the view’s step, in the unit', () => {
     expect(contourStatus({ ...base, view: view(13.2), outcome: all('drawn') })).toEqual({ line: 'A line every 50 m, a heavier one every 250 m.', warn: false })
-    expect(contourStatus({ ...base, view: view(14.5), unit: 'ft', outcome: all('drawn') })).toEqual({ line: 'A line every 100 ft, a heavier one every 500 ft.', warn: false })
-    expect(contourStatus({ ...base, view: view(10), unit: 'ft', outcome: all('edge') })).toEqual({ line: 'A line every 2,000 ft, a heavier one every 10,000 ft.', warn: false })
+    expect(contourStatus({ ...base, view: view(14.5, 'ft'), unit: 'ft', outcome: all('drawn') })).toEqual({ line: 'A line every 100 ft, a heavier one every 500 ft.', warn: false })
+    expect(contourStatus({ ...base, view: view(10, 'ft'), unit: 'ft', outcome: all('edge') })).toEqual({ line: 'A line every 1,000 ft, a heavier one every 2,000 ft.', warn: false })
     // Zoomed in past the closest tiles: still the finest step.
     expect(contourStatus({ ...base, view: view(18), outcome: all('drawn') }).line).toBe('A line every 20 m, a heavier one every 100 m.')
   })
 
-  it('on, tiles still being made: the step, without claiming or denying anything yet', () => {
-    expect(contourStatus({ ...base, view: view(12), outcome: all(undefined) })).toEqual({ line: 'A line every 100 m, a heavier one every 500 m.', warn: false })
+  it('tiles still being made: says so, and claims no step until one is on the screen', () => {
+    expect(contourStatus({ ...base, view: view(12), outcome: all(undefined) })).toEqual({ line: 'Drawing the lines for this view…', warn: false })
+    // Terrain still loading for some, none for the rest: not yet "none" either.
+    expect(contourStatus({ ...base, view: view(12), outcome: each('none', undefined, 'none', undefined) })).toEqual({ line: 'Drawing the lines for this view…', warn: false })
+    // One made: the step is on the screen there.
+    expect(contourStatus({ ...base, view: view(12), outcome: each('drawn', undefined, undefined, undefined) })).toEqual({ line: 'A line every 100 m, a heavier one every 500 m.', warn: false })
   })
 
   it('zoomed out past zoom 10: says to zoom in, whatever the tiles say', () => {
@@ -730,12 +883,14 @@ describe('contourStatus', () => {
   })
 
   it('terrain for part of the view: the step, and that part has none', () => {
-    let n = 0
-    const some = () => (n++ % 2 ? ('none' as const) : ('drawn' as const))
-    expect(contourStatus({ ...base, online: false, view: view(13), outcome: some })).toEqual({
-      line: 'A line every 50 m, a heavier one every 250 m. No terrain for part of this view: no lines there.',
-      warn: true,
-    })
+    const said = { line: 'A line every 50 m, a heavier one every 250 m. No terrain for part of this view: no lines there.', warn: true }
+    expect(contourStatus({ ...base, online: false, view: view(13), outcome: each('drawn', 'none', 'drawn', 'none') })).toEqual(said)
+    expect(contourStatus({ ...base, view: view(13), outcome: each('drawn', 'part', 'drawn', 'drawn') })).toEqual(said)
+    expect(contourStatus({ ...base, view: view(13), outcome: all('part') })).toEqual(said)
+  })
+
+  it('tilted, with the far ground left without lines: says so', () => {
+    expect(contourStatus({ ...base, view: view(14.2, 'm', true), outcome: all('drawn') })).toEqual({ line: 'A line every 20 m, a heavier one every 100 m. None on the far ground, where they would crowd.', warn: false })
   })
 
   it('a custom map open on its own: says the lines are not drawn, and why', () => {
@@ -745,69 +900,67 @@ describe('contourStatus', () => {
     })
   })
 
-  it('never says a step is on the map when every tile in view came out empty-handed', () => {
+  it('never says a step is on the map when every tile in view came out empty-handed, or none is made yet', () => {
     for (const zoom of [10, 11.5, 13, 15, 17]) {
       for (const online of [true, false]) {
-        const said = contourStatus({ ...base, online, view: view(zoom), outcome: all('none') })
-        expect(said.line).not.toMatch(/A line every/)
-        expect(said.warn).toBe(true)
+        for (const outcome of ['none', undefined] as O[]) {
+          const said = contourStatus({ ...base, online, view: view(zoom), outcome: all(outcome) })
+          expect(said.line).not.toMatch(/A line every/)
+        }
+        expect(contourStatus({ ...base, online, view: view(zoom), outcome: all('none') }).warn).toBe(true)
       }
     }
   })
 })
 
-describe('viewTiles', () => {
-  // The usual tile sums, written out again here.
-  const tx = (lng: number, z: number) => Math.floor(((lng + 180) / 360) * 2 ** z)
-  const ty = (lat: number, z: number) => Math.floor(((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * 2 ** z)
-
-  it('are the tiles the map draws the view from: at the zoom’s whole number, 15 at most', () => {
-    const box: [number, number, number, number] = [-122.02, 54.09, -121.98, 54.11]
-    for (const [zoom, z] of [[13.4, 13], [10, 10], [15.9, 15], [18.2, 15]] as const) {
-      const tiles = viewTiles(box, zoom)
-      const want: string[] = []
-      for (let y = ty(54.11, z); y <= ty(54.09, z); y++) for (let x = tx(-122.02, z); x <= tx(-121.98, z); x++) want.push(`${z}/${x}/${y}`)
-      expect(tiles.map((t) => `${t.z}/${t.x}/${t.y}`)).toEqual(want)
-      expect(tiles.length).toBeGreaterThan(0)
-    }
-  })
-
-  it('never more than 64, however much a tilted view takes in: the middle ones', () => {
-    const tiles = viewTiles([-124, 52, -120, 56], 13)
-    expect(tiles).toHaveLength(64)
-    const xs = tiles.map((t) => t.x)
-    const mid = tx(-122, 13)
-    expect(Math.min(...xs)).toBeLessThanOrEqual(mid)
-    expect(Math.max(...xs)).toBeGreaterThanOrEqual(mid)
-  })
-
-  it('wrap round the world and stop at its top', () => {
-    const tiles = viewTiles([-180.01, 84.9, -179.99, 85.2], 10)
-    expect(tiles.every((t) => t.x >= 0 && t.x < 1024 && t.y >= 0 && t.y < 1024)).toBe(true)
-    expect(new Set(tiles.map((t) => t.x))).toEqual(new Set([1023, 0]))
-  })
-})
-
-// ---------- On: MapView and the row, through the real protocol and client ----------
+// ---------- On: MapView and the row, through the real protocols and client ----------
 
 describe('switched on, in MapView', () => {
-  const protocol = () => seen.protocols.find(([name]) => name === 'carmanah-contour')?.[1]
-  /** The tiles of the stand-in map's view at its zoom (12): what MapLibre would ask for. */
-  const inView = () => viewTiles([-122.05, 54.07, -121.95, 54.13], 12)
+  const contourProtocol = () => seen.protocols.find(([name]) => name === 'carmanah-contour')?.[1]
+  const netProtocol = () => seen.protocols.find(([name]) => name === 'carmanah-net')![1]
+  /** The map loads its terrain for the view, as MapLibre does: through the app's own protocol. */
+  const mapLoadsTerrain = async (map: FakeMap) => {
+    const keys = [...terrainInView(map as unknown as MlMap)]
+    await Promise.all(
+      keys.map((key) => {
+        const [z, x, y] = key.split('/').map(Number)
+        return netProtocol()({ url: netTransformRequest(demUrl({ z, x, y }))!.url }, new AbortController()).catch(() => null)
+      }),
+    )
+    return keys.map((key) => demUrl({ z: +key.split('/')[0], x: +key.split('/')[1], y: +key.split('/')[2] }))
+  }
+  /** The map asks for the view's tiles of lines. */
+  const mapLoadsLines = async (map: FakeMap) => {
+    const params = contourParams(map as unknown as MlMap, 'm')
+    const sizes: number[] = []
+    for (const t of contourTilesInView(map as unknown as MlMap, params).tiles) {
+      const url = contourTileUrl(params).replace('{z}', String(t.z)).replace('{x}', String(t.x)).replace('{y}', String(t.y))
+      sizes.push((await contourProtocol()!({ url }, new AbortController())).data.byteLength)
+    }
+    return sizes
+  }
+  const fetchTerrain = (fetched: string[], answer: () => 'none' | 'terrain') =>
+    vi.stubGlobal('fetch', (url: string) => {
+      fetched.push(String(url))
+      const m = /terrarium\/(\d+)\/(\d+)\/(\d+)\.png$/.exec(String(url))
+      if (!m || answer() === 'none') return Promise.reject(new TypeError('Failed to fetch'))
+      const tile = { z: +m[1], x: +m[2], y: +m[3] }
+      return Promise.resolve(new Response(bufferOf(terrainPng((px, py) => hills(tile, px, py)))))
+    })
 
   it('the lines go on as soon as the style is read, in the Altitude setting’s unit, and come off with the switch', () => {
     resetContourProtocol()
     const map = renderMap({ showContours: true })
     expect(map.sources.has('contours')).toBe(false)
     act(() => map.emit('style.load'))
-    expect(map.sources.get('contours')!.tiles).toEqual(['carmanah-contour://tile/m/{z}/{x}/{y}'])
+    expect(map.sources.get('contours')!.tiles).toEqual(['carmanah-contour://tile/m/100/500/10/{z}/{x}/{y}'])
     expect(map.order.slice(map.order.indexOf('hillshade'), map.order.indexOf('hillshade') + 5)).toEqual(['hillshade', 'contour-casing', 'contour-line', 'contour-label', 'waterway_tunnel'])
-    expect(protocol()).toBeTypeOf('function')
-    // Adding the layers makes no tile: no client, no worker, until the map asks for one.
+    expect(contourProtocol()).toBeTypeOf('function')
+    // Adding the layers makes no tile: no worker, until the map asks for one.
     expect(seen.workers).toBe(0)
 
     act(() => setUnitSettings({ altitude: 'ft' }))
-    expect(map.sources.get('contours')!.tiles).toEqual(['carmanah-contour://tile/ft/{z}/{x}/{y}'])
+    expect(map.sources.get('contours')!.tiles).toEqual(['carmanah-contour://tile/ft/500/2500/10/{z}/{x}/{y}'])
 
     renderMap({ showContours: true, basemap: 'satellite' })
     expect((map.specs.get('contour-casing')!.layout as Record<string, unknown>).visibility).toBe('visible')
@@ -825,29 +978,42 @@ describe('switched on, in MapView', () => {
     expect(seen.workers).toBe(0)
   })
 
-  it('no signal and nothing saved: every tile is empty, nothing is invented, and the row says there are no lines and why', async () => {
+  it('asks for no terrain of its own: the only terrain fetched is the map’s own, for its view, one fetch each', async () => {
     vi.stubGlobal('Worker', undefined)
     const fetched: string[] = []
-    vi.stubGlobal('fetch', (url: string) => {
-      fetched.push(String(url))
-      return Promise.reject(new TypeError('Failed to fetch'))
-    })
+    fetchTerrain(fetched, () => 'terrain')
+    resetContourProtocol()
+    for (const zoom of [10.3, 10.7, 11.3, 12.4, 13.3]) {
+      fetched.length = 0
+      const map = renderMap({ showContours: true })
+      map.zoom = zoom
+      act(() => map.emit('style.load'))
+      const mapAsked = await mapLoadsTerrain(map)
+      const sizes = await mapLoadsLines(map)
+      expect(sizes.some((n) => n > 200), `zoom ${zoom}: lines`).toBe(true)
+      expect([...fetched].sort(), `zoom ${zoom}`).toEqual([...mapAsked].sort())
+      await act(async () => root.unmount())
+      root = createRoot(host)
+    }
+  })
+
+  it('no signal and nothing saved: every tile is empty, nothing is invented, nothing is fetched beyond what the map tried, and the row says why', async () => {
+    vi.stubGlobal('Worker', undefined)
+    const fetched: string[] = []
+    fetchTerrain(fetched, () => 'none')
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
     resetContourProtocol()
+    const { contourClient } = await import('../src/lib/contours/client')
     const map = renderMap({ showContours: true })
     act(() => map.emit('style.load'))
-    for (const t of inView()) {
-      const answer = await protocol()!({ url: `carmanah-contour://tile/m/${t.z}/${t.x}/${t.y}` }, new AbortController())
-      expect(answer.data.byteLength).toBe(0)
-    }
-    // It did try for the terrain, at the address the map uses, and nowhere else.
-    expect(fetched.length).toBeGreaterThan(0)
-    expect(fetched.every((u) => /^https:\/\/s3\.amazonaws\.com\/elevation-tiles-prod\/terrarium\/11\/\d+\/\d+\.png$/.test(u))).toBe(true)
+    const madeBefore = contourClient().stats.made
+    const mapAsked = await mapLoadsTerrain(map)
+    expect((await mapLoadsLines(map)).every((n) => n === 0)).toBe(true)
+    expect([...fetched].sort()).toEqual([...mapAsked].sort())
 
-    const { contourClient } = await import('../src/lib/contours/client')
-    for (const t of inView()) expect(contourClient().outcome(t)).toBe('none')
-    // Nothing was made, so no worker was needed.
-    expect(contourClient().stats.made).toBe(0)
+    const params = contourParams(map as unknown as MlMap, 'm')
+    for (const tile of contourTilesInView(map as unknown as MlMap, params).tiles) expect(contourClient().outcome({ tile, unit: 'm', steps: params.steps })).toBe('none')
+    expect(contourClient().stats.made).toBe(madeBefore) // nothing to make
 
     // The map goes: whatever was started for it is stopped.
     await act(async () => root.unmount())
@@ -855,44 +1021,43 @@ describe('switched on, in MapView', () => {
     expect(contourClient().idle).toBe(true)
   })
 
-  it('with the row up while tiles come out empty: "No lines here", in the warning colour; with terrain: the step', async () => {
+  it('with the row up: "Drawing…" while it waits, "No lines here" in the warning colour with none, and the step once terrain comes', async () => {
     vi.stubGlobal('Worker', undefined) // no worker in this test: the page makes the tiles
-    let terrain = false
-    vi.stubGlobal('fetch', (url: string) => {
-      const m = /terrarium\/(\d+)\/(\d+)\/(\d+)\.png$/.exec(String(url))!
-      if (!terrain) return Promise.reject(new TypeError('Failed to fetch'))
-      const tile = { z: +m[1], x: +m[2], y: +m[3] }
-      return Promise.resolve(new Response(bufferOf(terrainPng((px, py) => hills(tile, px, py)))))
-    })
+    let terrain: 'none' | 'terrain' = 'none'
+    const fetched: string[] = []
+    fetchTerrain(fetched, () => terrain)
     const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
     resetContourProtocol()
+    // The map stands alone here (the row takes the page): the lines put on it as MapView does.
+    renderMap()
     const map = new FakeMap()
-    syncContours(map as unknown as MlMap, { on: true, unit: 'm', basemap: 'streets' }, layers.contourMapDeps({ addProtocol: (name, load) => void seen.protocols.push([name, load as never]) }))
-    const load = seen.protocols[seen.protocols.length - 1][1]
+    const deps = layers.contourMapDeps({ addProtocol: (name, load) => void seen.protocols.push([name, load as never]) })
+    syncContours(map as unknown as MlMap, { on: true, unit: 'm', basemap: 'streets' }, deps)
     const row = renderRow({ enabled: true, map })
-    expect(row.says()).toBe('A line every 100 m, a heavier one every 500 m.')
+    expect(row.says()).toBe('Drawing the lines for this view…')
+    expect(row.warns()).toBe(false)
 
-    const ask = async () => {
-      const sizes: number[] = []
-      for (const t of inView()) sizes.push((await load({ url: `carmanah-contour://tile/m/${t.z}/${t.x}/${t.y}` }, new AbortController())).data.byteLength)
-      return sizes
-    }
     // No signal, nothing saved.
-    await act(async () => void expect((await ask()).every((n) => n === 0)).toBe(true))
+    await act(async () => {
+      await mapLoadsTerrain(map)
+      expect((await mapLoadsLines(map)).every((n) => n === 0)).toBe(true)
+    })
     expect(row.says()).toBe('No lines here: no terrain is saved for this view, and there is no signal. They draw wherever an offline area is saved.')
     expect(row.warns()).toBe(true)
 
-    // Signal back: the map is told to ask for those tiles again, and this time there is terrain.
-    terrain = true
+    // Signal back: the base map's own retry loads the terrain; the map is asked for those tiles of lines again.
+    terrain = 'terrain'
     online.mockReturnValue(true)
-    await act(async () => void window.dispatchEvent(new Event('online')))
-    expect(map.refreshed).toEqual([['contours', undefined]])
-    await act(async () => void expect((await ask()).every((n) => n > 200)).toBe(true))
+    await act(async () => void (await mapLoadsTerrain(map)))
+    await act(async () => void (await new Promise((r) => setTimeout(r, 120))))
+    expect(map.refreshed.length).toBeGreaterThan(0)
+    expect(map.refreshed.every(([source]) => source === 'contours')).toBe(true)
+    await act(async () => void expect((await mapLoadsLines(map)).every((n) => n > 200)).toBe(true))
     expect(row.says()).toBe('A line every 100 m, a heavier one every 500 m.')
     expect(row.warns()).toBe(false)
 
     // Switched off: everything stops, and the row goes back to saying what the lines are.
-    syncContours(map as unknown as MlMap, { on: false, unit: 'm', basemap: 'streets' }, layers.contourMapDeps({ addProtocol: () => {} }))
+    syncContours(map as unknown as MlMap, { on: false, unit: 'm', basemap: 'streets' }, deps)
     renderRow({ enabled: false, map })
     expect(row.says()).toBe('Lines of equal height, in metres')
     const { contourClient } = await import('../src/lib/contours/client')
@@ -905,19 +1070,12 @@ describe('switched on, in MapView', () => {
     expect(row.box.checked).toBe(true)
   })
 
-  it('the row follows the map’s zoom', () => {
+  it('the row follows the map’s zoom and tilt, and says nothing of a step before a tile is made with it', () => {
     const map = new FakeMap()
     const row = renderRow({ enabled: true, map })
-    expect(row.says()).toBe('A line every 100 m, a heavier one every 500 m.')
-    map.zoom = 14.6
-    act(() => map.emit('moveend'))
-    expect(row.says()).toBe('A line every 20 m, a heavier one every 100 m.')
+    expect(row.says()).toBe('Drawing the lines for this view…')
     map.zoom = 8
     act(() => map.emit('moveend'))
     expect(row.says()).toBe('Zoom in to see them: none are drawn this far out.')
-    act(() => setUnitSettings({ altitude: 'ft' }))
-    map.zoom = 13
-    act(() => map.emit('moveend'))
-    expect(row.says()).toBe('A line every 200 ft, a heavier one every 1,000 ft.')
   })
 })
