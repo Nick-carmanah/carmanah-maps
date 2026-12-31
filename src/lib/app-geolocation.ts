@@ -23,7 +23,7 @@
  *   and 2. The page watch goes on, and the plugin's watch is started again
  *   after APP_RESTART_AFTER_MS (iOS ends its watches after a timeout). So is
  *   a plugin watch that has said nothing for its timeout and
- *   APP_QUIET_EXTRA_MS more.
+ *   APP_QUIET_EXTRA_MS more while the page is in view.
  * - **Anything else** (a rejection with another code or none, a call that
  *   throws or doesn't answer): the web API takes over at once and quietly,
  *   for the rest of the visit, every watch running moving across.
@@ -49,6 +49,10 @@ export const APP_RESTART_AFTER_MS = 2000
 export const APP_QUIET_EXTRA_MS = 15_000
 /** `checkPermissions` answers at once; one that doesn't by then is a fault. */
 export const APP_CHECK_LIMIT_MS = 5000
+/** A quiet timer firing this much later than due was stopped with the script (a locked phone): not silence in view. */
+export const APP_LATE_SLACK_MS = 1000
+
+const pageHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
 
 type Outcome = 'refused' | 'timeout' | 'no-position' | 'fault'
 
@@ -144,8 +148,12 @@ interface Watch {
   run: number
   /** The plugin's watch is to be started again (APP_RESTART_AFTER_MS). */
   again?: ReturnType<typeof setTimeout>
-  /** Nothing heard from the plugin's watch for its timeout and APP_QUIET_EXTRA_MS. */
+  /** Nothing heard from the plugin's watch for its timeout and APP_QUIET_EXTRA_MS, in view. */
   quiet?: ReturnType<typeof setTimeout>
+  /** When `quiet` is due (Date.now), to tell a timer that fires late after the script was stopped. */
+  dueAt?: number
+  /** The silence net applies: its plugin watch is running or starting (not refused, waiting, cleared or on the web). */
+  listening?: boolean
 }
 
 export class AppGeolocation {
@@ -160,7 +168,19 @@ export class AppGeolocation {
     private readonly webPermissions: Permissions | undefined,
     /** iOS (or a platform the page can't tell): `heading` is the compass, never the direction of travel. */
     private readonly ios: boolean,
-  ) {}
+  ) {
+    // Out of view no silence is counted; back in view each watch listening gets it afresh.
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.onVisibility)
+  }
+
+  private onVisibility = (): void => {
+    for (const w of this.watches.values()) {
+      if (pageHidden()) {
+        clearTimeout(w.quiet)
+        w.quiet = undefined
+      } else if (w.listening && !w.cleared && !this.onWeb && !w.again) this.listenFor(w)
+    }
+  }
 
   /** Allowed, or refused: asked where it isn't decided, on what needs a position now. */
   private async ask(): Promise<boolean> {
@@ -173,6 +193,7 @@ export class AppGeolocation {
     clearTimeout(w.again)
     clearTimeout(w.quiet)
     w.again = w.quiet = undefined
+    w.listening = false
   }
 
   /** The web API from now on, quietly; every watch running moves across. */
@@ -201,8 +222,15 @@ export class AppGeolocation {
     const outcome = outcomeOf(err)
     if (outcome === 'fault') return this.fallBack()
     if (w.cleared || this.onWeb) return
+    if (outcome === 'refused') {
+      // Always said; no silence counted after it.
+      clearTimeout(w.quiet)
+      w.quiet = undefined
+      w.listening = false
+      return void w.fail?.(REFUSED())
+    }
     w.fail?.(errorFor(outcome))
-    if (outcome !== 'refused') this.startAgain(w)
+    this.startAgain(w)
   }
 
   private async startApp(w: Watch): Promise<void> {
@@ -231,10 +259,24 @@ export class AppGeolocation {
     w.appId = id
   }
 
-  /** Silent for its timeout and APP_QUIET_EXTRA_MS: as a "no fix in time" it never told (iOS ends every watch on one's timeout). */
+  /**
+   * Silent for its timeout and APP_QUIET_EXTRA_MS, in view: as a "no fix in
+   * time" it never told (iOS ends every watch on one's timeout). Out of view
+   * nothing is counted; a timer that fires out of view, or late because the
+   * script was stopped, sets itself afresh and says nothing.
+   */
   private listenFor(w: Watch): void {
     clearTimeout(w.quiet)
-    w.quiet = setTimeout(() => this.failed(w, { code: TIMEOUT_CODE }), appOptions(w.options, true).timeout + APP_QUIET_EXTRA_MS)
+    w.quiet = undefined
+    w.listening = true
+    if (pageHidden()) return
+    const quietMs = appOptions(w.options, true).timeout + APP_QUIET_EXTRA_MS
+    w.dueAt = Date.now() + quietMs
+    w.quiet = setTimeout(() => {
+      w.quiet = undefined
+      if (pageHidden() || Date.now() - (w.dueAt ?? 0) > APP_LATE_SLACK_MS) return this.listenFor(w)
+      this.failed(w, { code: TIMEOUT_CODE })
+    }, quietMs)
   }
 
   /**
@@ -249,6 +291,7 @@ export class AppGeolocation {
     this.stopApp(w)
     clearTimeout(w.quiet)
     w.quiet = undefined
+    w.listening = false
     w.again = setTimeout(() => {
       w.again = undefined
       if (w.cleared || this.onWeb) return
