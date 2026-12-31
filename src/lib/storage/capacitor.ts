@@ -2,8 +2,8 @@
  * The bits of Capacitor the map page uses, reached through `window.Capacitor`
  * (rebuild plan §0: the crew app injects `/capacitor.js`; this bundle has no
  * Capacitor npm packages). Only what the storage layer, sharing
- * (src/lib/export.ts) and holding the screen on (src/lib/keep-awake.ts) need
- * is typed here.
+ * (src/lib/export.ts), holding the screen on (src/lib/keep-awake.ts) and
+ * positions (src/lib/app-geolocation.ts) need is typed here.
  *
  * A plugin may be reachable three ways, depending on what the host page
  * loaded: already registered (`Capacitor.Plugins.<Name>`), registrable
@@ -43,6 +43,44 @@ export interface SharePlugin {
 export interface KeepAwakePlugin {
   keepAwake(): Promise<unknown>
   allowSleep(): Promise<unknown>
+}
+
+/** A fix from Capacitor's Geolocation plugin (major 8): the web position's fields, and a course. */
+export interface AppPosition {
+  timestamp: number
+  coords: {
+    latitude: number
+    longitude: number
+    accuracy: number
+    altitude?: number | null
+    altitudeAccuracy?: number | null
+    speed?: number | null
+    heading?: number | null
+    /** iOS: the direction of travel. */
+    course?: number | null
+  }
+}
+export type AppPermissionState = 'prompt' | 'prompt-with-rationale' | 'granted' | 'denied'
+export interface AppPermissionStatus {
+  location: AppPermissionState
+  coarseLocation?: AppPermissionState
+}
+export interface AppPositionOptions {
+  enableHighAccuracy?: boolean
+  timeout?: number
+  maximumAge?: number
+  /** Android: the wanted time between a watch's fixes, and the shortest. */
+  interval?: number
+  minimumUpdateInterval?: number
+}
+
+/** Capacitor's own Geolocation plugin, the calls the page uses (docs/crew-app-handoff.md §6). */
+export interface GeolocationPlugin {
+  checkPermissions(): Promise<AppPermissionStatus>
+  requestPermissions(): Promise<AppPermissionStatus>
+  getCurrentPosition(options?: AppPositionOptions): Promise<AppPosition>
+  watchPosition(options: AppPositionOptions, callback: (position: AppPosition | null, err?: unknown) => void): Promise<string>
+  clearWatch(options: { id: string }): Promise<void>
 }
 
 export interface CapacitorGlobal {
@@ -109,6 +147,23 @@ export function keepAwakePlugin(cap: CapacitorGlobal): KeepAwakePlugin | null {
   const plugin = pluginByName<Record<string, unknown>>(cap, 'CarmanahKeepAwake', KEEP_AWAKE_METHODS)
   return plugin && KEEP_AWAKE_METHODS.every((m) => typeof plugin[m] === 'function')
     ? (plugin as unknown as KeepAwakePlugin)
+    : null
+}
+
+const GEOLOCATION_METHODS = ['checkPermissions', 'requestPermissions', 'getCurrentPosition', 'watchPosition', 'clearWatch'] as const
+
+/**
+ * The app's Geolocation plugin, or null unless the app's own list of its
+ * plugins has it with every call the page uses. A watch hands each fix to a
+ * callback, which only a registered plugin can carry (not the bare bridge).
+ */
+export function geolocationPlugin(cap: CapacitorGlobal): GeolocationPlugin | null {
+  const methods = cap.PluginHeaders?.find((h) => h.name === 'Geolocation')?.methods
+  if (!methods || !GEOLOCATION_METHODS.every((m) => methods.some((h) => h.name === m))) return null
+  const plugin = (cap.Plugins?.Geolocation ??
+    (typeof cap.registerPlugin === 'function' ? cap.registerPlugin('Geolocation') : undefined)) as Record<string, unknown> | undefined
+  return plugin && GEOLOCATION_METHODS.every((m) => typeof plugin[m] === 'function')
+    ? (plugin as unknown as GeolocationPlugin)
     : null
 }
 

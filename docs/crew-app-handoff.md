@@ -427,6 +427,7 @@ Capacitor package in its main bundle.
 | @capacitor/share | `share({ title, files: [uri] })` | Tested with 8.0.3 |
 | @capacitor/app | `addListener('appUrlOpen')`, for files opened in the app while the maps page is showing (§11), and only once the hand-off says `receivesFiles: true`. Until then the page doesn't touch the plugin, so the crew pages keep every link. Not needed for anything else. | 8.x. Not run yet. |
 | `CarmanahKeepAwake` (yours; optional) | `keepAwake()`, `allowSleep()`, to hold the screen on (below) | Not run yet. |
+| `Geolocation` (Capacitor's own, major 8; optional) | `checkPermissions()`, `requestPermissions()`, `watchPosition()`, `clearWatch()`, `getCurrentPosition()`, for positions ("Location", below) | Not run yet. |
 
 Send by QR needs no plugin, but it does need the camera permission. Its
 screen is held on through `CarmanahKeepAwake` where the app has it, else
@@ -520,7 +521,8 @@ the compass button or on Go/Start. To check in the store app:
 
 ### Location
 
-The page takes positions from the web Geolocation API (no plugin). It asks
+The page takes positions from your `Geolocation` plugin where the app has it
+(below), else from the web Geolocation API. It asks
 only after a tap that needs one, or by itself where the Permissions API
 already answers `granted` for geolocation (an answer that takes over a
 second counts as none). The taps: Locate; the compass button, to course-up;
@@ -530,6 +532,50 @@ the GPS panel, GPS averaging, the route sheet or the project-a-point sheet;
 starting navigation, or Back on a finished navigation brought back with the
 page; switching on a mark's geofence alerts, in its sheet or with the
 import's "Turn on alert" (below).
+
+**`Geolocation`: positions through the app (optional).** Not run yet. The
+terms:
+
+- Capacitor's own Geolocation plugin, major 8, registered as `Geolocation`
+  and listed in the app's plugin list with all five calls above. Without it,
+  or without one of the calls, the page uses the web API as before.
+- The page counts on no position while the app isn't in front or the phone
+  is locked, with the plugin or without; it holds the screen on where it
+  needs positions to go on (recording, navigation).
+
+What the page asks of it, and does with each answer
+(`src/lib/app-geolocation.ts`). Not run yet:
+
+- **Every position** the page uses (its one watch, Locate, Mark, recording,
+  navigation, geofences) comes through the plugin; the web API is not
+  called while it serves.
+- **Allowed or refused?** `checkPermissions()`, which never prompts, given
+  5 s; either kind of location granted counts as allowed, and precision is
+  read from each fix's accuracy. **Asking:** `requestPermissions()`, with no
+  time limit, only where the page would ask (the taps above, and the
+  carry-overs below).
+- **A watch:** `watchPosition()` with the page's own options, `timeout` 30 s
+  where the page sets none (always a positive number), and on Android
+  `interval` and `minimumUpdateInterval` 1000 ms. One fix:
+  `getCurrentPosition()` the same, with no interval.
+- **A fix:** a course, speed or heading below 0 is none, as is an altitude
+  whose accuracy is below 0. The direction of travel is `course`; on iOS
+  never `heading` (a compass value there); elsewhere `heading` where
+  `course` isn't 0 or more.
+- **Refused, or location off** (`OS-PLUG-GLOC-0003`, `-0007`, `-0008`,
+  `-0009`, `-0017`, the words "Location services are not enabled." with no
+  code, or `denied`): said as today; the web API is not asked behind the
+  person's back.
+- **No fix in time** (`-0010`) or **no position** (`-0002`) from a watch:
+  "no fix yet", the page's watch kept, and the plugin's watch started again
+  2 s later (`clearWatch`, then `watchPosition` with the same options; the
+  permission not asked again). So is a watch that has said nothing for its
+  `timeout` and 15 s more. From one fix, the same two are "no fix yet",
+  and nothing is started again.
+- **Anything else** (a rejection with another code or none, a call that
+  throws, `checkPermissions()` with no answer in 5 s, a watch that won't
+  start for such a reason): the web API at once and quietly, for the rest
+  of the visit, the watches running moving across.
 
 Two things ask with no tap in the visit. Navigation that was under way, and
 geofences armed in an earlier visit, carry on as the page opens, each saying
