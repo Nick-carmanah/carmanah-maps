@@ -6,7 +6,7 @@
  * At start, and only where `Capacitor` offers a plugin registered as
  * `Geolocation` with every call the page uses, a stand-in takes the place of
  * `navigator.geolocation` (watchPosition, getCurrentPosition, clearWatch)
- * and answers `navigator.permissions.query({ name: 'geolocation' })`. So the
+ * and answers the Permissions API's question about geolocation. So the
  * page's one watcher (src/lib/position.ts), MapLibre's Locate control, and
  * every "is location allowed / refused?" check (src/lib/location-help.ts,
  * and MapLibre's own) use the plugin unchanged, and nothing calls the web
