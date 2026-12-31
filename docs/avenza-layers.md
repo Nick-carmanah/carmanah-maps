@@ -131,6 +131,15 @@ KML/KMZ:
   `SimpleField type`) and from `<ExtendedData><Data>` (per-feature, text).
   A schema that only placemarks point at (QGIS, ArcGIS) becomes the layer's.
 - Picklists from Avenza's `<avenza:picklist>` (Document `ExtendedData`).
+- Geofences from our own `<carmanah:feature fence="…" fenceOn="…">`: a
+  fence keeps its shape and distance, but its alerts always arrive off,
+  whatever `fenceOn` says and whichever way the file came in, so nothing
+  that comes in switches on location or notifications by itself. Those the
+  file had on (`ImportResult.fencesSwitchedOff`) are offered in the note
+  that confirms the import ("Its geofence alert is off." and a "Turn on
+  alert" button, `src/lib/fence-offer.ts`); that tap is what asks. Export
+  still writes `fenceOn` as it is, so a backup taken to another phone comes
+  in with its fences off and the tap offered.
 - Notes: the `Description` field if present, else `<description>` as plain
   text (HTML stripped, line breaks kept).
 - Styles: shared `<Style>`, `<StyleMap>` (normal pair) and inline `<Style>`;
@@ -572,7 +581,8 @@ They cover what the original browser harness checked:
 - Round trip our KMZ → our import: identical layers (tree, visibility,
   schema with types and picklists, default style) and features (geometry
   including holes and altitude, notes with `< & " ]]>` and newlines, styles,
-  symbols, remote icon hrefs, attributes, track times, geofences, created
+  symbols, remote icon hrefs, attributes, track times, geofences (shape
+  and distance; their alerts arrive off, see below), created
   time), photos byte-identical in order, imported icon byte-identical.
 - KML-only round trip (no files), GPX and CSV round trips (what each format
   holds), five CSV dialects, our old CSV, zipped shapefiles through `shpjs`.

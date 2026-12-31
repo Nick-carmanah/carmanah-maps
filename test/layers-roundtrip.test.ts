@@ -67,7 +67,8 @@ async function buildModel(): Promise<ExportInput> {
       notes: 'Line 1\nA < B & "C" ]]> end',
       attributes: [{ k: 'Crew', v: 'Alpha' }, { k: 'Done', v: 'true' }, { k: 'Count', v: '3' }, { k: 'Area ha', v: '1.5' }, { k: 'Extra', v: 'x' }],
       geofence: { enabled: true, radiusM: 250 } }),
-    f({ kind: 'pin', name: 'Helispot 1', layerId: root.id, color: '#1d4ed8', symbol: 'helispot', coordinates: [-121.2, 50.8] }),
+    f({ kind: 'pin', name: 'Helispot 1', layerId: root.id, color: '#1d4ed8', symbol: 'helispot', coordinates: [-121.2, 50.8],
+      geofence: { enabled: false, radiusM: 120 } }),
     f({ kind: 'pin', name: 'Aerial hazard', layerId: root.id, color: '#facc15', symbol: 'nwcg-aerial-hazard', coordinates: [-121.21, 50.81, 845.2] }),
     f({ kind: 'line', name: 'Guard', layerId: child.id, color: '#111111', width: 6,
       coordinates: [[-121.3, 50.9], [-121.31, 50.91], [-121.32, 50.9]], attributes: [{ k: 'Class', v: '3' }] }),
@@ -135,7 +136,8 @@ function normFeatures(layers: Layer[], features: UserFeature[]) {
         iconHref: f.iconHref ?? null,
         times: f.times ?? null,
         attributes: byAttr(f),
-        geofence: f.geofence ?? null,
+        // The fence's shape and distance; its alerts arrive off (checked below).
+        geofence: f.geofence ? { radiusM: f.geofence.radiusM } : null,
         createdAt: f.createdAt,
       }
     })
@@ -187,6 +189,20 @@ describe('KMZ round trip', async () => {
   it('keeps every feature: geometry, holes, styles, attributes, notes, times, fences, dates', () => {
     expect(normFeatures(back.layers, back.features)).toEqual(normFeatures(input.layers, input.features))
     expect(back.warnings).toEqual([])
+  })
+
+  it('fences arrive with their alerts off, every one; those the file had on are offered to turn on', () => {
+    for (const result of [back, parseKmlBytes(strToU8(featuresToKml(input, { ...allOf(input, 'kml'), includePhotos: false })), { fileName: 'rt.kml', format: 'kml' })]) {
+      const fenced = result.features.filter((f) => f.geofence)
+      expect(fenced.map((f) => [f.name, f.geofence])).toEqual(
+        expect.arrayContaining([
+          ['White pin', { enabled: false, radiusM: 250 }],
+          ['Helispot 1', { enabled: false, radiusM: 120 }],
+        ]),
+      )
+      expect(fenced).toHaveLength(2)
+      expect(result.fencesSwitchedOff?.map((id) => result.features.find((f) => f.id === id)?.name)).toEqual(['White pin'])
+    }
   })
 
   it('keeps photos byte for byte, in order, on the same features', async () => {

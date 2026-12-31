@@ -7,6 +7,24 @@ import type { UserFeature } from '../lib/features'
 /** Said as fences armed in an earlier visit are about to ask for location as the page opens. */
 export const FENCE_ASK_NOTE = 'Geofence alerts are on: they need your location.'
 
+let notificationsAsked = false
+
+/**
+ * Ask whether geofence alerts may show as notifications: once a visit, and
+ * only while that is undecided. Called from the tap that arms fences, so the
+ * phone's prompt comes from a tap; the hook's own call then asks nothing more.
+ * An old Safari's callback-style answer, or a throw, is not an error here.
+ */
+export function askFenceNotifications(): void {
+  if (notificationsAsked || typeof Notification === 'undefined' || Notification.permission !== 'default') return
+  notificationsAsked = true
+  try {
+    void Promise.resolve(Notification.requestPermission()).catch(() => {})
+  } catch {
+    // Nothing to ask with: alerts still show in the page.
+  }
+}
+
 /**
  * Watches GPS while any fence is armed and alerts on boundary crossings.
  * Alerts use toast + vibration + system notification (when permitted).
@@ -34,9 +52,7 @@ export function useGeofences(
 
   // Ask for notification permission once, when the first fence is armed.
   useEffect(() => {
-    if (anyArmed && 'Notification' in window && Notification.permission === 'default') {
-      Notification.requestPermission().catch(() => {})
-    }
+    if (anyArmed) askFenceNotifications()
   }, [anyArmed])
 
   useEffect(() => {

@@ -64,6 +64,7 @@ import { conventionActive, buildConventionName, getProfile, saveProfile } from '
 import { readMapsContext } from './lib/storage/owner'
 import { BASE_MAP, importDestination } from './lib/library/viewer'
 import { installFileReceiver } from './lib/receive-files'
+import { FENCE_OFFER_MS, fencesOffText, fencesOnLabel } from './lib/fence-offer'
 import { EMBEDDED } from './lib/embedded'
 import { useNavTools } from './hooks/useNavTools'
 import { useMark } from './hooks/useMark'
@@ -108,7 +109,7 @@ import { CREW_PREFIX, crewShareId, isCrewId } from './lib/crew/ids'
 import { boundsOfPositions } from './lib/geo'
 import { copyToMyData, isReferenceId, type ReferenceFeature } from './lib/reference-layers'
 import NavigationSettings from './components/NavigationSettings'
-import { useGeofences } from './hooks/useGeofences'
+import { askFenceNotifications, useGeofences } from './hooks/useGeofences'
 import { useMapsLibrary } from './hooks/useMapsLibrary'
 import { useMapViewer } from './hooks/useMapViewer'
 import { useSatelliteSignal } from './hooks/useSatelliteSignal'
@@ -148,9 +149,14 @@ const LIVE_ENABLED_KEY = 'carmanah-live-enabled'
  * the plain extension list greys out map files (src/lib/import-accept.ts). */
 const IMPORT_ACCEPT = importAccept({ userAgent: navigator.userAgent, maxTouchPoints: navigator.maxTouchPoints, embedded: EMBEDDED })
 
+/** One of several files imported together: asked about together (lib/import-asks.ts), their switched-off fences offered together. */
+type ImportPick = { add(features: readonly UserFeature[]): void; fences?: string[] }
+
 interface Toast {
   message: string
   isError: boolean
+  /** One button in the note (the only one that has one: geofences an import switched off). */
+  action?: { label: string; run: () => void }
 }
 
 export default function App() {
@@ -382,10 +388,17 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const showToast = useCallback((message: string, isError = false, ms?: number) => {
+  /** The note on screen now (state is a render behind). */
+  const toastNow = useRef<Toast | null>(null)
+  const showToast = useCallback((message: string, isError = false, ms?: number, action?: Toast['action']) => {
     clearTimeout(toastTimer.current)
-    setToast({ message, isError })
-    toastTimer.current = setTimeout(() => setToast(null), ms ?? (isError ? 6000 : 3500))
+    const shown: Toast = { message, isError, ...(action ? { action } : {}) }
+    toastNow.current = shown
+    setToast(shown)
+    toastTimer.current = setTimeout(() => {
+      if (toastNow.current === shown) toastNow.current = null
+      setToast(null)
+    }, ms ?? (action ? FENCE_OFFER_MS : isError ? 6000 : 3500))
   }, [])
   showToastRef.current = showToast
 
@@ -430,10 +443,17 @@ export default function App() {
     if (bounds) setFocusRequest({ id, nonce: Date.now(), bounds })
   }, [])
 
+  /** The import note's button: turns on the alerts of the fences an import switched off (lib/fence-offer.ts). */
+  const armFencesRef = useRef<(ids: readonly string[]) => void>(() => {})
+  const fenceAction = useCallback(
+    (ids: readonly string[]) => ({ label: fencesOnLabel(ids.length), run: () => armFencesRef.current(ids) }),
+    [],
+  )
+
   /** Save an import (layers, features, photos, icons) and show it. */
   const handleImport = useCallback(
     /** `pick`: one of several files picked together, asked about with the rest once all are in. */
-    async (result: ImportResult, pick?: { add(features: readonly UserFeature[]): void }) => {
+    async (result: ImportResult, pick?: ImportPick) => {
       // New top-level layers go below the existing ones.
       let order = Math.max(-1, ...childLayers(layersRef.current, undefined).map((l) => l.order)) + 1
       for (const l of result.layers) if (!l.parentId) l.order = order++
@@ -458,14 +478,22 @@ export default function App() {
         result.layers.length > 1 && `${result.layers.length} layers`,
       ].filter(Boolean)
       const warn = result.warnings.length ? ` (${result.warnings.join('; ')})` : ''
+      // Fences the file had on arrive off: the note says so and offers the tap that
+      // turns them on, for every fence of the files picked together so far.
+      const ownFences = result.fencesSwitchedOff ?? []
+      pick?.fences?.push(...ownFences)
+      const offered = pick?.fences ?? ownFences
       showToast(
         `Added "${result.name}": ${feats.length} feature${feats.length === 1 ? '' : 's'}` +
           (extras.length ? `, ${extras.join(', ')}` : '') +
-          ` — saved for offline use${warn}`,
+          ` — saved for offline use${warn}` +
+          (offered.length ? ` ${fencesOffText(offered.length, offered.length === ownFences.length)}` : ''),
         result.warnings.length > 0,
+        undefined,
+        offered.length ? fenceAction([...offered]) : undefined,
       )
     },
-    [showToast, importAsks],
+    [showToast, importAsks, fenceAction],
   )
 
   /** Resolves with whether a map was saved (the library has said why, if not). */
@@ -490,7 +518,7 @@ export default function App() {
    * Resolves with whether it was imported (a cancelled GeoPDF is not).
    */
   const importFile = useCallback(
-    async (file: File, url?: string, show = false, pick?: { add(features: readonly UserFeature[]): void }) => {
+    async (file: File, url?: string, show = false, pick?: ImportPick) => {
       if (await isPdfFile(file)) return handlePdfImport(withPdfName(file), show)
       await handleImport(await parseImportedFile(file, url), pick)
       return true
@@ -506,9 +534,12 @@ export default function App() {
       const outcomes: (string | null)[] = []
       // The files of one pick are asked about together, once all are in (lib/import-asks.ts).
       const pick = importAsks.pick()
+      // …and their switched-off fences are offered together.
+      const fences: string[] = []
+      const along: ImportPick = { add: (features) => pick.add(features), fences }
       for (const file of Array.from(files ?? [])) {
         try {
-          outcomes.push((await importFile(file, undefined, show, pick)) ? null : "wasn't imported.")
+          outcomes.push((await importFile(file, undefined, show, along)) ? null : "wasn't imported.")
         } catch (err) {
           // Which file, and why in plain words (a full phone, not "exceed its storage quota").
           const reason = plainError(err)
@@ -517,9 +548,15 @@ export default function App() {
         }
       }
       void pick.done()
+      // A later file's message may have taken the offer's place: it comes back on that message.
+      const now = toastNow.current
+      if (fences.length && !now?.action) {
+        const said = fencesOffText(fences.length, false)
+        showToast(now ? `${now.message} ${said}` : said, now?.isError ?? false, undefined, fenceAction([...fences]))
+      }
       return outcomes
     },
-    [importFile, showToast, importAsks],
+    [importFile, showToast, importAsks, fenceAction],
   )
   const handleFilesRef = useRef(handleFiles)
   handleFilesRef.current = handleFiles
@@ -916,6 +953,19 @@ export default function App() {
     },
     [writeFeature],
   )
+
+  // The import note's button: the one tap that asks for notifications here (the fences'
+  // watch asks for location as they come on). Fences turned on or removed since are left alone.
+  armFencesRef.current = (ids) => {
+    askFenceNotifications()
+    const want = new Set(ids)
+    const now = Date.now()
+    for (const f of userFeaturesRef.current) {
+      if (!want.has(f.id) || !f.geofence || f.geofence.enabled) continue
+      handleFeatureChange({ ...f, geofence: { ...f.geofence, enabled: true }, updatedAt: now })
+    }
+    showToast(ids.length === 1 ? 'Geofence alert on.' : 'Geofence alerts on.')
+  }
 
   /** Store a feature's latest state again (its sheet's Try again, and Done). */
   const saveFeatureAgain = useCallback(
@@ -1857,8 +1907,16 @@ export default function App() {
       )}
 
       {toast && (
-        <div className={`toast${toast.isError ? ' error' : ''}`} role={toast.isError ? 'alert' : 'status'}>
-          {toast.message}
+        <div
+          className={`toast${toast.isError ? ' error' : ''}${toast.action ? ' has-action' : ''}`}
+          role={toast.isError ? 'alert' : 'status'}
+        >
+          <span>{toast.message}</span>
+          {toast.action && (
+            <button type="button" className="btn toast-action" onClick={toast.action.run}>
+              {toast.action.label}
+            </button>
+          )}
         </div>
       )}
     </div>

@@ -551,6 +551,12 @@ export interface ImportResult {
   photos: ImportedPhoto[]
   icons: IconAsset[]
   warnings: string[]
+  /**
+   * Features whose geofence alerts were on in the file. Every fence arrives
+   * with its alerts off (lib/kml.ts); these are the ones the import's note
+   * offers to turn on, with the tap that asks for location.
+   */
+  fencesSwitchedOff?: string[]
 }
 
 export function photoRecords(result: ImportResult): FeaturePhoto[] {
@@ -597,6 +603,8 @@ const validPos = (p: unknown): p is Position =>
 export class ImportBuilder {
   layers: Layer[] = []
   features: UserFeature[] = []
+  /** Ids of features whose fence the file had switched on (ImportResult.fencesSwitchedOff). */
+  fencesSwitchedOff: string[] = []
   photos: ImportedPhoto[] = []
   icons: IconAsset[] = []
   warnings: string[] = []
@@ -762,6 +770,8 @@ export class ImportBuilder {
     this.nameUnnamed()
     const skipped = this.skippedText()
     if (skipped) this.warnings.push(skipped)
+    const kept = new Set(this.features.map((f) => f.id))
+    const fencesSwitchedOff = this.fencesSwitchedOff.filter((id) => kept.has(id))
     return {
       // File names from Avenza end in a space ("Name of layer .kml").
       name: name.trim() || this.layers[0]?.name || 'Imported file',
@@ -770,6 +780,7 @@ export class ImportBuilder {
       photos: this.photos,
       icons: this.icons,
       warnings: this.warnings,
+      ...(fencesSwitchedOff.length ? { fencesSwitchedOff } : {}),
     }
   }
 }

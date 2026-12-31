@@ -644,6 +644,21 @@
   color: var(--on-accent);
 }
 
+/* A note with one button (geofences an import switched off): it takes taps, the button a glove can hit. */
+.toast.has-action {
+  pointer-events: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.toast-action {
+  min-height: 44px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
 /* ---- Top bars ---- */
 .topbar,
 .my-maps-header {
