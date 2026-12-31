@@ -4338,3 +4338,138 @@ describe('pass 8: the mutations that survived, pinned', () => {
     expect(rows.find((m) => m.id === v1.id)?.stopRefused).toBeUndefined()
   })
 })
+
+// ---- pass 9 on 72b22bd ----
+
+/** Each write of the share store made in order, each after `ms`: a store that takes its time. */
+function slowStore(made: ReturnType<typeof setup>, ms = 2_000) {
+  const put = made.store.put.bind(made.store)
+  let chain: Promise<unknown> = Promise.resolve()
+  made.store.put = (r: ShareRecord) => {
+    const done = chain.then(() => new Promise<void>((ok) => setTimeout(ok, ms))).then(() => put(r))
+    chain = done.catch(() => {})
+    return done
+  }
+  return () => void (made.store.put = put)
+}
+
+describe('pass 9, blocker 1: a never-stored middle version is not let go while the take-off is held', () => {
+  for (const type of ['danger-tree', 'hotspot'])
+    it(`${type}: moved twice offline and stopped; a whole read and a server list while the take-off is held; then refused: the stored version’s note is never let go`, async () => {
+      let t = pin('t1', type)
+      const made = await started(setup(), [t])
+      expect((await made.crew.share(t, undefined, undefined, A)).ok).toBe(true)
+      const v1 = notesOf(made, t.id)[0]
+      made.standin.setMode('no-signal')
+      for (let i = 0; i < 2; i++) {
+        t = moved(t, 0.001)
+        made.crew.setFeatures([t], [])
+        await vi.advanceTimersByTimeAsync(2 * STATUS_EVERY_MS)
+      }
+      const v3 = notesOf(made, t.id).sort((a, b) => b.sharedAt - a.sharedAt)[0]
+      const v2 = notesOf(made, t.id).find((r) => r.id !== v1.id && r.id !== v3.id)!
+      expect(v3.replaces).toBe(v2.id)
+      expect(await made.crew.stopMark(t.id, { byPerson: true, forId: v3.id })).toMatchObject({ ok: true })
+      // Signal back, the take-off still held: a whole read and a list from the server (V2 is on none).
+      made.standin.setMode('signal')
+      made.crew.refresh('change')
+      await listCame(made)
+      expect(made.store.records.has(v2.id)).toBe(true)
+      made.standin.refuseWaitingRemoves('not-allowed', 'Stand-in: not taken off.')
+      made.crew.refresh('change')
+      await vi.advanceTimersByTimeAsync(3 * STATUS_EVERY_MS)
+      await listCame(made)
+      await listCame(made)
+      expect(made.store.records.get(v1.id)?.state).toBe('stopping')
+      expect(crewHas(made, v1.id)).toBe(true)
+      if (type === 'hotspot') expect(stoppedKindWords(await made.crew.stopKind('m:hotspot'), 'hotspots')).not.toContain('none was shared')
+    })
+})
+
+describe('pass 9, blocker 2: a Stop whose answer is lost, the refusal not read yet', () => {
+  for (const type of ['danger-tree', 'hotspot'])
+    it(`${type}: moved offline and stopped; refused, not read; Stop again, its call clears the entry and its answer is lost; a read meanwhile shows no entry: the stored version’s note is never let go`, async () => {
+      let t = pin('t1', type)
+      const made = await started(setup(), [t])
+      expect((await made.crew.share(t, undefined, undefined, A)).ok).toBe(true)
+      const v1 = notesOf(made, t.id)[0]
+      made.standin.setMode('no-signal')
+      t = moved(t, 0.001)
+      made.crew.setFeatures([t], [])
+      await vi.advanceTimersByTimeAsync(2 * STATUS_EVERY_MS)
+      const v2 = notesOf(made, t.id).find((r) => r.replaces === v1.id)!
+      expect(await made.crew.stopMark(t.id, { byPerson: true, forId: v2.id })).toMatchObject({ ok: true, waiting: 2 })
+      // Refused, and the page doesn't read it.
+      const waiting = made.raw.waiting
+      made.raw.waiting = () => never()
+      made.standin.refuseWaitingRemoves('not-allowed', 'Stand-in: not taken off.')
+      made.standin.setMode('signal')
+      answerLost(made, v2.id)
+      const tap = made.crew.stopMark(t.id, { byPerson: true, forId: v2.id })
+      await vi.advanceTimersByTimeAsync(1_000)
+      // While its answer is awaited: a read shows no entry, and a list from the server comes.
+      made.raw.waiting = waiting
+      made.crew.refresh('change')
+      await vi.advanceTimersByTimeAsync(2_000)
+      made.crew.askList()
+      await vi.advanceTimersByTimeAsync(10_000)
+      const out = await tap
+      made.removeAs.delete(v2.id)
+      await listCame(made)
+      await listCame(made)
+      // Never live with no note here, and never said stopped while live.
+      if (crewHas(made, v1.id)) expect(made.store.records.get(v1.id)?.state).toBe('stopping')
+      if (out.ok && !out.waiting) expect(crewHas(made, v1.id)).toBe(false)
+      if (type === 'hotspot' && crewHas(made, v1.id)) expect(stoppedKindWords(await made.crew.stopKind('m:hotspot'), 'hotspots')).not.toContain('none was shared')
+    })
+})
+
+describe('pass 9, 3: a Stop tapped while the clearing’s save is written', () => {
+  for (const type of ['danger-tree', 'hotspot'])
+    it(`${type}: the person’s Stop goes, and the clearing asks nothing after its save`, async () => {
+      const { made, t, asked } = await refusedTakeOff(type, true)
+      slowStore(made)
+      const before = made.removed.length
+      made.crew.refresh('change')
+      // The read shows the refusal; the save of two notes is under way.
+      await vi.advanceTimersByTimeAsync(STATUS_EVERY_MS + 1_000)
+      expect(made.removed.length).toBe(before)
+      const tap = made.crew.stopMark(t.id, { byPerson: true, forId: asked })
+      await vi.advanceTimersByTimeAsync(30_000)
+      await tap
+      // Only the person's Stop asked it: never a clearing beside it.
+      expect(made.removed.slice(before).filter((id) => id === asked)).toHaveLength(1)
+    })
+})
+
+describe('pass 9, 4: the mutations that survived', () => {
+  it('the clearing’s save writes every note of the share on its way off, not only the asked one (the read’s own write of one failing)', async () => {
+    const { made, v1, asked } = await refusedTakeOff('hotspot', true)
+    const put = made.store.put.bind(made.store)
+    let failed = false
+    made.store.put = async (r: ShareRecord) => {
+      if (!failed && r.id === v1.id && r.state === 'stopping') {
+        failed = true
+        throw new Error('busy')
+      }
+      return put(r)
+    }
+    made.crew.refresh('change')
+    await vi.advanceTimersByTimeAsync(3 * STATUS_EVERY_MS)
+    expect(failed).toBe(true)
+    expect(made.standin.state.queue.some((q) => q.id === asked)).toBe(false)
+    expect(made.store.records.get(v1.id)?.state).toBe('stopping')
+  })
+
+  it('the row in “Shared by you” says the refusal’s words for the mark on its way off', async () => {
+    const { made, t, v1 } = await refusedTakeOff('hotspot')
+    made.removeAs.set(v1.id, never)
+    made.crew.refresh('change')
+    await vi.advanceTimersByTimeAsync(2 * STATUS_EVERY_MS)
+    const { CrewLayerSection } = await import('../src/components/CrewShare')
+    made.crew.setPanelOpen(true)
+    await act(async () => root.render(createElement(CrewLayerSection, { session: made.crew, onOpenTrack: () => {} })))
+    expect(text()).toContain('Not taken off: the crew app refused it. Stand-in: not taken off.')
+    void t
+  })
+})

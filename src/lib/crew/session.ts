@@ -632,6 +632,8 @@ export class CrewSession {
   private readonly removalRefused = new Set<string>()
   /** The waiting() read last asked when this page asked to clear an entry: only a read asked after it says it is still there. */
   private readonly clearAsked = new Map<string, number>()
+  /** Stops asked so far (stopOne): a clearing compares it before and after its save. */
+  private stopTaps = 0
   /** Notes kept as not confirmed off after a Stop that took nothing off (`gone` only): a whole list from the server lets them go. */
   private readonly tookNothing = new Set<string>()
   /** Earlier versions already asked to come off, this page. */
@@ -1968,7 +1970,8 @@ export class CrewSession {
         // Left the app's queue unsent: not confirmed, with Try again.
         else if (rec.state === 'waiting' && notQueued) next_ = { ...rec, state: 'sending' }
       } else if (rec.state === 'removing' || rec.state === 'stopping') {
-        if (this.provenGone(rec)) drop = true
+        // Never while a take-off of its share is held: a version let go then would cut the share apart.
+        if (!heldRemove.has(rec.id) && this.provenGone(rec)) drop = true
         // Kept after a Stop that took nothing off (`gone`: nothing of it held): a whole list from the server for its
         // deployment, asked after, without it is enough.
         else if (rec.state === 'stopping' && this.tookNothing.has(rec.id) && server && server.skipped === 0 && server.cut === 0 && !!rec.crewKey && server.crewKey === rec.crewKey && !onServer)
@@ -2370,7 +2373,9 @@ export class CrewSession {
    */
   private async clearRefusedTakeOff(rec: ShareRecord): Promise<void> {
     // The share's notes saved as not confirmed off first: the clearing is asked only once that is written.
-    if (!(await this.saveNotConfirmed(rec)) || this.stopped) return
+    // A Stop asked while the save was written goes first: nothing more is asked (a later read clears it if it still shows).
+    const taps = this.stopTaps
+    if (!(await this.saveNotConfirmed(rec)) || this.stopped || this.stopTaps !== taps) return
     this.setBusy(rec.id, true)
     let cleared = false
     try {
@@ -2956,6 +2961,8 @@ export class CrewSession {
       return { ok: true, removed: true, gone: true }
     }
     if (opts.byPerson && found && recordIsMark(found) && found.featureId) await this.except(found.featureId)
+    // A Stop asked: a clearing waiting on its save asks nothing after it (clearRefusedTakeOff).
+    this.stopTaps++
     this.stoppingNow.add(id)
     this.setBusy(id, true)
     const rec = this.snap.records.find((r) => r.id === id)
@@ -2963,6 +2970,9 @@ export class CrewSession {
       ? { ...rec, state: 'stopping' }
       : { id, featureId: '', sharedAt: this.now(), state: 'stopping', fingerprint: '', ...(this.key ? { crewKey: this.key } : {}) }
     await this.putRecord(marked).catch(() => {})
+    // The share's notes on their way off kept as not confirmed off before the call: if its answer is lost, none of them is
+    // taken for a take-off that left.
+    if (rec?.featureId && recordIsMark(rec)) await this.notConfirmedOff(rec.featureId, id, (r) => r.state === 'removing')
     // The note as it is now, in the state this call says: what it names may have changed while the call was out (a refused
     // version cleared re-points it), so never the copy from before the call.
     const asNow = (state: ShareState): ShareRecord => ({ ...(this.snap.records.find((r) => r.id === id) ?? marked), state })

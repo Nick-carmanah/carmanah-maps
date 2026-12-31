@@ -1955,7 +1955,15 @@ none of them:
   rows it couldn't read, cut short or for another deployment; a refused
   share's note kept on a `waiting()` read not whole; no clearing beside
   the person's own Stop on its way, nor of a take-off held again; the
-  refusal's words on the row of a note on its way off only; a share of a type that doesn't
+  refusal's words on the row of a note on its way off only; a mark moved
+  twice offline and stopped, a list while its take-off is held, then
+  refused: the never-stored middle version and the stored one kept; a
+  Stop whose answer is lost while a read shows no entry and a list comes:
+  the mark never left live with no note here; a Stop tapped while the
+  clearing's save is written with a slow store: the clearing asks nothing
+  after it (a tree and a hotspot, each); the clearing's save writing every
+  note on its way off when an earlier write of one failed; the row's words
+  in "Shared by you"; a share of a type that doesn't
   stay answered only `gone` said not shared any more, never stopped by
   this Stop, on its sheet, its row, the kind's Stop and deleting the pin;
   a take-off on its way (or an earlier Stop with no answer), or a row
@@ -2583,10 +2591,10 @@ page.
    `remove(id)`. As soon as its read shows the refusal, the page saves the
    share's notes on their way off as not confirmed off (with Stop again),
    and it asks the clearing only once that is written; while the entry is
-   shown refused, none of those notes is let go as proven gone. So, cleared
-   or not, answered or not, closed at any moment, Stop again, a kind's Stop
-   and deleting the pin ask the version with the crew, across a reopen
-   too.
+   shown refused, none of those notes is let go as proven gone, nor while a
+   take-off of the share is held. A Stop keeps the share's notes on their
+   way off as not confirmed off before its own call; a clearing whose save
+   is written while a Stop is asked asks nothing after it.
    The words end once a Stop of the mark is answered, or a list from the
    server proves its notes gone; they aren't kept across a reopen.
 
