@@ -554,7 +554,11 @@ A watch asks for a fix about once a second (`interval` and
 allowed; precision is read from each fix's accuracy. A refusal or location
 off (`OS-PLUG-GLOC-0003`, `-0007`, `-0008`, `-0009`, `-0017`, or `denied`)
 is said as today, and the web API is not asked behind the person's back. No
-fix in time (`-0010`) is "no fix yet", and the watch carries on. Any other
+fix in time (`-0010`) is "no fix yet", and the page starts that watch again
+(`clearWatch`, then `watchPosition` with the same options), not asking for
+the permission again; it doesn't count on a watch going on after one. A
+course, speed or heading below 0 is taken as none, and where a fix has a
+`course` the page never takes `heading` for the direction of travel. Any other
 error, a call that throws or a watch that won't start hands over to the web
 API at once and quietly, for the rest of the visit, the watches running
 moving across.

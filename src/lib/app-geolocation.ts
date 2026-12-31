@@ -42,11 +42,15 @@ export const APP_WATCH_INTERVAL_MS = 1000
 
 type Outcome = 'refused' | 'timeout' | 'fault'
 
+/** The plugin's documented words for location off on the phone, for an error that comes with no code. */
+const LOCATION_OFF_WORDS = /location services are not enabled/i
+
 function outcomeOf(err: unknown): Outcome {
   const e = err as { code?: unknown; message?: unknown } | null
   const code = typeof e?.code === 'string' ? e.code : ''
   if (REFUSED_CODES.has(code)) return 'refused'
   if (code === TIMEOUT_CODE) return 'timeout'
+  if (!code && typeof e?.message === 'string' && LOCATION_OFF_WORDS.test(e.message)) return 'refused'
   return 'fault'
 }
 
@@ -63,18 +67,27 @@ function webError(code: 1 | 2 | 3, message: string): GeolocationPositionError {
 const REFUSED = () => webError(1, 'User denied Geolocation')
 const TIMED_OUT = () => webError(3, 'Timeout expired')
 
-/** A plugin fix in the web's shape. The direction of travel is the course where the plugin has one. */
+/** A number the phone has, or null: a negative course, speed or accuracy is the phone saying it has none. */
+const known = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null)
+
+/**
+ * A plugin fix in the web's shape, with null for what the phone doesn't have
+ * (as the web gives it). The direction of travel is the course where the fix
+ * has one at all (iOS: a standing phone's is -1, so none), never the way the
+ * phone faces; otherwise the plugin's heading (Android: the bearing).
+ */
 function webPosition(p: AppPosition): GeolocationPosition {
   const c = p.coords
-  const course = typeof c.course === 'number' && c.course >= 0 ? c.course : null
+  const altitudeAccuracy = c.altitudeAccuracy == null ? null : known(c.altitudeAccuracy)
   const coords = {
     latitude: c.latitude,
     longitude: c.longitude,
     accuracy: c.accuracy,
-    altitude: c.altitude ?? null,
-    altitudeAccuracy: c.altitudeAccuracy ?? null,
-    speed: c.speed ?? null,
-    heading: course ?? c.heading ?? null,
+    // An altitude whose accuracy is negative is not one (iOS).
+    altitude: c.altitudeAccuracy != null && altitudeAccuracy == null ? null : (c.altitude ?? null),
+    altitudeAccuracy,
+    speed: known(c.speed),
+    heading: typeof c.course === 'number' ? known(c.course) : known(c.heading),
   }
   return { coords: { ...coords, toJSON: () => coords }, timestamp: p.timestamp, toJSON: () => ({ coords, timestamp: p.timestamp }) } as GeolocationPosition
 }
@@ -107,6 +120,8 @@ interface Watch {
   appId?: string
   webId?: number
   cleared: boolean
+  /** Which plugin watch is this page watch's now: a callback from an earlier one is not heard. */
+  run: number
 }
 
 export class AppGeolocation {
@@ -138,9 +153,8 @@ export class AppGeolocation {
     }
   }
 
-  private stopApp(w: Watch): void {
-    const id = w.appId
-    w.appId = undefined
+  private stopApp(w: Watch, id = w.appId): void {
+    if (w.appId === id) w.appId = undefined
     if (id === undefined) return
     try {
       void Promise.resolve(this.plugin.clearWatch({ id })).catch(() => {})
@@ -156,15 +170,38 @@ export class AppGeolocation {
         return
       }
       if (w.cleared || this.onWeb) return
-      const id = await this.plugin.watchPosition(appOptions(w.options, true), (position, err) => this.heard(w, position, err))
-      w.appId = id
-      // Cleared, or moved to the web, while it was starting.
-      if (w.cleared || this.onWeb) this.stopApp(w)
+      await this.watchApp(w)
     } catch (err) {
       const outcome = outcomeOf(err)
       if (outcome === 'fault') return this.fallBack()
       if (!w.cleared && !this.onWeb) w.fail?.(outcome === 'refused' ? REFUSED() : TIMED_OUT())
     }
+  }
+
+  /** The plugin's watch for this page watch: one at a time, each heard only while it is the latest. */
+  private async watchApp(w: Watch): Promise<void> {
+    const run = ++w.run
+    const id = await this.plugin.watchPosition(appOptions(w.options, true), (position, err) => {
+      if (w.run === run) this.heard(w, position, err)
+    })
+    // Cleared, moved to the web, or started again (a plugin may call back before it answers),
+    // while it was starting: cleared, and never taken for the current one.
+    if (w.cleared || this.onWeb || w.run !== run) return this.stopApp(w, id)
+    w.appId = id
+  }
+
+  /**
+   * After "no fix in time" the plugin's watch is started again, the permission
+   * already given: its documentation doesn't say whether a watch goes on after
+   * reporting one. The old one is cleared first, so a page watch never has two.
+   */
+  private restart(w: Watch): void {
+    if (w.cleared || this.onWeb) return
+    this.stopApp(w)
+    void this.watchApp(w).catch((err) => {
+      if (outcomeOf(err) !== 'refused') return this.fallBack()
+      if (!w.cleared && !this.onWeb) w.fail?.(REFUSED())
+    })
   }
 
   private heard(w: Watch, position: AppPosition | null, err: unknown): void {
@@ -173,11 +210,12 @@ export class AppGeolocation {
     const outcome = outcomeOf(err)
     if (outcome === 'fault') return this.fallBack()
     w.fail?.(outcome === 'refused' ? REFUSED() : TIMED_OUT())
+    if (outcome === 'timeout') this.restart(w)
   }
 
   watchPosition = (ok: PositionCallback, fail?: PositionErrorCallback | null, options?: PositionOptions): number => {
     const id = this.next++
-    const w: Watch = { ok, fail, options, cleared: false }
+    const w: Watch = { ok, fail, options, cleared: false, run: 0 }
     this.watches.set(id, w)
     if (this.onWeb) w.webId = this.web?.watchPosition(ok, fail ?? undefined, options)
     else void this.startApp(w)
