@@ -229,7 +229,10 @@ export interface WaitingEntry {
   kind: string
   action: 'share' | 'remove'
   since: number | null
-  /** A share the crew app refused after it took it: one of the join's codes and its words. It stays until the page calls remove(id). */
+  /**
+   * A share the crew app refused after it took it, or a held take-off refused when it was carried out: one of the join's
+   * codes and its words. It stays until the page calls remove(id).
+   */
   refused?: { code: RefusalCode; message: string }
 }
 
@@ -554,11 +557,12 @@ function readWaiting(value: unknown, now: number): WaitingList {
       complete = false
       continue
     }
-    // A share refused after the app took it: the code (one of the join's) and words, kept until the page calls remove(id).
+    // A share refused after the app took it, or a held take-off refused when it was carried out (§16.9 item 6): the code
+    // (one of the join's) and words, kept until the page calls remove(id).
     const outcome = field(raw, 'refused')
     const code = field(outcome, 'code')
     const refused =
-      action === 'share' && (REFUSAL_CODES as readonly unknown[]).includes(code)
+      (REFUSAL_CODES as readonly unknown[]).includes(code)
         ? { code: code as RefusalCode, message: cleanText(field(outcome, 'message'), MESSAGE_MAX) ?? OWN_WORDS[code as RefusalCode] }
         : undefined
     entries.push({ id, kind: cleanId(field(raw, 'kind')) ?? '', action, since: isoTime(field(raw, 'since'), now), ...(refused ? { refused } : {}) })
