@@ -257,6 +257,11 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
             {sent ? `Shared ${shortWhen(record.sharedAt)}.` : `You tapped Share at ${shortWhen(record.sharedAt)}.`}
           </span>
         </div>
+        {view.stopRefused && (
+          <div className="crew-note" role="status">
+            Not taken off: the crew app refused it. {view.stopRefused}
+          </div>
+        )}
         {isMark && view.kept && live && <div className="crew-note">Kept shared with your {kindName} on this deployment.</div>}
         {isMark && live && <div className="crew-note">The crew gets its type, place and time; its name and notes stay on this phone.</div>}
         {changed && live && isMark && !view.changeRefused && !view.retyped && <EditLine outcome={session.editOutcome(feature, record)} />}

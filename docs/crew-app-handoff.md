@@ -1933,20 +1933,22 @@ none of them:
   from the phone changes nothing, nor one asked before it left, nor one for
   another deployment; held again, what left before says nothing), then its
   notes let go; a take-off refused when carried out, its words on the sheet
-  until a Stop of the mark is confirmed, cleared with `remove(id)` (kept
-  when that gets no answer), its notes not left on their way off, and a
-  new Stop from the row the list shows; a share of a type that doesn't
+  until a Stop of the mark is confirmed, cleared with `remove(id)` (kept,
+  and its share's notes on their way off, when that gets no answer), its
+  notes then not confirmed off, and Stop again taking it off; a share of a type that doesn't
   stay answered only `gone` said not shared any more, never stopped by
   this Stop, on its sheet, its row, the kind's Stop and deleting the pin;
   a take-off on its way (or an earlier Stop with no answer), or a row
   with no note asked again after a Stop with no answer, answered only
   `gone`: this Stop took nothing off, counted as not confirmed by a kind's
-  Stop and a deletion; a hotspot whose take-off was refused (its note let
-  go) stopped through its row by the kind's Stop, with two pins or one,
-  and by deleting the pin, a danger tree's never; the refusal's words
-  ending on a whole list from the server that holds none of it, not on one
-  from the phone, cut short or for another deployment; "Stopped sharing"
-  only for a share that ended on `removed`; deleting the pin or the tree
+  Stop and a deletion, its notes kept and a second kind's Stop taking it
+  off; a hotspot whose take-off was refused stopped by the kind's Stop,
+  with two pins or one, and by deleting the pin, across a reopen too, its
+  notes kept as not confirmed; the refusal's words on its sheet ending
+  once the mark is stopped or a list from the server proves its notes
+  gone, not on one from the phone, cut short or for another deployment;
+  "Stopped sharing" only for a share that ended on `removed`; deleting the
+  pin or the tree
   kind's Stop on that road asking nothing; a hotspot version held over a
   tree (older notes), stopped from its sheet with and without signal, and
   by the hotspots kind's Stop: the tree's version never asked, the tree
@@ -2527,8 +2529,10 @@ page.
    A share whose take-off was on its way before the Stop (refused when
    carried out, or carried out, and not yet read as such), or whose
    earlier Stop got no answer, that gets only `gone`: the page says this
-   Stop took nothing off, and asks the list again; so too a row with no
-   note asked again after a first Stop that got no answer. A share's
+   Stop took nothing off, keeps the share's notes as not confirmed off
+   (with Stop again), and asks the list again; so too a row with no note
+   asked again after a first Stop that got no answer (its note, made only
+   for the call, goes). A share's
    versions are named under "Stopped sharing" only when its Stop ended on
    `removed`. For a danger tree's share, `gone` from every
    version is never said taken off: the page says nothing was taken off
@@ -2549,15 +2553,11 @@ page.
    the phone changes nothing. It never says taken off for a Stop that went
    later: the crew's list is the only word on what the crew has. A
    take-off refused when it was carried out: the page says the crew app's
-   words on the pin's sheet, clears the entry with `remove(id)`, and lets go
-   of its notes of that mark on their way off as above. For a pin whose
-   notes it let go while a version of its mark may still be with the crew
-   (a take-off refused, or a Stop that took nothing off), a kind's Stop and
-   deleting the pin ask the Stop of the row the list shows for it (never a
-   danger tree's), and count it as any other. That ends, and the refusal's
-   words with it, once a Stop of it is confirmed, the pin is shared anew,
-   or a whole list from the server for its deployment, asked after, holds
-   none of it.
+   words on the pin's sheet and clears the entry with `remove(id)`; the
+   share's notes then stay, as not confirmed off (with Stop again), so that
+   Stop again, a kind's Stop and deleting the pin ask the version with the
+   crew, across a reopen too. The words end once a Stop of the mark is
+   confirmed, or a list from the server proves its notes gone.
 
    **Stopping or deleting a pin never takes off a danger tree the crew has
    unless the person asked for the tree itself.** This holds for every note
