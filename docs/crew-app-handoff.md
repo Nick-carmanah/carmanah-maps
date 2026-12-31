@@ -527,7 +527,8 @@ second counts as none). The taps: Locate; the compass button, to course-up;
 Mark's "Turn on location"; Nearest or "Where am I?" in My Maps; recording a
 track (starting it, resuming it, or carrying on one brought back); opening
 the GPS panel, GPS averaging, the route sheet or the project-a-point sheet;
-starting navigation; switching on a mark's geofence alerts.
+starting navigation, or Back on a finished navigation brought back with the
+page; switching on a mark's geofence alerts.
 
 Three things ask with no tap in the visit:
 
@@ -535,7 +536,8 @@ Three things ask with no tap in the visit:
   carry on as the page opens, each saying why on screen: "Still navigating
   to …", and "Geofence alerts are on: they need your location." (unless
   location is already allowed or refused). A navigation that had finished
-  asks for nothing.
+  before the page opened asks for nothing; one that finishes during the
+  visit goes on listening until End.
 - A file or link that brings in a geofence with its alerts on
   (`fenceOn="1"`, as the page's own export writes) arms it on import, so it
   asks for location, and for notifications, as soon as it is in.

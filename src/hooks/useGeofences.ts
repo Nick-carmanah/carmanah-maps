@@ -73,7 +73,8 @@ export function useGeofences(
     if (atOpen && !positionWatching()) {
       void locationPermission().then((state) => {
         if (!live) return
-        if (state === 'prompt' || state === 'unknown') onNoteRef.current?.(FENCE_ASK_NOTE)
+        // Asked again now: a tap may have started the GPS (and its prompt) while the answer was awaited.
+        if ((state === 'prompt' || state === 'unknown') && !positionWatching()) onNoteRef.current?.(FENCE_ASK_NOTE)
         listen()
       })
     } else listen()

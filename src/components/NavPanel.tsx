@@ -36,9 +36,9 @@ export default function NavPanel({
 }) {
   useUnitSettings()
   const [heading, setHeading] = useState(() => getHeading().heading)
-  // The pointer's heading (the compass listens to the GPS too): not once arrived.
-  const finished = session.finished
-  useEffect(() => (finished ? undefined : subscribeHeading((h) => setHeading(h.heading))), [finished])
+  // The pointer's heading (the compass listens to the GPS too): only while navigation listens.
+  const listening = readout.listening
+  useEffect(() => (listening ? subscribeHeading((h) => setHeading(h.heading)) : undefined), [listening])
   const ref = useRef<HTMLDivElement>(null)
 
   // The track chip (top of the screen) moves down below the panel.

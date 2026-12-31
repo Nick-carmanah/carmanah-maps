@@ -71,10 +71,10 @@ function phone(permission: Permission | 'a query that never answers' | 'a query 
   })
 }
 
-function fix(lng: number, lat: number) {
+function fix(lng: number, lat: number, timestamp = Date.now()) {
   const pos = {
     coords: { longitude: lng, latitude: lat, accuracy: 5, altitude: null, altitudeAccuracy: null, speed: null, heading: null },
-    timestamp: Date.now(),
+    timestamp,
   } as unknown as GeolocationPosition
   for (const ok of fixes) ok(pos)
 }
@@ -361,11 +361,73 @@ for (const [build, embedded] of BUILDS) {
       })
     }
 
-    const navigation = (finished: boolean) =>
+    const navigation = (finished: boolean, route = false) =>
       localStorage.setItem(
         `carmanah-maps.${OWNER}.nav-session`,
-        JSON.stringify({ waypoints: [{ id: 'w1', name: 'Made-up point', position: [-120.2, 50.5] }], index: 0, finished, alerted: finished ? 'arrive' : 'none', startedAt: Date.now() }),
+        JSON.stringify({
+          waypoints: route
+            ? [
+                { id: 'w0', name: 'Made-up start', position: [-120.21, 50.5] },
+                { id: 'w1', name: 'Made-up point', position: [-120.2, 50.5] },
+              ]
+            : [{ id: 'w1', name: 'Made-up point', position: [-120.2, 50.5] }],
+          index: route ? 1 : 0,
+          finished,
+          alerted: finished ? 'arrive' : 'none',
+          startedAt: Date.now(),
+        }),
       )
+    /** The map screen, opened with the page (the navigation panel shows there). */
+    const onTheMap = async () => {
+      const { saveLastMap } = await import('../src/lib/library/viewer')
+      saveLastMap(OWNER, { kind: 'base' })
+    }
+
+    for (const route of [false, true]) {
+      it(`a ${route ? 'route' : 'single target'} that arrives in this visit goes on listening: walked on, Mark says where you are, and the panel follows as before`, async () => {
+        phone('granted')
+        localStorage.setItem('carmanah.mapsContext.v1', JSON.stringify({ ownerId: OWNER }))
+        navigation(false, route)
+        await onTheMap()
+        const page = await startApp(embedded)
+        expect(asks()).toBe(1)
+        // Walk in to the point, 20 m a step, 10 s apart: arrived.
+        // Stamped so the last step is now (a course from old fixes is stale).
+        const t0 = Date.now() - 30 * 10_000
+        for (let i = 0; i <= 5; i++) await act(async () => fix(-120.2, 50.5 - (5 - i) * 0.00018, t0 + i * 10_000))
+        await settle()
+        expect(document.querySelector('.nav-panel.finished')?.textContent).toContain('Arrived')
+        // Walk on about 450 m: the panel still has a direction and a speed, as before.
+        for (let i = 1; i <= 25; i++) await act(async () => fix(-120.2, 50.5 + i * 0.00018, t0 + (5 + i) * 10_000))
+        await settle()
+        expect(document.querySelector('.nav-pointer')?.classList.contains('unknown')).toBe(false)
+        expect(document.querySelector('.nav-sub')?.textContent).toMatch(/km\/h|mph/)
+        // The panel's pointer still turns with the heading: here the course walked (north), as no compass is in the test.
+        const { getHeading } = await import('../src/lib/compass')
+        await act(async () => void (await new Promise((r) => setTimeout(r, 150)))) // the compass says it at most every 60 ms
+        expect(getHeading().heading).not.toBeNull()
+        expect(geo.clearWatch).not.toHaveBeenCalled()
+        // Mark, with Locate off and nothing else listening: where you are, not the crosshair.
+        // (Mark's own rule, as useMark asks it: the map here is a stand-in, which has no crosshair.)
+        const position = await import('../src/lib/position')
+        const mark = await import('../src/lib/mark')
+        const placement = mark.placeMark({
+          crosshair: [-125, 55],
+          fix: position.lastFix(),
+          ageMs: position.fixAgeMs(),
+          location: mark.locationStatus('off', position.positionWatching(), position.positionDenied()),
+        })
+        expect(mark.markHeadline(placement, (m) => `${m} m`)).toBe('Marked where you are, ±5 m')
+        expect(placement.position[1]).toBeCloseTo(50.5 + 25 * 0.00018, 6)
+        expect(page.bar('mark')).toBeTruthy()
+        if (!route) return
+        // Back to the route's first point: distance and ETA at once, from the fixes it kept.
+        await page.click('Back')
+        const figures = document.querySelector('.nav-figures')?.textContent ?? ''
+        expect(figures).toMatch(/ETA \d/)
+        expect(figures).not.toContain('Waiting for GPS')
+      })
+    }
 
     it('a navigation under way when the app closed asks once as the page opens, and says why', async () => {
       phone('prompt')
@@ -381,16 +443,25 @@ for (const [build, embedded] of BUILDS) {
         phone('prompt')
         localStorage.setItem('carmanah.mapsContext.v1', JSON.stringify({ ownerId: OWNER }))
         navigation(true)
-        if (screen !== 'My Maps') {
-          const { saveLastMap } = await import('../src/lib/library/viewer')
-          saveLastMap(OWNER, { kind: 'base' })
-        }
+        if (screen !== 'My Maps') await onTheMap()
         await startApp(embedded)
         await settle()
         if (screen !== 'My Maps') expect(document.querySelector('.nav-panel.finished')?.textContent).toContain('Arrived')
         expect(asks()).toBe(0)
       })
     }
+
+    it('a finished route brought back: Back is a tap, and asks once', async () => {
+      phone('prompt')
+      localStorage.setItem('carmanah.mapsContext.v1', JSON.stringify({ ownerId: OWNER }))
+      navigation(true, true)
+      await onTheMap()
+      const page = await startApp(embedded)
+      await settle()
+      expect(asks()).toBe(0)
+      await page.click('Back')
+      expect(asks()).toBe(1)
+    })
 
     it('a permission query that throws at once: the page opens as usual, nothing asked', async () => {
       phone('a query that throws at once')
@@ -516,6 +587,21 @@ describe('geofence alerts as the page opens (useGeofences)', () => {
     await settle()
     expect(order).toEqual([])
     expect(position.positionWatching()).toBe(false)
+  })
+
+  it('a tap starts the GPS while the answer is awaited: its prompt came first, so no note after it', async () => {
+    const { order, show, position } = await fences('prompt')
+    let answer: (state: string) => void = () => {}
+    Object.defineProperty(navigator, 'permissions', {
+      configurable: true,
+      value: { query: () => new Promise((r) => (answer = (state) => r({ state }))) },
+    })
+    await show([mark(true)])
+    const stop = position.subscribeFix(() => {})
+    await act(async () => answer('prompt'))
+    await settle()
+    expect(order).toEqual(['ask'])
+    stop()
   })
 
   it('armed by a tap in this visit: asks, with no note', async () => {
