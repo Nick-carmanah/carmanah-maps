@@ -17,7 +17,7 @@ import { formatBearing, formatDistance } from '../lib/units'
 import { useUnitSettings } from '../hooks/useUnitSettings'
 import { useGpsFix } from '../hooks/useGpsFix'
 import FeaturePicker from './FeaturePicker'
-import { crosshairGround } from '../map/ground-under-crosshair'
+import { crosshairGround, TOO_CLOSE_SAID } from '../map/ground-under-crosshair'
 
 export type ProjectOrigin =
   | { kind: 'gps' }
@@ -50,6 +50,7 @@ export default function ProjectSheet({
   onSave,
   onGo,
   onAddToRoute,
+  onNotify,
   onClose,
 }: {
   map: MlMap | null
@@ -61,6 +62,8 @@ export default function ProjectSheet({
   onSave: (p: ProjectedPoint) => void
   onGo: (p: ProjectedPoint) => void
   onAddToRoute: (p: ProjectedPoint) => void
+  /** Says why the crosshair can't be the origin (in 3D, too close to the ground). */
+  onNotify?: (message: string) => void
   onClose: () => void
 }) {
   const units = useUnitSettings()
@@ -152,6 +155,7 @@ export default function ProjectSheet({
               onClick={() => {
                 const c = crosshair()
                 if (c) setOrigin({ kind: 'crosshair', position: c })
+                else if (map) onNotify?.(TOO_CLOSE_SAID)
               }}
               title="Takes the crosshair where it is now"
             >
