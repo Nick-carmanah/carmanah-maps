@@ -548,11 +548,12 @@ export default function App() {
         }
       }
       void pick.done()
-      // A later file's message may have taken the offer's place: it comes back on that message.
+      // A later file's message may have taken the offer's place: it comes back on that
+      // message (the app's own words, already on screen), after it.
       const now = toastNow.current
       if (fences.length && !now?.action) {
-        const said = fencesOffText(fences.length, false)
-        showToast(now ? `${now.message} ${said}` : said, now?.isError ?? false, undefined, fenceAction([...fences]))
+        const words = [now?.message, fencesOffText(fences.length, false)].filter(Boolean).join(' ')
+        showToast(words, now?.isError ?? false, undefined, fenceAction([...fences]))
       }
       return outcomes
     },
