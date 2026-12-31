@@ -16,7 +16,14 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
-vi.mock('../src/map/MapView', () => ({ default: () => null }))
+/** What the app last handed the map (a tap on a mark is its onEditFeature). */
+const shared = vi.hoisted(() => ({ map: null as null | Record<string, unknown> }))
+vi.mock('../src/map/MapView', () => ({
+  default: (props: Record<string, unknown>) => {
+    shared.map = props
+    return null
+  },
+}))
 
 beforeAll(() => {
   const real = window.location
@@ -299,6 +306,41 @@ for (const [build, embedded] of BUILDS) {
       expect(page.note()).toBe('')
       await screen('visible')
       expect(page.note()).toBe('A geofence alert you brought in is off.Turn on alert')
+    })
+
+    it('the page out of view for part of the offer’s time: it doesn’t count as seen, and comes back after', async () => {
+      const page = await startApp(embedded)
+      await page.pick([file(ONE_FENCE)])
+      await page.until(/Its geofence alert is off/)
+      await screen('hidden')
+      await act(async () => void vi.advanceTimersByTime(3_000))
+      await screen('visible')
+      // Still up, for the rest of its time…
+      expect(page.note()).toContain('Its geofence alert is off.')
+      await act(async () => void vi.advanceTimersByTime(9_000))
+      await settle()
+      // …then back, since 3 s of it were out of view.
+      expect(page.note()).toBe('A geofence alert you brought in is off.Turn on alert')
+    })
+
+    it('a pending fence turned on in its own sheet drops out: the next import counts only its own', async () => {
+      const page = await startApp(embedded)
+      await page.pick([file(fenceKml([{ name: 'Made-up fence One', on: true }]), 'one.kml')])
+      await page.until(/Its geofence alert is off/)
+      const one = (await stored()).find((f) => f.name === 'Made-up fence One')!
+      // A tap on the mark: its sheet says the fence is off; Edit, then its own switch.
+      await act(async () => (shared.map!.onEditFeature as (id: string) => void)(one.id))
+      await settle()
+      expect(page.host.textContent).toContain('🔕 Geofence alerts off')
+      await page.click([...page.host.querySelectorAll('.sheet-header button')].find((b) => b.textContent?.trim() === '✎ Edit') as HTMLElement)
+      const label = [...page.host.querySelectorAll('label')].find((l) => l.textContent?.includes('Geofence alerts (entry/exit)'))!
+      await act(async () => label.querySelector('input')!.click())
+      await settle()
+      expect((await stored()).find((f) => f.id === one.id)!.geofence!.enabled).toBe(true)
+      await page.pick([file(fenceKml([{ name: 'Made-up fence Two', on: true }]), 'two.kml')])
+      for (let i = 0; i < 100 && !/Added "Made-up fences".*Two|Its geofence alert is off|2 geofence alerts/.test(page.note()); i++) await settle()
+      await settle()
+      expect(page.note()).toBe('Added "Made-up fences": 2 features — saved for offline use. Its geofence alert is off.Turn on alert')
     })
 
     it('an offer that has had its time in view waits: it doesn’t come back by itself, but the next import counts it', async () => {
