@@ -18,12 +18,18 @@ workflows, built to pair with the Carmanah Wildfire crew platform
   not the typed position. A line under the coordinate bar then says the
   place is behind the slope in front, and to tilt less or turn the map; Go
   to's ring isn't drawn meanwhile (it would sit on the crosshair). Nothing
-  moves by itself; the line goes as soon as the place shows or the map is
-  moved off it, and never shows on the flat map
-  (`src/components/HiddenPlaceNote.tsx`;
+  moves by itself; the line goes once the map comes to rest with the place
+  in view (when the fingers lift, after tilting or turning) or is moved off
+  it, and never shows on the flat map. Where the line has no room on the map
+  (a short screen with the navigation panel or the recording banner up) it
+  waits unseen, and a dot on the coordinate bar says so; Go to's sheet says
+  why when opened (`src/components/HiddenPlaceNote.tsx`;
   [before and after](docs/phone-ui/3d-hidden-place.jpg)). Zoomed in close
-  on a steep slope the camera can stand in the slope itself: the readout then
-  says "Too close: zoom out" rather than a position. A place with no terrain
+  on a steep slope MapLibre can stand the camera on the slope: the readout
+  and everything at the crosshair are then the ground MapLibre draws under
+  it (its own pick), and only where nothing of the ground is drawn there
+  does the readout say "Too close: zoom out", and Mark, Pin at the
+  crosshair and the other tools at the crosshair refuse. A place with no terrain
   (no signal, not saved) is drawn flat, and the readout is still the point
   under the crosshair (`src/map/ground-under-crosshair.ts`;
   [before and after](docs/phone-ui/3d-crosshair-ground.jpg)). The fix to

@@ -222,5 +222,11 @@ describe('the installed MapLibre', () => {
     expect(at.every((i) => i >= 0), JSON.stringify(at)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
     expect(types).toMatch(/getCenterClampedToGround\(\): boolean;/)
+    // MapLibre's pick of a pixel in 3D: drawn again first when its depth is marked dirty (crosshairSight marks it).
+    expect(classBody('Painter')).toContain('this.terrainFacilitator = { depthDirty: true, coordsDirty: false, matrix: symbol_layout.identity(new Float64Array(16)), renderTime: 0 };')
+    expect(classBody('Painter')).toMatch(/maybeDrawDepth\(requireExact\) \{[\s\S]{0,500}?let doUpdate = this\.terrainFacilitator\.depthDirty;/)
+    expect(classBody('Terrain')).toMatch(/pointCoordinate\(p\) \{[\s\S]{0,200}?this\.painter\.maybeDrawDepth\(true\);\s*this\.painter\.maybeDrawCoords\(\);/)
+    expect(classBody('Terrain')).toMatch(/const tile = tileID && this\.tileManager\.getTileByID\(tileID\);\s*if \(!tile\) \{\s*return null;/)
+    expect(types).toMatch(/pointCoordinate\(p: Point\): MercatorCoordinate;/)
   })
 })

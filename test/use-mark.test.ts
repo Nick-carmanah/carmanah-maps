@@ -17,6 +17,13 @@ import type { LocateState } from '../src/map/locate'
 
 ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
 
+/** In 3D, zoomed in close: nothing of the ground drawn under the crosshair (src/map/ground-under-crosshair.ts). */
+const crosshairState = vi.hoisted(() => ({ tooClose: false }))
+vi.mock('../src/map/ground-under-crosshair', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/map/ground-under-crosshair')>()
+  return { ...real, crosshairGround: (map: Parameters<typeof real.crosshairGround>[0]) => (crosshairState.tooClose ? null : real.crosshairGround(map)) }
+})
+
 const CENTRE = { lng: -123.5, lat: 48.5 }
 /** Where the map is looking: the crosshair. A test moves it as a finger would. */
 let centre = { ...CENTRE }
@@ -359,6 +366,20 @@ describe('a double tap on Undo or Done', () => {
 })
 
 describe('one tap', () => {
+  it('nothing of the ground drawn under the crosshair (3D, zoomed in close): no pin, and it says why, as every tool at the crosshair does', async () => {
+    crosshairState.tooClose = true
+    try {
+      show('off')
+      await mark()
+      expect(state.features).toHaveLength(0)
+      expect(await listFeatures()).toHaveLength(0)
+      expect(sheet()).toBeNull()
+      expect(notify).toHaveBeenCalledWith('Too close to the ground to tell where the crosshair is: zoom out.', true)
+    } finally {
+      crosshairState.tooClose = false
+    }
+  })
+
   it('saves a pin at the crosshair when location is off, says so, and asks nothing of the phone', async () => {
     show('off')
     expect(sheet()).toBeNull()

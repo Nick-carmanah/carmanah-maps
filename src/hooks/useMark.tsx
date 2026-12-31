@@ -36,7 +36,7 @@ import { closeLayers, useBackLayer, useLayerOpens } from './useBackLayer'
 import { useNow } from './useGpsFix'
 import { useUnitSettings } from './useUnitSettings'
 import { lowerFirst, plainError } from '../lib/plain-errors'
-import { crosshairGround } from '../map/ground-under-crosshair'
+import { crosshairGround, TOO_CLOSE_SAID } from '../map/ground-under-crosshair'
 
 export interface MarkDeps {
   map: MlMap | null
@@ -306,7 +306,8 @@ export function useMark(deps: MarkDeps): {
     // second touch of a double tap on Undo or Done, which lands here.
     if (busyRef.current || !tapIsMeant(markedAtRef.current, now) || !tapIsMeant(closedAtRef.current, now)) return
     if (!crosshairNow(d.map)) {
-      d.notify('The map is still loading. Try again in a moment.', true)
+      // No map yet, or (in 3D, zoomed in close) nothing of the ground under the crosshair: no pin.
+      d.notify(d.map ? TOO_CLOSE_SAID : 'The map is still loading. Try again in a moment.', true)
       return
     }
     busyRef.current = true

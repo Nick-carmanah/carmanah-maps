@@ -51,6 +51,7 @@ const PREVIEW_AFTER_MS = 250
 export default function CoordSheet({
   format: startFormat,
   center: centerNow,
+  said: saidNow,
   search,
   onPreview,
   onGo,
@@ -62,6 +63,8 @@ export default function CoordSheet({
   format: CoordFormat
   /** Middle of the map: distances are measured from where it is when the sheet opens. */
   center: Position
+  /** Something the map couldn't find room to say when the sheet opened (the place gone to is hidden in 3D). */
+  said?: string
   search: (text: string) => PlaceHit[]
   /** Show it on the map, in the part below the sheet (`sheetBottom`, px from the top of the page). */
   onPreview: (position: Position, sheetBottom: number) => void
@@ -71,6 +74,7 @@ export default function CoordSheet({
   onClose: () => void
 }) {
   const [center] = useState(centerNow) // the map moves as places are shown
+  const [said] = useState(saidNow)
   const [format, setFormat] = useState(startFormat)
   const [values, setValues] = useState<EntryValues>(() => blankEntry(startFormat, center))
   const [query, setQuery] = useState('')
@@ -362,6 +366,7 @@ export default function CoordSheet({
         ))}
 
         <div className="coord-status" role="status">
+          {said && !typed && !query && <p className="coord-note">{said}</p>}
           {error && <p className="coord-error">{error}</p>}
           {!error && note && <p className="coord-note">{note}</p>}
           {position && (

@@ -1,6 +1,6 @@
 import type { Map as MlMap } from 'maplibre-gl'
 import type { Position } from 'geojson'
-import { crosshairSight } from './ground-under-crosshair'
+import { crosshairSight, placeHidden } from './ground-under-crosshair'
 import { CROSSHAIR_PX } from '../lib/map-note'
 
 /**
@@ -20,19 +20,20 @@ import { CROSSHAIR_PX } from '../lib/map-note'
  */
 export type PlaceSeen = 'hidden' | 'too-close' | 'in-view' | 'moved-on'
 
-/** The place is still the one at the crosshair: drawn (or hidden) within the crosshair's own box. */
+/** The place is still the one at the crosshair: drawn (or hidden) within the crosshair's own box of it. */
 export function atCrosshair(map: MlMap, place: Position): boolean {
   const p = map.project(place as [number, number])
-  const c = map.project(map.getCenter())
+  const c = map.transform.centerPoint
   return Math.hypot(p.x - c.x, p.y - c.y) <= CROSSHAIR_PX / 2
 }
 
-/** How the place is seen now (PlaceSeen), with the map at rest. */
+/** How the place is seen now (PlaceSeen), with the map at rest: the place itself, not the map's middle. */
 export function placeSeen(map: MlMap, place: Position): PlaceSeen {
   if (!atCrosshair(map, place)) return 'moved-on'
   // (On the flat map nothing is in front of anything: in view.)
   const sight = crosshairSight(map)
-  return sight.tooClose ? 'too-close' : sight.hidden ? 'hidden' : 'in-view'
+  if (sight.tooClose) return 'too-close'
+  return placeHidden(map, place, sight) ? 'hidden' : 'in-view'
 }
 
 /**
@@ -73,5 +74,5 @@ export function watchPlace(map: MlMap, place: Position, onSeen: (seen: PlaceSeen
  */
 export const HIDDEN_PLACE_NOTE = ['Behind the slope in front: tilt less or turn the map', 'Behind the slope: tilt less'] as const
 
-/** What the readout says in place of a position while the camera is too close to the ground (crosshairSight, `tooClose`). */
-export const TOO_CLOSE_READOUT = 'Too close: zoom out'
+/** The same, where the note has no room on the map: in the coordinate bar's name, and in Go to's sheet. */
+export const HIDDEN_PLACE_SAID = 'The place you went to is behind the slope in front: tilt less or turn the map.'

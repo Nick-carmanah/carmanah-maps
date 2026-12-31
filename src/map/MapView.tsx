@@ -66,8 +66,8 @@ import { fixFromPosition, noteFix, retryPosition } from '../lib/position'
 import { LOCATION_HELP_LAYER, locateCanTurnOn, showBounds, stopFollowing, watchLocate, type LocateState } from './locate'
 import { GoToView } from './go-to-view'
 import { keepMapFilled } from './map-size'
-import { crosshairGround, keepCrosshairOnGround, watchCrosshair } from './ground-under-crosshair'
-import { TOO_CLOSE_READOUT } from './hidden-place'
+import { crosshairGround, keepCrosshairOnGround, TOO_CLOSE_READOUT, TOO_CLOSE_SAID, watchCrosshair } from './ground-under-crosshair'
+import { HIDDEN_PLACE_SAID } from './hidden-place'
 import { formatMB } from '../lib/packs/format'
 
 /** Where a small area comes from when there's no hosted pack for it. */
@@ -314,6 +314,8 @@ export default function MapView({
   const [tooClose, setTooClose] = useState(false)
   /** The last place Go to sent the map to: in 3D, a note says when nearer ground hides it (HiddenPlaceNote). */
   const [wentTo, setWentTo] = useState<Position | null>(null)
+  /** It is hidden, and its note has no room on the map: a dot on the coordinate bar, and Go to's sheet says it. */
+  const [wentToWaits, setWentToWaits] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
 
   const cycleFormat = () => {
@@ -822,13 +824,19 @@ export default function MapView({
       <div className="map-stage">
         <div ref={containerRef} className="map-view" />
         <Crosshair />
-        <HiddenPlaceNote map={readyMap} place={wentTo} ringLayer="coord-marker" />
+        {/* Not watched while Go to's sheet is open: its previews move the map off the place, and Close brings it back. */}
+        <HiddenPlaceNote map={readyMap} place={searchOpen ? null : wentTo} ringLayer="coord-marker" onWaits={setWentToWaits} />
         {/* Everything on the map is laid out together (phone-ui.css), so
             nothing can sit on top of anything else. */}
         <div className="map-chrome">
           <div className="coord-bar">
-            <button className="coord-main" onClick={() => setSearchOpen(true)} title="Go to a position or a name">
+            <button
+              className="coord-main"
+              onClick={() => setSearchOpen(true)}
+              title={wentToWaits ? `Go to a position or a name. ${HIDDEN_PLACE_SAID}` : 'Go to a position or a name'}
+            >
               <SearchIcon />
+              {wentToWaits && <span className="coord-mark" aria-hidden />}
               <span className="coord-text">{tooClose ? TOO_CLOSE_READOUT : formatCoord(center, coordFmt)}</span>
             </button>
             <button
@@ -877,7 +885,14 @@ export default function MapView({
                   Cancel
                 </button>
                 {/* Where the crosshair is now: the readout can be a frame behind (ground-under-crosshair.ts). */}
-                <button className="btn primary" onClick={() => onDropPin(mapRef.current ? crosshairGround(mapRef.current) : center)}>
+                <button
+                  className="btn primary"
+                  onClick={() => {
+                    const at = mapRef.current ? crosshairGround(mapRef.current) : center
+                    if (at) onDropPin(at)
+                    else onNotify(TOO_CLOSE_SAID, true)
+                  }}
+                >
                   Pin at the crosshair
                 </button>
               </div>
@@ -920,6 +935,7 @@ export default function MapView({
         <CoordSheet
           format={coordFmt}
           center={center}
+          said={wentToWaits ? HIDDEN_PLACE_SAID : undefined}
           search={search}
           onPreview={previewPosition}
           onGo={(p) => goTo(p)}

@@ -18,7 +18,23 @@ import type { Position } from 'geojson'
 import type { PlaceSeen } from '../src/map/hidden-place'
 
 ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
-vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+/** What each ResizeObserver watches, and who hears: the test says what changed size. */
+const watching = new Map<Element, Set<() => void>>()
+vi.stubGlobal(
+  'ResizeObserver',
+  class {
+    constructor(private readonly heard: () => void) {}
+    observe(el: Element) {
+      watching.set(el, (watching.get(el) ?? new Set()).add(this.heard))
+    }
+    unobserve() {}
+    disconnect() {
+      for (const heard of watching.values()) heard.delete(this.heard)
+    }
+  },
+)
+/** `el` changed size: those watching it hear. */
+const resized = (el: Element) => act(() => [...(watching.get(el) ?? [])].forEach((heard) => heard()))
 
 /** The place the note was asked to watch, and how to tell it how the place is seen. */
 const watched = vi.hoisted(() => ({ place: null as Position | null, tell: null as null | ((s: PlaceSeen) => void), stops: 0 }))
@@ -43,6 +59,8 @@ let boxes: Map<Element, Box>
 let stage: HTMLElement
 let root: Root
 const ring = { visibility: [] as string[] }
+/** What the note said of its waiting (onWaits). */
+let waits: boolean[] = []
 const map = {
   getLayer: (id: string) => (id === 'coord-marker' ? { id } : undefined),
   setLayoutProperty: (_id: string, _key: string, value: string) => void ring.visibility.push(value),
@@ -68,6 +86,7 @@ function noteLayout(note: HTMLElement): { note: Box; text: Box; spills: boolean 
 beforeEach(() => {
   boxes = new Map()
   ring.visibility = []
+  waits = []
   watched.place = null
   watched.tell = null
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
@@ -99,9 +118,10 @@ afterEach(async () => {
  * A map screen: the map's box (`map`, on the page), the coordinate bar along
  * its top, the map's buttons in a column from its bottom right corner (each
  * 56 px, 8 apart, the top one at `buttonsTop`), and what else hangs under the
- * bar (`under`: the navigation panel's box).
+ * bar (`under`: the navigation panel's box; `banner`: the recording banner's),
+ * and the boxes of anything else on it (`more`, by class).
  */
-function screen({ map: m, buttonsTop, under }: { map: Box; buttonsTop: number; under?: Box }) {
+function screen({ map: m, buttonsTop, under, banner, more = {} }: { map: Box; buttonsTop: number; under?: Box; banner?: Box; more?: Record<string, Box> }) {
   const app = document.body.appendChild(document.createElement('div'))
   app.className = 'app'
   stage = app.appendChild(document.createElement('div'))
@@ -121,9 +141,23 @@ function screen({ map: m, buttonsTop, under }: { map: Box; buttonsTop: number; u
     panel.className = 'nav-panel'
     boxes.set(panel, under)
   }
+  if (banner) app.append(bannerAt(banner))
+  for (const [className, b] of Object.entries(more)) {
+    const el = stage.appendChild(document.createElement('div'))
+    el.className = className
+    boxes.set(el, b)
+  }
   const host = stage.appendChild(document.createElement('div'))
   root = createRoot(host)
-  act(() => root.render(createElement(HiddenPlaceNote, { map: map as never, place: [-117.6, 51.3], ringLayer: 'coord-marker' })))
+  act(() => root.render(createElement(HiddenPlaceNote, { map: map as never, place: [-117.6, 51.3], ringLayer: 'coord-marker', onWaits: (w: boolean) => void waits.push(w) })))
+}
+
+/** The recording banner (App's, outside the map), at this box. */
+function bannerAt(b: Box) {
+  const chip = document.createElement('div')
+  chip.className = 'track-chip'
+  boxes.set(chip, b)
+  return chip
 }
 
 const note = () => document.querySelector<HTMLElement>('.hidden-place-note')
@@ -217,5 +251,68 @@ describe('where it goes', () => {
     screen({ map: { left: 0, top: 53, width: 240, height: 455 }, buttonsTop: 53 + 70 })
     tell('hidden')
     expect(note()!.classList.contains('waits')).toBe(true)
+  })
+})
+
+describe('where it goes, as what is on the map changes', () => {
+  const UPRIGHT = { left: 0, top: 112, width: 393, height: 630 }
+
+  it('the recording banner under the coordinate bar: under the banner', () => {
+    screen({ map: UPRIGHT, buttonsTop: 500, banner: { left: 8, top: 176, width: 300, height: 90 } })
+    tell('hidden')
+    expect(note()!.classList.contains('waits')).toBe(false)
+    expect(note()!.getBoundingClientRect().top).toBe(176 + 90 + 8)
+  })
+
+  it('the navigation panel and the recording banner under it: under both', () => {
+    screen({ map: UPRIGHT, buttonsTop: 500, under: { left: 8, top: 176, width: 313, height: 82 }, banner: { left: 8, top: 266, width: 300, height: 90 } })
+    tell('hidden')
+    expect(note()!.getBoundingClientRect().top).toBe(266 + 90 + 8)
+  })
+
+  it('over the map’s other note, or the scale bar and credits: it waits, unseen, and says so', () => {
+    for (const className of ['map-note', 'map-foot']) {
+      screen({ map: UPRIGHT, buttonsTop: 500, more: { [className]: { left: 8, top: 112 + 60, width: 300, height: 40 } } })
+      tell('hidden')
+      expect(note()!.classList.contains('waits'), className).toBe(true)
+      expect(waits.at(-1), className).toBe(true)
+      act(() => root.unmount())
+      document.body.innerHTML = ''
+    }
+    screen({ map: UPRIGHT, buttonsTop: 500 })
+  })
+
+  it('the recording banner comes after it showed: it moves under it, before the next frame', async () => {
+    screen({ map: UPRIGHT, buttonsTop: 500 })
+    tell('hidden')
+    expect(note()!.getBoundingClientRect().top).toBe(112 + 64)
+    act(() => void document.querySelector('.app')!.append(bannerAt({ left: 8, top: 176, width: 300, height: 90 })))
+    await act(async () => new Promise((r) => setTimeout(r, 50)))
+    expect(note()!.getBoundingClientRect().top).toBe(176 + 90 + 8)
+  })
+
+  it('the map gets shorter (a list docked under it, the phone turned): placed again, waiting where it no longer fits', () => {
+    screen({ map: UPRIGHT, buttonsTop: 500 })
+    tell('hidden')
+    expect(note()!.classList.contains('waits')).toBe(false)
+    boxes.set(stage, { ...UPRIGHT, height: 150 })
+    resized(stage)
+    expect(note()!.classList.contains('waits')).toBe(true)
+    boxes.set(stage, UPRIGHT)
+    resized(stage)
+    expect(note()!.classList.contains('waits')).toBe(false)
+  })
+
+  it('says when it waits and when it shows again, and that it no longer waits once it goes', () => {
+    screen({ map: UPRIGHT, buttonsTop: 500 })
+    tell('hidden')
+    boxes.set(stage, { ...UPRIGHT, height: 150 })
+    resized(stage)
+    boxes.set(stage, UPRIGHT)
+    resized(stage)
+    boxes.set(stage, { ...UPRIGHT, height: 150 })
+    resized(stage)
+    tell('in-view')
+    expect(waits).toEqual([false, true, false, true, false])
   })
 })

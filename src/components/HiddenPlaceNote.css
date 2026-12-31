@@ -25,7 +25,26 @@
   white-space: nowrap;
 }
 
-/* Where it can't show whole and clear of everything, it waits unseen. */
+/* Where it can't show whole and clear of everything, it waits unseen, and a
+   dot over the corner of the coordinate bar's search icon says so (as More's
+   dot does for the map's other note; its words in the bar's name and in Go
+   to's sheet). */
+.coord-bar .coord-main {
+  position: relative;
+}
+
+.coord-mark {
+  position: absolute;
+  top: 6px;
+  left: 22px;
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--chrome-on-bg);
+  border: 2px solid var(--chrome-on);
+}
+
 .hidden-place-text[hidden] {
   display: none;
 }

@@ -194,25 +194,26 @@ vi.mock('maplibre-gl', () => {
 /** What the line of sight meets, as the readout is told it. */
 type Sight = { ground: number[]; hidden: boolean; tooClose: boolean }
 /** The ground under the crosshair, as crosshairGround finds it, and the readout MapView was last told. */
-const crosshair = vi.hoisted(() => ({ ground: [0, 0] as number[], tell: null as null | ((at: number[], sight: Sight) => void) }))
-vi.mock('../src/map/ground-under-crosshair', () => ({
+const crosshair = vi.hoisted(() => ({ ground: [0, 0] as number[] | null, tell: null as null | ((at: number[], sight: Sight) => void) }))
+vi.mock('../src/map/ground-under-crosshair', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/map/ground-under-crosshair')>()),
   crosshairGround: vi.fn(() => crosshair.ground),
   crosshairSight: vi.fn(() => ({ ground: crosshair.ground, hidden: false, tooClose: false })),
   watchCrosshair: vi.fn((_map: unknown, onPlace: (at: number[], sight: Sight) => void) => {
     crosshair.tell = onPlace
-    onPlace(crosshair.ground, { ground: crosshair.ground, hidden: false, tooClose: false })
+    onPlace(crosshair.ground!, { ground: crosshair.ground!, hidden: false, tooClose: false })
     return () => {}
   }),
   keepCrosshairOnGround: vi.fn(() => () => {}),
 }))
 /** Each place the hidden-place note was asked to watch, and how to tell it how the last is seen. */
-const watched = vi.hoisted(() => ({ places: [] as number[][], tell: null as null | ((seen: string) => void) }))
+const watched = vi.hoisted(() => ({ places: [] as number[][], tell: null as null | ((seen: string) => void), stops: 0 }))
 vi.mock('../src/map/hidden-place', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/map/hidden-place')>()),
   watchPlace: vi.fn((_map: unknown, place: number[], onSeen: (seen: string) => void) => {
     watched.places.push(place)
     watched.tell = onSeen
-    return () => {}
+    return () => void watched.stops++
   }),
 }))
 
@@ -291,6 +292,19 @@ describe('Pin at the crosshair', () => {
   })
 })
 
+describe('Pin at the crosshair, nothing of the ground under the crosshair (3D, zoomed in close)', () => {
+  it('saves no pin, and says why', () => {
+    crosshair.ground = [-117.6, 51.3]
+    const onDropPin = vi.fn()
+    const onNotify = vi.fn()
+    render({ pinMode: true, onDropPin, onNotify })
+    crosshair.ground = null
+    act(() => void button('Pin at the crosshair').click())
+    expect(onDropPin).not.toHaveBeenCalled()
+    expect(onNotify).toHaveBeenCalledWith('Too close to the ground to tell where the crosshair is: zoom out.', true)
+  })
+})
+
 describe('the readout in 3D', () => {
   it('the camera too close to the ground to read a position: it says so, and not where; a position again once it can', () => {
     crosshair.ground = [-118.1781, 50.1103]
@@ -328,6 +342,36 @@ describe('Go to’s place, hidden behind nearer ground', () => {
       await act(async () => root.unmount())
       root = createRoot(host)
     }
+  })
+
+  it('its note with no room on the map: a dot on the coordinate bar, its words in the bar’s name and in Go to’s sheet', async () => {
+    await goVia('Go to')
+    const bar = () => host.querySelector<HTMLButtonElement>('.coord-main')!
+    expect(bar().querySelector('.coord-mark')).toBeNull()
+    // (No layout here: the note can't be seen to fit, so it waits.)
+    act(() => watched.tell!('hidden'))
+    expect(host.querySelector('.hidden-place-note')?.classList.contains('waits')).toBe(true)
+    expect(bar().querySelector('.coord-mark')).not.toBeNull()
+    expect(bar().title).toContain('The place you went to is behind the slope in front: tilt less or turn the map.')
+    act(() => void bar().click())
+    expect(host.querySelector('.coord-status')?.textContent).toContain('The place you went to is behind the slope in front: tilt less or turn the map.')
+    // Seen again (in view): the dot goes.
+    act(() => void button('Close').click())
+    act(() => watched.tell!('in-view'))
+    expect(bar().querySelector('.coord-mark')).toBeNull()
+  })
+
+  it('Go to’s sheet opened over it, a place looked at and the sheet closed: the place gone to watched again, from where the map comes back to', async () => {
+    await goVia('Go to')
+    const stops = watched.stops
+    const watches = watched.places.length
+    act(() => void host.querySelector<HTMLButtonElement>('.coord-main')!.click())
+    // Not watched while the sheet is open (its previews move the map off the place)…
+    expect(watched.stops).toBe(stops + 1)
+    act(() => void button('Close').click())
+    // …and watched again once it closes.
+    expect(watched.places).toHaveLength(watches + 1)
+    expect(watched.places.at(-1)).toEqual([-122.7, 53.9])
   })
 
   it('hidden: the note under the coordinate bar, and Go to’s ring not drawn; in view: no note, the ring drawn', async () => {

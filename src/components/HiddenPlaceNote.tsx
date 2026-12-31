@@ -7,6 +7,8 @@ import './HiddenPlaceNote.css'
 
 /** Between the note and what it hangs under. */
 const GAP_PX = 8
+/** What else on the map it keeps off, besides what the map's other note does: that note, the "No map" card, the scale bar and credits. */
+const KEEPS_OFF_TOO = '.map-note:not(.waits), .map-notice, .map-foot'
 
 /**
  * In 3D, when the place a Go to sent the map to is hidden behind nearer
@@ -26,10 +28,24 @@ const GAP_PX = 8
  * and the recording banner where they hang there too. It shows only where
  * all of it is on the map and usable, as the map's other note
  * (src/lib/map-note.ts): clear of the crosshair, its words whole on their
- * line, over or under nothing else on the map (the buttons above all);
- * otherwise it waits there, unseen.
+ * line, over or under nothing else on the map (the buttons, the other note,
+ * the scale bar and credits); otherwise it waits there, unseen, and
+ * `onWaits` hears so (MapView puts a dot on the coordinate bar, and its
+ * words in Go to's sheet).
  */
-export default function HiddenPlaceNote({ map, place, ringLayer }: { map: MlMap | null; place: Position | null; ringLayer?: string }) {
+export default function HiddenPlaceNote({
+  map,
+  place,
+  ringLayer,
+  onWaits,
+}: {
+  map: MlMap | null
+  /** The place Go to sent the map to; null while there is none to watch (Go to's sheet open). */
+  place: Position | null
+  ringLayer?: string
+  /** Whether the note is waiting, unseen, for want of room (false when it shows, or when there is none). */
+  onWaits?: (waits: boolean) => void
+}) {
   const [seen, setSeen] = useState<PlaceSeen | null>(null)
   useEffect(() => {
     setSeen(null)
@@ -48,12 +64,14 @@ export default function HiddenPlaceNote({ map, place, ringLayer }: { map: MlMap 
   }, [map, ringLayer, ringHidden])
 
   if (seen !== 'hidden') return null
-  return <PlacedNote texts={HIDDEN_PLACE_NOTE} />
+  return <PlacedNote texts={HIDDEN_PLACE_NOTE} onWaits={onWaits} />
 }
 
 /** The note in its place, saying the first of `texts` that fits on its line there. */
-function PlacedNote({ texts }: { texts: readonly string[] }) {
+function PlacedNote({ texts, onWaits }: { texts: readonly string[]; onWaits?: (waits: boolean) => void }) {
   const noteRef = useRef<HTMLDivElement>(null)
+  const onWaitsRef = useRef(onWaits)
+  onWaitsRef.current = onWaits
   useLayoutEffect(() => {
     const note = noteRef.current
     const stage = note?.closest('.map-stage')
@@ -77,7 +95,7 @@ function PlacedNote({ texts }: { texts: readonly string[] }) {
       note.style.left = `${b.left - s.left}px`
       note.style.top = `${top - s.top}px`
       note.style.maxWidth = `${b.width}px`
-      const others = [...page.querySelectorAll(`${NOTE_KEEPS_OFF}, .map-note:not(.waits), .map-notice`)].filter((el) => !note.contains(el))
+      const others = [...page.querySelectorAll(`${NOTE_KEEPS_OFF}, ${KEEPS_OFF_TOO}`)].filter((el) => !note.contains(el))
       // The first wording whole on its line there, and clear of all else (the buttons beside it on a small phone).
       let fits = false
       for (const [i, line] of lines.entries()) {
@@ -87,10 +105,12 @@ function PlacedNote({ texts }: { texts: readonly string[] }) {
       }
       wait(!fits)
     }
+    let said: boolean | null = null
     const wait = (waits: boolean) => {
       note.classList.toggle('waits', waits)
       if (waits) note.setAttribute('aria-hidden', 'true')
       else note.removeAttribute('aria-hidden')
+      if (said !== waits) onWaitsRef.current?.((said = waits))
     }
     // Checked when the map, the note, or what it hangs under changes size,
     // when anything on the page comes or goes, and when something moves by a
@@ -116,6 +136,7 @@ function PlacedNote({ texts }: { texts: readonly string[] }) {
       changed.disconnect()
       moved.disconnect()
       cancelAnimationFrame(frame)
+      if (said) onWaitsRef.current?.(false)
     }
   }, [])
   return (
