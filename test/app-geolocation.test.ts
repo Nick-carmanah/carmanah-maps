@@ -91,7 +91,16 @@ function inApp(plugin: Record<string, unknown>, calls: readonly string[] = CALLS
 
 const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))))
 
+let visibility: DocumentVisibilityState = 'visible'
+Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility })
+/** The page out of view (a locked phone, the app in the background), or back. */
+const pageGoes = async (state: DocumentVisibilityState) => {
+  visibility = state
+  await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+}
+
 beforeEach(() => {
+  visibility = 'visible'
   for (const f of [web.watchPosition, web.getCurrentPosition, web.clearWatch, webQuery]) f.mockClear()
   webFixes.length = 0
   Object.defineProperty(navigator, 'geolocation', { configurable: true, value: web })
@@ -530,6 +539,108 @@ describe('with the app’s plugin: one source of positions', () => {
       expect(webCalls()).toBe(0)
     })
   }
+
+  const NO_FIX = 'no fix yet. Step into the open, away from trees and walls.'
+
+  it('the silence net, out of view: nothing counted while hidden (110 s); back in view, counted afresh from then', async () => {
+    const made = makePlugin('granted')
+    const { position } = await pageWith(made)
+    const errors: string[] = []
+    position.subscribeFix(() => {}, (m) => errors.push(m))
+    await flush()
+    await pageGoes('hidden')
+    await wait(110_000)
+    expect(errors).toEqual([])
+    await pageGoes('visible')
+    await wait(44_000)
+    expect(errors).toEqual([])
+    // Still a net in view: silent for its full time since the return, it says so, and starts it again.
+    await wait(1000)
+    expect(errors).toEqual([NO_FIX])
+    await wait(2000)
+    await flush()
+    expect(made.plugin.watchPosition).toHaveBeenCalledTimes(2)
+  })
+
+  it('the silence net, out of view with no event to say so (some web views): the timer says nothing then', async () => {
+    const made = makePlugin('granted')
+    const { position } = await pageWith(made)
+    const errors: string[] = []
+    position.subscribeFix(() => {}, (m) => errors.push(m))
+    await flush()
+    visibility = 'hidden'
+    await wait(90_000)
+    expect(errors).toEqual([])
+    expect(made.plugin.watchPosition).toHaveBeenCalledTimes(1)
+  })
+
+  it('the silence net, the script stopped 60 s (a locked phone) and woken: the late timer says nothing, and counts afresh', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true })
+    const made = makePlugin('granted')
+    const { position } = await pageWith(made)
+    const errors: string[] = []
+    position.subscribeFix(() => {}, (m) => errors.push(m))
+    await flush()
+    await wait(30_000)
+    // The script stops: the clock goes on 60 s, no timer runs; on waking, the one due fires late.
+    vi.setSystemTime(Date.now() + 60_000)
+    await wait(15_000)
+    expect(errors).toEqual([])
+    // Counted afresh from waking: silent for the full time in view, then said.
+    await wait(44_000)
+    expect(errors).toEqual([])
+    await wait(1000)
+    expect(errors).toEqual([NO_FIX])
+  })
+
+  it('"no fix in time" is said once to each page watch until a fix comes; the restarts go on; then said again', async () => {
+    const made = makePlugin('granted')
+    const { position } = await pageWith(made)
+    const shared: string[] = []
+    const locate: number[] = []
+    position.subscribeFix(() => {}, (m) => shared.push(m))
+    navigator.geolocation.watchPosition(() => {}, (e) => locate.push(e.code), { enableHighAccuracy: true, timeout: 20_000 })
+    await flush()
+    for (let round = 0; round < 3; round++) {
+      made.fail(round === 1 ? NO_POSITION() : TIMEOUT())
+      await wait(2000)
+      await flush()
+    }
+    expect(shared).toEqual([NO_FIX])
+    expect(locate).toEqual([3])
+    // Restarted every time underneath: two plugin watches, each started 1 + 3 times.
+    expect(made.plugin.watchPosition).toHaveBeenCalledTimes(8)
+    expect(made.watches.size).toBe(2)
+    // A fix, then another timeout: said again.
+    made.fix(0)
+    made.fail(TIMEOUT())
+    await flush()
+    expect(shared).toEqual([NO_FIX, NO_FIX])
+    expect(locate).toEqual([3, 3])
+    // A refusal is always said.
+    await wait(2000)
+    await flush()
+    made.fail(Object.assign(new Error('Location permission request was denied.'), { code: 'OS-PLUG-GLOC-0003' }))
+    expect(locate).toEqual([3, 3, 1])
+  })
+
+  it('a refused watch gets no silence net: nothing said or started 45 s on', async () => {
+    const made = makePlugin('granted')
+    await pageWith(made)
+    const codes: number[] = []
+    navigator.geolocation.watchPosition(() => {}, (e) => codes.push(e.code))
+    await flush()
+    made.fail(Object.assign(new Error('Location permission request was denied.'), { code: 'OS-PLUG-GLOC-0003' }))
+    await wait(60_000)
+    await flush()
+    expect(codes).toEqual([1])
+    expect(made.plugin.watchPosition).toHaveBeenCalledTimes(1)
+    // Nor after the page comes back into view.
+    await pageGoes('hidden')
+    await pageGoes('visible')
+    await wait(60_000)
+    expect(codes).toEqual([1])
+  })
 
   for (const code of ['OS-PLUG-GLOC-0003', 'OS-PLUG-GLOC-0007', 'OS-PLUG-GLOC-0008', 'OS-PLUG-GLOC-0009', 'OS-PLUG-GLOC-0017']) {
     it(`${code} from a watch: a refusal, said as today; not started again; the web not asked`, async () => {

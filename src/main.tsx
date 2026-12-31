@@ -49,10 +49,10 @@ installTheme()
 // window.carmanahMaps: files another app hands over wait here until the app has started.
 installFileReceiver()
 
-// If drawing the app ever fails, a plain screen with Reload, not a blank page.
 // Positions through the app's Geolocation plugin where it has one, before anything asks for one.
 installAppGeolocation()
 
+// If drawing the app ever fails, a plain screen with Reload, not a blank page.
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <SafetyScreen>

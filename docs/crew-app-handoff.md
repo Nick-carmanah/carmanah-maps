@@ -570,7 +570,7 @@ What the page asks of it, and does with each answer
   "no fix yet", the page's watch kept, and the plugin's watch started again
   2 s later (`clearWatch`, then `watchPosition` with the same options; the
   permission not asked again). So is a watch that has said nothing for its
-  `timeout` and 15 s more. From one fix, the same two are "no fix yet",
+  `timeout` and 15 s more while the page is in view. From one fix, the same two are "no fix yet",
   and nothing is started again.
 - **Anything else** (a rejection with another code or none, a call that
   throws, `checkPermissions()` with no answer in 5 s, a watch that won't
