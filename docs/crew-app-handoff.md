@@ -438,6 +438,10 @@ through the web's lock: see "In the crew app" in
 - A Capacitor plugin registered as `CarmanahKeepAwake`, with two calls:
   `keepAwake()` and `allowSleep()`. No arguments. Each answers once done.
   Calling either twice in a row is harmless.
+- Each may answer `{ awake: true | false }`: whether the screen is held on
+  once it has run. The page takes `awake: false` in answer to `keepAwake()`
+  as refused (the web's lock instead); an answer without `awake` counts as
+  held, and `allowSleep()`'s answer is not read.
 - Its presence is the signal. Nothing about it travels in the hand-off
   (`carmanah.mapsContext.v1`).
 - The app lets the screen sleep again by itself whenever the map page is

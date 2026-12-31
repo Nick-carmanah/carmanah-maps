@@ -58,9 +58,13 @@ function callApp(plugin: KeepAwakePlugin, method: 'keepAwake' | 'allowSleep'): P
       resolve(false)
     }, APP_CALL_LIMIT_MS)
     sent.then(
-      () => {
+      (said) => {
         clearTimeout(limit)
-        resolve(true)
+        // `{ awake: false }` in answer to keepAwake(): the screen isn't held, as for a refusal.
+        // Any other answer (`true`, or no `awake`) is held; allowSleep()'s isn't read.
+        const refused = method === 'keepAwake' && (said as { awake?: unknown } | null | undefined)?.awake === false
+        resolve(!refused)
+        if (refused) return
         if (late && method === 'keepAwake' && !holders.size) void callApp(plugin, 'allowSleep')
         if (late && method === 'allowSleep' && holders.size) askApp(plugin)
       },
