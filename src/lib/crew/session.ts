@@ -1987,7 +1987,15 @@ export class CrewSession {
             this.epoch++
             this.wentAt.set(rec.id, this.epoch)
             askList = true
-          } else if (list?.fromServer && this.listEpoch >= went && (!rec.crewKey || list.crewKey === rec.crewKey)) drop = true
+          } else if (list?.fromServer && list.skipped === 0 && this.listEpoch >= went && (!rec.crewKey || list.crewKey === rec.crewKey)) {
+            // A whole list from the server, asked after it left (one cut short, or with rows it couldn't read, proves nothing:
+            // the note waits for the next). A version that list still carries is with the crew: its note stays, as not
+            // confirmed off (Stop again asks it through that id); any other goes.
+            if (list.items.some((i) => i.id === rec.id)) {
+              next_ = { ...rec, state: 'stopping' }
+              this.wentAt.delete(rec.id)
+            } else drop = true
+          }
         }
         // The app doesn't hold the removal any more: stopping isn't confirmed until a list proves it.
         else if (rec.state === 'removing' && notQueued) next_ = { ...rec, state: 'stopping' }

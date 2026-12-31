@@ -3174,21 +3174,25 @@ describe('reconcile(): a held remove stands for its own share only', () => {
     expect(page.store.records.get(v2.id)?.state).toBe('sending')
   })
 
-  it('a note of another share of the pin on its way off, its remove no longer held, goes once a list from the server comes, though a remove of the pin’s other share is held', async () => {
-    const { made, retyped, t, h } = await treeBesideHotspot()
-    made.crew.stop()
-    made.standin.setMode('no-signal')
-    // H's take-off held under its id; T's note says on its way off, but nothing of T is held.
-    expect(await (made.raw.remove as (id: unknown) => Promise<unknown>)(h.id)).toMatchObject({ state: 'waiting' })
-    const page = made.reopen([{ ...t, state: 'removing' }, { ...h, state: 'removing' }], [retyped])
-    // Signal back (H's take-off still held: the queue hasn't gone), so the list is the server's.
-    made.standin.setMode('signal')
-    await page.crew.start()
-    await listCame(page)
-    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS + 2 * STATUS_EVERY_MS)
-    expect(page.store.records.get(h.id)?.state).toBe('removing')
-    expect(page.store.records.has(t.id)).toBe(false)
-  })
+  for (const tOnList of [true, false])
+    it(`a note of another share of the pin on its way off, its remove no longer held, a remove of the pin’s other share held: ${tOnList ? 'the list from the server still carries it: not confirmed off' : 'the list from the server lacks it: its note goes'}`, async () => {
+      const { made, retyped, t, h } = await treeBesideHotspot()
+      made.crew.stop()
+      made.standin.setMode('no-signal')
+      // H's take-off held under its id; T's note says on its way off, but nothing of T is held.
+      expect(await (made.raw.remove as (id: unknown) => Promise<unknown>)(h.id)).toMatchObject({ state: 'waiting' })
+      if (!tOnList) made.standin.state.items = made.standin.state.items.filter((i) => i.id !== t.id)
+      const page = made.reopen([{ ...t, state: 'removing' }, { ...h, state: 'removing' }], [retyped])
+      // Signal back (H's take-off still held: the queue hasn't gone), so the list is the server's.
+      made.standin.setMode('signal')
+      await page.crew.start()
+      await listCame(page)
+      await vi.advanceTimersByTimeAsync(LIST_EVERY_MS + 2 * STATUS_EVERY_MS)
+      // H's held take-off doesn't stand for T.
+      expect(page.store.records.get(h.id)?.state).toBe('removing')
+      if (tOnList) expect(page.store.records.get(t.id)?.state).toBe('stopping')
+      else expect(page.store.records.has(t.id)).toBe(false)
+    })
 })
 
 describe('a hotspot whose mark another phone of theirs stored as a danger tree since', () => {
@@ -4472,4 +4476,132 @@ describe('pass 9, 4: the mutations that survived', () => {
     expect(text()).toContain('Not taken off: the crew app refused it. Stand-in: not taken off.')
     void t
   })
+})
+
+// ---- pass 9, items 5 and 6: a take-off that left, and the list's word ----
+
+describe('pass 9, item 5: a note whose take-off left goes only when the list no longer carries its id', () => {
+  /** A hotspot stopped with no signal; its take-off leaves waiting() without being carried out (the version still live). */
+  async function leftButLive(type = 'hotspot') {
+    const t = pin('t1', type)
+    const made = await started(setup(), [t])
+    expect((await made.crew.share(t, undefined, undefined, A)).ok).toBe(true)
+    const v1 = notesOf(made, t.id)[0]
+    made.standin.setMode('no-signal')
+    expect(await made.crew.stopMark(t.id, { byPerson: true, forId: v1.id })).toMatchObject({ ok: true, waiting: 1 })
+    await vi.advanceTimersByTimeAsync(LIST_EVERY_MS + 1_000)
+    made.standin.setMode('signal')
+    made.standin.state.queue = made.standin.state.queue.filter((q) => q.action !== 'remove')
+    made.crew.refresh('change')
+    return { made, t, v1 }
+  }
+
+  for (const type of ['danger-tree', 'hotspot'])
+    it(`${type}: the mark’s own id still on the whole list: its note reads not confirmed off, and Stop again (its row) takes it off through that id`, async () => {
+      const { made, v1 } = await leftButLive(type)
+      await listCame(made)
+      await listCame(made)
+      expect(made.store.records.get(v1.id)?.state).toBe('stopping')
+      expect(crewHas(made, v1.id)).toBe(true)
+      const before = made.removed.length
+      expect(await made.crew.stopShare(v1.id)).toMatchObject({ ok: true, removed: true })
+      expect(made.removed.slice(before)).toEqual([v1.id])
+      expect(crewHas(made, v1.id)).toBe(false)
+    })
+
+  it('another phone’s version live under another id: this note’s id is on no list, so it goes, as before', async () => {
+    const { made, h, v1, elsewhere } = await markForTerms('hotspot')
+    const page = made.reopen([{ ...v1 }], [h])
+    made.standin.setMode('no-signal')
+    await page.crew.start()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(await page.crew.stopMark(h.id, { byPerson: true, forId: v1.id })).toMatchObject({ ok: true, waiting: 1 })
+    const theirs = elsewhere('hotspot')
+    made.standin.setMode('signal')
+    made.standin.sendWaiting()
+    page.crew.refresh('change')
+    // The take-off went (taking their version off as the live one): put theirs back as if stored again since.
+    made.standin.state.items = [...made.standin.state.items, theirs]
+    await listCame(page)
+    await listCame(page)
+    expect(page.store.records.has(v1.id)).toBe(false)
+  })
+
+  it('item 6: a list cut short, or with rows it couldn’t read, lets nothing go and keeps nothing: the note waits for a whole list', async () => {
+    for (const how of ['cut', 'skipped'] as const) {
+      const h = pin('h1')
+      const made = await started(setup(how === 'cut' ? { pageSize: 2 } : {}, how === 'cut' ? { listRunMax: 3 } : {}), [h])
+      expect((await made.crew.share(h, undefined, undefined, A)).ok).toBe(true)
+      const v1 = notesOf(made, h.id)[0]
+      made.standin.setMode('no-signal')
+      await made.crew.stopMark(h.id, { byPerson: true, forId: v1.id })
+      await vi.advanceTimersByTimeAsync(LIST_EVERY_MS + 1_000)
+      made.standin.setMode('signal')
+      // The take-off goes (carried out), but every list from now is not whole.
+      made.standin.sendWaiting()
+      const list = made.raw.list
+      if (how === 'skipped') made.raw.list = (ask?: unknown) => (list(ask) as Promise<{ items: unknown[] }>).then((l) => ({ ...l, items: [...l.items, { id: 7 }] }))
+      made.crew.refresh('change')
+      await listCame(made)
+      await listCame(made)
+      expect(made.store.records.get(v1.id)?.state, how).toBe('removing')
+      // A whole one: it goes.
+      if (how === 'skipped') made.raw.list = list
+      else (made.crew as unknown as { opts: { listRunMax?: number } }).opts.listRunMax = undefined
+      await listCame(made)
+      await listCame(made)
+      expect(made.store.records.has(v1.id), how).toBe(false)
+    }
+  })
+
+  it('a danger tree under a held hotspot version (older notes): its own Stop goes through the hotspot’s, so the tree stays, then reads not confirmed off; Stop again from its row takes it off through its own id', async () => {
+    const { made, h, v1, item, raw } = await markForTerms('danger-tree')
+    made.standin.setMode('no-signal')
+    const v2item = item('hotspot', v1.id)
+    await raw.share(v2item)
+    const hot: UserFeature = { ...h, symbol: 'hotspot' }
+    const v2: ShareRecord = { ...v1, id: v2item.id, symbol: 'hotspot', sharedAt: v1.sharedAt + 1_000, state: 'waiting', replaces: v1.id, fingerprint: markFingerprint(hot) }
+    const page = made.reopen([{ ...v1 }, v2], [hot])
+    await page.crew.start()
+    await vi.advanceTimersByTimeAsync(5_000)
+    // The tree's own row: its Stop asks the hotspot's version first (held: waiting).
+    expect(await page.crew.stopShare(v1.id)).toMatchObject({ ok: true, removed: false })
+    made.standin.setMode('signal')
+    made.standin.sendWaiting()
+    page.crew.refresh('change')
+    await listCame(page)
+    await listCame(page)
+    expect(crewHas(made, v1.id)).toBe(true)
+    expect(page.store.records.get(v1.id)?.state).toBe('stopping')
+    const before = made.removed.length
+    expect(await page.crew.stopShare(v1.id)).toMatchObject({ ok: true, removed: true })
+    expect(made.removed.slice(before)).toContain(v1.id)
+    expect(crewHas(made, v1.id)).toBe(false)
+  })
+
+  for (const how of ['kind', 'row', 'delete'] as const)
+    it(`a danger tree under a held hotspot version (older notes): the hotspot’s ${how === 'kind' ? 'kind’s Stop' : how === 'row' ? 'row' : 'pin deleted'} never takes the tree off, and its note stays shared`, async () => {
+      const { made, h, v1, item, raw } = await markForTerms('danger-tree')
+      made.standin.setMode('no-signal')
+      const v2item = item('hotspot', v1.id)
+      await raw.share(v2item)
+      const hot: UserFeature = { ...h, symbol: 'hotspot' }
+      const v2: ShareRecord = { ...v1, id: v2item.id, symbol: 'hotspot', sharedAt: v1.sharedAt + 1_000, state: 'waiting', replaces: v1.id, fingerprint: markFingerprint(hot) }
+      const page = made.reopen([{ ...v1 }, v2], [hot])
+      await page.crew.start()
+      await vi.advanceTimersByTimeAsync(5_000)
+      if (how === 'kind') await page.crew.stopKind('m:hotspot')
+      else if (how === 'row') await page.crew.stopShare(v2.id)
+      else {
+        page.crew.setFeatures([], [])
+        await page.crew.deleted([h.id])
+      }
+      made.standin.setMode('signal')
+      made.standin.sendWaiting()
+      page.crew.refresh('change')
+      await listCame(page)
+      await listCame(page)
+      expect(crewHas(made, v1.id)).toBe(true)
+      expect(page.store.records.get(v1.id)?.state).toBe('sent')
+    })
 })

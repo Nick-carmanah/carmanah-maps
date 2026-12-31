@@ -1987,7 +1987,14 @@ none of them:
   clearing's save is written with a slow store: the clearing asks nothing
   after it (a tree and a hotspot, each); the clearing's save writing every
   note on its way off when an earlier write of one failed; the row's words
-  in "Shared by you"; a share of a type that doesn't
+  in "Shared by you"; a take-off that left with the mark's own id still on
+  a whole list: not confirmed off, Stop again (its row) taking it off
+  through that id (a tree and a hotspot), another phone's version under
+  another id letting it go, a list cut short or with rows it couldn't read
+  keeping it as it was; a danger tree under a held hotspot version (older
+  notes): its own Stop leaving it with the crew and not confirmed off,
+  Stop again from its row taking it off, the hotspot's kind, row or
+  deletion never taking it off; a share of a type that doesn't
   stay answered only `gone` said not shared any more, never stopped by
   this Stop, on its sheet, its row, the kind's Stop and deleting the pin;
   a take-off on its way (or an earlier Stop with no answer), or a row
@@ -2603,11 +2610,13 @@ page.
    proof only for the deployment shown, as in §16.4; before the crew app
    has said which deployment is shown it proves nothing: the note stays,
    and the next older version is asked. When a take-off it was waiting on
-   leaves `waiting()`, the page says nothing new until a list from the
-   server, asked after that, comes; then it lets go of its notes of that
-   mark that were on their way off, saying nothing, and shows what the
-   list holds (nothing, or a newer version's own row). A list answered from
-   the phone changes nothing. It never says taken off for a Stop that went
+   leaves `waiting()`, the page says nothing new until a whole list from
+   the server, asked after that, comes; then it lets go of its notes of
+   that mark that were on their way off, saying nothing, except a version
+   that list still carries, which reads as not confirmed off (Stop again
+   asks it through that id), and shows what the list holds (nothing, or a
+   newer version's own row). A list answered from the phone, cut short or
+   with rows it couldn't read changes nothing. It never says taken off for a Stop that went
    later: the crew's list is the only word on what the crew has. A
    take-off refused when it was carried out: the page says the crew app's
    words on the pin's sheet and row, as its own `waiting()` read gives them
@@ -2618,7 +2627,10 @@ page.
    shown refused, none of those notes is let go as proven gone, nor while a
    take-off of the share is held. A Stop keeps the share's notes on their
    way off as not confirmed off before its own call; a clearing whose save
-   is written while a Stop is asked asks nothing after it.
+   is written while a Stop is asked asks nothing after it. So, cleared or
+   not, answered or not, the app closed at any moment, Stop again asks the
+   version with the crew, and for a type that doesn't stay so do its
+   kind's Stop and deleting the pin, across a reopen too.
    The words end once a Stop of the mark is answered, or a list from the
    server proves its notes gone; they aren't kept across a reopen.
 
