@@ -80,6 +80,8 @@ interface LayerPanelProps {
   onEarlierDay?: (day: string | null) => void
   /** Heat detections (HeatLayerRow), under Live fires; left out when there is nowhere to get them from. */
   heat?: ReactNode
+  /** Contour lines (ContourLayerRow), under Basemap: they are drawn on the base map. */
+  contours?: ReactNode
   gridOn: boolean
   onToggleGrid: () => void
   basemap: 'streets' | 'satellite'
@@ -110,6 +112,7 @@ export default function LayerPanel({
   earlierDay = null,
   onEarlierDay,
   heat,
+  contours,
   gridOn,
   onToggleGrid,
   basemap,
@@ -154,6 +157,7 @@ export default function LayerPanel({
           ))}
         </span>
       </div>
+      {contours}
       {/* Dark or Sunlight: two taps from the map, for walking out into the sun. */}
       <ThemeRow />
       {!collapsed && (

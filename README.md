@@ -36,6 +36,14 @@ workflows, built to pair with the Carmanah Wildfire crew platform
   MapLibre's camera that puts the place under the crosshair is made for
   MapLibre 5.24: on another version Go to and Locate in 3D can miss the place
   as before, and the readout and pins stay the ground under the crosshair.
+- **Contour lines** — Layers → Contour lines draws lines of equal height on
+  the base map (streets or satellite, flat or 3D): thin lines and heavier
+  labelled ones, in metres or feet with the Altitude setting, one step for
+  the whole view (500 m at zoom 10 down to 20 m from zoom 14; 1,000 ft down
+  to 100 ft). Made on the phone from the terrain tiles the map itself loads,
+  so they draw with no signal wherever the map has terrain, and nowhere
+  else; they add no terrain tile to what the map asks for:
+  [docs/contour-lines.md](docs/contour-lines.md).
 - **KML / KMZ import** — "Import KML" button or drag-and-drop. Styles (colors,
   line widths) carry over from the KML. Tap any feature for its name/description.
 - **Fire QR codes** — "Scan fire QR" opens the camera; scanning a fire's QR code

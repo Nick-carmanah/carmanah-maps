@@ -7,8 +7,9 @@
  * brought (--bg-thin, --text-sub, --line-bar, --chrome-on-press), each the
  * colour written in their stylesheet; two taken out with the pin form's
  * old symbol buttons, which nothing draws now (--symbol-text,
- * --symbol-btn-bg); and six added for heat detections' marks and their key
- * (--heat-*), the same in both looks.
+ * --symbol-btn-bg); six added for heat detections' marks and their key
+ * (--heat-*), and seven for contour lines and their heights (--contour-*),
+ * the same in both looks.
  *
  * test/theme.test.ts fails when src/theme.css and this list differ, so Dark
  * cannot change by accident. To change Dark on purpose, change both, and say
@@ -44,6 +45,13 @@ export const DARK_LOOK: Record<string, string> = {
   '--heat-d5': '#a8a29e',
   '--heat-edge': '#111',
   '--heat-halo': '#fff',
+  '--contour-line': '#7a4a21',
+  '--contour-text': '#5b3413',
+  '--contour-halo': '#fffaf0',
+  '--contour-sat-line': '#fff3c4',
+  '--contour-sat-casing': '#1a1206',
+  '--contour-sat-text': '#fffbe6',
+  '--contour-sat-halo': '#1a1206',
   '--qr-paper': '#fff',
   '--qr-text': '#444',
   '--camera-bg': '#000',
