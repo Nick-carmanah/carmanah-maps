@@ -487,7 +487,7 @@ export default function App() {
         `Added "${result.name}": ${feats.length} feature${feats.length === 1 ? '' : 's'}` +
           (extras.length ? `, ${extras.join(', ')}` : '') +
           ` — saved for offline use${warn}` +
-          (offered.length ? ` ${fencesOffText(offered.length, offered.length === ownFences.length)}` : ''),
+          (offered.length ? `. ${fencesOffText(offered.length, offered.length === ownFences.length)}` : ''),
         result.warnings.length > 0,
         undefined,
         offered.length ? fenceAction([...offered]) : undefined,

@@ -190,7 +190,7 @@ for (const [build, embedded] of BUILDS) {
       it(`${road}: arrives off, asks nothing; the note says so, and its tap turns it on and asks once`, async () => {
         const page = await bringIn(embedded)
         await page.until(/Added "Made-up fences"/)
-        expect(page.note()).toBe('Added "Made-up fences": 2 features — saved for offline use Its geofence alert is off.Turn on alert')
+        expect(page.note()).toBe('Added "Made-up fences": 2 features — saved for offline use. Its geofence alert is off.Turn on alert')
         // Nothing asked: no location, no notifications.
         expect(asks()).toBe(0)
         expect(requestPermission).not.toHaveBeenCalled()
@@ -216,7 +216,7 @@ for (const [build, embedded] of BUILDS) {
         ])),
       ])
       await page.until(/Added/)
-      expect(page.note()).toBe('Added "Made-up fences": 4 features — saved for offline use Its 2 geofence alerts are off.Turn on alerts')
+      expect(page.note()).toBe('Added "Made-up fences": 4 features — saved for offline use. Its 2 geofence alerts are off.Turn on alerts')
       expect(asks()).toBe(0)
       await page.click(page.noteButton())
       await settle()
@@ -262,7 +262,7 @@ for (const [build, embedded] of BUILDS) {
         file(fenceKml([{ name: 'Made-up fence B', on: true }]), 'made-up-b.kml'),
       ])
       for (let i = 0; i < 100 && !/2 geofence alerts/.test(page.note()); i++) await settle()
-      expect(page.note()).toBe('Added "Made-up fences": 2 features — saved for offline use 2 geofence alerts in what was just imported are off.Turn on alerts')
+      expect(page.note()).toBe('Added "Made-up fences": 2 features — saved for offline use. 2 geofence alerts in what was just imported are off.Turn on alerts')
       await page.click(page.noteButton())
       await settle()
       const fences = Object.fromEntries((await stored()).filter((f) => f.geofence).map((f) => [f.name, f.geofence!.enabled]))
@@ -281,7 +281,7 @@ for (const [build, embedded] of BUILDS) {
       await page.until(/Added/)
       await page.click(page.noteButton())
       await settle()
-      expect(onScreen).toEqual(['Added "Made-up fences": 2 features — saved for offline use Its geofence alert is off.Turn on alert'])
+      expect(onScreen).toEqual(['Added "Made-up fences": 2 features — saved for offline use. Its geofence alert is off.Turn on alert'])
     })
 
     it('a mark already on the phone is left as it is: its own fence stays armed; the copy that comes in arrives off', async () => {
