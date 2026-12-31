@@ -32,8 +32,9 @@ import {
   shareStateWord,
   shortWhen,
   WHAT_IS_SENT,
+  treeKeptLine,
 } from '../lib/crew/words'
-import { kindLabel, kindOf, kindSymbol, kindWords, markKind } from '../lib/crew/kinds'
+import { kindLabel, kindOf, kindSymbol, kindWord, kindWords, markKind } from '../lib/crew/kinds'
 import { isStayingType } from '../lib/crew/mark-item'
 import type { UserFeature } from '../lib/features'
 import SymbolIcon from './SymbolIcon'
@@ -121,12 +122,19 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
       // Every version of this mark on this deployment (a move with no signal can leave two), and nothing of it goes again by
       // itself; of what this button showed (the crew's tree for the tree's note, else the pin's share).
       const all = await session.stopMark(feature.id, { byPerson: true, forId: id })
-      if (!all.ok) {
+      // A danger tree of this mark below what was stopped (older notes) stays with the crew: said so, not as a fault.
+      const tree = all.kept ? ` ${treeKeptLine(true)}` : all.keptPending ? ` ${treeKeptLine(false)}` : ''
+      if (!all.ok && all.code === 'tree-kept') say(all.message ?? treeKeptLine(true), false)
+      else if (!all.ok) {
         // The crew app's own words for a refusal of the join's (cleaned in bridge.ts), else ours.
         const appWords = all.code === 'no-answer' ? undefined : all.message
         say(appWords ?? 'The crew app didn’t answer, so stopping isn’t confirmed: the crew may still have it. Stop again.', true)
       }
-      else if (all.waiting) say('Stopping: the crew app does it when it has signal.', false)
+      else if (all.waiting) say(`Stopping: the crew app does it when it has signal.${tree}`, false)
+      // Only `gone`: it was off already, or a newer version (a danger tree, from another phone) is live in its place; never
+      // said taken off by this Stop (§16.9 item 6). The list is read again.
+      else if (!stays && all.gone)
+        say(`This ${kind ? kindWord(kind).toLowerCase() : 'mark'} isn’t shared any more. What the crew has shows in Layers → Crew → Shared by you.`, false)
       // Another share of this pin still shared (a first one not confirmed, the tree beside it): only this one is said stopped.
       else if (!stays && session.sharedBeside(feature.id, id)) say('Stopped sharing.', false)
       else say(stays ? 'Taken off for the crew. It stays on your map.' : 'Stopped sharing. The crew no longer gets this mark.', false)
@@ -194,6 +202,11 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
             Not shared: the crew app refused it. {view.refused}
           </div>
         )}
+        {view.stopRefused && (
+          <div className="crew-note" role="status">
+            Not taken off: the crew app refused it. {view.stopRefused} What the crew has shows in Layers → Crew → Shared by you.
+          </div>
+        )}
         {view.replaceGone && view.refused && (
           <div className="crew-note" role="status">
             {view.refused}
@@ -244,6 +257,11 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
             {sent ? `Shared ${shortWhen(record.sharedAt)}.` : `You tapped Share at ${shortWhen(record.sharedAt)}.`}
           </span>
         </div>
+        {view.stopRefused && (
+          <div className="crew-note" role="status">
+            Not taken off: the crew app refused it. {view.stopRefused}
+          </div>
+        )}
         {isMark && view.kept && live && <div className="crew-note">Kept shared with your {kindName} on this deployment.</div>}
         {isMark && live && <div className="crew-note">The crew gets its type, place and time; its name and notes stay on this phone.</div>}
         {changed && live && isMark && !view.changeRefused && !view.retyped && <EditLine outcome={session.editOutcome(feature, record)} />}
@@ -608,7 +626,9 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
         ? 'Stopping is not confirmed: the crew app didn’t answer.'
         : out.message
       : out.removed
-        ? 'Stopped.'
+        ? out.gone
+          ? 'It isn’t shared any more.'
+          : 'Stopped.'
         : 'Stopping: the crew app does it when it has signal.'
     const now = session.mine().find((m) => m.id === id)
     setStopSaid((prev) => ({ ...prev, [id]: { text, state: now?.state ?? 'gone' } }))
@@ -774,7 +794,13 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
               <div className="layer-row" key={share.id}>
                 <span className="name">
                   {name}
-                  <div className="meta">{share.refused ? `Refused by the crew app: ${share.refused}` : myShareWord(share.state, share.busy)}</div>
+                  <div className="meta">
+                    {share.refused
+                      ? `Refused by the crew app: ${share.refused}`
+                      : share.stopRefused
+                        ? `Not taken off: the crew app refused it. ${share.stopRefused}`
+                        : myShareWord(share.state, share.busy)}
+                  </div>
                   {where && <div className="meta">{where}</div>}
                   <div className="meta crew-stop-said" role="status">
                     {result && result.state === share.state ? result.text : ''}

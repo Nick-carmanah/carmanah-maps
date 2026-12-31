@@ -343,8 +343,8 @@ describe('review of da17044: a tree that replaces a plain share is one share', (
     const { made, tree, h0, t } = await hotspotThenTree()
     made.standin.setMode('signal')
     await treeButton(made, tree)
-    // T not known stored: its `removed` might have been a refused entry cleared, so H0 is asked too (gone: off with T).
-    expect(made.removed).toEqual([t.id, h0.id])
+    // `removed` means every version is off (§16.9 item 6): H0 isn't asked.
+    expect(made.removed).toEqual([t.id])
     expect(made.store.records.has(h0.id)).toBe(false)
     expect(made.standin.state.items.some((i) => i.id === h0.id)).toBe(false)
     nothingShared(made, tree)
