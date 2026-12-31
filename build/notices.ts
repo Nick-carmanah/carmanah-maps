@@ -159,8 +159,9 @@ export const OTHER_PARTS: OtherPart[] = [
 ]
 
 /**
- * Credits for the map data the app shows, in the words of the map's own
- * credits, links written out. The data isn't shipped in the app; it is
+ * Credits for the map data the app shows. Each line holds every word and
+ * link of the credit the map shows for it (links written out; terrain's is
+ * the long list the map links to). The data isn't shipped in the app; it is
  * listed so the notices are complete. test/map-credits.test.ts checks that
  * every credit the map can show is here.
  */

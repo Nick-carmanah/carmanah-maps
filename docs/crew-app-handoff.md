@@ -1412,7 +1412,7 @@ screen are credited (live fires only while they are on).
   own imagery of BC, "Contains modified Copernicus Sentinel data" and its
   year, from the file.
 
-Each of these is in the notices too (§13), in the same words.
+Each of these is in the notices too (§13), with its links.
 
 Measured on the smallest phones the page runs on (320 px wide), with
 satellite and live fires on, the opening credits stay below the crosshair:

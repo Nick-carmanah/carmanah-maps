@@ -55,7 +55,7 @@ export function packTransformRequest(url: string, _type?: ResourceType, registry
 
 let lastTileJson: unknown
 
-/** The street map's credit when the map starts offline: the same words as the tiles' own TileJSON. */
+/** The street map's credit when the map starts offline and the tiles' own TileJSON isn't cached. */
 export const STREET_MAP_CREDIT =
   '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> <a href="https://www.openmaptiles.org/" target="_blank">&copy; OpenMapTiles</a> <a href="https://www.openstreetmap.org/copyright" target="_blank">&copy; OpenStreetMap contributors</a>'
 
