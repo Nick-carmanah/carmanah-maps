@@ -4,6 +4,22 @@
  * app has to say where the switch is.
  */
 
+/**
+ * Location is already allowed, found out without asking: only the
+ * Permissions API answering "granted" says so. Where it can't tell (no
+ * Permissions API, as in Safari before 16, or a web view that doesn't
+ * answer) the answer is no, so the page waits for a tap that needs location
+ * rather than cause a prompt nobody asked for.
+ */
+export async function locationAllowed(): Promise<boolean> {
+  try {
+    const status = await navigator.permissions?.query({ name: 'geolocation' as PermissionName })
+    return status?.state === 'granted'
+  } catch {
+    return false
+  }
+}
+
 /** GeolocationPositionError codes. */
 const DENIED = 1
 

@@ -518,6 +518,15 @@ the compass button or on Go/Start. To check in the store app:
 - Android's WebView gives `deviceorientationabsolute` without asking.
 - Nothing is sent anywhere: heading, routes and alerts stay on the phone.
 
+### Location
+
+The page takes positions from the web Geolocation API (no plugin). It asks
+only after a tap that needs one (Locate, Nearest or "Where am I?" in My
+Maps, recording a track, starting navigation, a GPS mark, GPS averaging, the
+GPS panel), or by itself where the Permissions API already answers
+`granted` for geolocation. Two things carry on from the last visit and so
+ask as the page opens: navigation that was under way, and armed geofences.
+
 ## 7. What must never change on your side
 
 1. `/capacitor.js` stays at the root, as @capacitor/core's `dist/capacitor.js`
