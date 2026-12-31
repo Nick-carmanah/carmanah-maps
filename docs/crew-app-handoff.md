@@ -426,10 +426,40 @@ Capacitor package in its main bundle.
 | @capacitor/filesystem | Sharing: `writeFile`, `appendFile`, `rmdir` in `Cache`. Personal files: `writeFile`, `appendFile`, `readFile` with `offset`/`length`, `stat`, `deleteFile`, `rmdir`, `rename`, `getUri`, `readdir` in `LibraryNoCloud` under `maps/<ownerId>/` ([owner-data.md](owner-data.md#native-file-store)). Offline map packs: the same calls under `maps/_packs/` ([fire-packs.md](fire-packs.md#5-in-the-app)). Received files (§11): `deleteFile` with the copy's full `file://` address and no directory | **≥ 8.1.0**, for `readFile` by offset. Tested with 8.1.5. |
 | @capacitor/share | `share({ title, files: [uri] })` | Tested with 8.0.3 |
 | @capacitor/app | `addListener('appUrlOpen')`, for files opened in the app while the maps page is showing (§11), and only once the hand-off says `receivesFiles: true`. Until then the page doesn't touch the plugin, so the crew pages keep every link. Not needed for anything else. | 8.x. Not run yet. |
+| `CarmanahKeepAwake` (yours; optional) | `keepAwake()`, `allowSleep()`, to hold the screen on (below) | Not run yet. |
 
-Send by QR needs no plugin, but it does need the camera permission, and the
-app should keep the screen awake itself: see "In the crew app" in
+Send by QR needs no plugin, but it does need the camera permission. Its
+screen is held on through `CarmanahKeepAwake` where the app has it, else
+through the web's lock: see "In the crew app" in
 [offline-sharing.md](offline-sharing.md#in-the-crew-app).
+
+**`CarmanahKeepAwake`: holding the screen on (optional).** The terms:
+
+- A Capacitor plugin registered as `CarmanahKeepAwake`, with two calls:
+  `keepAwake()` and `allowSleep()`. No arguments. Each answers once done.
+  Calling either twice in a row is harmless.
+- Its presence is the signal. Nothing about it travels in the hand-off
+  (`carmanah.mapsContext.v1`).
+- The app lets the screen sleep again by itself whenever the map page is
+  left and at each start, so a missed `allowSleep()` cannot leave the screen
+  on elsewhere.
+- It does nothing beyond the screen: recording in the background or with
+  the screen off is not part of it.
+
+What the page does with it (`src/lib/keep-awake.ts`): four things hold the
+screen on, Send and receive by QR, navigation's "Screen on", track
+recording and GPS averaging, and several can at once. The page calls
+`keepAwake()` when the first starts and `allowSleep()` when the last ends,
+and `keepAwake()` again whenever the page comes back into view while one
+still holds. It sends each call once the one before has answered or run
+out of time. A call that hasn't answered within 5 seconds of being asked
+counts as refused. If `keepAwake()` refuses, the page holds the screen with
+the web's Screen Wake Lock instead, quietly. An answer that comes after its
+time ran out is put right: a late `keepAwake()` with nothing holding any
+more is followed by `allowSleep()`, and a late `allowSleep()` while
+something holds is followed by `keepAwake()`. A plugin without both calls
+isn't used, nor one whose lookup fails. With no plugin, the page uses the
+web's lock, as before.
 
 All plugin lookups go through `src/lib/storage/capacitor.ts`. It tries a
 plugin already in `Capacitor.Plugins`, then `registerPlugin`, then the native
@@ -593,7 +623,8 @@ the compass button or on Go/Start. To check in the store app:
   background need background location plus `@capacitor/haptics` and
   `@capacitor/local-notifications`: Phase D specs, not needed now.
   "Keep the screen on while navigating" (Settings → Navigation, off by
-  default) uses the Wake Lock API where the WebView has it.
+  default) uses your `CarmanahKeepAwake` plugin where the app has it (§6),
+  else the Wake Lock API where the WebView has it.
 
 ## 9. One line for `/privacy`
 
