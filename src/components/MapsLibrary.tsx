@@ -6,6 +6,7 @@ import { UNSORTED, type LibraryMap } from '../lib/library/types'
 import { mapDistances, roughDistance, sortByDistance, type MapDistance } from '../lib/library/nearby'
 import { readMapsSort, saveMapsSort, type MapChoice, type MapsSort } from '../lib/library/viewer'
 import { lastFix, subscribeFix } from '../lib/position'
+import { locationAllowed } from '../lib/location-help'
 import { formatDistance } from '../lib/units'
 import { myDataSummary } from '../lib/layers'
 import { useUnitSettings } from '../hooks/useUnitSettings'
@@ -129,8 +130,15 @@ export default function MyMaps({
   const [importOpen, setImportOpen] = useState(false)
   const [sort, setSortState] = useState<MapsSort>(() => readMapsSort(ownerId))
   const thumbs = useThumbnailUrls(maps)
-  const gps = useNearbyPosition(sort === 'nearest')
+  const gps = useNearbyPosition()
   useUnitSettings() // distances follow the units setting
+  // "Nearest" kept from an earlier visit asks for nothing: where location
+  // isn't allowed already, the list is by fire until a position is known or
+  // a tap asks for one. (Nearest stays while that is being found out, so a
+  // phone that allows it doesn't flick from one to the other; at most
+  // PERMISSION_ANSWER_LIMIT_MS, as a phone that doesn't answer is taken as
+  // "can't tell".)
+  const shown: MapsSort = sort === 'nearest' && !gps.position && !gps.on && gps.checked ? 'folders' : sort
 
   const distances = useMemo(() => mapDistances(maps, gps.position), [maps, gps.position])
 
@@ -162,8 +170,8 @@ export default function MyMaps({
   }, [visible, currentFolder])
 
   const nearest = useMemo(
-    () => (sort === 'nearest' ? sortByDistance(visible, distances) : []),
-    [sort, visible, distances],
+    () => (shown === 'nearest' ? sortByDistance(visible, distances) : []),
+    [shown, visible, distances],
   )
 
   const folderNames = useMemo(() => {
@@ -260,10 +268,10 @@ export default function MyMaps({
         {maps.length > 0 && (
           <div className="my-maps-tools">
             <div className="seg" role="group" aria-label="Sort maps">
-              <button className={sort === 'folders' ? 'selected' : ''} onClick={() => setSort('folders')}>
+              <button className={shown === 'folders' ? 'selected' : ''} onClick={() => setSort('folders')}>
                 By fire
               </button>
-              <button className={sort === 'nearest' ? 'selected' : ''} onClick={() => setSort('nearest')}>
+              <button className={shown === 'nearest' ? 'selected' : ''} onClick={() => setSort('nearest')}>
                 Nearest
               </button>
             </div>
@@ -275,7 +283,7 @@ export default function MyMaps({
             {gps.position && <span className="my-maps-gps">📍 GPS on</span>}
           </div>
         )}
-        {gps.error && sort === 'nearest' && !gps.position && <div className="maps-note">{gps.error}</div>}
+        {gps.error && shown === 'nearest' && !gps.position && <div className="maps-note">{gps.error}</div>}
 
         {maps.length > 6 && (
           <div className="maps-filter">
@@ -296,7 +304,7 @@ export default function MyMaps({
           </div>
         )}
 
-        {sort === 'nearest'
+        {shown === 'nearest'
           ? nearest.map((m) => row(m, true))
           : folders.map(([folder, list]) => (
               <section key={folder || '\u0000'} className="maps-folder">
@@ -465,34 +473,33 @@ function ImportMenu({
 }
 
 /**
- * The GPS position for "you are here" and distances. It starts by itself when
- * the phone already allows location (or inside the crew app, which asks at
- * install); otherwise only when asked, so opening the website doesn't pop a
- * permission prompt before anyone has done anything.
+ * The GPS position for "you are here" and distances. It starts by itself only
+ * when the phone already allows location, found out without asking
+ * (locationAllowed); otherwise on a tap of Nearest or "Where am I?". So the
+ * list never causes a location prompt before anyone has tapped, on the
+ * website or in the crew app, whatever was chosen in an earlier visit. A
+ * position this visit already has (lastFix) is used meanwhile.
  */
-function useNearbyPosition(wanted: boolean) {
+function useNearbyPosition() {
   const [on, setOn] = useState(false)
   const [position, setPosition] = useState<Position | null>(() => {
     const fix = lastFix()
     return fix ? [fix.lng, fix.lat] : null
   })
   const [error, setError] = useState<string | null>(null)
+  /** Whether location is allowed already has been found out (yes or no). */
+  const [checked, setChecked] = useState(false)
 
   useEffect(() => {
-    if (EMBEDDED || wanted) {
-      setOn(true)
-      return
-    }
     let live = true
-    navigator.permissions
-      ?.query({ name: 'geolocation' as PermissionName })
-      .then((status) => live && status.state === 'granted' && setOn(true))
-      .catch(() => {})
+    void locationAllowed().then((allowed) => {
+      if (!live) return
+      setChecked(true)
+      if (allowed) setOn(true)
+    })
     return () => {
       live = false
     }
-    // Only the first time: a later "Nearest" calls locate().
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
@@ -509,6 +516,9 @@ function useNearbyPosition(wanted: boolean) {
   return {
     position,
     error,
+    /** Listening to the GPS: allowed already, or asked for by a tap. */
+    on,
+    checked,
     locating: on && !position && !error,
     locate: useCallback(() => setOn(true), []),
   }
