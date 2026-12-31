@@ -34,7 +34,7 @@ import { REFERENCE_PIN_LAYERS } from '../map/reference-layers'
 import { useBackLayer } from './useBackLayer'
 import { useNavigation } from './useNavigation'
 import type { ToolEntry } from './useGpsTools'
-import { crosshairGround } from '../map/ground-under-crosshair'
+import { crosshairGround, TOO_CLOSE_READOUT, TOO_CLOSE_SAID } from '../map/ground-under-crosshair'
 
 export interface NavToolsDeps {
   map: MlMap | null
@@ -444,12 +444,14 @@ export function useNavTools(deps: NavToolsDeps) {
           features={features}
           hiddenLayerIds={hiddenLayerIds}
           crosshair={crosshair()}
+          crosshairWhy={map && !crosshair() ? TOO_CLOSE_READOUT : undefined}
           from={fromForLists}
           navigating={session != null}
           draftCount={draft.length}
           onGoCrosshair={() => {
             const c = crosshair()
             if (c) start([{ id: newId(), name: 'Crosshair point', position: c }])
+            else depsRef.current.notify(TOO_CLOSE_SAID, true)
           }}
           onGoCoordinates={() => {
             setOpen(null)
@@ -477,6 +479,7 @@ export function useNavTools(deps: NavToolsDeps) {
           onAddCrosshair={() => {
             const c = crosshair()
             if (c) addToDraft({ position: c })
+            else depsRef.current.notify(TOO_CLOSE_SAID, true)
           }}
           onAddMyPosition={(p) => addToDraft({ name: 'My position', position: p })}
           onAddFeature={(f) => addToDraft({ name: f.name || 'Placemark', position: navTargetPosition(f), featureId: f.id })}
@@ -502,6 +505,7 @@ export function useNavTools(deps: NavToolsDeps) {
           hiddenLayerIds={hiddenLayerIds}
           initialOrigin={projectOrigin}
           canAddToRoute
+          onNotify={(m) => depsRef.current.notify(m, true)}
           onPreview={setPreview}
           onSave={savePoint}
           onGo={(p) => start([{ id: newId(), name: 'Projected point', position: p.position }])}

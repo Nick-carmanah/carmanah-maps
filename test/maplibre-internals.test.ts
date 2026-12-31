@@ -197,4 +197,36 @@ describe('the installed MapLibre', () => {
     expect(types).toMatch(/getCameraAltitude\(\): number;/)
     expect(classBody('Terrain')).toMatch(/this\.getElevation\(tile\.tileID, x, y, coordsSize\)/)
   })
+
+  it('in 3D it draws nothing nearer the camera than a fiftieth of the screen’s height, stands a camera that would be inside the ground on the ground at its own place, and sets the middle’s height before drawing each frame (what crosshairSight and the height set as a move ends follow)', () => {
+    // The near plane, in the transform as nearZ (crosshairSight reads it; NEAR_PART if not), with the camera's distance.
+    expect(classBody('MercatorTransform')).toContain('this._helper._nearZ = this._helper._height / 50;')
+    expect(types).toMatch(/get nearZ\(\): number;/)
+    expect(types).toMatch(/get cameraToCenterDistance\(\): number;/)
+    // A camera under the ground at its own place is lifted only to the ground there, by tilting less (why `tooClose`).
+    const camera = classBody('Camera')
+    expect(camera).toMatch(/_elevateCameraIfInsideTerrain\(tr\) \{[\s\S]{0,400}?const minAltitude = this\.terrain \? this\.terrain\.getElevationForLngLatZoom\(cameraLngLat, tr\.zoom\) : 0;\s*if \(cameraAltitude < minAltitude\) \{\s*const newCamera = this\.calculateCameraOptionsFromTo\(cameraLngLat, minAltitude, tr\.center, tr\.elevation\);/)
+    expect(camera).toMatch(/modifiers\.push\(tr => this\._elevateCameraIfInsideTerrain\(tr\)\);/)
+    // A frame: its moves' steps first (moveend among them), then the middle's height from the terrain, then the drawing,
+    // then `render`; heightNow sets the same two, the same way, as a move ends.
+    const map = classBody('Map')
+    const render = map.slice(map.indexOf('_render(paintStartTimeStamp) {'))
+    const steps = [
+      'this._renderTaskQueue.run(paintStartTimeStamp);',
+      'this.transform.setMinElevationForCurrentTile(this.terrain.getMinTileElevationForLngLatZoom(this.transform.center, this.transform.tileZoom));',
+      'if (!this._elevationFreeze && this._centerClampedToGround) {\n                this.transform.setElevation(this.terrain.getElevationForLngLatZoom(this.transform.center, this.transform.tileZoom));',
+      'this.painter.render(this.style, {',
+      "this.fire(new symbol_layout.Event('render'));",
+    ]
+    const at = steps.map((step) => render.indexOf(step))
+    expect(at.every((i) => i >= 0), JSON.stringify(at)).toBe(true)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
+    expect(types).toMatch(/getCenterClampedToGround\(\): boolean;/)
+    // MapLibre's pick of a pixel in 3D: drawn again first when its depth is marked dirty (crosshairSight marks it).
+    expect(classBody('Painter')).toContain('this.terrainFacilitator = { depthDirty: true, coordsDirty: false, matrix: symbol_layout.identity(new Float64Array(16)), renderTime: 0 };')
+    expect(classBody('Painter')).toMatch(/maybeDrawDepth\(requireExact\) \{[\s\S]{0,500}?let doUpdate = this\.terrainFacilitator\.depthDirty;/)
+    expect(classBody('Terrain')).toMatch(/pointCoordinate\(p\) \{[\s\S]{0,200}?this\.painter\.maybeDrawDepth\(true\);\s*this\.painter\.maybeDrawCoords\(\);/)
+    expect(classBody('Terrain')).toMatch(/const tile = tileID && this\.tileManager\.getTileByID\(tileID\);\s*if \(!tile\) \{\s*return null;/)
+    expect(types).toMatch(/pointCoordinate\(p: Point\): MercatorCoordinate;/)
+  })
 })
