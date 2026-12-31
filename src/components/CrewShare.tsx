@@ -794,7 +794,13 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
               <div className="layer-row" key={share.id}>
                 <span className="name">
                   {name}
-                  <div className="meta">{share.refused ? `Refused by the crew app: ${share.refused}` : myShareWord(share.state, share.busy)}</div>
+                  <div className="meta">
+                    {share.refused
+                      ? `Refused by the crew app: ${share.refused}`
+                      : share.stopRefused
+                        ? `Not taken off: the crew app refused it. ${share.stopRefused}`
+                        : myShareWord(share.state, share.busy)}
+                  </div>
                   {where && <div className="meta">{where}</div>}
                   <div className="meta crew-stop-said" role="status">
                     {result && result.state === share.state ? result.text : ''}

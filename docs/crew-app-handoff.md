@@ -1933,9 +1933,14 @@ none of them:
   from the phone changes nothing, nor one asked before it left, nor one for
   another deployment; held again, what left before says nothing), then its
   notes let go; a take-off refused when carried out, its words on the sheet
-  until a Stop of the mark is confirmed, cleared with `remove(id)` (kept,
-  and its share's notes on their way off, when that gets no answer), its
-  notes then not confirmed off, and Stop again taking it off; a share of a type that doesn't
+  until a Stop of the mark is answered, cleared with `remove(id)` (its
+  share's notes on their way off while that gets no answer), its notes then
+  not confirmed off, and Stop again taking it off; the clearing reaching
+  the crew app with its answer lost: no `remove(id)` asked again, in that
+  session or the next, nor on a read from before it, the notes not
+  confirmed off and the mark with the crew (a tree and a hotspot); every
+  `remove(id)` checked as made: on a tap, or for an entry the page's own
+  read shows refused; a share of a type that doesn't
   stay answered only `gone` said not shared any more, never stopped by
   this Stop, on its sheet, its row, the kind's Stop and deleting the pin;
   a take-off on its way (or an earlier Stop with no answer), or a row
@@ -2510,8 +2515,11 @@ page.
    naming only versions refused too), `gone` if it named a stored version,
    which stays as it was. Nothing stored is taken off, no held version is
    cancelled and no take-off is asked; the same for a danger tree and for a
-   type that doesn't stay. The page clears a refused version with
-   `remove(id)` only once `waiting()` has shown that id as refused. A
+   type that doesn't stay. The page asks `remove(id)` only on a tap that
+   asks a Stop, or to clear an entry that its own current `waiting()` read
+   shows as refused under that id, a read asked after any clearing of it
+   the page asked before; never from a note it saved. A whole read that no
+   longer holds the entry means it was cleared, and nothing is asked. A
    refused entry never cleared does no harm: it isn't sent again, holds
    nothing back and never counts in `appWaiting`.
    **What the page does with a Stop.** It asks first the newest version of
@@ -2528,9 +2536,11 @@ page.
    it shows in no "Stopped sharing" row), and asks the crew's list again.
    A share whose take-off was on its way before the Stop (refused when
    carried out, or carried out, and not yet read as such), or whose
-   earlier Stop got no answer, that gets only `gone`: the page says this
-   Stop took nothing off, keeps the share's notes as not confirmed off
-   (with Stop again), and asks the list again; so too a row with no note
+   earlier Stop got no answer, that gets only `gone` (a danger tree's too):
+   the page says this Stop took nothing off, keeps the share's notes as not
+   confirmed off (with Stop again), and asks the list again; a whole list
+   from the server for its deployment without them then lets them go,
+   `gone` having said nothing of it is held; so too a row with no note
    asked again after a first Stop that got no answer (its note, made only
    for the call, goes). A share's
    versions are named under "Stopped sharing" only when its Stop ended on
@@ -2553,11 +2563,14 @@ page.
    the phone changes nothing. It never says taken off for a Stop that went
    later: the crew's list is the only word on what the crew has. A
    take-off refused when it was carried out: the page says the crew app's
-   words on the pin's sheet and clears the entry with `remove(id)`; the
-   share's notes then stay, as not confirmed off (with Stop again), so that
-   Stop again, a kind's Stop and deleting the pin ask the version with the
-   crew, across a reopen too. The words end once a Stop of the mark is
-   confirmed, or a list from the server proves its notes gone.
+   words on the pin's sheet and row, as its own `waiting()` read gives them
+   (nothing of the refusal is saved on the note), and clears the entry with
+   `remove(id)`. Until then the share's notes stay on their way off; once
+   it is cleared (or a whole read no longer holds it), they stay as not
+   confirmed off (with Stop again), so that Stop again, a kind's Stop and
+   deleting the pin ask the version with the crew, across a reopen too.
+   The words end once a Stop of the mark is answered, or a list from the
+   server proves its notes gone; they aren't kept across a reopen.
 
    **Stopping or deleting a pin never takes off a danger tree the crew has
    unless the person asked for the tree itself.** This holds for every note
