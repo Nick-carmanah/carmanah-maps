@@ -251,6 +251,28 @@ describe('with the app’s plugin: one source of positions', () => {
     })
   }
 
+  it('one "no fix in time" sent to every watch the plugin has (iOS ends them all): both page watches come back, with exactly two plugin watches', async () => {
+    const made = makePlugin('granted')
+    const { position } = await pageWith(made)
+    const shared: unknown[] = []
+    const locate: unknown[] = []
+    // The page's shared watch (30 s) and Locate's own (20 s).
+    position.subscribeFix((f) => shared.push(f), () => {})
+    navigator.geolocation.watchPosition((p) => locate.push(p), () => {}, { enableHighAccuracy: true, timeout: 20_000 })
+    await flush()
+    expect(made.watches.size).toBe(2)
+    // Locate's timeout: the plugin tells every watch, then ends them all.
+    made.fail(TIMEOUT())
+    made.watches.clear()
+    await wait(2000)
+    await flush()
+    expect(made.plugin.watchPosition).toHaveBeenCalledTimes(4)
+    expect(made.watches.size).toBe(2)
+    made.fix(0)
+    expect([shared.length, locate.length]).toEqual([1, 1])
+    expect(webCalls()).toBe(0)
+  })
+
   it('a cleared plugin watch that still calls back is not heard: one fix each time, from the new watch', async () => {
     const made = makePlugin('granted')
     // Its clear never takes: the old watch goes on calling back.
