@@ -1,5 +1,6 @@
 import type maplibregl from 'maplibre-gl'
 import libertyStyle from './openfreemap-liberty.json'
+import spriteIndex from '../../public/basemap/sprites/ofm.json'
 import { initialSatelliteKind, satelliteSource } from './satellite-source'
 
 // Basemap: OpenFreeMap's "Liberty" style over OpenFreeMap vector tiles —
@@ -72,14 +73,35 @@ for (const prefix of ['road', 'bridge', 'tunnel']) {
   }
 }
 
+/** The icons in the sprite that ships with the app (public/basemap/sprites/). */
+export const SPRITE_NAMES: readonly string[] = Object.keys(spriteIndex)
+
+/**
+ * An icon worked out from the tiles' data, asked for only if the sprite has
+ * it. Liberty names a place's icon after its class in the tiles, and the
+ * sprite has none for many classes (office, atm, gate, bicycle_parking…):
+ * MapLibre then drew the label alone and said "Image … could not be loaded"
+ * for each. Now those ask for no icon (""), which draws the same. Icons that
+ * step with the zoom are left as they are: their names are fixed, and
+ * test/basemap-sprite.test.ts checks each is in the sprite.
+ */
+export function iconInSprite(image: unknown): unknown {
+  if (!Array.isArray(image) || JSON.stringify(image).includes('["zoom"]')) return image
+  return ['let', 'icon', image, ['match', ['var', 'icon'], [...SPRITE_NAMES], ['var', 'icon'], '']]
+}
+
 // Our own hillshade replaces Liberty's low-zoom Natural Earth relief.
 const BASE_LAYERS = (libertyStyle.layers as unknown as maplibregl.LayerSpecification[])
   .filter((layer) => layer.id !== 'natural_earth')
   .map((layer) => {
     const paint = PAINT_OVERRIDES[layer.id]
-    return paint
-      ? ({ ...layer, paint: { ...layer.paint, ...paint } } as maplibregl.LayerSpecification)
-      : layer
+    const icon = (layer.layout as { 'icon-image'?: unknown } | undefined)?.['icon-image']
+    const guarded = iconInSprite(icon)
+    return {
+      ...layer,
+      ...(paint ? { paint: { ...layer.paint, ...paint } } : {}),
+      ...(guarded !== icon ? { layout: { ...layer.layout, 'icon-image': guarded } } : {}),
+    } as maplibregl.LayerSpecification
   })
 
 /** Basemap layer ids — hidden while satellite imagery is showing. */

@@ -1430,7 +1430,11 @@ screen are credited (live fires only while they are on).
   (disclaimer)", linked to FIRMS and NASA's LANCE disclaimer; or, if the
   file comes from NRCan, CWFIS's citation and the Open Government Licence –
   Canada ([heat-detections.md](heat-detections.md#the-credit)).
-- Satellite: "Powered by Esri" and its sources.
+- Satellite: "Powered by Esri" and its sources; or, where the app has our
+  own imagery of BC, "Contains modified Copernicus Sentinel data" and its
+  year, from the file.
+
+Each of these is in the notices too (§13), with its links.
 
 Measured on the smallest phones the page runs on (320 px wide), with
 satellite and live fires on, the opening credits stay below the crosshair:
