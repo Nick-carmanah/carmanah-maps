@@ -131,9 +131,11 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
         say(appWords ?? 'The crew app didn’t answer, so stopping isn’t confirmed: the crew may still have it. Stop again.', true)
       }
       else if (all.waiting) say(`Stopping: the crew app does it when it has signal.${tree}`, false)
-      // Another share of this pin still shared (a first one not confirmed, the tree beside it), or only `gone` (a danger tree
-      // of this mark may be live in its place, from another phone): only this share is said stopped.
-      else if (!stays && (all.gone || session.sharedBeside(feature.id, id))) say('Stopped sharing.', false)
+      // Only `gone`: it was off already, or a newer version (a danger tree, from another phone) is live in its place; never
+      // said taken off by this Stop (§16.9 item 6). The list is read again.
+      else if (!stays && all.gone) say('It isn’t shared any more.', false)
+      // Another share of this pin still shared (a first one not confirmed, the tree beside it): only this one is said stopped.
+      else if (!stays && session.sharedBeside(feature.id, id)) say('Stopped sharing.', false)
       else say(stays ? 'Taken off for the crew. It stays on your map.' : 'Stopped sharing. The crew no longer gets this mark.', false)
       return
     }
@@ -197,6 +199,11 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
         {view.refused && !view.replaceGone && (
           <div className="crew-note" role="status">
             Not shared: the crew app refused it. {view.refused}
+          </div>
+        )}
+        {view.stopRefused && (
+          <div className="crew-note" role="status">
+            Not taken off: the crew app refused it. {view.stopRefused} What the crew has shows in Layers → Crew → Shared by you.
           </div>
         )}
         {view.replaceGone && view.refused && (
@@ -613,7 +620,9 @@ export function CrewLayerSection({ session, onOpenTrack, trackName }: LayerProps
         ? 'Stopping is not confirmed: the crew app didn’t answer.'
         : out.message
       : out.removed
-        ? 'Stopped.'
+        ? out.gone
+          ? 'It isn’t shared any more.'
+          : 'Stopped.'
         : 'Stopping: the crew app does it when it has signal.'
     const now = session.mine().find((m) => m.id === id)
     setStopSaid((prev) => ({ ...prev, [id]: { text, state: now?.state ?? 'gone' } }))

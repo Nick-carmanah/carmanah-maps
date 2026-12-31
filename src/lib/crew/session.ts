@@ -240,6 +240,8 @@ export interface CrewSnapshot {
   keptUnsaved: boolean
   /** Shares the crew app refused (at once, in a batch, or after it took them): by feature id, its words (said on the thing's sheet). */
   autoRefused: ReadonlyMap<string, string>
+  /** A take-off the crew app refused when it was carried out, in its words, by pin (§16.9 item 6): said on its sheet. */
+  stopRefused: ReadonlyMap<string, string>
   /** Changes of a tree's condition this person made that the crew app hasn't stored yet (condition.ts). */
   changes: ChangeNote[]
   /** Change notes with a call on their way. */
@@ -268,6 +270,8 @@ export type ShareView =
       replaceGone?: boolean
       /** Its kind is kept shared, but it came in from outside this phone's Mark and drawing tools (arrived.ts): it goes only when shared here. */
       imported?: true
+      /** Its take-off was refused by the crew app when it was carried out, in its words (§16.9 item 6). */
+      stopRefused?: string
     }
   /** The phone couldn't read this person's share notes: not known, and Share isn't offered. */
   | { kind: 'unknown' }
@@ -430,7 +434,7 @@ export interface KindOutcome {
 export type ChangeOutcome = { ok: true; stored: boolean } | { ok: false; message: string; code?: string }
 
 export type ShareOutcome = { ok: true; state: 'waiting' | 'sent' | 'sending' } | { ok: false; message: string; code?: string }
-export type StopOutcome = { ok: true; removed: boolean } | { ok: false; message: string; code?: string }
+export type StopOutcome = { ok: true; removed: boolean; gone?: boolean } | { ok: false; message: string; code?: string }
 /** Inside: `gone` when confirmed because the crew app had nothing under that id here, not because it removed something. */
 type StopOne = { ok: true; removed: boolean; gone?: boolean } | { ok: false; message: string; code?: string }
 
@@ -615,6 +619,10 @@ export class CrewSession {
   private readonly recEpoch = new Map<string, number>()
   /** The epoch when the list in hand was asked for. */
   private listEpoch = -1
+  /** A mark note whose take-off left waiting() (§16.9 item 6): the epoch a list from the server must be asked at or after. */
+  private readonly wentAt = new Map<string, number>()
+  /** Notes whose take-off waiting() shows refused: cleared as a refused take-off, not as a refused share (clearOne). */
+  private readonly removalRefused = new Set<string>()
   /** Earlier versions already asked to come off, this page. */
   private readonly replacing = new Set<string>()
   /** Shares whose share() is on its way. */
@@ -691,6 +699,7 @@ export class CrewSession {
       keptHeld: null,
       keptUnsaved: false,
       autoRefused: new Map(),
+      stopRefused: new Map(),
       changes: [],
       changing: new Set(),
       ownSafe: [],
@@ -1871,7 +1880,8 @@ export class CrewSession {
     // the other versions' notes stay on their way off with it.
     const heldRemove = new Set<string>()
     for (const e of waiting?.entries ?? []) {
-      if (e.action !== 'remove') continue
+      // A take-off refused when it was carried out is held no more (§16.9 item 6): it stands for nothing but its own words.
+      if (e.action !== 'remove' || e.refused) continue
       const asked = this.snap.records.find((r) => r.id === e.id)
       if (!asked || !recordIsMark(asked)) continue
       const pin = this.snap.records.filter((r) => r.featureId === asked.featureId && recordIsMark(r))
@@ -1880,12 +1890,15 @@ export class CrewSession {
     const changed: ShareRecord[] = []
     const dropped: string[] = []
     const next: ShareRecord[] = []
+    let askList = false
     for (const rec of this.snap.records) {
       if (this.snap.busy.has(rec.id)) {
         next.push(rec)
         continue
       }
       const queued = waiting?.entries.find((e) => e.id === rec.id)
+      // A mark's take-off refused when it was carried out: said on its sheet, and cleared with remove(id) (clearOne).
+      if (queued?.refused && queued.action === 'remove' && recordIsMark(rec)) this.removalRefused.add(rec.id)
       // Refused after the app took it: said, and cleared with remove(id) (the app keeps it until then).
       if (queued?.refused && !rec.refused) {
         const refusedRec: ShareRecord = { ...rec, refused: { code: queued.refused.code, message: queued.refused.message } }
@@ -1904,6 +1917,8 @@ export class CrewSession {
       let next_: ShareRecord = rec
       let drop = false
       if (queued) {
+        // Held again (a new Stop): what left before says nothing of this one.
+        this.wentAt.delete(rec.id)
         if (queued.action === 'share' && (rec.state === 'sending' || rec.state === 'waiting')) next_ = { ...rec, state: 'waiting' }
         if (queued.action === 'remove' && (rec.state === 'stopping' || rec.state === 'removing')) next_ = { ...rec, state: 'removing' }
       } else if (rec.state === 'sending' || rec.state === 'waiting') {
@@ -1916,6 +1931,19 @@ export class CrewSession {
         else if (rec.state === 'waiting' && notQueued) next_ = { ...rec, state: 'sending' }
       } else if (rec.state === 'removing' || rec.state === 'stopping') {
         if (this.provenGone(rec)) drop = true
+        else if (rec.state === 'removing' && recordIsMark(rec) && (notQueued || (this.wentAt.has(rec.id) && !queued && !heldRemove.has(rec.id)))) {
+          // A mark's take-off held under this share left waiting(): carried out (answered removed or gone), or refused. The
+          // crew's list is the only word on what the crew has (§16.9 item 6): nothing new is said until a list from the
+          // server asked after that comes; then the note goes, said as nothing, and the list's rows show what the crew holds
+          // (nothing, or a newer version's own row). Never "taken off" for a Stop that went later.
+          const went = this.wentAt.get(rec.id)
+          const list = this.snap.list
+          if (went === undefined) {
+            this.epoch++
+            this.wentAt.set(rec.id, this.epoch)
+            askList = true
+          } else if (list?.fromServer && this.listEpoch >= went && (!rec.crewKey || list.crewKey === rec.crewKey)) drop = true
+        }
         // The app doesn't hold the removal any more: stopping isn't confirmed until a list proves it.
         else if (rec.state === 'removing' && notQueued) next_ = { ...rec, state: 'stopping' }
       }
@@ -1928,6 +1956,8 @@ export class CrewSession {
       if (next_ !== rec) changed.push(next_)
       next.push(next_)
     }
+    if (askList && this.wantsList()) this.listSooner()
+    for (const id of dropped) this.wentAt.delete(id)
     if (changed.length || dropped.length) {
       if (dropped.length) {
         this.epoch++
@@ -2235,6 +2265,7 @@ export class CrewSession {
   }
 
   private async clearOne(rec: ShareRecord): Promise<void> {
+    if (this.removalRefused.has(rec.id)) return this.clearRefusedTakeOff(rec)
     const nothingToReplace = rec.refused!.code === 'nothing-to-replace'
     if (rec.featureId) {
       const refused = new Map(this.snap.autoRefused)
@@ -2257,6 +2288,30 @@ export class CrewSession {
       if (crewProblem(err) === 'gone') await this.dropRefused(rec.id)
     } finally {
       this.setBusy(rec.id, false)
+    }
+  }
+
+  /**
+   * A mark's take-off refused when it was carried out (§16.9 item 6): its words are said on the pin's sheet, and its entry is
+   * cleared with remove(id), which asks nothing (answering gone). Its note goes; the share's other notes on their way off go
+   * once a list from the server asked after comes (reconcile), and a new Stop is asked through the row that list shows.
+   */
+  private async clearRefusedTakeOff(rec: ShareRecord): Promise<void> {
+    if (rec.featureId) {
+      const said = new Map(this.snap.stopRefused)
+      said.set(rec.featureId, rec.refused!.message)
+      this.set({ stopRefused: said })
+    }
+    this.setBusy(rec.id, true)
+    try {
+      const answer = await this.bridge.remove(rec.id)
+      if (answer.state === 'removed') await this.dropRecord(rec.id)
+    } catch (err) {
+      if (crewProblem(err) === 'gone') await this.dropRecord(rec.id)
+    } finally {
+      this.removalRefused.delete(rec.id)
+      this.setBusy(rec.id, false)
+      if (this.wantsList()) this.listSooner()
     }
   }
 
@@ -2347,6 +2402,7 @@ export class CrewSession {
    * (stopShare); false for a note of something never shared (a first try refused or not sent) or made only for a call.
    */
   private async dropRecord(id: string, letGo = true): Promise<void> {
+    this.wentAt.delete(id)
     this.epoch++
     if (letGo) this.letGoAt.set(id, this.epoch)
     this.set({ records: this.snap.records.filter((r) => r.id !== id), waiting: null })
@@ -2419,6 +2475,8 @@ export class CrewSession {
     const kind = kindOf(feature)
     const kept = item === 'mark' && kind && this.isKept(kind) ? this.snap.kept?.kept[kind] : undefined
     if (!rec) {
+      const stopRefused = item === 'mark' ? this.snap.stopRefused.get(feature.id) : undefined
+      if (stopRefused) return { kind: 'none', ...its, stopRefused }
       const problem = this.problemOf(feature)
       if (problem) return { kind: 'none', ...its, problem }
       const refused = this.snap.autoRefused.get(feature.id) ?? all.find((r) => r.refused)?.refused?.message
@@ -2675,6 +2733,11 @@ export class CrewSession {
         this.refusedCode.delete(feature.id)
         this.set({ autoRefused: refused })
       }
+      if (this.snap.stopRefused.has(feature.id)) {
+        const said = new Map(this.snap.stopRefused)
+        said.delete(feature.id)
+        this.set({ stopRefused: said })
+      }
       // Stored: the wait after passing refusals starts again from the shortest.
       if (answer.state === 'sent') this.passingTries = 0
       return { ok: true, state: answer.state }
@@ -2768,6 +2831,8 @@ export class CrewSession {
       return { ok: true, removed: true, gone: true }
     }
     if (opts.byPerson && found && recordIsMark(found) && found.featureId) await this.except(found.featureId)
+    // A new Stop: a take-off of it that left waiting() before says nothing of this one.
+    this.wentAt.delete(id)
     this.stoppingNow.add(id)
     this.setBusy(id, true)
     const rec = this.snap.records.find((r) => r.id === id)
@@ -3013,6 +3078,9 @@ export class CrewSession {
         // newer version of the tree may be live, stored from another phone). Never said taken off: the list is read again,
         // and the tree's row shows what the crew has.
         failed ??= { ok: false, code: 'tree-gone', message: TREE_GONE }
+        // Never said stopped, here or on its row: what the crew has is the list's word.
+        const asked = new Set(share.map((r) => r.id))
+        this.set({ stopped: this.snap.stopped.filter((s) => !asked.has(s.id)) })
         if (this.wantsList()) this.listSooner()
       } else if (onlyGone && removed) {
         // Of a type that doesn't stay, only `gone`: off. A danger tree of the mark may be live in its place (stored from
@@ -3041,7 +3109,7 @@ export class CrewSession {
       // What its row showed: the crew's tree for a tree's note, else the pin's share (stopMark, `forId`).
       const out = await this.stopMark(rec.featureId, { byPerson: true, forId: rec.id })
       if (!out.ok) return { ok: false, message: out.message ?? 'Stopping isn’t confirmed: the crew may still have it.', ...(out.code ? { code: out.code } : {}) }
-      return { ok: true, removed: !out.waiting }
+      return { ok: true, removed: !out.waiting, ...(out.gone && !out.waiting ? { gone: true } : {}) }
     }
     return this.stopSharing(id, { byPerson: true })
   }

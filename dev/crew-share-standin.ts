@@ -535,6 +535,8 @@ export interface Standin {
   addCrewMark(label?: string, type?: string): string
   /** What waits in the app is refused by its server: each share stays in waiting() with the refusal until remove(id). */
   refuseWaiting(code?: string, message?: string): void
+  /** Each held take-off of a mark is refused when it is carried out: it stays in waiting() with the refusal until remove(id). */
+  refuseWaitingRemoves(code?: string, message?: string): void
   /** A crew-mate changes a tree's condition, stored at once. */
   crewMateMarks(id: string, state: 'danger' | 'safe', label?: string): void
   /** A crew-mate moves one of their marks: a new version (a new id, stored now, naming the old in `replaces`) takes the old one's place. */
@@ -992,6 +994,13 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
           // Never sent: no part of the mark from then on (a later remove of it is gone; a version naming it, nothing to replace).
           state.chains = Object.fromEntries(Object.entries(state.chains).filter(([k]) => !ids.includes(k)))
         }
+        // A held take-off refused when it was carried out (§16.9 item 6): its entry stays, under the first id asked, until
+        // remove(id) clears it; that only clears it, asks nothing, and answers gone.
+        if (heldUnder?.refused) {
+          state.queue = state.queue.filter((q) => q !== heldUnder)
+          save()
+          return refuse('gone', 'Stand-in: cleared; nothing was asked.')
+        }
         // A refused entry is a notice, not a held version (§16.9 item 6): remove(id) clears it at the call and touches nothing
         // else. It answers gone when it names a version that was stored (through versions never stored), else removed.
         if (queued?.refused) {
@@ -1007,12 +1016,14 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
           const asked = String(id)
           const held = queued ? { type: typeOf(queued.item!), ...(queued.base ? { base: queued.base } : {}) } : null
           const live = liveOf(chain)
-          // The mark's refused entries on this phone are cleared at the call: once the Stop is decided, nothing of it waits.
+          // The mark's refused entries on this phone are cleared at the call (a refused take-off's too): once the Stop is
+          // decided, nothing of it waits.
           cancel(state.queue.filter((q) => q.action === 'share' && q.refused && state.chains[q.id] === chain).map((q) => q.id))
+          state.queue = state.queue.filter((q) => !(q.action === 'remove' && q.refused && q.takeOff?.chain === chain))
           // A take-off of the mark already held: nothing is added. Asked again through the id it was asked under, or through
           // the live version, waiting; through a version that couldn't itself take the mark off (an older one, or one of
           // another type than a live danger tree), gone, and the held take-off stands.
-          const heldStop = state.queue.find((q) => q.action === 'remove' && q.takeOff?.chain === chain)
+          const heldStop = state.queue.find((q) => q.action === 'remove' && !q.refused && q.takeOff?.chain === chain)
           if (heldStop?.takeOff) {
             save()
             const could =
@@ -1152,6 +1163,10 @@ export function createCrewStandin(options: StandinOptions = {}): Standin {
     },
     refuseWaiting(code = 'full', message = 'The crew app has no room for more marks on this deployment (stand-in).') {
       state.queue = state.queue.map((q) => (q.action === 'share' ? { ...q, refused: { code, message } } : q))
+      changed()
+    },
+    refuseWaitingRemoves(code = 'not-allowed', message = 'The crew app’s server didn’t take this off (stand-in).') {
+      state.queue = state.queue.map((q) => (q.action === 'remove' && q.takeOff ? { ...q, refused: { code, message } } : q))
       changed()
     },
     crewMateMoves(id) {
