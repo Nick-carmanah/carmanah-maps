@@ -4527,7 +4527,7 @@ describe('pass 9, item 5: a note whose take-off left goes only when the list no 
     expect(page.store.records.has(v1.id)).toBe(false)
   })
 
-  it('item 6: a list cut short, or with rows it couldn’t read, lets nothing go and keeps nothing: the note waits for a whole list', async () => {
+  it('item 6: a list cut short, or with rows it couldn’t read, lets nothing go: the note reads not confirmed off; a whole list then lets it go', async () => {
     for (const how of ['cut', 'skipped'] as const) {
       const h = pin('h1')
       const made = await started(setup(how === 'cut' ? { pageSize: 2 } : {}, how === 'cut' ? { listRunMax: 3 } : {}), [h])
@@ -4544,7 +4544,7 @@ describe('pass 9, item 5: a note whose take-off left goes only when the list no 
       made.crew.refresh('change')
       await listCame(made)
       await listCame(made)
-      expect(made.store.records.get(v1.id)?.state, how).toBe('removing')
+      expect(made.store.records.get(v1.id)?.state, how).toBe('stopping')
       // A whole one: it goes.
       if (how === 'skipped') made.raw.list = list
       else (made.crew as unknown as { opts: { listRunMax?: number } }).opts.listRunMax = undefined
@@ -4603,5 +4603,29 @@ describe('pass 9, item 5: a note whose take-off left goes only when the list no 
       await listCame(page)
       expect(crewHas(made, v1.id)).toBe(true)
       expect(page.store.records.get(v1.id)?.state).toBe('sent')
+    })
+})
+
+describe('pass 10: a Stop keeps the share’s notes as not confirmed before its own call', () => {
+  for (const type of ['danger-tree', 'hotspot'])
+    it(`${type}: while the Stop’s answer is still out, the older version’s note already reads not confirmed off`, async () => {
+      let t = pin('t1', type)
+      const made = await started(setup(), [t])
+      expect((await made.crew.share(t, undefined, undefined, A)).ok).toBe(true)
+      const v1 = notesOf(made, t.id)[0]
+      made.standin.setMode('no-signal')
+      t = moved(t, 0.001)
+      made.crew.setFeatures([t], [])
+      await vi.advanceTimersByTimeAsync(2 * STATUS_EVERY_MS)
+      const v2 = notesOf(made, t.id).find((r) => r.replaces === v1.id)!
+      expect(await made.crew.stopMark(t.id, { byPerson: true, forId: v2.id })).toMatchObject({ ok: true, waiting: 2 })
+      expect(made.store.records.get(v1.id)?.state).toBe('removing')
+      // Stop again; its answer never comes.
+      made.removeAs.set(v2.id, never)
+      const again = made.crew.stopMark(t.id, { byPerson: true, forId: v2.id })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(made.store.records.get(v1.id)?.state).toBe('stopping')
+      await vi.advanceTimersByTimeAsync(11_000)
+      await again
     })
 })
