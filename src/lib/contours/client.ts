@@ -222,6 +222,7 @@ export class ContourClient {
   private stopLooking: (() => void) | null = null
   private toRefresh = new Map<string, TileId>()
   private stopRefresh: (() => void) | null = null
+  private stopLookAgain: (() => void) | null = null
   readonly stats: ContourStats = { made: 0, engineMs: 0, dems: 0, reads: 0, worker: false }
 
   constructor(deps: Partial<ContourDeps> = {}) {
@@ -349,6 +350,8 @@ export class ContourClient {
     this.stopLooking = null
     this.stopRefresh?.()
     this.stopRefresh = null
+    this.stopLookAgain?.()
+    this.stopLookAgain = null
     this.toRefresh.clear()
     this.terrain.clear()
     this.terrainBytes = 0
@@ -418,9 +421,10 @@ export class ContourClient {
       const mapComing = (k: string) => (this.asking.get(k) ?? 0) > 0
       if (!waited && (!settled || wanted.some(mapComing))) return
       // The map has stopped loading terrain, or the tile has waited long enough: what the map holds for its
-      // view and isn't here is read again (after the wait, even what the map is still asking for), and
-      // waited for. Those reads end within the app's time limit for a tile.
-      const toRead = wanted.filter((k) => this.readable(k) && (waited || !mapComing(k)))
+      // view and isn't here is read again (after the wait, even what the map is still asking for: before
+      // it, a tile still asked for has returned above), and waited for. Those reads end within the app's
+      // time limit for a tile.
+      const toRead = wanted.filter((k) => this.readable(k))
       if (toRead.length) {
         for (const key of toRead) this.read(key)
         return
@@ -448,16 +452,34 @@ export class ContourClient {
   /**
    * The map has come to rest: tiles of lines made without some terrain the
    * map holds for its view (it was let go of here, or a read of it failed a
-   * while ago) have it read now; when it comes, the map is asked for those
-   * tiles again. So a tile finished as "none" or "part" comes back on its
-   * own, without the switch being turned off and on.
+   * while ago) have it read; when it comes, the map is asked for those tiles
+   * again. So a tile finished as "none" or "part" comes back on its own,
+   * without the switch being turned off and on.
+   *
+   * Never a request the map is making, or about to make: the look is made a
+   * moment later (LOOK_EVERY_MS, replacing one already waiting), once the
+   * map has stopped loading terrain (WAIT_MAX_MS at most), and passes over
+   * terrain the map is asking for. New ground at the screen's edge, which
+   * the map loads as it comes to rest, is the map's to load, not the lines'.
    */
   lookAgain(): void {
-    if (!this.link) return
-    const inView = this.link.terrainInView()
-    const toRead = new Set<string>()
-    for (const o of this.outcomes.values()) for (const k of o.missing) if (inView.has(k) && this.readable(k)) toRead.add(k)
-    for (const key of toRead) this.read(key)
+    this.stopLookAgain?.()
+    const since = this.deps.now()
+    const look = () => {
+      this.stopLookAgain = null
+      if (!this.link) return
+      if (!this.link.terrainSettled() && this.deps.now() - since < WAIT_MAX_MS) {
+        this.stopLookAgain = this.deps.later(look, LOOK_EVERY_MS)
+        return
+      }
+      const inView = this.link.terrainInView()
+      const toRead = new Set<string>()
+      for (const o of this.outcomes.values()) {
+        for (const k of o.missing) if (inView.has(k) && this.readable(k) && !(this.asking.get(k) ?? 0)) toRead.add(k)
+      }
+      for (const key of toRead) this.read(key)
+    }
+    this.stopLookAgain = this.deps.later(look, LOOK_EVERY_MS)
   }
 
   private reconsider(): void {

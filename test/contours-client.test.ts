@@ -344,6 +344,87 @@ describe('never given up on while the map holds its terrain', () => {
     expect(client.outcome(req(TILE))).toBe('drawn')
   })
 
+  /** A finished tile lacking one neighbour (its read failed), and the clock past the time a failed read waits. */
+  async function lackingOne() {
+    const env = setup({ readable: (key) => key !== plan(TILE, 12).margin[0] })
+    const { all, margin } = plan(TILE, 12)
+    env.map.view(...all)
+    env.map.give(...all.filter((k) => k !== margin[0]))
+    await env.client.tile(req(TILE), never())
+    expect(env.client.outcome(req(TILE))).toBe('edge')
+    env.clock.now += 20_000
+    env.reads.length = 0
+    return { ...env, lacking: margin[0] }
+  }
+
+  it('at rest, terrain the map is asking for (new ground at the screen’s edge) is the map’s to load: the lines read none of it', async () => {
+    const { client, map, reads, lacking } = await lackingOne()
+    map.ask(lacking) // the map loads it as it comes to rest
+    client.lookAgain()
+    await tick(30)
+    expect(reads).toEqual([])
+    map.arrive(lacking) // and when it comes, the tile is made again with it
+    await until(() => map.refreshed.length > 0)
+    expect(map.refreshed.flat()).toEqual([TILE])
+    expect(reads).toEqual([])
+  })
+
+  it('at rest, with the map about to ask (still loading terrain): nothing read until it has stopped, and then not what it brought', async () => {
+    const { client, map, reads, lacking } = await lackingOne()
+    map.settled = false
+    client.lookAgain()
+    await tick(30)
+    expect(reads).toEqual([])
+    map.give(lacking) // the map's own load brings it
+    map.settled = true
+    await tick(30)
+    expect(reads).toEqual([])
+  })
+
+  it('at rest, with the map not asking: the tile’s missing terrain is read (once), a moment later', async () => {
+    const { client, reads, lacking } = await lackingOne()
+    client.lookAgain()
+    client.lookAgain() // a second rest at once replaces the first look
+    expect(reads).toEqual([])
+    await until(() => reads.length > 0)
+    await tick(10)
+    expect(reads).toEqual([lacking])
+  })
+
+  it('after a stop, a look still waiting reads nothing', async () => {
+    const { client, reads } = await lackingOne()
+    client.lookAgain()
+    client.stop()
+    await tick(30)
+    expect(reads).toEqual([])
+  })
+
+  it('terrain the map failed to get, then got: kept as the map’s again, so once let go of here it is read', async () => {
+    const { client, map, reads } = setup()
+    const { all } = plan(TILE, 12)
+    map.fail(all[0])
+    map.give(...all) // the map got it after all
+    const filler = terrainPng(() => 300)
+    for (let i = 0; i < TERRAIN_KEEP + 10; i++) map.giveSame(filler, `12/${4000 + i}/1400`) // let go of here
+    await tick(10)
+    map.view(...all)
+    await client.tile(req(TILE), never())
+    expect(reads).toContain(all[0])
+    expect(client.outcome(req(TILE))).toBe('drawn')
+  })
+
+  it('a stop forgets which terrain the map failed to get: switched on again where the map now holds it, it is read', async () => {
+    const { client, map, reads } = setup()
+    const { all } = plan(TILE, 12)
+    map.fail(...all)
+    client.stop()
+    client.attach(map)
+    map.view(...all)
+    await client.tile(req(TILE), never())
+    expect([...reads].sort()).toEqual([...all].sort())
+    expect(client.outcome(req(TILE))).toBe('drawn')
+  })
+
   it('terrain the map failed to get is never read here, at rest either; the tile comes back when the map gets it', async () => {
     const { client, map, clock, reads } = setup()
     const { all } = plan(TILE, 12)

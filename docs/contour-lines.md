@@ -96,9 +96,19 @@ the map holds terrain for it that the lines haven't read: after waiting
 12 s for the map (a slow connection, a long flight), the map's terrain for
 the view is read again before the tile is made. And each time the map comes
 to rest, terrain the map holds that a tile lacked (let go of here, or a read
-of it that failed a while ago) is read, and the tile made again. The switch
-never needs turning off and on. Terrain the map itself failed to get is
-never read by the lines: it comes when the map gets it.
+of it that failed a while ago) is read, and the tile made again: a moment
+after the map stops, once it has stopped loading terrain, and never a tile
+the map is asking for (new ground at the screen's edge is the map's to
+load). The switch never needs turning off and on.
+
+Terrain the map failed to get while the switch was on is never read by the
+lines: it comes when the map gets it. Failures from before the switch was
+turned on aren't known to the lines. Switched on where the map has already
+failed (a server error, no signal), the lines ask for that tile again at
+each rest at least 15 s apart: one request per tile per rest, not a loop
+(six rests gave five or six requests in the reviewer's run). It can help:
+when the server came back, one rest drew 32 lines while the hill shading
+there was still blank.
 
 ## Offline first: the map's own terrain
 
@@ -120,10 +130,13 @@ So:
 - **The lines draw wherever the map has terrain for the view**, with signal
   or without, at every zoom from 10 up: in a saved offline area, and on the
   website wherever terrain was kept from looking with signal.
-- **The layer adds no terrain request of its own.** Over the same eight
+- **The layer adds no terrain request of its own** (except the two cases
+  below and above: a view already on screen when the switch is turned on,
+  and terrain the map failed to get before it was on). Over the same eight
   views from zoom 10.3 to 16.4, with the browser's cache and the service
-  worker bypassed, the map asked for the same 20 terrain tiles (1.48 MB)
-  with the layer off and with it on.
+  worker bypassed, the map asked for the same terrain tiles with the layer
+  off and with it on (20 requests, 1.48 MB, both ways), and on a slow connection, 24
+  eased pans asked for each tile once either way (1.5 s delay, 60 kB/s: 8 requests for 8 tiles both ways).
 - The one read of its own: when the switch is turned on with a view already
   on screen, the map has that view's terrain and asks for none, so the
   terrain tiles the map uses for the view are read once more from where the
@@ -252,7 +265,9 @@ turned on:
 
 **Terrain requests.** Eight views from zoom 10.3 to 16.4, browser cache and
 service worker bypassed: 20 terrain requests (1.48 MB) with the layer off,
-the same 20 with it on.
+the same 20 with it on. On a slow connection (1.5 s delay, 60 kB/s), 24
+eased pans into new ground: 8 requests for 8 tiles with the layer off, the
+same 8 with it on, none asked twice.
 
 **3D.** At -122.5, 49.75, zoom 14.2, tilted 55° and 60° with the 3D
 button's terrain: every line on screen at a multiple of 20 m (the smallest
@@ -283,7 +298,9 @@ interleaved runs each way, medians):
 | The same at -122.5, 49.75, zoom 14.2 | 24.9 ms; 2.4% | 29.8 ms; 7.1% |
 | 90°, 180° and back over 9 s, the same place | 24.7 ms; 4.2% | 29.6 ms; 6.6% |
 
-So 3.6 to 5.6 ms more script a frame, 15 to 20%, while turning in 3D; flat
+So about 4 to 8 ms more script a frame (15 to 25%) while turning in 3D at
+6x slow-down (a later round measured 7.5 ms, 23%, at Whistler and 3.8 ms,
+14%, at the second place); flat
 maps are unchanged (5.0 against 5.6 ms a frame panning and zooming, see
 above). That is the price of an optional layer, accepted. A profile shows no
 contour code among the costs: each tile of lines that arrives makes MapLibre
