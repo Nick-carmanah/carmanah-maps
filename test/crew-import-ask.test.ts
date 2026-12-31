@@ -355,10 +355,7 @@ describe('more than one file: one ask for the files of one pick, asks one after 
 
   it('App: the files of one pick go through one pick; the sheet is keyed by its ask; each answer takes only its own', () => {
     const app = read('src/App.tsx')
-    // Each file goes through the pick (wrapped with the pick's switched-off fences, lib/fence-offer.ts).
-    expect(app).toMatch(
-      /const pick = importAsks\.pick\(\)[\s\S]*const along: ImportPick = \{ add: \(features\) => pick\.add\(features\), fences \}[\s\S]*importFile\(file, undefined, show, along\)[\s\S]*void pick\.done\(\)/,
-    )
+    expect(app).toMatch(/const pick = importAsks\.pick\(\)[\s\S]*importFile\(file, undefined, show, pick\)[\s\S]*void pick\.done\(\)/)
     expect(app).toMatch(/if \(pick\) pick\.add\(result\.features\)\s+else void importAsks\.about\(result\.features\)/)
     expect(app).toMatch(/<crew\.ui\.CrewImportAskSheet\s+key=\{shownAsk\.n\}/)
     expect(app).toMatch(/importAsks\.answered\(shownAsk\.n\)/)

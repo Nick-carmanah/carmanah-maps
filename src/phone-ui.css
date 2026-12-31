@@ -635,6 +635,8 @@
   font-size: 15px;
   font-weight: 600;
   line-height: 1.35;
+  /* A long name with no spaces wraps, so the note never runs off the screen. */
+  overflow-wrap: anywhere;
   pointer-events: none;
 }
 

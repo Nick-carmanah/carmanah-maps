@@ -770,8 +770,7 @@ export class ImportBuilder {
     this.nameUnnamed()
     const skipped = this.skippedText()
     if (skipped) this.warnings.push(skipped)
-    const kept = new Set(this.features.map((f) => f.id))
-    const fencesSwitchedOff = this.fencesSwitchedOff.filter((id) => kept.has(id))
+    const fencesSwitchedOff = this.fencesSwitchedOff
     return {
       // File names from Avenza end in a space ("Name of layer .kml").
       name: name.trim() || this.layers[0]?.name || 'Imported file',

@@ -98,6 +98,7 @@ export default function FeatureReadView({
         {notice}
         <FeatureStatLine feature={feature} />
         {feature.geofence?.enabled && <div className="sheet-stat">🔔 Geofence alerts on</div>}
+        {feature.geofence && !feature.geofence.enabled && <div className="sheet-stat">🔕 Geofence alerts off</div>}
         {crew}
 
         {feature.notes.trim() !== '' && <ReadNotes notes={feature.notes} />}

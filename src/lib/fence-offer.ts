@@ -7,18 +7,21 @@
  * notifications.
  */
 
-/** How long the note with the button stays (a plain note stays 3.5 s). */
+/**
+ * How long the note with the button stays in view (a plain note stays 3.5 s).
+ * The fences stay offered until tapped: another message, or the page out of
+ * view, only puts the offer off until after it.
+ */
 export const FENCE_OFFER_MS = 12_000
 
 /**
  * The note's sentence. `ofThisImport`: the fences are all this import's
- * ("Its …"); otherwise they came with the files just imported together.
+ * ("Its …"); otherwise they came in with earlier imports too, or the offer
+ * is back on its own after another message.
  */
 export function fencesOffText(count: number, ofThisImport: boolean): string {
   if (ofThisImport) return count === 1 ? 'Its geofence alert is off.' : `Its ${count} geofence alerts are off.`
-  return count === 1
-    ? 'A geofence alert in what was just imported is off.'
-    : `${count} geofence alerts in what was just imported are off.`
+  return count === 1 ? 'A geofence alert you brought in is off.' : `${count} geofence alerts you brought in are off.`
 }
 
 /** The button's words. */

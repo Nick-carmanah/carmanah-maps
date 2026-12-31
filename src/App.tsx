@@ -65,6 +65,8 @@ import { readMapsContext } from './lib/storage/owner'
 import { BASE_MAP, importDestination } from './lib/library/viewer'
 import { installFileReceiver } from './lib/receive-files'
 import { FENCE_OFFER_MS, fencesOffText, fencesOnLabel } from './lib/fence-offer'
+import { positionDenied } from './lib/position'
+import { gpsErrorMessage } from './lib/location-help'
 import { EMBEDDED } from './lib/embedded'
 import { useNavTools } from './hooks/useNavTools'
 import { useMark } from './hooks/useMark'
@@ -109,7 +111,7 @@ import { CREW_PREFIX, crewShareId, isCrewId } from './lib/crew/ids'
 import { boundsOfPositions } from './lib/geo'
 import { copyToMyData, isReferenceId, type ReferenceFeature } from './lib/reference-layers'
 import NavigationSettings from './components/NavigationSettings'
-import { askFenceNotifications, useGeofences } from './hooks/useGeofences'
+import { askFenceNotifications, fencesNotWorking, useGeofences } from './hooks/useGeofences'
 import { useMapsLibrary } from './hooks/useMapsLibrary'
 import { useMapViewer } from './hooks/useMapViewer'
 import { useSatelliteSignal } from './hooks/useSatelliteSignal'
@@ -148,9 +150,6 @@ const LIVE_ENABLED_KEY = 'carmanah-live-enabled'
 /** Which files the import picker offers. It differs on iPhone and Android, where
  * the plain extension list greys out map files (src/lib/import-accept.ts). */
 const IMPORT_ACCEPT = importAccept({ userAgent: navigator.userAgent, maxTouchPoints: navigator.maxTouchPoints, embedded: EMBEDDED })
-
-/** One of several files imported together: asked about together (lib/import-asks.ts), their switched-off fences offered together. */
-type ImportPick = { add(features: readonly UserFeature[]): void; fences?: string[] }
 
 interface Toast {
   message: string
@@ -390,14 +389,25 @@ export default function App() {
 
   /** The note on screen now (state is a render behind). */
   const toastNow = useRef<Toast | null>(null)
+  // Geofences an import switched off (lib/fence-offer.ts): offered until tapped, removed or turned
+  // on, or the visit ends. The offer is put off by another note, or the page out of view, and
+  // comes back after; once it has had its full time in view it waits for the next import.
+  const fencesPending = useRef<string[]>([])
+  const offerSeen = useRef(true)
+  const offerHidden = useRef(false)
+  const offerAgainRef = useRef<() => void>(() => {})
   const showToast = useCallback((message: string, isError = false, ms?: number, action?: Toast['action']) => {
     clearTimeout(toastTimer.current)
     const shown: Toast = { message, isError, ...(action ? { action } : {}) }
     toastNow.current = shown
+    if (action) offerHidden.current = document.visibilityState === 'hidden'
     setToast(shown)
     toastTimer.current = setTimeout(() => {
-      if (toastNow.current === shown) toastNow.current = null
+      // Only the note on screen has a timer running: each note clears the one before's.
+      toastNow.current = null
       setToast(null)
+      if (action && !offerHidden.current && document.visibilityState === 'visible') offerSeen.current = true
+      offerAgainRef.current()
     }, ms ?? (action ? FENCE_OFFER_MS : isError ? 6000 : 3500))
   }, [])
   showToastRef.current = showToast
@@ -443,17 +453,25 @@ export default function App() {
     if (bounds) setFocusRequest({ id, nonce: Date.now(), bounds })
   }, [])
 
-  /** The import note's button: turns on the alerts of the fences an import switched off (lib/fence-offer.ts). */
-  const armFencesRef = useRef<(ids: readonly string[]) => void>(() => {})
-  const fenceAction = useCallback(
-    (ids: readonly string[]) => ({ label: fencesOnLabel(ids.length), run: () => armFencesRef.current(ids) }),
-    [],
-  )
+  /** The offer's button: turns on the alerts of every fence still pending. */
+  const armFencesRef = useRef<() => void>(() => {})
+  /** Marks imported since the last render (the marks' ref has them only after it). */
+  const justImported = useRef(new Map<string, UserFeature>())
+  useEffect(() => justImported.current.clear(), [userFeatures])
+  /** The pending fences that are still there and still off. */
+  const livePending = useCallback(() => {
+    const off = (id: string) => {
+      const f = userFeaturesRef.current.find((x) => x.id === id) ?? justImported.current.get(id)
+      return !!f?.geofence && !f.geofence.enabled
+    }
+    return (fencesPending.current = fencesPending.current.filter(off))
+  }, [])
+  const offerAction = useCallback((count: number) => ({ label: fencesOnLabel(count), run: () => armFencesRef.current() }), [])
 
   /** Save an import (layers, features, photos, icons) and show it. */
   const handleImport = useCallback(
     /** `pick`: one of several files picked together, asked about with the rest once all are in. */
-    async (result: ImportResult, pick?: ImportPick) => {
+    async (result: ImportResult, pick?: { add(features: readonly UserFeature[]): void }) => {
       // New top-level layers go below the existing ones.
       let order = Math.max(-1, ...childLayers(layersRef.current, undefined).map((l) => l.order)) + 1
       for (const l of result.layers) if (!l.parentId) l.order = order++
@@ -478,22 +496,27 @@ export default function App() {
         result.layers.length > 1 && `${result.layers.length} layers`,
       ].filter(Boolean)
       const warn = result.warnings.length ? ` (${result.warnings.join('; ')})` : ''
-      // Fences the file had on arrive off: the note says so and offers the tap that
-      // turns them on, for every fence of the files picked together so far.
-      const ownFences = result.fencesSwitchedOff ?? []
-      pick?.fences?.push(...ownFences)
-      const offered = pick?.fences ?? ownFences
+      // Fences the file had on arrive off: the note says so and offers the tap that turns
+      // them on, for every fence still pending (earlier imports' too).
+      for (const f of result.features) justImported.current.set(f.id, f)
+      const own = result.fencesSwitchedOff ?? []
+      if (own.length) {
+        fencesPending.current = [...fencesPending.current, ...own]
+        offerSeen.current = false
+      }
+      const offered = offerSeen.current ? [] : livePending()
+      const onlyOwn = offered.length === own.length
       showToast(
         `Added "${result.name}": ${feats.length} feature${feats.length === 1 ? '' : 's'}` +
           (extras.length ? `, ${extras.join(', ')}` : '') +
           ` — saved for offline use${warn}` +
-          (offered.length ? `. ${fencesOffText(offered.length, offered.length === ownFences.length)}` : ''),
+          (offered.length ? `. ${fencesOffText(offered.length, onlyOwn)}` : ''),
         result.warnings.length > 0,
         undefined,
-        offered.length ? fenceAction([...offered]) : undefined,
+        offered.length ? offerAction(offered.length) : undefined,
       )
     },
-    [showToast, importAsks, fenceAction],
+    [showToast, importAsks, livePending, offerAction],
   )
 
   /** Resolves with whether a map was saved (the library has said why, if not). */
@@ -518,7 +541,7 @@ export default function App() {
    * Resolves with whether it was imported (a cancelled GeoPDF is not).
    */
   const importFile = useCallback(
-    async (file: File, url?: string, show = false, pick?: ImportPick) => {
+    async (file: File, url?: string, show = false, pick?: { add(features: readonly UserFeature[]): void }) => {
       if (await isPdfFile(file)) return handlePdfImport(withPdfName(file), show)
       await handleImport(await parseImportedFile(file, url), pick)
       return true
@@ -534,12 +557,9 @@ export default function App() {
       const outcomes: (string | null)[] = []
       // The files of one pick are asked about together, once all are in (lib/import-asks.ts).
       const pick = importAsks.pick()
-      // …and their switched-off fences are offered together.
-      const fences: string[] = []
-      const along: ImportPick = { add: (features) => pick.add(features), fences }
       for (const file of Array.from(files ?? [])) {
         try {
-          outcomes.push((await importFile(file, undefined, show, along)) ? null : "wasn't imported.")
+          outcomes.push((await importFile(file, undefined, show, pick)) ? null : "wasn't imported.")
         } catch (err) {
           // Which file, and why in plain words (a full phone, not "exceed its storage quota").
           const reason = plainError(err)
@@ -548,16 +568,9 @@ export default function App() {
         }
       }
       void pick.done()
-      // A later file's message may have taken the offer's place: it comes back on that
-      // message (the app's own words, already on screen), after it.
-      const now = toastNow.current
-      if (fences.length && !now?.action) {
-        const words = [now?.message, fencesOffText(fences.length, false)].filter(Boolean).join(' ')
-        showToast(words, now?.isError ?? false, undefined, fenceAction([...fences]))
-      }
       return outcomes
     },
-    [importFile, showToast, importAsks, fenceAction],
+    [importFile, showToast, importAsks],
   )
   const handleFilesRef = useRef(handleFiles)
   handleFilesRef.current = handleFiles
@@ -955,18 +968,36 @@ export default function App() {
     [writeFeature],
   )
 
-  // The import note's button: the one tap that asks for notifications here (the fences'
-  // watch asks for location as they come on). Fences turned on or removed since are left alone.
-  armFencesRef.current = (ids) => {
-    askFenceNotifications()
-    const want = new Set(ids)
+  // The offer's button: the tap that asks for notifications here (the fences' watch asks for
+  // location as they come on). "On" only where an alert can come: with location refused, the
+  // fences' own "not working" words.
+  armFencesRef.current = () => {
+    askFenceNotifications(true)
+    const ids = new Set(livePending())
     const now = Date.now()
     for (const f of userFeaturesRef.current) {
-      if (!want.has(f.id) || !f.geofence || f.geofence.enabled) continue
-      handleFeatureChange({ ...f, geofence: { ...f.geofence, enabled: true }, updatedAt: now })
+      if (ids.has(f.id) && f.geofence) handleFeatureChange({ ...f, geofence: { ...f.geofence, enabled: true }, updatedAt: now })
     }
-    showToast(ids.length === 1 ? 'Geofence alert on.' : 'Geofence alerts on.')
+    fencesPending.current = []
+    offerSeen.current = true
+    if (positionDenied()) showToast(`⚠️ ${fencesNotWorking(gpsErrorMessage(1))}`, true)
+    else showToast(ids.size === 1 ? 'Geofence alert on.' : 'Geofence alerts on.')
   }
+  // The offer back on its own (after another note, or with the page in view again).
+  offerAgainRef.current = () => {
+    if (offerSeen.current || toastNow.current || document.visibilityState !== 'visible') return
+    const ids = livePending()
+    if (ids.length) showToast(fencesOffText(ids.length, false), false, undefined, offerAction(ids.length))
+  }
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        if (toastNow.current?.action) offerHidden.current = true
+      } else offerAgainRef.current()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [])
 
   /** Store a feature's latest state again (its sheet's Try again, and Done). */
   const saveFeatureAgain = useCallback(

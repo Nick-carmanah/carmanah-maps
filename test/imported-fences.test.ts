@@ -57,8 +57,11 @@ const asks = () => geo.watchPosition.mock.calls.length + geo.getCurrentPosition.
 const requestPermission = vi.fn(async () => 'default' as NotificationPermission)
 
 beforeEach(async () => {
+  // The notes' timers jumped ahead where a test says so; otherwise time runs as usual.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+  visibility = 'visible'
   OWNER = `u-test-${++people}`
-  geo.watchPosition.mockClear()
+  geo.watchPosition.mockReset().mockImplementation(() => 1)
   geo.getCurrentPosition.mockClear()
   requestPermission.mockClear()
   Object.defineProperty(navigator, 'geolocation', { configurable: true, value: geo })
@@ -90,6 +93,7 @@ beforeEach(async () => {
 const unmounts: (() => Promise<void>)[] = []
 afterEach(async () => {
   for (const u of unmounts.splice(0)) await u().catch(() => {})
+  vi.useRealTimers()
   // The page's Back entries unwind (history.go) a moment after it goes: let them, so the
   // next test's address (a ?kml= link) isn't stepped back over.
   await new Promise((r) => setTimeout(r, 150))
@@ -99,11 +103,21 @@ afterEach(async () => {
 
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 40))))
 
-/** The app as it starts (a page load), as the given build. */
-async function startApp(embedded: boolean) {
+let visibility: DocumentVisibilityState = 'visible'
+Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility })
+/** The page out of view, or back in view. */
+async function screen(state: DocumentVisibilityState) {
+  visibility = state
+  await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+  await settle()
+}
+
+/** The app as it starts (a page load), as the given build; `before` stores what an earlier visit left. */
+async function startApp(embedded: boolean, before?: () => Promise<void>) {
   localStorage.setItem('carmanah.mapsContext.v1', JSON.stringify({ ownerId: OWNER }))
   vi.resetModules()
   vi.doMock('../src/lib/embedded', () => ({ EMBEDDED: embedded }))
+  await before?.()
   const { default: App } = await import('../src/App')
   const host = document.createElement('div')
   document.body.appendChild(host)
@@ -242,17 +256,109 @@ for (const [build, embedded] of BUILDS) {
       expect(requestPermission).not.toHaveBeenCalled()
     })
 
-    it('files picked together: a later file’s message keeps the offer, for every fence so far', async () => {
+    it('a later message takes the offer’s place for its own time; then the offer comes back', async () => {
       const page = await startApp(embedded)
       await page.pick([file(ONE_FENCE), new File(['not a map'], 'made-up-notes.txt', { type: 'text/plain' })])
       for (let i = 0; i < 100 && !/wasn't imported/.test(page.note()); i++) await settle()
+      // The bad file's message, whole and as it looks (an error), for its own 6 s.
+      expect(page.note()).toMatch(/^made-up-notes\.txt wasn't imported\./)
+      expect(page.host.querySelector('.toast')!.className).toContain('error')
+      expect(page.noteButton()).toBeNull()
+      await act(async () => void vi.advanceTimersByTime(6_000))
       await settle()
-      expect(page.note()).toMatch(/^made-up-notes\.txt wasn't imported\. .* A geofence alert in what was just imported is off\.Turn on alert$/)
+      expect(page.note()).toBe('A geofence alert you brought in is off.Turn on alert')
+      expect(page.host.querySelector('.toast')!.className).not.toContain('error')
       expect(asks()).toBe(0)
       await page.click(page.noteButton())
       await settle()
       expect((await stored()).find((f) => f.geofence)!.geofence!.enabled).toBe(true)
       expect(asks()).toBe(1)
+    })
+
+    it('separate imports add up: the second note counts both, and its tap turns both on', async () => {
+      const page = await startApp(embedded)
+      await page.pick([file(fenceKml([{ name: 'Made-up fence One', on: true }]), 'one.kml')])
+      await page.until(/Its geofence alert is off/)
+      await page.pick([file(fenceKml([{ name: 'Made-up fence Two', on: true }]), 'two.kml')])
+      for (let i = 0; i < 100 && !/2 geofence alerts/.test(page.note()); i++) await settle()
+      expect(page.note()).toBe('Added "Made-up fences": 2 features — saved for offline use. 2 geofence alerts you brought in are off.Turn on alerts')
+      await page.click(page.noteButton())
+      await settle()
+      const fences = Object.fromEntries((await stored()).filter((f) => f.geofence).map((f) => [f.name, f.geofence!.enabled]))
+      expect(fences).toEqual({ 'Made-up fence One': true, 'Made-up fence Two': true })
+      expect(page.note()).toBe('Geofence alerts on.')
+    })
+
+    it('the page out of view while the offer is up: it comes back when the page is in view again', async () => {
+      const page = await startApp(embedded)
+      await page.pick([file(ONE_FENCE)])
+      await page.until(/Its geofence alert is off/)
+      await screen('hidden')
+      await act(async () => void vi.advanceTimersByTime(12_000))
+      await settle()
+      expect(page.note()).toBe('')
+      await screen('visible')
+      expect(page.note()).toBe('A geofence alert you brought in is off.Turn on alert')
+    })
+
+    it('an offer that has had its time in view waits: it doesn’t come back by itself, but the next import counts it', async () => {
+      const page = await startApp(embedded)
+      await page.pick([file(fenceKml([{ name: 'Made-up fence One', on: true }]), 'one.kml')])
+      await page.until(/Its geofence alert is off/)
+      await act(async () => void vi.advanceTimersByTime(12_000))
+      await settle()
+      expect(page.note()).toBe('')
+      await act(async () => void vi.advanceTimersByTime(20_000))
+      await settle()
+      expect(page.note()).toBe('')
+      // Its mark says so, lastingly.
+      await page.pick([file(fenceKml([{ name: 'Made-up fence Two', on: true }]), 'two.kml')])
+      for (let i = 0; i < 100 && !/2 geofence alerts/.test(page.note()); i++) await settle()
+      expect(page.note()).toContain('2 geofence alerts you brought in are off.')
+    })
+
+    it('location refused: the tap says the alerts are not working, never "on"', async () => {
+      // A fence already armed here, whose watch the phone refused as the page opened.
+      geo.watchPosition.mockImplementation(((_ok: PositionCallback, fail?: PositionErrorCallback) => {
+        fail?.({ code: 1, message: 'User denied Geolocation', PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 } as GeolocationPositionError)
+        return 1
+      }) as never)
+      const page = await startApp(embedded, async () => {
+        const store = await import('../src/lib/store')
+        await store.saveFeature({
+          id: 'mine-1', kind: 'pin', name: 'Made-up armed fence', notes: '', color: '#000000', coordinates: [-120.25, 50.55],
+          layerId: 'made-up-layer', geofence: { enabled: true, radiusM: 150 }, createdAt: 1, updatedAt: 1,
+        } as never)
+      })
+      await page.pick([file(ONE_FENCE)])
+      await page.until(/Its geofence alert is off/)
+      await page.click(page.noteButton())
+      await settle()
+      expect(page.note()).toBe('⚠️ Geofence alerts are not working. GPS: location is turned off for this app. Tap Locate on the map to see how to turn it on.')
+      expect(page.host.querySelector('.toast')!.className).toContain('error')
+    })
+
+    it('the tap asks for notifications while undecided, even after the page’s opening asked once', async () => {
+      const page = await startApp(embedded, async () => {
+        const store = await import('../src/lib/store')
+        await store.saveFeature({
+          id: 'mine-1', kind: 'pin', name: 'Made-up armed fence', notes: '', color: '#000000', coordinates: [-120.25, 50.55],
+          layerId: 'made-up-layer', geofence: { enabled: true, radiusM: 150 }, createdAt: 1, updatedAt: 1,
+        } as never)
+      })
+      await settle()
+      expect(requestPermission).toHaveBeenCalledTimes(1)
+      await page.pick([file(ONE_FENCE)])
+      await page.until(/Its geofence alert is off/)
+      await page.click(page.noteButton())
+      expect(requestPermission).toHaveBeenCalledTimes(2)
+    })
+
+    it('a fence with no fenceOn (older files) counts as on, and is offered', async () => {
+      const page = await startApp(embedded)
+      await page.pick([file(ONE_FENCE.replace(' fenceOn="1"', ''))])
+      await page.until(/Added/)
+      expect(page.note()).toContain('Its geofence alert is off.')
     })
 
     it('fence files picked together: the last note counts every fence, and its tap turns them all on', async () => {
@@ -262,7 +368,7 @@ for (const [build, embedded] of BUILDS) {
         file(fenceKml([{ name: 'Made-up fence B', on: true }]), 'made-up-b.kml'),
       ])
       for (let i = 0; i < 100 && !/2 geofence alerts/.test(page.note()); i++) await settle()
-      expect(page.note()).toBe('Added "Made-up fences": 2 features — saved for offline use. 2 geofence alerts in what was just imported are off.Turn on alerts')
+      expect(page.note()).toBe('Added "Made-up fences": 2 features — saved for offline use. 2 geofence alerts you brought in are off.Turn on alerts')
       await page.click(page.noteButton())
       await settle()
       const fences = Object.fromEntries((await stored()).filter((f) => f.geofence).map((f) => [f.name, f.geofence!.enabled]))
@@ -309,12 +415,31 @@ for (const [build, embedded] of BUILDS) {
   })
 }
 
+describe('a mark’s sheet', () => {
+  it('says a fence is off, lastingly, where it would say on; a mark with no fence says neither', async () => {
+    const { default: FeatureReadView } = await import('../src/components/FeatureReadView')
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    const shown = async (geofence?: { enabled: boolean; radiusM: number }) => {
+      const feature = { id: 'm1', kind: 'pin', name: 'Made-up mark', notes: '', color: '#000000', coordinates: [-120.2, 50.5], layerId: 'l1', createdAt: 1, updatedAt: 1, ...(geofence ? { geofence } : {}) }
+      await act(async () => root.render(createElement(FeatureReadView, { feature: feature as never, photos: [], onClose() {} })))
+      return [...host.querySelectorAll('.sheet-stat')].map((e) => e.textContent).filter((t) => /Geofence/.test(t ?? ''))
+    }
+    expect(await shown({ enabled: false, radiusM: 150 })).toEqual(['🔕 Geofence alerts off'])
+    expect(await shown({ enabled: true, radiusM: 150 })).toEqual(['🔔 Geofence alerts on'])
+    expect(await shown()).toEqual([])
+    await act(async () => root.unmount())
+  })
+})
+
 describe('the note with a button', () => {
   it('takes taps (other notes let them through to the map), and its button is one a glove can hit', async () => {
     const { readFileSync } = await import('node:fs')
     const css = readFileSync('src/phone-ui.css', 'utf8')
     const rule = (selector: string) => css.match(new RegExp(`\\n${selector.replace(/\./g, '\\.')} \\{([^}]*)\\}`))?.[1] ?? ''
     expect(rule('.toast')).toContain('pointer-events: none')
+    // A long name with no spaces wraps instead of running the note off a 375 px screen.
+    expect(rule('.toast')).toContain('overflow-wrap: anywhere')
     expect(rule('.toast.has-action')).toContain('pointer-events: auto')
     expect(rule('.toast-action')).toContain('min-height: 44px')
   })
@@ -325,8 +450,8 @@ describe('the note’s words', () => {
     const { fencesOffText, fencesOnLabel, FENCE_OFFER_MS } = await import('../src/lib/fence-offer')
     expect(fencesOffText(1, true)).toBe('Its geofence alert is off.')
     expect(fencesOffText(3, true)).toBe('Its 3 geofence alerts are off.')
-    expect(fencesOffText(1, false)).toBe('A geofence alert in what was just imported is off.')
-    expect(fencesOffText(3, false)).toBe('3 geofence alerts in what was just imported are off.')
+    expect(fencesOffText(1, false)).toBe('A geofence alert you brought in is off.')
+    expect(fencesOffText(3, false)).toBe('3 geofence alerts you brought in are off.')
     expect([fencesOnLabel(1), fencesOnLabel(2)]).toEqual(['Turn on alert', 'Turn on alerts'])
     // Long enough to read and reach for; a plain note stays 3.5 s.
     expect(FENCE_OFFER_MS).toBe(12_000)
