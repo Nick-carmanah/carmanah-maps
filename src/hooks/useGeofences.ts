@@ -4,8 +4,30 @@ import { locationPermission } from '../lib/location-help'
 import { positionWatching, subscribeFix } from '../lib/position'
 import type { UserFeature } from '../lib/features'
 
+/** What is said when geofence alerts can't work: the GPS's own words after it. */
+export const fencesNotWorking = (gps: string) => `Geofence alerts are not working. GPS: ${gps}`
+
 /** Said as fences armed in an earlier visit are about to ask for location as the page opens. */
 export const FENCE_ASK_NOTE = 'Geofence alerts are on: they need your location.'
+
+let notificationsAsked = false
+
+/**
+ * Ask whether geofence alerts may show as notifications, only while that is
+ * undecided. `fromTap`: the tap that arms fences, which always asks then, so
+ * the phone's prompt comes from a tap. The hook's own call asks once a visit,
+ * and not after a tap has. An old Safari's callback-style answer, or a throw,
+ * is not an error here.
+ */
+export function askFenceNotifications(fromTap = false): void {
+  if ((notificationsAsked && !fromTap) || typeof Notification === 'undefined' || Notification.permission !== 'default') return
+  notificationsAsked = true
+  try {
+    void Promise.resolve(Notification.requestPermission()).catch(() => {})
+  } catch {
+    // Nothing to ask with: alerts still show in the page.
+  }
+}
 
 /**
  * Watches GPS while any fence is armed and alerts on boundary crossings.
@@ -34,9 +56,7 @@ export function useGeofences(
 
   // Ask for notification permission once, when the first fence is armed.
   useEffect(() => {
-    if (anyArmed && 'Notification' in window && Notification.permission === 'default') {
-      Notification.requestPermission().catch(() => {})
-    }
+    if (anyArmed) askFenceNotifications()
   }, [anyArmed])
 
   useEffect(() => {
@@ -68,7 +88,7 @@ export function useGeofences(
             new Notification('Carmanah Maps geofence', { body: message })
           }
         }
-      }, (message) => onAlert(`Geofence alerts are not working. GPS: ${message}`))
+      }, (message) => onAlert(fencesNotWorking(message)))
     }
     if (atOpen && !positionWatching()) {
       void locationPermission().then((state) => {

@@ -528,19 +528,25 @@ Mark's "Turn on location"; Nearest or "Where am I?" in My Maps; recording a
 track (starting it, resuming it, or carrying on one brought back); opening
 the GPS panel, GPS averaging, the route sheet or the project-a-point sheet;
 starting navigation, or Back on a finished navigation brought back with the
-page; switching on a mark's geofence alerts.
+page; switching on a mark's geofence alerts, in its sheet or with the
+import's "Turn on alert" (below).
 
-Three things ask with no tap in the visit:
+Two things ask with no tap in the visit. Navigation that was under way, and
+geofences armed in an earlier visit, carry on as the page opens, each saying
+why on screen: "Still navigating to …", and "Geofence alerts are on: they
+need your location." (unless location is already allowed or refused). A
+navigation that had finished before the page opened asks for nothing; one
+that finishes during the visit goes on listening until End.
 
-- Navigation that was under way, and geofences armed in an earlier visit,
-  carry on as the page opens, each saying why on screen: "Still navigating
-  to …", and "Geofence alerts are on: they need your location." (unless
-  location is already allowed or refused). A navigation that had finished
-  before the page opened asks for nothing; one that finishes during the
-  visit goes on listening until End.
-- A file or link that brings in a geofence with its alerts on
-  (`fenceOn="1"`, as the page's own export writes) arms it on import, so it
-  asks for location, and for notifications, as soon as it is in.
+A geofence that comes in from a file or a link arrives with its alerts off,
+whatever the road (`window.carmanahMaps.importFiles`, a file opened into the
+page, a picked or dropped file, a `?kml=` link, a link typed or scanned) and
+whatever the file says, even the page's own export (`fenceOn="1"`). It keeps
+its shape and distance. The note that confirms the import says so ("Its
+geofence alert is off.", or how many) and offers one tap, "Turn on alert",
+which is what asks for location and for notifications. So a backup brought
+to a new phone comes in with its fences off and that tap offered. A mark
+already on the phone is never changed by an import.
 
 ## 7. What must never change on your side
 

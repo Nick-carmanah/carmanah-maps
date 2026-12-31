@@ -459,8 +459,26 @@ for (const [build, embedded] of BUILDS) {
       const page = await startApp(embedded)
       await settle()
       expect(asks()).toBe(0)
+      const { getHeading } = await import('../src/lib/compass')
+      // The panel's pointer isn't turned by the compass while nothing listens…
+      expect(getHeading().compass).toBe('off')
       await page.click('Back')
       expect(asks()).toBe(1)
+      // …and is again once Back has it listening (the compass reads "unavailable" in jsdom once started).
+      expect(getHeading().compass).not.toBe('off')
+    })
+
+    it('a navigation under way, before its first position: the panel already listens, its pointer turned by the compass', async () => {
+      phone('prompt')
+      localStorage.setItem('carmanah.mapsContext.v1', JSON.stringify({ ownerId: OWNER }))
+      navigation(false)
+      await onTheMap()
+      await startApp(embedded)
+      await settle()
+      expect(fixes.length).toBeGreaterThan(0)
+      expect(document.querySelector('.nav-figures')?.textContent).toContain('Waiting for GPS')
+      const { getHeading } = await import('../src/lib/compass')
+      expect(getHeading().compass).not.toBe('off')
     })
 
     it('a permission query that throws at once: the page opens as usual, nothing asked', async () => {

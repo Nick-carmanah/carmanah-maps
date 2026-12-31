@@ -635,6 +635,8 @@
   font-size: 15px;
   font-weight: 600;
   line-height: 1.35;
+  /* A long name with no spaces wraps, so the note never runs off the screen. */
+  overflow-wrap: anywhere;
   pointer-events: none;
 }
 
@@ -642,6 +644,21 @@
   background: var(--toast-error-bg);
   border-color: var(--toast-error-line);
   color: var(--on-accent);
+}
+
+/* A note with one button (geofences an import switched off): it takes taps, the button a glove can hit. */
+.toast.has-action {
+  pointer-events: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.toast-action {
+  min-height: 44px;
+  font-size: 15px;
+  font-weight: 700;
 }
 
 /* ---- Top bars ---- */

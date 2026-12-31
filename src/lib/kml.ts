@@ -633,16 +633,20 @@ export function parseKmlDocument(dom: Document, ctx: KmlContext): ImportResult {
 
     const m = meta.get(`feature:${pm.getAttribute('id')}`)
     const fenceRadius = Number(m?.getAttribute('fence'))
+    const fenced = !!m && Number.isFinite(fenceRadius) && fenceRadius > 0
     const features = b.addGeometry(layer.id, parsed?.geometry, {
       name: txt(kid(pm, 'name')),
       notes: notesAttr !== undefined ? notesAttr.trim() : htmlToText(descHtml),
       attributes: attributes.length ? attributes : undefined,
       times: parsed?.times,
       ...(Number.isFinite(createdAt) ? { createdAt, updatedAt: createdAt } : {}),
-      ...(m && Number.isFinite(fenceRadius) && fenceRadius > 0
-        ? { geofence: { enabled: m.getAttribute('fenceOn') !== '0', radiusM: fenceRadius } }
-        : {}),
+      // A fence keeps its shape and distance but arrives with its alerts off,
+      // whatever the file says, even from this app's own export: a file must
+      // not switch on location or notifications by itself. Those the file had
+      // on are offered in the import's note, one tap to turn them on.
+      ...(fenced ? { geofence: { enabled: false, radiusM: fenceRadius } } : {}),
     })
+    if (fenced && m.getAttribute('fenceOn') !== '0') b.fencesSwitchedOff.push(...features.map((f) => f.id))
     const style = styleOf(pm)
     for (const f of features) applyStyle(f, style, layer, m)
 
