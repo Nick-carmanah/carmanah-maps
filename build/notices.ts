@@ -158,12 +158,21 @@ export const OTHER_PARTS: OtherPart[] = [
   },
 ]
 
-/** Credits for the map data the app shows. The data isn't shipped in the app; it is listed so the notices are complete. */
+/**
+ * Credits for the map data the app shows. Each line holds every word and
+ * link of the credit the map shows for it (links written out; terrain's is
+ * the long list the map links to). The data isn't shipped in the app; it is
+ * listed so the notices are complete. test/map-credits.test.ts checks that
+ * every credit the map can show is here.
+ */
 export const MAP_DATA_CREDITS = [
-  'Street map: OpenStreetMap contributors, under the Open Database License (https://www.openstreetmap.org/copyright). Tiles by OpenFreeMap (https://openfreemap.org).',
+  'Street map: OpenFreeMap (https://openfreemap.org). © OpenMapTiles (https://www.openmaptiles.org/). Data from OpenStreetMap, © OpenStreetMap contributors, under the Open Database License (https://www.openstreetmap.org/copyright).',
   'Terrain: Mapzen terrain tiles on AWS Open Data. 3DEP, SRTM and GMTED2010 courtesy of the U.S. Geological Survey; ETOPO1: U.S. National Oceanic and Atmospheric Administration; Canada terrain data contains information licensed under the Open Government Licence – Canada; ArcticDEM terrain data were created from DigitalGlobe, Inc., imagery and funded under National Science Foundation awards 1043681, 1559691 and 1542736; and others (https://github.com/tilezen/joerd/blob/master/docs/attribution.md).',
   'Live fires: BC Wildfire Service. Contains information licensed under the Open Government Licence – British Columbia (https://www2.gov.bc.ca/gov/content/data/policy-standards/open-data/open-government-licence-bc).',
-  'Satellite (online only): Powered by Esri. Imagery: Esri, Vantor, Earthstar Geographics, and the GIS User Community.',
+  'Heat detections: NASA FIRMS (https://firms.modaps.eosdis.nasa.gov/) (disclaimer: https://www.earthdata.nasa.gov/data/projects/lance/disclaimer).',
+  'Heat detections, when they come from NRCan: Canadian Forest Service. Canadian Wildland Fire Information System (CWFIS), Natural Resources Canada, Canadian Forest Service, Northern Forestry Centre, Edmonton, Alberta. Contains information licensed under the Open Government Licence – Canada (https://open.canada.ca/en/open-government-licence-canada).',
+  'Satellite, Esri World Imagery (online only): Powered by Esri (https://www.esri.com). Imagery: Esri, Vantor, Earthstar Geographics, and the GIS User Community.',
+  'Satellite, our own imagery of BC (where the app has it): Contains modified Copernicus Sentinel data, with the year of the imagery, as the map’s credit gives it.',
 ]
 
 // ---------- Licence expressions ----------
