@@ -262,12 +262,16 @@ type AppCall = 'keepAwake' | 'allowSleep'
 
 /** What the made-up app was asked, in order. */
 const asked: AppCall[] = []
+/** A call's answer, as the app may give it (`{ awake }`, or nothing). */
+type Answer = { awake?: boolean } | void
 const plugin = {
-  keepAwake: vi.fn(async (): Promise<void> => {
+  keepAwake: vi.fn(async (): Promise<Answer> => {
     asked.push('keepAwake')
+    return undefined
   }),
-  allowSleep: vi.fn(async (): Promise<void> => {
+  allowSleep: vi.fn(async (): Promise<Answer> => {
     asked.push('allowSleep')
+    return undefined
   }),
 }
 
@@ -391,6 +395,7 @@ describe('with the crew app’s keep-awake plugin', () => {
     ['throws', () => {
       throw new Error('Broken')
     }],
+    ['answers { awake: false }', async () => ({ awake: false })],
   ] as const) {
     it(`keepAwake() ${how}: every holder uses the web lock, quietly, and lets go of it`, async () => {
       plugin.keepAwake.mockImplementation(refuse)
@@ -411,6 +416,41 @@ describe('with the crew app’s keep-awake plugin', () => {
       expect(web.held.size).toBe(0)
     })
   }
+
+  for (const [how, answer] of [
+    ['{ awake: true }', { awake: true }],
+    ['with no awake', {}],
+    ['nothing', undefined],
+  ] as const) {
+    it(`keepAwake() answers ${how}: held by the app, the web never asked`, async () => {
+      plugin.keepAwake.mockImplementation(async () => {
+        asked.push('keepAwake')
+        return answer
+      })
+      const recording = await awake()
+      await recording.set(true)
+      await navigating(true)
+      expect(asked).toEqual(['keepAwake'])
+      expect(web.requests).toBe(0)
+      await recording.set(false)
+      await navigating(false)
+    })
+  }
+
+  it('allowSleep()’s answer is not read: { awake: true } from it changes nothing', async () => {
+    plugin.allowSleep.mockImplementation(async () => {
+      asked.push('allowSleep')
+      return { awake: true }
+    })
+    const qr = await awake()
+    await qr.set(true)
+    await qr.set(false)
+    const recording = await awake()
+    await recording.set(true)
+    expect(asked).toEqual(['keepAwake', 'allowSleep', 'keepAwake'])
+    expect(web.requests).toBe(0)
+    await recording.set(false)
+  })
 
   it('keepAwake() refuses once: the next holder asks the app again', async () => {
     plugin.keepAwake.mockRejectedValueOnce(new Error('Not now'))
@@ -714,6 +754,24 @@ describe('a call the app does not answer in time', () => {
     await settle()
     expect(asked).toEqual(['allowSleep', 'keepAwake', 'allowSleep'])
     expect(web.held.size).toBe(0)
+  })
+
+  it('a late { awake: false }, after the fallback, changes nothing more', async () => {
+    let late: (v: Answer) => void = () => {}
+    plugin.keepAwake.mockImplementationOnce(() => new Promise<Answer>((r) => (late = r)))
+    const recording = await awake()
+    await recording.set(true)
+    await wait(APP_CALL_LIMIT_MS)
+    expect(web.requests).toBe(1)
+    await recording.set(false)
+    expect(web.held.size).toBe(0)
+    await wait(APP_CALL_LIMIT_MS)
+    const allowed = plugin.allowSleep.mock.calls.length
+    // Not held after all: nothing to let go of, so no allowSleep() after it (as a late "held" would get).
+    late({ awake: false })
+    await settle()
+    expect(plugin.allowSleep.mock.calls.length).toBe(allowed)
+    expect(web.requests).toBe(1)
   })
 
   it('a refusal after the fallback changes nothing', async () => {
