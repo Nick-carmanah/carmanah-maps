@@ -53,13 +53,18 @@ const geo = {
 /** How many times the page has asked for a position (each can put up a prompt). */
 const asks = () => geo.watchPosition.mock.calls.length + geo.getCurrentPosition.mock.calls.length
 
-function phone(permission: Permission | 'a query that never answers') {
+function phone(permission: Permission | 'a query that never answers' | 'a query that throws at once') {
   Object.defineProperty(navigator, 'geolocation', { configurable: true, value: geo })
   const query = vi.fn(async ({ name }: { name: string }) => {
     if (permission === 'a query that fails') throw new TypeError(`'${name}' is not a valid permission name`)
     if (permission === 'a query that never answers') return new Promise<never>(() => {})
     return { name, state: permission }
   })
+  if (permission === 'a query that throws at once') {
+    query.mockImplementation(() => {
+      throw new TypeError('Illegal invocation')
+    })
+  }
   Object.defineProperty(navigator, 'permissions', {
     configurable: true,
     value: permission === 'no Permissions API' ? undefined : { query },
@@ -356,6 +361,45 @@ for (const [build, embedded] of BUILDS) {
       })
     }
 
+    const navigation = (finished: boolean) =>
+      localStorage.setItem(
+        `carmanah-maps.${OWNER}.nav-session`,
+        JSON.stringify({ waypoints: [{ id: 'w1', name: 'Made-up point', position: [-120.2, 50.5] }], index: 0, finished, alerted: finished ? 'arrive' : 'none', startedAt: Date.now() }),
+      )
+
+    it('a navigation under way when the app closed asks once as the page opens, and says why', async () => {
+      phone('prompt')
+      localStorage.setItem('carmanah.mapsContext.v1', JSON.stringify({ ownerId: OWNER }))
+      navigation(false)
+      await startApp(embedded)
+      expect(asks()).toBe(1)
+      expect(document.querySelector('.toast')?.textContent).toContain('Still navigating to Made-up point')
+    })
+
+    for (const screen of ['My Maps', 'the map, with its panel'] as const) {
+      it(`a navigation that had finished asks for nothing when brought back (opening on ${screen})`, async () => {
+        phone('prompt')
+        localStorage.setItem('carmanah.mapsContext.v1', JSON.stringify({ ownerId: OWNER }))
+        navigation(true)
+        if (screen !== 'My Maps') {
+          const { saveLastMap } = await import('../src/lib/library/viewer')
+          saveLastMap(OWNER, { kind: 'base' })
+        }
+        await startApp(embedded)
+        await settle()
+        if (screen !== 'My Maps') expect(document.querySelector('.nav-panel.finished')?.textContent).toContain('Arrived')
+        expect(asks()).toBe(0)
+      })
+    }
+
+    it('a permission query that throws at once: the page opens as usual, nothing asked', async () => {
+      phone('a query that throws at once')
+      const page = await startApp(embedded)
+      expect(page.button('Open the base map') ?? page.button('Base map')).toBeTruthy()
+      expect(document.body.textContent).not.toMatch(/stopped working/i)
+      expect(asks()).toBe(0)
+    })
+
     it('a geofence and a navigation both from an earlier visit: navigation’s own note, and no second', async () => {
       phone('prompt')
       await armedFence()
@@ -391,6 +435,32 @@ for (const [build, embedded] of BUILDS) {
     })
   })
 }
+
+// ---- Asking the Permissions API: one helper ----
+
+describe('the Permissions API is asked through one helper only', () => {
+  it('a query that throws at once, one that fails, none, one that never answers: "unknown", never thrown', async () => {
+    const { locationPermission, locationAllowed } = await import('../src/lib/location-help')
+    for (const permission of ['a query that throws at once', 'a query that fails', 'no Permissions API'] as const) {
+      phone(permission)
+      await expect(locationPermission(), permission).resolves.toBe('unknown')
+      await expect(locationAllowed(), permission).resolves.toBe(false)
+    }
+    phone('granted')
+    await expect(locationAllowed()).resolves.toBe(true)
+  })
+
+  it('nothing else in the page asks it', async () => {
+    const { readdirSync, readFileSync } = await import('node:fs')
+    const { join } = await import('node:path')
+    const src = join(import.meta.dirname, '../src')
+    const askers = readdirSync(src, { recursive: true })
+      .map(String)
+      .filter((f) => /\.tsx?$/.test(f))
+      .filter((f) => /permissions\??\.\s*query\s*\(/.test(readFileSync(join(src, f), 'utf8')))
+    expect(askers).toEqual(['lib/location-help.ts'])
+  })
+})
 
 // ---- Geofence alerts' note, the hook on its own ----
 

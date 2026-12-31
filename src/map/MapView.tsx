@@ -62,6 +62,7 @@ import { Crosshair, SearchIcon } from '../components/icons'
 import { useBackLayer } from '../hooks/useBackLayer'
 import { searchPlaces } from '../lib/place-search'
 import { fixFromPosition, noteFix, retryPosition } from '../lib/position'
+import { locationPermission } from '../lib/location-help'
 import { LOCATION_HELP_LAYER, locateCanTurnOn, showBounds, stopFollowing, watchLocate, type LocateState } from './locate'
 import { GoToView } from './go-to-view'
 import { keepMapFilled } from './map-size'
@@ -385,10 +386,8 @@ export default function MapView({
   // Location already refused: the button says so before it's tapped.
   useEffect(() => {
     let live = true
-    navigator.permissions?.query({ name: 'geolocation' }).then(
-      (p) => live && p.state === 'denied' && setLocate('blocked'),
-      () => {}, // older Safari: found out on the first tap
-    )
+    // Through the one helper, so no answer (or a query that throws) can stop the page: found out on the first tap.
+    void locationPermission().then((state) => live && state === 'denied' && setLocate('blocked'))
     return () => {
       live = false
     }

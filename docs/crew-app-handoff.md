@@ -521,14 +521,24 @@ the compass button or on Go/Start. To check in the store app:
 ### Location
 
 The page takes positions from the web Geolocation API (no plugin). It asks
-only after a tap that needs one (Locate, Nearest or "Where am I?" in My
-Maps, recording a track, starting navigation, a GPS mark, GPS averaging, the
-GPS panel), or by itself where the Permissions API already answers
-`granted` for geolocation (an answer that takes over a second counts as
-none). Two things carry on from the last visit and so ask as the page
-opens, each saying why on screen: navigation that was under way ("Still
-navigating to …"), and armed geofences ("Geofence alerts are on: they need
-your location.", unless location is already allowed or refused).
+only after a tap that needs one, or by itself where the Permissions API
+already answers `granted` for geolocation (an answer that takes over a
+second counts as none). The taps: Locate; the compass button, to course-up;
+Mark's "Turn on location"; Nearest or "Where am I?" in My Maps; recording a
+track (starting it, resuming it, or carrying on one brought back); opening
+the GPS panel, GPS averaging, the route sheet or the project-a-point sheet;
+starting navigation; switching on a mark's geofence alerts.
+
+Three things ask with no tap in the visit:
+
+- Navigation that was under way, and geofences armed in an earlier visit,
+  carry on as the page opens, each saying why on screen: "Still navigating
+  to …", and "Geofence alerts are on: they need your location." (unless
+  location is already allowed or refused). A navigation that had finished
+  asks for nothing.
+- A file or link that brings in a geofence with its alerts on
+  (`fenceOn="1"`, as the page's own export writes) arms it on import, so it
+  asks for location, and for notifications, as soon as it is in.
 
 ## 7. What must never change on your side
 

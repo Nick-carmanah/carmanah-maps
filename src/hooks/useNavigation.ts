@@ -65,7 +65,9 @@ export function useNavigation(
   optionsRef.current = options
   const onAdvanceRef = useRef(onAdvance)
   onAdvanceRef.current = onAdvance
-  const active = session != null
+  // Listening only while there is somewhere to get to: once arrived, nothing needs a position,
+  // so a finished navigation brought back with the page asks for nothing (Back is a tap).
+  const active = session != null && !session.finished
 
   useEffect(() => {
     if (!active) {
