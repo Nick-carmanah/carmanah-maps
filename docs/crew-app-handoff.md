@@ -518,6 +518,30 @@ the compass button or on Go/Start. To check in the store app:
 - Android's WebView gives `deviceorientationabsolute` without asking.
 - Nothing is sent anywhere: heading, routes and alerts stay on the phone.
 
+### Location
+
+The page takes positions from the web Geolocation API (no plugin). It asks
+only after a tap that needs one, or by itself where the Permissions API
+already answers `granted` for geolocation (an answer that takes over a
+second counts as none). The taps: Locate; the compass button, to course-up;
+Mark's "Turn on location"; Nearest or "Where am I?" in My Maps; recording a
+track (starting it, resuming it, or carrying on one brought back); opening
+the GPS panel, GPS averaging, the route sheet or the project-a-point sheet;
+starting navigation, or Back on a finished navigation brought back with the
+page; switching on a mark's geofence alerts.
+
+Three things ask with no tap in the visit:
+
+- Navigation that was under way, and geofences armed in an earlier visit,
+  carry on as the page opens, each saying why on screen: "Still navigating
+  to …", and "Geofence alerts are on: they need your location." (unless
+  location is already allowed or refused). A navigation that had finished
+  before the page opened asks for nothing; one that finishes during the
+  visit goes on listening until End.
+- A file or link that brings in a geofence with its alerts on
+  (`fenceOn="1"`, as the page's own export writes) arms it on import, so it
+  asks for location, and for notifications, as soon as it is in.
+
 ## 7. What must never change on your side
 
 1. `/capacitor.js` stays at the root, as @capacitor/core's `dist/capacitor.js`
