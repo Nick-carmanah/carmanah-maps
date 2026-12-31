@@ -833,11 +833,13 @@ export default function MapView({
             <button
               className="coord-main"
               onClick={() => setSearchOpen(true)}
-              title={wentToWaits ? `Go to a position or a name. ${HIDDEN_PLACE_SAID}` : 'Go to a position or a name'}
+              title="Go to a position or a name"
             >
               <SearchIcon />
               {wentToWaits && <span className="coord-mark" aria-hidden />}
               <span className="coord-text">{tooClose ? TOO_CLOSE_READOUT : formatCoord(center, coordFmt)}</span>
+              {/* The dot's words, in the button's name (said with the position), not on screen. */}
+              {wentToWaits && <span className="coord-mark-words">{` ${HIDDEN_PLACE_SAID}`}</span>}
             </button>
             <button
               className="coord-format"

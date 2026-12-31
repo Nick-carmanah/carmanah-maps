@@ -352,7 +352,9 @@ describe('Go to’s place, hidden behind nearer ground', () => {
     act(() => watched.tell!('hidden'))
     expect(host.querySelector('.hidden-place-note')?.classList.contains('waits')).toBe(true)
     expect(bar().querySelector('.coord-mark')).not.toBeNull()
-    expect(bar().title).toContain('The place you went to is behind the slope in front: tilt less or turn the map.')
+    // Said with the bar's name (its position), as a screen reader names it from its words.
+    expect(bar().textContent).toMatch(/'W The place you went to is behind the slope in front: tilt less or turn the map\.$/)
+    expect(bar().querySelector('.coord-mark')?.getAttribute('aria-hidden')).toBe('true')
     act(() => void bar().click())
     expect(host.querySelector('.coord-status')?.textContent).toContain('The place you went to is behind the slope in front: tilt less or turn the map.')
     // Seen again (in view): the dot goes.

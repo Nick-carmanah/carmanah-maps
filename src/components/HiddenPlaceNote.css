@@ -27,10 +27,19 @@
 
 /* Where it can't show whole and clear of everything, it waits unseen, and a
    dot over the corner of the coordinate bar's search icon says so (as More's
-   dot does for the map's other note; its words in the bar's name and in Go
-   to's sheet). */
+   dot does for the map's other note); its words are in Go to's sheet, and in
+   the bar's name for a screen reader (.coord-mark-words, not on screen). */
 .coord-bar .coord-main {
   position: relative;
+}
+
+.coord-mark-words {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 .coord-mark {

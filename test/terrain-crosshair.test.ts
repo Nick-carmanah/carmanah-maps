@@ -125,6 +125,13 @@ const steepBank: HeightMap = (_lng, lat) => 600 + Math.min(300, Math.max(0, sout
  * place is in plain view, and zoomed in close the camera, a kilometre back,
  * would be inside the slope.
  */
+/**
+ * HIGH at 600 m, and a narrow ridge `peak` metres south of it, its sides at
+ * 70° and `half` metres each way: the line of sight to HIGH meets its side
+ * towards the camera (H + 2.75 peak) / 3.29 metres short of HIGH.
+ */
+const ridgeAt = (peak: number, half: number): HeightMap => (_lng, lat) =>
+  600 + Math.max(0, (half - Math.abs(southOf(lat) - peak)) * Math.tan((70 * Math.PI) / 180))
 const valleySide: HeightMap = (_lng, lat) => 600 + Math.min(1000, 0.0006 * Math.max(0, southOf(lat)) ** 2)
 
 let maplibregl: typeof import('maplibre-gl')
@@ -169,7 +176,7 @@ beforeEach(() => {
  * ground drawn there at all), or a place (as a wall at a tile's edge would
  * give). How many times it was asked.
  */
-type Ground = { map: HeightMap; come: boolean; extra: number; pick: 'drawn' | 'none' | Position; picks: number }
+type Ground = { map: HeightMap; come: boolean; extra: number; pick: 'drawn' | 'none' | 'throws' | 'nan' | Position; picks: number }
 
 /**
  * A phone-sized map as MapView makes it (keepCrosshairOnGround, and the
@@ -331,6 +338,8 @@ function standInTerrain(map: MlMap, ground: Ground) {
     const fresh = facilitator.depthDirty
     facilitator.depthDirty = false
     if (!fresh) return null
+    if (ground.pick === 'throws') throw new Error('context lost')
+    if (ground.pick === 'nan') return { x: Number.NaN, y: Number.NaN, z: 0 }
     const at = ground.pick === 'drawn' ? groundUnderCrosshair(map, ground) : ground.pick === 'none' ? null : ground.pick
     return at && maplibregl.MercatorCoordinate.fromLngLat(at as [number, number])
   }) as never
@@ -680,6 +689,18 @@ describe('3D, zoomed in close: the camera stood on a slope', () => {
     expect(t.sight()).toMatchObject({ hidden: true, tooClose: false })
   })
 
+  it('MapLibre’s pick throws, or gives no number: too close, no position to save', async () => {
+    for (const pick of ['throws', 'nan'] as const) {
+      const t = await standOnSlope(steepBank, 4)
+      t.ground.pick = pick
+      t.map.triggerRepaint()
+      await t.wait(100)
+      expect(t.sight().tooClose, pick).toBe(true)
+      expect(mod.crosshairGround(t.map), pick).toBeNull()
+      expect(t.pin(), pick).toBeNull()
+    }
+  })
+
   it('nothing of the ground drawn under the crosshair: too close; no position to save; zoomed out, the ground again', async () => {
     const t = await standOnSlope(steepBank, 4)
     t.ground.pick = 'none'
@@ -934,6 +955,20 @@ describe('a place Go to sent the map to, in 3D (hidden-place.ts)', () => {
     // The camera still looks at the place as drawn flat: the place, risen with its terrain, is far from the crosshair.
     expect(t.drawnFromCrosshairPx(HIGH)).toBeGreaterThan(22)
     expect(seen).not.toContain('hidden')
+  })
+
+  it('hidden only where nearer ground stands more than 2 px short of it on its line of sight', async () => {
+    // At zoom 13 here 2 px is some 12 m on the ground: a ridge met 6 m short, in view; one met 22 m short, hidden.
+    for (const [peak, half, metShortM, seen] of [[4, 3, 5.85, 'in-view'], [20, 6, 21.7, 'hidden']] as const) {
+      const t = await setup()
+      t.ground.map = ridgeAt(peak, half)
+      await t.threeD()
+      t.ground.come = true
+      new GoToView().goTo(t.map, HIGH)
+      await t.settle()
+      expect(apart(t.drawnGround(), HIGH), 'where the line of sight meets it').toBeCloseTo(metShortM, -0.5)
+      expect(hp.placeSeen(t.map, HIGH), `a ridge met ${metShortM} m short, 2 px being ${(2 * t.metresPerPx()).toFixed(1)} m`).toBe(seen)
+    }
   })
 
   it('on a hill, nothing in front of it: in view, never hidden', async () => {

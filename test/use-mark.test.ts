@@ -366,6 +366,37 @@ describe('a double tap on Undo or Done', () => {
 })
 
 describe('one tap', () => {
+  it('nothing of the ground under the crosshair, and a good fix (6 m, fresh): marks where you are, as ever', async () => {
+    crosshairState.tooClose = true
+    try {
+      fixArrives()
+      show('following')
+      await mark()
+      expect(state.features).toHaveLength(1)
+      expect(state.features[0].coordinates).toEqual([-123.4, 48.4])
+      expect(text('.mark-where')).toBe('Marked where you are, ±6 m')
+      expect(notify).not.toHaveBeenCalled()
+      // Nothing offers to move it to the crosshair, which has no position.
+      expect(document.querySelector('.mark-offer')).toBeNull()
+    } finally {
+      crosshairState.tooClose = false
+    }
+  })
+
+  it('nothing of the ground under the crosshair, and a fix not good enough (60 m): the pin would go to the crosshair: no pin, and it says why', async () => {
+    crosshairState.tooClose = true
+    try {
+      fixArrives(-123.4, 48.4, 0, 60)
+      show('following')
+      await mark()
+      expect(state.features).toHaveLength(0)
+      expect(await listFeatures()).toHaveLength(0)
+      expect(notify).toHaveBeenCalledWith('Too close to the ground to tell where the crosshair is: zoom out.', true)
+    } finally {
+      crosshairState.tooClose = false
+    }
+  })
+
   it('nothing of the ground drawn under the crosshair (3D, zoomed in close): no pin, and it says why, as every tool at the crosshair does', async () => {
     crosshairState.tooClose = true
     try {
