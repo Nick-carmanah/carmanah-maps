@@ -626,8 +626,14 @@ export class CrewSession {
   private readonly wentAt = new Map<string, number>()
   /** Notes whose take-off waiting() shows refused: cleared as a refused take-off, not as a refused share (clearOne). */
   private readonly removalRefused = new Set<string>()
-  /** A pin whose take-off was refused: the ids of its share then, whose confirmed Stop ends the refusal's words (stopRefused). */
-  private readonly stopRefusedIds = new Map<string, Set<string>>()
+  /**
+   * A pin whose notes were let go while a version of its mark may still be with the crew (its take-off refused when carried
+   * out, or a Stop that took nothing off): the ids of its share then, its kind, whether it is a danger tree's, and the epoch it
+   * was noted at. A kind's Stop and deleting the pin ask the Stop of the row the list shows for it (never a danger tree's). A
+   * confirmed Stop of one of those ids, a new share of the pin, or a whole list from the server asked after it that holds none
+   * of them ends it, and the refusal's words with it.
+   */
+  private readonly letGoLive = new Map<string, { ids: Set<string>; kind: string; tree: boolean; crewKey: string | undefined; epoch: number }>()
   /** Earlier versions already asked to come off, this page. */
   private readonly replacing = new Set<string>()
   /** Shares whose share() is on its way. */
@@ -1090,6 +1096,49 @@ export class CrewSession {
   private readonly rowTypes = new Set<string>()
   /** When a list was last asked sooner than its pace: at most one such a minute. */
   private soonerAt = -Infinity
+
+  /** A pin's notes let go while a version of its mark may still be with the crew (letGoLive). */
+  private noteLetGoLive(featureId: string, share: ShareRecord[]): void {
+    const newest = [...share].sort((a, b) => b.sharedAt - a.sharedAt)[0]
+    this.epoch++
+    this.letGoLive.set(featureId, {
+      ids: new Set(share.map((r) => r.id)),
+      kind: markKind(newest?.symbol ?? ''),
+      tree: share.some((r) => isStayingType(r.symbol)),
+      crewKey: share.find((r) => r.crewKey)?.crewKey ?? this.key,
+      epoch: this.epoch,
+    })
+  }
+
+  /** That pin's crew version is settled (stopped, shared anew, or not in a whole list): forgotten, and the refusal's words go. */
+  private forgetLetGoLive(featureId: string): void {
+    this.letGoLive.delete(featureId)
+    if (this.snap.stopRefused.has(featureId)) {
+      const said = new Map(this.snap.stopRefused)
+      said.delete(featureId)
+      this.set({ stopRefused: said })
+    }
+  }
+
+  /**
+   * For a kind's Stop or a deleted pin: the Stop of the rows the list shows for a pin whose notes were let go (letGoLive),
+   * never a danger tree's. Null when there is nothing of it to ask (no such pin, its notes back, a danger tree's).
+   */
+  private async stopRowsLetGo(featureId: string): Promise<'stopped' | 'waiting' | 'notConfirmed' | null> {
+    const e = this.letGoLive.get(featureId)
+    if (!e || e.tree || this.pinNotes(featureId).some((r) => !r.refused)) return null
+    const rows = this.mine().filter((m) => !m.featureId && m.item === 'mark' && e.ids.has(m.id))
+    if (rows.some((m) => isStayingType(m.symbol))) return null
+    // Not in the list in hand: not known, said as not confirmed (a Stop again asks once the list has it).
+    if (!rows.length) return 'notConfirmed'
+    let outcome: 'stopped' | 'waiting' | 'notConfirmed' = 'stopped'
+    for (const row of rows) {
+      const one = await this.stopSharing(row.id)
+      if (!one.ok || (one.removed && one.gone)) outcome = 'notConfirmed'
+      else if (!one.removed && outcome === 'stopped') outcome = 'waiting'
+    }
+    return outcome
+  }
 
   /** Ask for the list sooner than its pace (5 s after the last), at most once a minute; otherwise at its pace. */
   private listSooner(): void {
@@ -1881,6 +1930,13 @@ export class CrewSession {
   /** Bring the shares up to date with what the app says it holds and what the server's list has. */
   private reconcile(): void {
     const waiting = this.snap.waiting
+    // A pin's crew version let go of: a whole list from the server for its deployment, asked after, that holds none of its
+    // ids says the crew has none of them (taken off from another phone, say).
+    const whole = this.snap.list
+    if (whole?.fromServer && whole.skipped === 0 && whole.cut === 0)
+      for (const [featureId, e] of [...this.letGoLive])
+        if (e.crewKey && whole.crewKey === e.crewKey && this.listEpoch >= e.epoch && !whole.items.some((i) => e.ids.has(i.id)))
+          this.forgetLetGoLive(featureId)
     // A mark's remove held under the id asked stands for its whole share (§16.9 item 6: the outcome is told under that id):
     // the other versions' notes stay on their way off with it.
     const heldRemove = new Set<string>()
@@ -2306,10 +2362,11 @@ export class CrewSession {
       const said = new Map(this.snap.stopRefused)
       said.set(rec.featureId, rec.refused!.message)
       this.set({ stopRefused: said })
-      // Said until a Stop of that mark is confirmed (any version of the share then, its row's too), or it is shared anew.
+      // Said until a Stop of that mark is confirmed (any version of the share then, its row's too), it is shared anew, or a
+      // whole list from the server holds none of it (letGoLive).
       const pin = this.snap.records.filter((r) => r.featureId === rec.featureId && recordIsMark(r))
-      const share = (sharesOf(pin, pin).find((g) => g.some((r) => r.id === rec.id)) ?? [rec]).map((r) => r.id)
-      this.stopRefusedIds.set(rec.featureId, new Set([...share, rec.id]))
+      const share = sharesOf(pin, pin).find((g) => g.some((r) => r.id === rec.id)) ?? [rec]
+      this.noteLetGoLive(rec.featureId, share.some((r) => r.id === rec.id) ? share : [...share, rec])
     }
     this.setBusy(rec.id, true)
     try {
@@ -2426,14 +2483,8 @@ export class CrewSession {
    */
   private async confirmedStopped(id: string, rec: ShareRecord | undefined): Promise<void> {
     const listItem = this.snap.list?.items.find((i) => i.id === id)
-    // A refused take-off's words end once a Stop of that mark is confirmed.
-    for (const [featureId, ids] of this.stopRefusedIds)
-      if (ids.has(id)) {
-        this.stopRefusedIds.delete(featureId)
-        const said = new Map(this.snap.stopRefused)
-        said.delete(featureId)
-        this.set({ stopRefused: said })
-      }
+    // A pin's crew version let go of (a refused take-off's words with it) is settled once a Stop of that mark is confirmed.
+    for (const [featureId, e] of this.letGoLive) if (e.ids.has(id)) this.forgetLetGoLive(featureId)
     // The epoch the note's dropping is about to make: lists asked from then on are after the Stop.
     this.removedAt.set(id, this.epoch + 1)
     this.set({
@@ -2750,12 +2801,7 @@ export class CrewSession {
         this.refusedCode.delete(feature.id)
         this.set({ autoRefused: refused })
       }
-      if (this.snap.stopRefused.has(feature.id)) {
-        const said = new Map(this.snap.stopRefused)
-        said.delete(feature.id)
-        this.stopRefusedIds.delete(feature.id)
-        this.set({ stopRefused: said })
-      }
+      if (this.letGoLive.has(feature.id) || this.snap.stopRefused.has(feature.id)) this.forgetLetGoLive(feature.id)
       // Stored: the wait after passing refusals starts again from the shortest.
       if (answer.state === 'sent') this.passingTries = 0
       return { ok: true, state: answer.state }
@@ -3029,8 +3075,10 @@ export class CrewSession {
       let shareFailed: StopOne | null = null
       // Every version asked answered `gone` (none `removed`, none on its way off, none unanswered).
       let onlyGone = true
-      // A take-off of the share was on its way before this Stop (its notes on their way off).
-      const wasOnItsWay = share.some((r) => r.state === 'removing')
+      // The share ended on a `removed`: only then are its versions said stopped ("Stopped sharing" rows).
+      let endedRemoved = false
+      // A take-off of the share was on its way before this Stop (its notes on their way off, or a Stop whose answer was lost).
+      const wasOnItsWay = share.some((r) => r.state === 'removing' || r.state === 'stopping')
       // A danger tree with the crew comes off only by a Stop through a danger tree's version of its own (§16.9 item 6). A
       // Stop of another type's version (the share's newest isn't a tree's, and its button didn't show the tree) never asks a
       // tree's version below it, however the versions above it answered: asked, it would be the live one, asked through
@@ -3068,6 +3116,7 @@ export class CrewSession {
         }
         onlyGone = false
         if (one.ok && one.removed) {
+          endedRemoved = true
           // `removed`: every version is off (§16.9 item 6), the live one taken off and the held ones cancelled.
           for (const other of ofShare()) if (other.id !== r.id) await this.confirmedStopped(other.id, other)
           removed = share.length
@@ -3103,25 +3152,26 @@ export class CrewSession {
         // newer version of the tree may be live, stored from another phone). Never said taken off: the list is read again,
         // and the tree's row shows what the crew has.
         failed ??= { ok: false, code: 'tree-gone', message: TREE_GONE }
-        // Never said stopped, here or on its row: what the crew has is the list's word.
-        const asked = new Set(share.map((r) => r.id))
-        this.set({ stopped: this.snap.stopped.filter((s) => !asked.has(s.id)) })
         if (this.wantsList()) this.listSooner()
       } else if (onlyGone && removed && wasOnItsWay) {
         // A take-off was on its way, and this Stop got only `gone` (that take-off refused and cleared now, or carried out):
         // this call took nothing off (§16.9 item 6), and what the crew has is the list's word.
         failed ??= { ok: false, code: 'took-nothing', message: TOOK_NOTHING }
-        const asked = new Set(share.map((r) => r.id))
-        this.set({ stopped: this.snap.stopped.filter((s) => !asked.has(s.id)) })
+        // Its notes are let go (each `gone`): a kind's Stop and deleting the pin ask its row the list shows (letGoLive).
+        if (share[0].featureId) this.noteLetGoLive(share[0].featureId, share)
         if (this.wantsList()) this.listSooner()
       } else if (onlyGone && removed) {
         // Of a type that doesn't stay, only `gone`: off already, never said stopped by this Stop. A danger tree of the mark
         // may be live in its place (stored from another phone), which the page holds no note of: the list is read again, so
         // its row shows.
         out.gone = (out.gone ?? 0) + 1
-        const asked = new Set(share.map((r) => r.id))
-        this.set({ stopped: this.snap.stopped.filter((s) => !asked.has(s.id)) })
         if (this.wantsList()) this.listSooner()
+      }
+      // Said stopped ("Stopped sharing" rows) only when the share ended on a `removed`: never beside a version still live,
+      // on its way off, or not known.
+      if (!endedRemoved) {
+        const asked = new Set(share.map((r) => r.id))
+        if (this.snap.stopped.some((x) => asked.has(x.id))) this.set({ stopped: this.snap.stopped.filter((x) => !asked.has(x.id)) })
       }
     }
     if (failed) {
@@ -4038,7 +4088,8 @@ export class CrewSession {
         stayed: 0,
         stayedPending: 0,
       }
-      for (const featureId of new Set(all.filter((r) => this.onThisDeployment(r) && !r.refused).map((r) => r.featureId))) {
+      const asked = new Set(all.filter((r) => this.onThisDeployment(r) && !r.refused).map((r) => r.featureId))
+      for (const featureId of asked) {
         if (this.stopped) break
         if (this.markStays(featureId)) {
           this.countStays(featureId, out)
@@ -4049,6 +4100,17 @@ export class CrewSession {
         if (trees.kept) out.treesKept = (out.treesKept ?? 0) + trees.kept
         if (trees.pending) out.treesKeptPending = (out.treesKeptPending ?? 0) + trees.pending
       }
+      // A pin of this kind whose notes were let go while a version may still be with the crew (not by this very Stop): its
+      // row's Stop.
+      if (!isStayingType(kindSymbol(kind)))
+        for (const [featureId, e] of [...this.letGoLive]) {
+          if (this.stopped) break
+          if (asked.has(featureId)) continue
+          const f = this.features.find((x) => x.id === featureId)
+          if ((f ? kindOf(f) : e.kind) !== kind) continue
+          const one = await this.stopRowsLetGo(featureId)
+          if (one) out[one]++
+        }
       return { ...out, ...said }
     }
     for (const rec of all.filter((r) => this.onThisDeployment(r))) {
@@ -4176,6 +4238,15 @@ export class CrewSession {
           if (g[0].state === 'sent') out.stayed++
           else if (isLive(g[0])) out.stayedPending++
         }
+    }
+    // A deleted pin whose notes were let go while a version may still be with the crew (not by this very deletion): its
+    // row's Stop.
+    const handled = new Set(mine.map((r) => r.featureId))
+    for (const featureId of ids) {
+      if (this.stopped) break
+      if (handled.has(featureId)) continue
+      const one = await this.stopRowsLetGo(featureId)
+      if (one) out[one]++
     }
     // Shared on another deployment: per mark there too, by its newest version there; one by one (gone proves nothing there).
     const elsewhere = new Map<string, ShareRecord[]>()
