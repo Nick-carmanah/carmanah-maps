@@ -14,6 +14,7 @@ export default function NavSheet({
   features,
   hiddenLayerIds,
   crosshair,
+  crosshairWhy,
   from,
   navigating,
   draftCount,
@@ -29,6 +30,8 @@ export default function NavSheet({
   features: UserFeature[]
   hiddenLayerIds: Set<string>
   crosshair: Position | null
+  /** Why there is no crosshair position, shown on its row (in 3D, too close to the ground). */
+  crosshairWhy?: string
   /** Where list distances are measured from. */
   from: Position | null
   navigating: boolean
@@ -70,7 +73,7 @@ export default function NavSheet({
               <span className="tool-icon">⌖</span>
               <span className="nav-row-text">
                 {GOTO_LABELS.crosshair}
-                {crosshair && <small>{formatCoord(crosshair, units.coords)}</small>}
+                {crosshair ? <small>{formatCoord(crosshair, units.coords)}</small> : crosshairWhy && <small>{crosshairWhy}</small>}
               </span>
             </button>
             <button className="tool-row" onClick={onGoCoordinates}>

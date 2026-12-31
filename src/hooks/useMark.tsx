@@ -36,7 +36,7 @@ import { closeLayers, useBackLayer, useLayerOpens } from './useBackLayer'
 import { useNow } from './useGpsFix'
 import { useUnitSettings } from './useUnitSettings'
 import { lowerFirst, plainError } from '../lib/plain-errors'
-import { crosshairGround } from '../map/ground-under-crosshair'
+import { crosshairGround, TOO_CLOSE_SAID } from '../map/ground-under-crosshair'
 
 export interface MarkDeps {
   map: MlMap | null
@@ -109,17 +109,25 @@ function crosshairNow(map: MlMap | null): Position | null {
   return map ? crosshairGround(map) : null
 }
 
-/** Where a pin marked this instant would go. */
+/**
+ * Where a pin marked this instant would go. Null with no map yet, and where
+ * it would go to the crosshair while nothing of the ground under it can be
+ * given (3D, zoomed in close): a good fix still marks where you are.
+ */
 function placeNow(d: MarkDeps): MarkPlacement | null {
+  if (!d.map) return null
   const crosshair = crosshairNow(d.map)
-  if (!crosshair) return null
-  return placeMark({
-    crosshair,
+  const placement = placeMark({
+    crosshair: crosshair ?? NO_CROSSHAIR,
     fix: lastFix(),
     ageMs: fixAgeMs(),
     location: locationStatus(d.locate, positionWatching(), positionDenied()),
   })
+  return crosshair || placement.at === 'gps' ? placement : null
 }
+
+/** Stands in for a crosshair with no position: placeMark only carries it into a placement at the crosshair, which is not used. */
+const NO_CROSSHAIR: Position = [Number.NaN, Number.NaN]
 
 /**
  * How far the crosshair is from the pin now. Nothing while the map follows
@@ -305,8 +313,9 @@ export function useMark(deps: MarkDeps): {
     // same spot, and touches nothing that is open either. Nor does the
     // second touch of a double tap on Undo or Done, which lands here.
     if (busyRef.current || !tapIsMeant(markedAtRef.current, now) || !tapIsMeant(closedAtRef.current, now)) return
-    if (!crosshairNow(d.map)) {
-      d.notify('The map is still loading. Try again in a moment.', true)
+    if (!placeNow(d)) {
+      // No map yet, or a pin for the crosshair with (in 3D, zoomed in close) nothing of the ground under it: no pin.
+      d.notify(d.map ? TOO_CLOSE_SAID : 'The map is still loading. Try again in a moment.', true)
       return
     }
     busyRef.current = true
