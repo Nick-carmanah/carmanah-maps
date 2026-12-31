@@ -4,20 +4,43 @@
  * app has to say where the switch is.
  */
 
+/** How long the Permissions API may take to say whether location is allowed before the page takes it as "can't tell". */
+export const PERMISSION_ANSWER_LIMIT_MS = 1000
+
+/**
+ * Whether location is allowed, found out without asking. 'unknown' where
+ * the page can't tell: no Permissions API (Safari before 16), a query that
+ * fails, or one with no answer within PERMISSION_ANSWER_LIMIT_MS (it answers
+ * in milliseconds where it answers at all). A later answer is not waited for.
+ */
+export function locationPermission(): Promise<PermissionState | 'unknown'> {
+  return new Promise((resolve) => {
+    const limit = setTimeout(() => resolve('unknown'), PERMISSION_ANSWER_LIMIT_MS)
+    const done = (state: PermissionState | 'unknown') => {
+      clearTimeout(limit)
+      resolve(state)
+    }
+    try {
+      const query = navigator.permissions?.query({ name: 'geolocation' as PermissionName })
+      if (!query) return done('unknown')
+      query.then(
+        (status) => done(status?.state ?? 'unknown'),
+        () => done('unknown'),
+      )
+    } catch {
+      done('unknown')
+    }
+  })
+}
+
 /**
  * Location is already allowed, found out without asking: only the
- * Permissions API answering "granted" says so. Where it can't tell (no
- * Permissions API, as in Safari before 16, or a web view that doesn't
- * answer) the answer is no, so the page waits for a tap that needs location
- * rather than cause a prompt nobody asked for.
+ * Permissions API answering "granted" says so. Where it can't tell, the
+ * answer is no, so the page waits for a tap that needs location rather than
+ * cause a prompt nobody asked for.
  */
 export async function locationAllowed(): Promise<boolean> {
-  try {
-    const status = await navigator.permissions?.query({ name: 'geolocation' as PermissionName })
-    return status?.state === 'granted'
-  } catch {
-    return false
-  }
+  return (await locationPermission()) === 'granted'
 }
 
 /** GeolocationPositionError codes. */

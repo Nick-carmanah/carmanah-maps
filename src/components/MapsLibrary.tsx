@@ -135,7 +135,9 @@ export default function MyMaps({
   // "Nearest" kept from an earlier visit asks for nothing: where location
   // isn't allowed already, the list is by fire until a position is known or
   // a tap asks for one. (Nearest stays while that is being found out, so a
-  // phone that allows it doesn't flick from one to the other.)
+  // phone that allows it doesn't flick from one to the other; at most
+  // PERMISSION_ANSWER_LIMIT_MS, as a phone that doesn't answer is taken as
+  // "can't tell".)
   const shown: MapsSort = sort === 'nearest' && !gps.position && !gps.on && gps.checked ? 'folders' : sort
 
   const distances = useMemo(() => mapDistances(maps, gps.position), [maps, gps.position])

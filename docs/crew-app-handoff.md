@@ -524,8 +524,11 @@ The page takes positions from the web Geolocation API (no plugin). It asks
 only after a tap that needs one (Locate, Nearest or "Where am I?" in My
 Maps, recording a track, starting navigation, a GPS mark, GPS averaging, the
 GPS panel), or by itself where the Permissions API already answers
-`granted` for geolocation. Two things carry on from the last visit and so
-ask as the page opens: navigation that was under way, and armed geofences.
+`granted` for geolocation (an answer that takes over a second counts as
+none). Two things carry on from the last visit and so ask as the page
+opens, each saying why on screen: navigation that was under way ("Still
+navigating to …"), and armed geofences ("Geofence alerts are on: they need
+your location.", unless location is already allowed or refused).
 
 ## 7. What must never change on your side
 

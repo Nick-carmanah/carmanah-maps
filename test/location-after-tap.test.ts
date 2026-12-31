@@ -53,10 +53,11 @@ const geo = {
 /** How many times the page has asked for a position (each can put up a prompt). */
 const asks = () => geo.watchPosition.mock.calls.length + geo.getCurrentPosition.mock.calls.length
 
-function phone(permission: Permission) {
+function phone(permission: Permission | 'a query that never answers') {
   Object.defineProperty(navigator, 'geolocation', { configurable: true, value: geo })
   const query = vi.fn(async ({ name }: { name: string }) => {
     if (permission === 'a query that fails') throw new TypeError(`'${name}' is not a valid permission name`)
+    if (permission === 'a query that never answers') return new Promise<never>(() => {})
     return { name, state: permission }
   })
   Object.defineProperty(navigator, 'permissions', {
@@ -73,8 +74,22 @@ function fix(lng: number, lat: number) {
   for (const ok of fixes) ok(pos)
 }
 
+/** A mark with geofence alerts on, saved in an earlier visit. */
+async function armedFence() {
+  localStorage.setItem('carmanah.mapsContext.v1', JSON.stringify({ ownerId: OWNER }))
+  vi.resetModules()
+  const store = await import('../src/lib/store')
+  await store.saveFeature({
+    id: 'fence-1', kind: 'pin', name: 'Made-up fence', notes: '', color: '#000000', coordinates: [-120.2, 50.5],
+    layerId: 'made-up-layer', geofence: { enabled: true, radiusM: 100 }, createdAt: 1, updatedAt: 1,
+  } as never)
+}
+
 beforeEach(async () => {
-  geo.watchPosition.mockClear()
+  geo.watchPosition.mockReset().mockImplementation((ok: PositionCallback) => {
+    fixes.push(ok)
+    return fixes.length
+  })
   geo.getCurrentPosition.mockClear()
   geo.clearWatch.mockClear()
   fixes.length = 0
@@ -237,6 +252,19 @@ for (const [build, embedded] of BUILDS) {
       expect(asks()).toBe(0)
     })
 
+    it('a permission query that never answers is taken as "can’t tell": a kept Nearest goes to By fire, nothing asked', async () => {
+      const { PERMISSION_ANSWER_LIMIT_MS } = await import('../src/lib/location-help')
+      phone('a query that never answers')
+      const list = await myMaps(embedded, 'nearest')
+      expect(list.sort()).toBe('Nearest')
+      await act(async () => void (await new Promise((r) => setTimeout(r, PERMISSION_ANSWER_LIMIT_MS + 50))))
+      expect(list.sort()).toBe('By fire')
+      expect(list.folders()).toEqual(['Made-up fire A', 'Made-up fire B'])
+      expect(asks()).toBe(0)
+      await list.click('Nearest')
+      expect(asks()).toBe(1)
+    })
+
     it('a position this visit already has sorts Nearest without asking', async () => {
       phone('prompt')
       await load(embedded)
@@ -312,6 +340,37 @@ for (const [build, embedded] of BUILDS) {
       })
     }
 
+    for (const permission of [...PERMISSIONS, 'a query that never answers'] as const) {
+      const says = permission === 'prompt' || permission === 'no Permissions API' || permission.startsWith('a query')
+      it(`a geofence armed in an earlier visit, location ${permission}: asks as the page opens${says ? ', saying why first' : ''}`, async () => {
+        phone(permission)
+        await armedFence()
+        await startApp(embedded)
+        if (permission === 'a query that never answers') await act(async () => void (await new Promise((r) => setTimeout(r, 1100))))
+        await settle()
+        expect(asks()).toBe(1)
+        const { FENCE_ASK_NOTE } = await import('../src/hooks/useGeofences')
+        expect(FENCE_ASK_NOTE).toBe('Geofence alerts are on: they need your location.')
+        if (says) expect(document.querySelector('.toast')?.textContent).toBe(FENCE_ASK_NOTE)
+        else expect(document.body.textContent).not.toContain(FENCE_ASK_NOTE)
+      })
+    }
+
+    it('a geofence and a navigation both from an earlier visit: navigation’s own note, and no second', async () => {
+      phone('prompt')
+      await armedFence()
+      localStorage.setItem(
+        `carmanah-maps.${OWNER}.nav-session`,
+        JSON.stringify({ waypoints: [{ id: 'w1', name: 'Made-up point', position: [-120.2, 50.5] }], index: 0, finished: false, alerted: 'none', startedAt: Date.now() }),
+      )
+      await startApp(embedded)
+      await settle()
+      expect(asks()).toBe(1)
+      expect(document.querySelector('.toast')?.textContent).toContain('Still navigating to Made-up point')
+      const { FENCE_ASK_NOTE } = await import('../src/hooks/useGeofences')
+      expect(document.body.textContent).not.toContain(FENCE_ASK_NOTE)
+    })
+
     it('a recording under way when the app closed comes back paused, and asks only once Carry on is tapped', async () => {
       phone('prompt')
       let page = await startApp(embedded)
@@ -332,3 +391,84 @@ for (const [build, embedded] of BUILDS) {
     })
   })
 }
+
+// ---- Geofence alerts' note, the hook on its own ----
+
+describe('geofence alerts as the page opens (useGeofences)', () => {
+  const mark = (armed: boolean) =>
+    ({ id: 'm1', kind: 'pin', name: 'Made-up mark', coordinates: [-120.2, 50.5], geofence: { enabled: armed, radiusM: 100 } }) as never
+
+  async function fences(permission: Permission) {
+    phone(permission)
+    vi.resetModules()
+    const order: string[] = []
+    geo.watchPosition.mockImplementation((ok: PositionCallback) => {
+      order.push('ask')
+      fixes.push(ok)
+      return fixes.length
+    })
+    const { useGeofences } = await import('../src/hooks/useGeofences')
+    const position = await import('../src/lib/position')
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    unmounts.push(async () => act(async () => root.unmount()))
+    const Fences = ({ features }: { features: never[] }) => {
+      useGeofences(features, (m) => order.push(`alert: ${m}`), (m) => order.push(`note: ${m}`))
+      return null
+    }
+    const show = async (features: never[]) => {
+      await act(async () => root.render(createElement(Fences, { features })))
+      await settle()
+    }
+    return { order, show, position }
+  }
+
+  it('armed in an earlier visit: the note, then the ask; disarmed and armed again, no second note', async () => {
+    const { order, show } = await fences('prompt')
+    await show([])
+    await show([mark(true)])
+    expect(order).toEqual(['note: Geofence alerts are on: they need your location.', 'ask'])
+    await show([mark(false)])
+    await show([mark(true)])
+    expect(order).toEqual(['note: Geofence alerts are on: they need your location.', 'ask', 'ask'])
+  })
+
+  it('disarmed before the phone has said whether location is allowed: nothing asked, no watch left on', async () => {
+    const { order, show, position } = await fences('prompt')
+    let answer: (state: string) => void = () => {}
+    Object.defineProperty(navigator, 'permissions', {
+      configurable: true,
+      value: { query: () => new Promise((r) => (answer = (state) => r({ state }))) },
+    })
+    await show([mark(true)])
+    await show([mark(false)])
+    await act(async () => answer('prompt'))
+    await settle()
+    expect(order).toEqual([])
+    expect(position.positionWatching()).toBe(false)
+  })
+
+  it('armed by a tap in this visit: asks, with no note', async () => {
+    const { order, show } = await fences('prompt')
+    await show([])
+    await show([mark(false)])
+    await show([mark(true)])
+    expect(order).toEqual(['ask'])
+  })
+
+  for (const permission of ['granted', 'denied'] as const) {
+    it(`location ${permission}: no prompt can come, so no note`, async () => {
+      const { order, show } = await fences(permission)
+      await show([mark(true)])
+      expect(order).toEqual(['ask'])
+    })
+  }
+
+  it('something already listening to the GPS: the fences don’t ask, so no note', async () => {
+    const { order, show, position } = await fences('prompt')
+    const stop = position.subscribeFix(() => {})
+    await show([mark(true)])
+    expect(order).toEqual(['ask'])
+    stop()
+  })
+})
