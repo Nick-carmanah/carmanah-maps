@@ -10,7 +10,7 @@
  * falls over is stood in for by the page with nothing lost. Terrain files are
  * written by the test.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   BUILT_KEEP,
   ContourClient,
@@ -18,6 +18,7 @@ import {
   demUrl,
   readTerrainAgain,
   TERRAIN_KEEP,
+  TERRAIN_KEEP_BYTES,
   WAIT_MAX_MS,
   type ContourDeps,
   type ContourMapLink,
@@ -72,6 +73,9 @@ class FakeWorker implements WorkerLike {
 class FakeMap implements ContourMapLink {
   watcher: MapTerrainWatcher | null = null
   settled = true
+  /** Tilted and moving (turning the map in 3D, say). */
+  turning = false
+  moving3d = () => this.turning
   inView = new Set<string>()
   refreshed: TileId[][] = []
   terrainSettled = () => this.settled
@@ -243,6 +247,15 @@ describe('a tile of lines', () => {
     expect(new Uint8Array(bytes)).toEqual(direct(req(tile), 11, plan(tile, 11).all).data)
   })
 
+  it('where the map holds the place’s terrain at two zooms (3D loads coarser ones as well), from the finer', async () => {
+    const tile = { z: 13, x: 1292, y: 2800 }
+    const { client, map } = setup()
+    map.view(...plan(tile, 12).all, ...plan(tile, 11).all)
+    map.give(...plan(tile, 12).all, ...plan(tile, 11).all)
+    const bytes = await client.tile(req(tile), never())
+    expect(new Uint8Array(bytes)).toEqual(direct(req(tile), 12, plan(tile, 12).all).data)
+  })
+
   it('in feet is a different tile from the same terrain, made with feet’s steps', async () => {
     const { client, map } = setup()
     const { all } = plan(TILE, 12)
@@ -252,6 +265,38 @@ describe('a tile of lines', () => {
     const ft = new Uint8Array(await client.tile(req(TILE, 'ft'), never()))
     expect(ft).not.toEqual(m)
     expect(ft).toEqual(direct(req(TILE, 'ft'), 12, all).data)
+  })
+})
+
+describe('while the map is tilted and moving', () => {
+  it('no tile is made until it stops (each one that comes makes MapLibre draw the 3D ground again); then at once', async () => {
+    const { client, map, workers } = setup()
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    map.give(...all)
+    map.turning = true
+    let done = false
+    const made = client.tile(req(TILE), never()).then((b) => ((done = true), b))
+    await tick(40)
+    expect(done).toBe(false)
+    expect(workers.flatMap((w) => w.posted).some((m) => m.type === 'tile')).toBe(false)
+    map.turning = false
+    expect(new Uint8Array(await made)).toEqual(direct(req(TILE), 12, all).data)
+  })
+
+  it('a turn that goes on and on: made all the same after WAIT_MAX_MS', async () => {
+    const { client, map, clock } = setup()
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    map.give(...all)
+    map.turning = true
+    let done = false
+    void client.tile(req(TILE), never()).then(() => (done = true))
+    await tick(20)
+    expect(done).toBe(false)
+    clock.now += WAIT_MAX_MS
+    await until(() => done)
+    expect(client.outcome(req(TILE))).toBe('drawn')
   })
 })
 
@@ -412,6 +457,35 @@ describe('what is kept', () => {
     expect(new Uint8Array(again)).toEqual(new Uint8Array(first))
   })
 
+  it('a made tile is kept under its steps: asked for at another step, it is made again with that one, never handed back', async () => {
+    const { client, map } = setup()
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    map.give(...all)
+    const at100 = await client.tile(req(TILE), never())
+    const at50: ContourRequest = { tile: TILE, unit: 'm', steps: contourSteps(13, 'm')! }
+    const made = client.stats.made
+    const bytes = new Uint8Array(await client.tile(at50, never()))
+    expect(client.stats.made).toBe(made + 1)
+    expect(bytes).toEqual(direct(at50, 12, all).data)
+    expect(bytes).not.toEqual(new Uint8Array(at100))
+  })
+
+  it('what it hands out is a copy: the map emptying it (MapLibre sends it to its worker) leaves the kept tile whole', async () => {
+    const { client, map } = setup()
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    map.give(...all)
+    const first = await client.tile(req(TILE), never())
+    const size = first.byteLength
+    for (let i = 0; i < 2; i++) {
+      const handed = await client.tile(req(TILE), never())
+      structuredClone(handed, { transfer: [handed] }) // emptied on its way, as MapLibre's worker does
+      expect(handed.byteLength).toBe(0)
+    }
+    expect((await client.tile(req(TILE), never())).byteLength).toBe(size)
+  })
+
   it(`the engine holds at most ${DEM_KEEP} terrain tiles open, and the page at most ${TERRAIN_KEEP} of the map’s`, async () => {
     const { client, map, workers } = setup()
     const one = terrainPng((px, py) => 300 + px + py)
@@ -427,7 +501,23 @@ describe('what is kept', () => {
     expect(workers[0].posted.filter((m) => m.type === 'dem')).toHaveLength(54)
     for (let i = 0; i < TERRAIN_KEEP + 40; i++) map.giveSame(one, `12/${1000 + i}/1400`)
     expect(client.terrainHeld).toBeLessThanOrEqual(TERRAIN_KEEP)
+    // And by bytes: twenty 1 MB tiles keep no more than TERRAIN_KEEP_BYTES.
+    const big = new Uint8Array(1 << 20)
+    for (let i = 0; i < 20; i++) map.giveSame(big, `12/${2000 + i}/1400`)
+    expect(client.terrainBytesHeld).toBeLessThanOrEqual(TERRAIN_KEEP_BYTES)
+    expect(client.terrainBytesHeld).toBeGreaterThan(TERRAIN_KEEP_BYTES - 2 * (1 << 20))
     expect(BUILT_KEEP).toBeGreaterThan(64)
+  })
+})
+
+describe('failed terrain remembered', () => {
+  it('no more than a few hundred: what failed long ago is forgotten', () => {
+    const { client, map, clock } = setup()
+    for (let i = 0; i < 600; i++) map.fail(`12/${i}/1400`)
+    expect(client.failedHeld).toBeLessThanOrEqual(600)
+    clock.now += 60_000
+    map.fail('12/9999/1400')
+    expect(client.failedHeld).toBeLessThanOrEqual(1)
   })
 })
 
@@ -490,6 +580,20 @@ describe('the worker', () => {
     expect(client.outcome(req(b))).toBe('drawn')
     expect(client.stats.worker).toBe(false)
     expect(workers).toHaveLength(1) // not tried again
+  })
+
+  it('the page’s own engine can’t take the work either: that tile is left without lines, and says it failed', async () => {
+    const { client, map } = setup({ worker: 'none' })
+    const handle = vi.spyOn(ContourEngine.prototype, 'handle').mockImplementation(() => {
+      throw new RangeError('out of memory')
+    })
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    map.give(...all)
+    const bytes = await client.tile(req(TILE), never())
+    handle.mockRestore()
+    expect(bytes.byteLength).toBe(0)
+    expect(client.outcome(req(TILE))).toBe('failed')
   })
 
   it('is stopped with the switch: waiting tiles are cancelled, the map’s terrain no longer heard, and nothing kept', async () => {

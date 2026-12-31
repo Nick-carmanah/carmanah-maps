@@ -297,6 +297,7 @@ export function contourMapLink(map: MlMap): ContourMapLink {
     refresh: (tiles) => {
       if (map.getSource(CONTOUR_SOURCE)) map.refreshTiles(CONTOUR_SOURCE, tiles)
     },
+    moving3d: () => map.getPitch() > 0 && map.isMoving(),
   }
 }
 

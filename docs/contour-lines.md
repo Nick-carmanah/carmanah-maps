@@ -45,7 +45,11 @@ them. These two are at zoom 13.
   under the map's water, roads and names. **On Satellite** they are a light
   line on a dark casing, so they show over dark forest and over snow.
 - **In 3D** they lie on the ground like the rest of the base map, at the
-  same step as flat. Tilted, MapLibre draws far ground from coarser tiles,
+  same step as flat. While the tilted map is moving (turned, dragged or
+  flying to a place), no new tile of lines is made: ground that comes into
+  view gets its lines when the map stops, within a moment. Making them
+  during the move made turning the map in 3D noticeably slower (see
+  Measured). Tilted, MapLibre draws far ground from coarser tiles,
   where that step would run together into a solid mass: tiles more than one
   zoom coarser than the view's own get no lines, and the row adds "None on
   the far ground, where they would crowd."
@@ -70,6 +74,7 @@ what is, for the view on the screen:
 | No terrain, with signal | No lines here yet: the terrain for this view hasn’t loaded. (warning colour) |
 | No terrain, no signal | No lines here: no terrain is saved for this view, and there is no signal. They draw wherever an offline area is saved. (warning colour) |
 | Tilted, far ground left without lines | … None on the far ground, where they would crowd. |
+| Terrain there, but some tiles couldn't be made (a phone short of memory, say) | … Some of the lines here couldn’t be made. (warning colour); none made at all: The lines for this view couldn’t be made. |
 | A custom map open on its own (no base map round it) | Not drawn while a map is open on its own: they belong to the base map. |
 
 A step is said only once a tile on the screen has been made with it.
@@ -99,7 +104,12 @@ the zoom the map chose for each place. Every terrain tile MapLibre asks for
 goes through one of the app's own tile protocols (a saved area first, then
 the network, where on the website the service worker answers from its copy
 when there is no signal), and while the switch is on a copy of each is kept
-for the lines (`src/lib/map-terrain.ts`).
+for the lines (`src/lib/map-terrain.ts`). Nothing done there for the lines
+can hold up or fail the map's own tile: the hook catches whatever the lines'
+side throws (a copy that can't be made, a worker that won't take a
+message), and the lines are planned and made a moment later, outside the
+map's request. A failure on the lines' side costs only the lines of that
+tile, and the row says so.
 
 So:
 
@@ -121,10 +131,29 @@ tile at zoom *z*. Flat, below zoom 12, the map's terrain is one or two zooms
 finer than its tiles of lines, so a tile is read from four or sixteen
 terrain tiles; from zoom 12 on, from one terrain tile or a part of one; in
 3D, often from a coarser one. A tile waits for the terrain the map is
-loading, and its neighbours' too where they are in view, so that lines leave
-one tile exactly where they enter the next. Where a neighbour isn't there
-(the edge of what the map loaded), the samples on that edge are the mean of
-this side's terrain alone; when the neighbour comes, the tile is made again.
+loading, and its neighbours' too where they are in view. Where a neighbour
+isn't there (the edge of what the map loaded), the samples on that edge are
+the mean of this side's terrain alone; when the neighbour comes, the tile is
+made again.
+
+**Where lines join exactly, and where they can step.** Two tiles side by side
+read from terrain of the same zoom work out the same heights along their
+shared edge, so a line leaves one exactly where it enters the next: always
+on a flat map (0 crossings off by more than 1 px over fresh views in the
+reviewer's runs), and between tiles of the same zoom in 3D. In 3D,
+neighbouring tiles at different distances are drawn from terrain of
+different zooms, and there a line can step sideways at the tile edge. Over
+five places tilted 55° (reviewer's measures):
+
+| Map zoom | Crossings off by more than 1 px | Largest | Median where tiles meet at different zooms |
+|---|---|---|---|
+| 11.5 | 1 to 23 of 45 to 67 | 36 px (Mount Robson) | 0.5 to 2.7 px |
+| 12.5 | up to 20 of 68 | 80 px (Robson, near-flat ground) | 0.5 to 2.7 px |
+| 13.3 and closer | nearly none (three at Whistler) | 15 px | under 2 px |
+
+The large steps are on near-flat ground, where a small difference in height
+moves a line far. Going from 3D back to flat at zooms 10.6 and 11.5 left
+steps of up to 1.9 px until the tiles were made again.
 
 ## Zoomed in past the terrain
 
@@ -239,6 +268,25 @@ runs each way, medians:
 | Frames over 50 ms, of about 800 | 0 | 0 | 0 |
 | Frames over 50 ms, all 7 runs | 0 of 5,554 | 0 of 5,667 | 2 of 5,692 |
 | Frames over 100 ms, all 7 runs | 0 | 0 | 0 |
+
+**Turning the map in 3D** at 6x slower CPU: 9 s of turning (90°, then 180°,
+then back), tilted 55° with the 3D button's terrain, 8 runs each way,
+medians, the same build and machine:
+
+| View | Layer off | Layer on, tiles made while turning (before) | Layer on, none made while turning (now) |
+|---|---|---|---|
+| -122.5, 49.75, zoom 14.2 (steep, 20 m lines) | 28.9 to 29.2 ms of script a frame; 1 to 2% of frames over 50 ms | 34.9 ms; 14% | 32.1 ms; 3.8% |
+| -122.95, 50.06, zoom 13 | 22.3 ms; 0.3% | 29.0 ms (4 runs) | 25.0 ms; 0.8% |
+
+A profile of the turn showed no contour code among the costs: each tile of
+lines that comes makes MapLibre draw the 3D ground under it again, and while
+turning a tilted view about 30 new tiles came in 9 s. Hiding the lines or
+the heights changed nothing measurable; holding new tiles back until the map
+stops halved the cost. What is left (about 3 ms a frame, 10%) is MapLibre
+drawing one more source in 3D each frame. Taking it lower would mean fewer
+tiles of lines on screen when tilted (coarser tiles near the camera, so less
+detail), or drawing them into the 3D ground less often, which is MapLibre's
+own code.
 
 Making a tile took the worker 0.8 ms (median) and 3.8 ms at most, at full
 speed: Chrome won't slow a worker, so the last column, where the same work

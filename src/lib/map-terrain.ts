@@ -40,19 +40,36 @@ export function watchMapTerrain(w: MapTerrainWatcher): () => void {
 /** Is anyone watching (tests: nobody is, while the switch is off)? */
 export const mapTerrainWatched = () => watcher !== null
 
-/** For the protocols: load a terrain tile the map asked for, telling the watcher, if there is one. */
+/** Tell the watcher something. Nothing it does, or fails to do, ever reaches the map's own tile. */
+function tell(say: () => void): boolean {
+  try {
+    say()
+    return true
+  } catch {
+    // The lines' trouble (a phone short of memory, a worker that won't take a message) costs the lines, never the map.
+    return false
+  }
+}
+
+/**
+ * For the protocols: load a terrain tile the map asked for, telling the
+ * watcher, if there is one. The map gets its tile, or its own error, exactly
+ * as with nobody watching: whatever the watcher or the copy throws is caught
+ * here.
+ */
 export async function seeMapTerrain(tile: TerrainTileId, load: () => Promise<ArrayBuffer>): Promise<ArrayBuffer> {
   const w = watcher
   if (!w) return load()
-  w.asked(tile)
+  tell(() => w.asked(tile))
   let data: ArrayBuffer
   try {
     data = await load()
   } catch (why) {
-    w.lost(tile)
+    tell(() => w.lost(tile))
     throw why
   }
   // A copy: MapLibre may hand the original to its own worker, which empties it on the way.
-  w.got(tile, data.slice(0))
+  // If the copy can't be made or taken, the watcher hears the tile was lost: it isn't waited for.
+  if (!tell(() => w.got(tile, data.slice(0)))) tell(() => w.lost(tile))
   return data
 }

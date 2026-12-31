@@ -66,21 +66,28 @@ export function contourStatus({ on, basemap, unit, view, outcome, online }: Cont
   let drawn = 0
   let none = 0
   let part = 0
+  let failed = 0
   let waiting = 0
   for (const tile of view.tiles) {
     const o = outcome(tile)
     if (o === 'none') none++
     else if (o === 'part') part++
+    else if (o === 'failed') failed++
     else if (o) drawn++
     else waiting++
   }
   const far = view.far ? ' None on the far ground, where they would crowd.' : ''
   const what = `${stepsText(view.steps, unit)}.`
   if (drawn + part) {
-    if (none + part) return { line: `${what} No terrain for part of this view: no lines there.${far}`, warn: true }
-    return { line: `${what}${far}`, warn: false }
+    const notes = [
+      ...(none + part ? ['No terrain for part of this view: no lines there.'] : []),
+      ...(failed ? ['Some of the lines here couldn’t be made.'] : []),
+    ]
+    return { line: [what, ...notes].join(' ') + far, warn: notes.length > 0 }
   }
-  if (waiting || !none) return { line: 'Drawing the lines for this view…', warn: false }
+  if (waiting) return { line: 'Drawing the lines for this view…', warn: false }
+  if (failed && !none) return { line: 'The lines for this view couldn’t be made.', warn: true }
+  if (!none) return { line: 'Drawing the lines for this view…', warn: false }
   return {
     line: online
       ? 'No lines here yet: the terrain for this view hasn’t loaded.'

@@ -185,6 +185,11 @@ class FakeMap {
   getBounds() {
     return { getWest: () => BOX[0], getEast: () => BOX[2], getSouth: () => BOX[1], getNorth: () => BOX[3] }
   }
+  /** Is the camera moving? */
+  moving = false
+  isMoving() {
+    return this.moving
+  }
   /** Have the contour tiles all come? */
   contoursLoaded = true
   isSourceLoaded(id: string) {
@@ -494,6 +499,14 @@ describe('syncContours, switched on', () => {
     expect(link.terrainSettled()).toBe(false)
     link.refresh([{ z: 12, x: 1, y: 2 }])
     expect(map.refreshed).toEqual([['contours', [{ z: 12, x: 1, y: 2 }]]])
+    // Tilted and moving: no tile is made meanwhile. Flat, or at rest: tiles are made.
+    const moving3d = (link as unknown as { moving3d(): boolean }).moving3d
+    map.moving = true
+    expect(moving3d()).toBe(false)
+    map.pitch = 55
+    expect(moving3d()).toBe(true)
+    map.moving = false
+    expect(moving3d()).toBe(false)
     sync({ basemap: 'satellite' })
     sync({ unit: 'ft' })
     syncContours(new FakeMap() as unknown as MlMap, { on: true, unit: 'm', basemap: 'streets' }, deps)
@@ -590,6 +603,26 @@ describe('syncContours, switched on', () => {
     map.emit('moveend')
     map.emit('sourcedata', { sourceId: 'contours' })
     expect(map.refreshed).toHaveLength(1)
+  })
+
+  it('two address changes before the tiles have come: still asked for again once, when they have', () => {
+    const { map, sync } = start()
+    map.zoom = 12.5
+    sync()
+    map.contoursLoaded = false
+    map.zoom = 13.5
+    map.emit('moveend')
+    map.zoom = 14.5
+    map.emit('moveend')
+    expect(map.retiled).toHaveLength(2)
+    // A move that keeps the step (and a base map change) meanwhile: still to be asked for again.
+    map.zoom = 14.8
+    map.emit('moveend')
+    sync({ basemap: 'satellite' })
+    expect(map.retiled).toHaveLength(2)
+    map.contoursLoaded = true
+    map.emit('sourcedata', { sourceId: 'contours' })
+    expect(map.refreshed).toEqual([['contours', undefined]])
   })
 
   it('tilted: the same step on every tile, and none on tiles more than a zoom shallower than the view’s own (the far ground)', () => {
@@ -829,6 +862,8 @@ describe('colours', () => {
     }
     expect((label as { filter: unknown }).filter).toEqual(['==', ['get', 'heavy'], 1])
     expect((label.layout as Record<string, unknown>)['symbol-placement']).toBe('line')
+    // Lines traced from real ground wiggle: at 45° whole views went without a height (docs/contour-lines.md).
+    expect(label.layout).toMatchObject({ 'text-max-angle': 60, 'symbol-spacing': 250 })
     // The casing is the same line, wider.
     const casingWidth = (casing.paint as { 'line-width': unknown[] })['line-width'] as typeof width
     expect(casingWidth[4][3]).toBeGreaterThan(width[4][3])
@@ -840,7 +875,7 @@ describe('colours', () => {
 describe('contourStatus', () => {
   const TILES: TileId[] = [0, 1, 2, 3].map((i) => ({ z: 13, x: 1292 + i, y: 2800 }))
   const view = (zoom: number, unit: 'm' | 'ft' = 'm', far = false) => ({ steps: zoom >= 10 ? { m: [[10, 500, 1000], [11, 200, 400], [12, 100, 500], [13, 50, 250], [14, 20, 100]], ft: [[10, 1000, 2000], [11, 500, 1000], [12, 500, 2500], [13, 200, 1000], [14, 100, 500]] }[unit].filter(([z]) => zoom >= z).map(([, every, heavy]) => ({ every, heavy })).at(-1)! : null, tiles: TILES, far })
-  type O = 'drawn' | 'edge' | 'part' | 'none' | undefined
+  type O = 'drawn' | 'edge' | 'part' | 'none' | 'failed' | undefined
   const all = (outcome: O) => () => outcome
   /** One outcome for each of the four tiles in view. */
   const each = (...outcomes: O[]) => (t: TileId) => outcomes[t.x - 1292]
@@ -887,6 +922,15 @@ describe('contourStatus', () => {
     expect(contourStatus({ ...base, online: false, view: view(13), outcome: each('drawn', 'none', 'drawn', 'none') })).toEqual(said)
     expect(contourStatus({ ...base, view: view(13), outcome: each('drawn', 'part', 'drawn', 'drawn') })).toEqual(said)
     expect(contourStatus({ ...base, view: view(13), outcome: all('part') })).toEqual(said)
+  })
+
+  it('a tile that couldn’t be made (a phone short of memory): says so, and never that terrain is missing', () => {
+    expect(contourStatus({ ...base, view: view(13), outcome: each('drawn', 'failed', 'drawn', 'drawn') })).toEqual({
+      line: 'A line every 50 m, a heavier one every 250 m. Some of the lines here couldn’t be made.',
+      warn: true,
+    })
+    expect(contourStatus({ ...base, view: view(13), outcome: all('failed') })).toEqual({ line: 'The lines for this view couldn’t be made.', warn: true })
+    expect(contourStatus({ ...base, online: false, view: view(13), outcome: all('failed') }).line).not.toMatch(/terrain|signal/)
   })
 
   it('tilted, with the far ground left without lines: says so', () => {

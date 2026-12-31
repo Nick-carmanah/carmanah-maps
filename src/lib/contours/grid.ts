@@ -19,10 +19,12 @@ import { DEM_SIZE } from './png'
  * cell, it is the mean of the cell's worth of pixels centred on it; where
  * there are fewer, the mean of the four pixel middles around it, weighted by
  * nearness (bilinear). Positions are worked out on the whole world's pixels
- * at that zoom, so two tiles that share an edge work its points out from the
- * same pixels with the same sums, and a line leaves one tile exactly where it
- * enters the next. The pixels just past the tile's edge come from the
- * neighbouring terrain tiles (the margin).
+ * at that zoom, so two tiles that share an edge and read terrain of the same
+ * zoom work its points out from the same pixels with the same sums, and a
+ * line leaves one exactly where it enters the next. Tiles that read
+ * different zooms (neighbours at different distances in 3D) can disagree,
+ * and a line can step there (docs/contour-lines.md). The pixels just past
+ * the tile's edge come from the neighbouring terrain tiles (the margin).
  *
  * A pixel that can't be had (its terrain tile isn't there, it is past the top
  * or bottom of the world, or Terrarium marks it as no height) is left out of

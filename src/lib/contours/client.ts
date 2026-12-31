@@ -48,6 +48,8 @@ export type ContourOutcome =
   | 'part'
   /** No terrain for it (no signal and none saved): nothing drawn. */
   | 'none'
+  /** The terrain was there but the tile couldn't be made (a phone short of memory, say): nothing drawn. */
+  | 'failed'
 
 /** A tile of lines, as the map asks for it. */
 export interface ContourRequest {
@@ -90,6 +92,12 @@ export interface ContourMapLink {
   terrainInView(): Set<string>
   /** Ask the map for these tiles of lines again. */
   refresh(tiles: TileId[]): void
+  /**
+   * Is the map tilted and moving? Then no tile is made until it stops: in 3D
+   * each tile that comes makes MapLibre draw the ground under it again, which
+   * slowed turning the map (docs/contour-lines.md). Optional: never, without.
+   */
+  moving3d?(): boolean
 }
 
 export interface ContourDeps {
@@ -165,6 +173,8 @@ interface Job {
 interface Port {
   post(message: ToEngine, transfer: Transferable[]): void
   stop(): void
+  /** A worker (false: the page's own engine). */
+  worker: boolean
 }
 
 interface Outcome {
@@ -190,6 +200,11 @@ export class ContourClient {
   private deps: ContourDeps
   private link: ContourMapLink | null = null
   private unwatch: (() => void) | null = null
+  /** The watcher the map's terrain is heard through: one from before a stop is no longer listened to. */
+  private watcher: MapTerrainWatcher | null = null
+  /** Terrain that came, to be dealt with a moment later, outside the map's own tile request. */
+  private cameSoon = new Set<string>()
+  private stopSoon: (() => void) | null = null
   private port: Port | null = null
   private workerBroken = false
   private nextId = 1
@@ -218,23 +233,53 @@ export class ContourClient {
   }
 
   /** Draw on this map: from now on, hear the terrain it loads. */
+  /**
+   * Draw on this map: from now on, hear the terrain it loads. What is heard
+   * is only noted in the map's own tile request; tiles are planned and made a
+   * moment later, so nothing done here for the lines can hold up or fail the
+   * map's tile (src/lib/map-terrain.ts catches what is thrown all the same).
+   */
   attach(link: ContourMapLink): void {
     this.link = link
-    this.unwatch ??= this.deps.watchTerrain({
-      asked: (t) => this.asking.set(tileKey(t), (this.asking.get(tileKey(t)) ?? 0) + 1),
+    if (this.unwatch) return
+    const watcher: MapTerrainWatcher = {
+      asked: (t) => {
+        if (this.watcher === watcher) this.asking.set(tileKey(t), (this.asking.get(tileKey(t)) ?? 0) + 1)
+      },
       got: (t, png) => {
+        if (this.watcher !== watcher) return // switched off while it loaded: not kept
         const key = tileKey(t)
         this.settle(key)
         this.hold(key, png)
-        this.arrived(key)
+        this.soon(key)
       },
       lost: (t) => {
+        if (this.watcher !== watcher) return
         // Not read again here for a while: it would fail the same way, or the map let it go.
         this.settle(tileKey(t))
-        this.readFailed.set(tileKey(t), this.deps.now())
-        this.reconsider()
+        this.noteFailed(tileKey(t))
+        this.soon(null)
       },
-    })
+    }
+    this.watcher = watcher
+    const off = this.deps.watchTerrain(watcher)
+    this.unwatch = () => {
+      off()
+      if (this.watcher === watcher) this.watcher = null
+    }
+  }
+
+  /** Terrain came (or didn't): go on with the tiles a moment later, all together. */
+  private soon(key: string | null): void {
+    if (key) this.cameSoon.add(key)
+    if (this.stopSoon) return
+    this.stopSoon = this.deps.later(() => {
+      this.stopSoon = null
+      const came = [...this.cameSoon]
+      this.cameSoon.clear()
+      for (const k of came) this.retryFor(k)
+      this.reconsider()
+    }, 0)
   }
 
   /**
@@ -292,6 +337,10 @@ export class ContourClient {
   stop(): void {
     this.unwatch?.()
     this.unwatch = null
+    this.watcher = null
+    this.stopSoon?.()
+    this.stopSoon = null
+    this.cameSoon.clear()
     this.link = null
     this.port?.stop()
     this.port = null
@@ -319,9 +368,18 @@ export class ContourClient {
     return !this.port && !this.unwatch && !this.jobs.size && !this.terrain.size && !this.built.size && !this.reading.size
   }
 
-  /** How many terrain tiles are kept here (tests). */
+  /** How many terrain tiles are kept here, and their bytes (tests). */
   get terrainHeld(): number {
     return this.terrain.size
+  }
+
+  get terrainBytesHeld(): number {
+    return this.terrainBytes
+  }
+
+  /** How many failed terrain reads are remembered (tests). */
+  get failedHeld(): number {
+    return this.readFailed.size
   }
 
   // ---- Choosing the terrain ----
@@ -346,6 +404,7 @@ export class ContourClient {
    */
   private consider(job: Job, view = this.mapNow()): void {
     if (job.stage !== 'waiting' || !this.jobs.has(job)) return
+    if (view.moving3d && this.deps.now() - job.since < WAIT_MAX_MS) return // made when the tilted map stops
     const tile = job.req.tile
     const plans = demZooms(tile).map((zoom) => demPlan(tile, zoom))
     const { inView, settled } = view
@@ -373,8 +432,12 @@ export class ContourClient {
   }
 
   /** The map's terrain for its view, and whether it has stopped loading: asked once for all the tiles looked at together. */
-  private mapNow(): { inView: Set<string>; settled: boolean } {
-    return { inView: this.link?.terrainInView() ?? new Set<string>(), settled: this.link?.terrainSettled() ?? true }
+  private mapNow(): { inView: Set<string>; settled: boolean; moving3d: boolean } {
+    return {
+      inView: this.link?.terrainInView() ?? new Set<string>(),
+      settled: this.link?.terrainSettled() ?? true,
+      moving3d: this.link?.moving3d?.() ?? false,
+    }
   }
 
   private reconsider(): void {
@@ -418,6 +481,14 @@ export class ContourClient {
     }
   }
 
+  /** Not read again for a while; what failed long ago is forgotten, so the list stays short. */
+  private noteFailed(key: string): void {
+    const now = this.deps.now()
+    this.readFailed.set(key, now)
+    if (this.readFailed.size <= 512) return
+    for (const [k, at] of this.readFailed) if (Math.abs(now - at) >= READ_AGAIN_AFTER_MS) this.readFailed.delete(k)
+  }
+
   private failedLately(key: string): boolean {
     const at = this.readFailed.get(key)
     return at !== undefined && Math.abs(this.deps.now() - at) < READ_AGAIN_AFTER_MS
@@ -435,10 +506,10 @@ export class ContourClient {
       if (png && png.byteLength) {
         this.readFailed.delete(key)
         this.hold(key, png)
-        this.arrived(key)
+        this.soon(key)
       } else {
-        this.readFailed.set(key, this.deps.now())
-        this.reconsider()
+        this.noteFailed(key)
+        this.soon(null)
       }
     }
     void Promise.resolve()
@@ -446,9 +517,8 @@ export class ContourClient {
       .then(done, () => done(null))
   }
 
-  /** Terrain came: tiles waiting for it go on, and tiles made without it are asked for again. */
-  private arrived(key: string): void {
-    this.reconsider()
+  /** Terrain came: tiles made without it are asked for again. */
+  private retryFor(key: string): void {
     for (const [k, o] of this.outcomes) {
       if (!o.missing.has(key)) continue
       this.outcomes.delete(k)
@@ -474,11 +544,47 @@ export class ContourClient {
     const keys = [...plan.cover, ...plan.margin].map(tileKey).filter((k) => this.terrain.has(k))
     for (const k of keys) this.pins.set(k, (this.pins.get(k) ?? 0) + 1)
     job.pinned = keys
-    for (const k of keys) this.toEngine(k)
     job.id = this.nextId++
     this.making.set(job.id, job)
-    this.send({ type: 'tile', id: job.id, tile: job.req.tile, zoom: plan.zoom, steps: job.req.steps, unit: job.req.unit }, [])
-    this.trimEngine()
+    try {
+      for (const k of keys) this.toEngine(k)
+      this.send({ type: 'tile', id: job.id, tile: job.req.tile, zoom: plan.zoom, steps: job.req.steps, unit: job.req.unit }, [])
+      this.trimEngine()
+    } catch {
+      // A message that couldn't be sent: a worker that won't take it is stood in for by the page; if the
+      // page's own engine can't either, this tile is left without lines, and says so.
+      this.engineFailed(job)
+    }
+  }
+
+  /** The engine couldn't be given work. A worker: carry on on the page. The page itself: this tile fails. */
+  private engineFailed(job: Job): void {
+    if (this.port?.worker) {
+      this.workerFailed(this.port)
+      return
+    }
+    this.making.delete(job.id)
+    this.unpin(job)
+    const plan = job.plan!
+    this.finish(job, null, 'failed', new Set(plan.cover.map(tileKey)))
+  }
+
+  /** The worker didn't start, fell over, or won't take a message: every tile it had is made by the page's own engine. */
+  private workerFailed(port: Port): void {
+    if (this.port !== port) return
+    port.stop()
+    this.workerBroken = true
+    this.port = null
+    this.engineHeld.clear()
+    const again = [...this.making.values()]
+    this.making.clear()
+    for (const job of again) {
+      this.unpin(job)
+      job.stage = 'waiting'
+      job.plan = null
+    }
+    // The terrain is still kept here: planned and made again a moment later, on the page.
+    this.soon(null)
   }
 
   private toEngine(key: string): void {
@@ -503,7 +609,16 @@ export class ContourClient {
       if (!inUse.has(key)) drop.push(key)
     }
     for (const key of drop) this.engineHeld.delete(key)
-    if (drop.length) this.send({ type: 'drop', keys: drop }, [])
+    if (drop.length) this.quietly({ type: 'drop', keys: drop })
+  }
+
+  /** A message the engine can do without (a cancel, terrain to let go of): not sent if it can't be. */
+  private quietly(message: ToEngine): void {
+    try {
+      this.port?.post(message, [])
+    } catch {
+      // A worker that won't take messages is stood in for when it is next given a tile.
+    }
   }
 
   private unpin(job: Job): void {
@@ -549,7 +664,7 @@ export class ContourClient {
 
   private drop(job: Job, why: unknown): void {
     if (!this.jobs.delete(job)) return
-    if (job.stage === 'making' && this.making.delete(job.id) && this.port) this.port.post({ type: 'cancel', id: job.id }, [])
+    if (job.stage === 'making' && this.making.delete(job.id)) this.quietly({ type: 'cancel', id: job.id })
     this.unpin(job)
     job.reject(why)
   }
@@ -573,27 +688,12 @@ export class ContourClient {
         },
         (run) => setTimeout(run, 0),
       )
-      return { post: (message) => engine.handle(message), stop: () => (stopped = true) }
+      return { post: (message) => engine.handle(message), stop: () => (stopped = true), worker: false }
     }
-    const port: Port = { post: (message, transfer) => worker.postMessage(message, transfer), stop: () => worker.terminate() }
+    const port: Port = { post: (message, transfer) => worker.postMessage(message, transfer), stop: () => worker.terminate(), worker: true }
     worker.onmessage = (e) => this.heard(e.data)
-    worker.onerror = () => {
-      // It didn't start, or fell over. Carry on here on the page: the terrain it was handed is still
-      // kept here, so every tile it had is made again by the page's own engine.
-      if (this.port !== port) return
-      worker.terminate()
-      this.workerBroken = true
-      this.port = null
-      this.engineHeld.clear()
-      const again = [...this.making.values()]
-      this.making.clear()
-      for (const job of again) {
-        this.unpin(job)
-        job.stage = 'waiting'
-        job.plan = null
-      }
-      this.reconsider()
-    }
+    // It didn't start, or fell over: carry on here on the page.
+    worker.onerror = () => this.workerFailed(port)
     return port
   }
 
