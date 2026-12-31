@@ -1,3 +1,4 @@
+import { holdScreen } from './keep-awake'
 import type { NavSettings } from './nav-settings'
 
 /**
@@ -124,9 +125,26 @@ if (typeof document !== 'undefined') {
   })
 }
 
-/** Hold the screen on (true) or let it sleep again (false). */
+/** The web's lock, held until the returned function is called. */
+function webScreenOn(): () => void {
+  wakeWanted = true
+  void acquire()
+  return () => {
+    wakeWanted = false
+    void releaseNow()
+  }
+}
+
+let letGo: (() => void) | null = null
+
+/** Hold the screen on (true) or let it sleep again (false): through the
+ * crew app's keep-awake plugin where it has one, else the web's lock
+ * (src/lib/keep-awake.ts). */
 export function keepScreenOn(on: boolean): void {
-  wakeWanted = on
-  if (on) void acquire()
-  else void releaseNow()
+  if (on) {
+    letGo ??= holdScreen(webScreenOn)
+    return
+  }
+  letGo?.()
+  letGo = null
 }

@@ -86,13 +86,16 @@ climb.
   the website. The banner says so while recording. Back on screen after a
   minute or more with nothing recorded, Maps says for how long, and the
   clock leaves that time out.
-- **Keeping the screen on** works only where the browser or web view lets a
-  page do it (the Screen Wake Lock). Maps asks when recording starts and
-  again after every unlock. iPhones before iOS 16.4 have no way to, and
-  whether the crew app's own web view does on iPhone and on Android has not
-  been checked on a phone yet. Where it can't, the phone's own Auto-Lock
-  applies: the screen goes off after its set time, and recording pauses
-  with it. Nothing on screen says which case a phone is in.
+- **Keeping the screen on.** Where the crew app offers its keep-awake
+  plugin ([crew-app-handoff.md §6](crew-app-handoff.md#6-native-plugins)),
+  the app holds the screen on while recording: Maps asks it when recording
+  starts and again after every unlock. Without it, as before, this works
+  only where the browser or web view lets a page do it (the Screen Wake
+  Lock), asked at the same moments. iPhones before iOS 16.4 have no way to,
+  and whether the crew app's own web view does on iPhone and on Android has
+  not been checked on a phone yet. Where neither can, the phone's own
+  Auto-Lock applies: the screen goes off after its set time, and recording
+  pauses with it. Nothing on screen says which case a phone is in.
 - **Gaps.** After a minute or more without a fix, a next fix more than
   100 m away starts a new part of the line: the jump isn't drawn or
   counted. While Maps is on screen a phone gives about one fix a second, so
