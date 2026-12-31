@@ -1940,7 +1940,18 @@ none of them:
   session or the next, nor on a read from before it, the notes not
   confirmed off and the mark with the crew (a tree and a hotspot); every
   `remove(id)` checked as made: on a tap, or for an entry the page's own
-  read shows refused; a share of a type that doesn't
+  read shows refused; the notes saved as not confirmed off before the
+  clearing is asked, a page closed after the save and before the ask
+  asking nothing (the next one clearing it), a save that fails asking
+  nothing, the app closed right after a clearing that reached the crew app,
+  and a moved mark's clearing answer lost: the stored version's note never
+  let go, its kind's Stop and deleting the pin reaching it; a deletion
+  while the clearing hasn't reached it being only the clearing (`gone`,
+  not confirmed); after "took nothing off", no note let go on a list with
+  rows it couldn't read, cut short or for another deployment; a refused
+  share's note kept on a `waiting()` read not whole; no clearing beside
+  the person's own Stop on its way, nor of a take-off held again; the
+  refusal's words on the row of a note on its way off only; a share of a type that doesn't
   stay answered only `gone` said not shared any more, never stopped by
   this Stop, on its sheet, its row, the kind's Stop and deleting the pin;
   a take-off on its way (or an earlier Stop with no answer), or a row
@@ -2565,10 +2576,13 @@ page.
    take-off refused when it was carried out: the page says the crew app's
    words on the pin's sheet and row, as its own `waiting()` read gives them
    (nothing of the refusal is saved on the note), and clears the entry with
-   `remove(id)`. Until then the share's notes stay on their way off; once
-   it is cleared (or a whole read no longer holds it), they stay as not
-   confirmed off (with Stop again), so that Stop again, a kind's Stop and
-   deleting the pin ask the version with the crew, across a reopen too.
+   `remove(id)`. As soon as its read shows the refusal, the page saves the
+   share's notes on their way off as not confirmed off (with Stop again),
+   and it asks the clearing only once that is written; while the entry is
+   shown refused, none of those notes is let go as proven gone. So, cleared
+   or not, answered or not, closed at any moment, Stop again, a kind's Stop
+   and deleting the pin ask the version with the crew, across a reopen
+   too.
    The words end once a Stop of the mark is answered, or a list from the
    server proves its notes gone; they aren't kept across a reopen.
 

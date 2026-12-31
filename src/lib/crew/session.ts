@@ -1892,12 +1892,19 @@ export class CrewSession {
     // (A take-off refused when it was carried out stands here too until it is cleared: its share's notes stay on their way off,
     // never taken for a take-off that left; once cleared they stay as not confirmed off.)
     const heldRemove = new Set<string>()
+    // The notes of a share whose take-off this read shows refused, and the ids those take-offs were asked under.
+    const refusedShare = new Set<string>()
+    const refusedAsked = new Set<string>()
     for (const e of waiting?.entries ?? []) {
       if (e.action !== 'remove') continue
       const asked = this.snap.records.find((r) => r.id === e.id)
       if (!asked || !recordIsMark(asked)) continue
       const pin = this.snap.records.filter((r) => r.featureId === asked.featureId && recordIsMark(r))
-      for (const r of sharesOf(pin, pin).find((g) => g.some((x) => x.id === asked.id)) ?? []) heldRemove.add(r.id)
+      for (const r of sharesOf(pin, pin).find((g) => g.some((x) => x.id === asked.id)) ?? []) {
+        heldRemove.add(r.id)
+        if (e.refused) refusedShare.add(r.id)
+      }
+      if (e.refused) refusedAsked.add(e.id)
     }
     const refusalWords = new Map<string, string>()
     const changed: ShareRecord[] = []
@@ -1927,6 +1934,18 @@ export class CrewSession {
       }
       if (rec.refused) {
         next.push(rec)
+        continue
+      }
+      // A share whose take-off this read shows refused: its notes on their way off (the one asked too) are saved as not
+      // confirmed off now, before the entry is cleared (clearRefusedTakeOff), so a page closed at any moment after finds them
+      // so; and none of its notes is let go as proven gone while the entry is shown refused.
+      if (refusedShare.has(rec.id) && recordIsMark(rec)) {
+        this.wentAt.delete(rec.id)
+        if (rec.state === 'removing' || (refusedAsked.has(rec.id) && rec.state !== 'stopping')) {
+          const kept: ShareRecord = { ...rec, state: 'stopping' }
+          changed.push(kept)
+          next.push(kept)
+        } else next.push(rec)
         continue
       }
       /** The app's answer, read whole, says it doesn't hold this. */
@@ -2350,6 +2369,8 @@ export class CrewSession {
    * once a list from the server asked after comes (reconcile), and a new Stop is asked through the row that list shows.
    */
   private async clearRefusedTakeOff(rec: ShareRecord): Promise<void> {
+    // The share's notes saved as not confirmed off first: the clearing is asked only once that is written.
+    if (!(await this.saveNotConfirmed(rec)) || this.stopped) return
     this.setBusy(rec.id, true)
     let cleared = false
     try {
@@ -2367,6 +2388,28 @@ export class CrewSession {
     // way off (the asked one too) stays, as not confirmed: Stop again asks the version with the crew, here, from its kind or by
     // deleting the pin, across a reopen too.
     if (cleared) await this.takeOffCleared(rec)
+  }
+
+  /**
+   * The share's notes on their way off (the asked one too, and those already saved so) written as not confirmed off, each
+   * write awaited. False when the phone couldn't save them: then nothing is asked.
+   */
+  private async saveNotConfirmed(rec: ShareRecord): Promise<boolean> {
+    const pin = this.snap.records.filter((r) => r.featureId === rec.featureId && recordIsMark(r))
+    const share = (rec.featureId && sharesOf(pin, pin).find((g) => g.some((r) => r.id === rec.id))) || [rec]
+    try {
+      for (const r of share) {
+        if (!(r.id === rec.id || r.state === 'removing' || r.state === 'stopping')) continue
+        const { refused: _refused, ...rest } = r
+        void _refused
+        const kept: ShareRecord = { ...rest, state: 'stopping' }
+        await this.opts.store.put(kept)
+        if (r.state !== 'stopping') this.set({ records: this.snap.records.map((x) => (x.id === r.id ? kept : x)) })
+      }
+      return true
+    } catch {
+      return false
+    }
   }
 
   /** A refused take-off cleared: the share's notes on their way off (the asked one too) stay, as not confirmed off. */
