@@ -393,3 +393,35 @@ describe('MapView: Go to’s preview and Locate', () => {
     expect(tapLocate).toHaveBeenCalledWith(map)
   })
 })
+
+describe('MapView: the Locate button before it is tapped', () => {
+  const answers = [
+    ['denied', 'blocked'],
+    ['granted', 'off'],
+    ['prompt', 'off'],
+    ['no Permissions API', 'off'],
+    ['a query that throws at once', 'off'],
+    ['a query that fails', 'off'],
+  ] as const
+  for (const [phone, shown] of answers) {
+    it(`location ${phone}: the button shows ${shown === 'blocked' ? 'it blocked' : 'it off'}, and asks nothing`, async () => {
+      const ask = vi.fn()
+      Object.defineProperty(navigator, 'geolocation', { configurable: true, value: { watchPosition: ask, getCurrentPosition: ask, clearWatch() {} } })
+      const query =
+        phone === 'a query that throws at once'
+          ? () => {
+              throw new TypeError('Illegal invocation')
+            }
+          : phone === 'a query that fails'
+            ? async () => Promise.reject(new TypeError('No'))
+            : async () => ({ state: phone })
+      Object.defineProperty(navigator, 'permissions', { configurable: true, value: phone === 'no Permissions API' ? undefined : { query } })
+      const states: string[] = []
+      render({ onLocateState: (s: string) => states.push(s) })
+      await sleep(30)
+      expect(host.querySelector<HTMLButtonElement>('[data-ctl=locate]')!.dataset.state).toBe(shown)
+      expect(states.at(-1)).toBe(shown)
+      expect(ask).not.toHaveBeenCalled()
+    })
+  }
+})

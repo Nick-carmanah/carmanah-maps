@@ -280,7 +280,7 @@ notes say so (a new plugin call or a new file type, §6 and §11).
   `removeAllListeners()`, Capacitor 8.x), so on the maps page the App
   plugin has no `backButton` listener and takes its default. Don't add a
   listener from native code that outlives the page. Read in Capacitor's
-  source, not yet tried on an Android phone.
+  source, not yet tried in an Android web view (§8).
 - **Android's font size setting** makes text in a web view bigger. The page
   allows for it (up to 2×), so please leave the web view's text zoom alone.
 - **The page needs its whole bottom edge.** The map's tool bar (Mark,
@@ -426,10 +426,40 @@ Capacitor package in its main bundle.
 | @capacitor/filesystem | Sharing: `writeFile`, `appendFile`, `rmdir` in `Cache`. Personal files: `writeFile`, `appendFile`, `readFile` with `offset`/`length`, `stat`, `deleteFile`, `rmdir`, `rename`, `getUri`, `readdir` in `LibraryNoCloud` under `maps/<ownerId>/` ([owner-data.md](owner-data.md#native-file-store)). Offline map packs: the same calls under `maps/_packs/` ([fire-packs.md](fire-packs.md#5-in-the-app)). Received files (§11): `deleteFile` with the copy's full `file://` address and no directory | **≥ 8.1.0**, for `readFile` by offset. Tested with 8.1.5. |
 | @capacitor/share | `share({ title, files: [uri] })` | Tested with 8.0.3 |
 | @capacitor/app | `addListener('appUrlOpen')`, for files opened in the app while the maps page is showing (§11), and only once the hand-off says `receivesFiles: true`. Until then the page doesn't touch the plugin, so the crew pages keep every link. Not needed for anything else. | 8.x. Not run yet. |
+| `CarmanahKeepAwake` (yours; optional) | `keepAwake()`, `allowSleep()`, to hold the screen on (below) | Not run yet. |
 
-Send by QR needs no plugin, but it does need the camera permission, and the
-app should keep the screen awake itself: see "In the crew app" in
+Send by QR needs no plugin, but it does need the camera permission. Its
+screen is held on through `CarmanahKeepAwake` where the app has it, else
+through the web's lock: see "In the crew app" in
 [offline-sharing.md](offline-sharing.md#in-the-crew-app).
+
+**`CarmanahKeepAwake`: holding the screen on (optional).** The terms:
+
+- A Capacitor plugin registered as `CarmanahKeepAwake`, with two calls:
+  `keepAwake()` and `allowSleep()`. No arguments. Each answers once done.
+  Calling either twice in a row is harmless.
+- Its presence is the signal. Nothing about it travels in the hand-off
+  (`carmanah.mapsContext.v1`).
+- The app lets the screen sleep again by itself whenever the map page is
+  left and at each start, so a missed `allowSleep()` cannot leave the screen
+  on elsewhere.
+- It does nothing beyond the screen: recording in the background or with
+  the screen off is not part of it.
+
+What the page does with it (`src/lib/keep-awake.ts`): four things hold the
+screen on, Send and receive by QR, navigation's "Screen on", track
+recording and GPS averaging, and several can at once. The page calls
+`keepAwake()` when the first starts and `allowSleep()` when the last ends,
+and `keepAwake()` again whenever the page comes back into view while one
+still holds. It sends each call once the one before has answered or run
+out of time. A call that hasn't answered within 5 seconds of being asked
+counts as refused. If `keepAwake()` refuses, the page holds the screen with
+the web's Screen Wake Lock instead, quietly. An answer that comes after its
+time ran out is put right: a late `keepAwake()` with nothing holding any
+more is followed by `allowSleep()`, and a late `allowSleep()` while
+something holds is followed by `keepAwake()`. A plugin without both calls
+isn't used, nor one whose lookup fails. With no plugin, the page uses the
+web's lock, as before.
 
 All plugin lookups go through `src/lib/storage/capacitor.ts`. It tries a
 plugin already in `Capacitor.Plugins`, then `registerPlugin`, then the native
@@ -487,6 +517,30 @@ the compass button or on Go/Start. To check in the store app:
   so once.
 - Android's WebView gives `deviceorientationabsolute` without asking.
 - Nothing is sent anywhere: heading, routes and alerts stay on the phone.
+
+### Location
+
+The page takes positions from the web Geolocation API (no plugin). It asks
+only after a tap that needs one, or by itself where the Permissions API
+already answers `granted` for geolocation (an answer that takes over a
+second counts as none). The taps: Locate; the compass button, to course-up;
+Mark's "Turn on location"; Nearest or "Where am I?" in My Maps; recording a
+track (starting it, resuming it, or carrying on one brought back); opening
+the GPS panel, GPS averaging, the route sheet or the project-a-point sheet;
+starting navigation, or Back on a finished navigation brought back with the
+page; switching on a mark's geofence alerts.
+
+Three things ask with no tap in the visit:
+
+- Navigation that was under way, and geofences armed in an earlier visit,
+  carry on as the page opens, each saying why on screen: "Still navigating
+  to …", and "Geofence alerts are on: they need your location." (unless
+  location is already allowed or refused). A navigation that had finished
+  before the page opened asks for nothing; one that finishes during the
+  visit goes on listening until End.
+- A file or link that brings in a geofence with its alerts on
+  (`fenceOn="1"`, as the page's own export writes) arms it on import, so it
+  asks for location, and for notifications, as soon as it is in.
 
 ## 7. What must never change on your side
 
@@ -560,8 +614,9 @@ the compass button or on Go/Start. To check in the store app:
   "Offline maps" saves a fire's perimeter plus a buffer into
   `Library/NoCloud/maps/_packs/`. The packs are shared by everyone on the
   phone and stay when a person is removed. Whole fires need the bucket
-  ([hosting-r2.md](hosting-r2.md)) and the build setting
-  `VITE_PACKS_URL=<bucket URL> npm run build:embedded`. Without it, only
+  ([hosting-r2.md](hosting-r2.md); its address is in §3.3 there) and the
+  build setting `VITE_PACKS_URL=<bucket URL> npm run build:embedded`.
+  Without it, only
   areas up to 3,000 tiles can be saved. Labels and map icons are bundled,
   and the person's own data and imported maps are on the phone (§6), so
   none of them need signal.
@@ -569,11 +624,11 @@ the compass button or on Go/Start. To check in the store app:
   suspends the app and carry on when it's back, or at the next start.
   Downloading in the background would need `@capacitor/file-transfer`
   (a crew-app change; not needed for Phase 0).
-- **Nothing of the maps page has been run on Android yet**, on an emulator or
-  a phone. The tools are on the build Mac: the Android SDK (platform 36,
-  Android 16), three emulators (`carmanah-play-pixel9`,
-  `carmanah-test-pixel9`, `carmanah-shots-1080x1920`) and Android Studio's
-  Java. An emulator run is the next step, then a phone.
+- **Not yet run in an Android app.** The public test site has been run in
+  Chrome on an Android emulator. Nothing of the maps page has been run in an
+  Android web view inside an app, and nothing on a physical Android phone, so
+  your app's web view will be the first. The build Mac has the Android SDK
+  (platform 36, Android 16), emulators and Android Studio's Java.
 - **Old Android web views**: below Android System WebView 86 the page shows
   a message instead of the map (§14).
 - **Carmanah isn't offered for files from other apps yet** (AirDrop,
@@ -592,7 +647,8 @@ the compass button or on Go/Start. To check in the store app:
   background need background location plus `@capacitor/haptics` and
   `@capacitor/local-notifications`: Phase D specs, not needed now.
   "Keep the screen on while navigating" (Settings → Navigation, off by
-  default) uses the Wake Lock API where the WebView has it.
+  default) uses your `CarmanahKeepAwake` plugin where the app has it (§6),
+  else the Wake Lock API where the WebView has it.
 
 ## 9. One line for `/privacy`
 
@@ -639,7 +695,7 @@ pins the crew app's versions: Capacitor 8.6.0, Filesystem 8.1.5, Share
 Not proved here:
 
 - AirDrop: the simulator has none.
-- Quick Share and anything else on Android: not run.
+- Quick Share, and anything else in an Android app: not run (§8).
 - "Open in Avenza": not installed in the simulator.
 - Memory and speed for very large files on a real phone.
 - The KMZ, GPX, CSV and map-original shares. They use the same function, and
@@ -674,8 +730,8 @@ How each line below was checked:
 - **To verify on a device**: not written down there, or it depends on what
   the sending app does.
 
-Nothing in this section has been run on a phone, and nothing on Android at
-all. The iPhone half was run in the iOS simulator as far as it goes without
+Nothing in this section has been run on a phone, and none of it on
+Android. The iPhone half was run in the iOS simulator as far as it goes without
 the share sheet, AirDrop or WhatsApp (§11.8). The page's half is covered by
 unit tests with stand-ins for the plugins (`test/receive-files.test.ts`,
 `test/receive-files-import.test.ts`), and was run in a desktop browser by
@@ -1376,7 +1432,11 @@ screen are credited (live fires only while they are on).
   (disclaimer)", linked to FIRMS and NASA's LANCE disclaimer; or, if the
   file comes from NRCan, CWFIS's citation and the Open Government Licence –
   Canada ([heat-detections.md](heat-detections.md#the-credit)).
-- Satellite: "Powered by Esri" and its sources.
+- Satellite: "Powered by Esri" and its sources; or, where the app has our
+  own imagery of BC, "Contains modified Copernicus Sentinel data" and its
+  year, from the file.
+
+Each of these is in the notices too (§13), with its links.
 
 Measured on the smallest phones the page runs on (320 px wide), with
 satellite and live fires on, the opening credits stay below the crosshair:

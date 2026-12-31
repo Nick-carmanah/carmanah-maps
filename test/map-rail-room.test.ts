@@ -361,6 +361,91 @@ describe('the banners at the top of the map keep clear of every column of the ma
     expect(room(chip)).toBe('')
   })
 
+  it('weighing it leaves a banner the person had scrolled where they left it', async () => {
+    await render()
+    const rail = host.querySelector('.map-rail.right')!
+    layOut(rail, 3)
+    // Paused while navigating, large text, a short screen (Chrome, 560x250): the recording banner shows
+    // 21 px of contents 112 px tall, 90 with the room, where Resume would end 61 px below the fold
+    // against 31: it keeps main's width.
+    const chip = banner('track-chip', { plain: 112, tall: 90 })
+    chip.style.overflowY = 'auto'
+    Object.defineProperty(chip, 'clientHeight', { value: 21, configurable: true })
+    // The browser holds the scroll within the contents as they are now, whenever it is read or set.
+    let scrolled = 0
+    const most = () => chip.scrollHeight - 21
+    Object.defineProperty(chip, 'scrollTop', {
+      get: () => (scrolled = Math.min(scrolled, most())),
+      set: (px: number) => void (scrolled = Math.max(0, Math.min(px, most()))),
+      configurable: true,
+    })
+    const resume = chip.appendChild(document.createElement('button'))
+    const stop = chip.appendChild(document.createElement('button'))
+    boxes.set(resume, { left: 0, right: 80, bottom: () => (room(chip) ? 82 : 52) - scrolled })
+    boxes.set(stop, { left: 0, right: 80, bottom: () => (room(chip) ? 82 : 104) - scrolled })
+    await resized()
+    await frame()
+    expect(room(chip)).toBe('')
+    // Scrolled to its foot to reach Resume and Stop; then the page resizes, or the keyboard goes, and
+    // the banner is weighed afresh: with the room on for a moment its scroll stopped 22 px short.
+    chip.scrollTop = 1000
+    expect(chip.scrollTop).toBe(91)
+    await resized(document.body)
+    await frame()
+    expect(room(chip)).toBe('')
+    expect(chip.scrollTop).toBe(91)
+  })
+
+  it('each part counts on its own, however deep: a figure ending lower inside a row End holds is no less', async () => {
+    await render()
+    const rail = host.querySelector('.map-rail.right')!
+    layOut(rail, 3)
+    // The navigation panel on a route, nested as NavPanel.tsx draws it, with the keyboard up leaving 110 px.
+    const panel = banner('nav-panel', { plain: 140, tall: 140 })
+    panel.style.overflowY = 'visible'
+    const part = (parent: Element, cls: string, tag = 'div') =>
+      parent.appendChild(Object.assign(document.createElement(tag), { className: cls }))
+    const main = part(panel, 'nav-main')
+    const figures = part(main, 'nav-figures')
+    const distance = part(figures, 'nav-big', 'span')
+    const eta = part(figures, 'nav-mid', 'span')
+    eta.textContent = 'ETA 4 min'
+    const end = part(main, 'btn nav-end', 'button')
+    const sub = part(panel, 'nav-sub')
+    const buttons = part(panel, 'nav-buttons')
+    const route = [0, 1, 2].map(() => part(buttons, 'btn', 'button'))
+    // With the room the ETA wraps under the distance, ending 8 px below the screen's foot where it showed
+    // whole; End keeps its row's foot (9 px below either way), so the row, the panel and its height are
+    // as they were, and only the ETA itself says the room costs something.
+    let wraps = false
+    const lower = (px: number) => () => (room(panel) && wraps ? px + 10 : px)
+    for (const [el, bottom] of [
+      [main, () => 119],
+      [figures, lower(108)],
+      [distance, () => 100],
+      [eta, lower(108)],
+      [end, () => 119],
+      [sub, () => 140],
+      [buttons, () => 190],
+      ...route.map((b) => [b, () => 190] as const),
+    ] as const)
+      boxes.set(el, { left: 0, right: 80, bottom })
+    const tall = Object.getOwnPropertyDescriptor(window, 'innerHeight')!
+    try {
+      Object.defineProperty(window, 'innerHeight', { value: 110, configurable: true })
+      await resized()
+      await frame()
+      expect(room(panel)).toBe('110px')
+      // The ETA's figure changes, and with the room it would now wrap: the panel gives the room up.
+      wraps = true
+      eta.firstChild!.textContent = 'ETA 12 min'
+      await frame()
+      expect(room(panel)).toBe('')
+    } finally {
+      Object.defineProperty(window, 'innerHeight', tall)
+    }
+  })
+
   it('weighs a banner by its height, its sideways spill and how far each part ends below the fold, a line cut with "…" left out', () => {
     const shape = (height: number, spill: number, under: number[] = [0, 0]) => ({ height, spill, under })
     expect(roomFits(shape(120, 0), shape(120, 0))).toBe(true)

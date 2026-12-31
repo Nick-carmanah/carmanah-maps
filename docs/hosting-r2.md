@@ -189,6 +189,12 @@ Then connect it:
 The app's base URL is a build setting (§8), so moving from r2.dev to the
 custom domain is a rebuild. Packs already on phones aren't affected.
 
+**Our bucket today.** Its custom domain is **`https://data.carmanahmaps.com/`**,
+on a separate domain for map files (B1), and the test site's
+`VITE_PACKS_URL` points at it (§8). The bucket's first public address, its
+r2.dev one, still answers too (step 6 hasn't been done), with the same
+files.
+
 ### 3.4 CORS: let the map page read the files
 
 The map page runs on several origins: the test website, the crew app's
@@ -222,7 +228,8 @@ if the bucket allows those origins.
 
 4. **Save**. Changes take up to 30 seconds.
 
-Only reading is allowed (GET, HEAD). If the dashboard ever refuses
+The policy belongs to the bucket, so it holds at both of its addresses
+(§3.3). Only reading is allowed (GET, HEAD). If the dashboard ever refuses
 `capacitor://localhost` as an origin, replace the whole `AllowedOrigins` list
 with `["*"]`: the bucket holds only public map data and is read-only to the
 world, so allowing every origin gives nothing away. When a new origin needs
@@ -514,7 +521,8 @@ build:
 2. Open <https://github.com/Nick-carmanah/carmanah-maps> → **Settings** →
    **Secrets and variables** → **Actions** → **Variables** tab.
 3. **New repository variable**: name `VITE_PACKS_URL`, value the bucket's
-   public address ending in `/`, e.g. `https://pub-XXXX.r2.dev/`.
+   public address ending in `/`, e.g. `https://pub-XXXX.r2.dev/`. The test
+   site's is the custom domain, `https://data.carmanahmaps.com/` (§3.3).
 4. The next deploy uses it. To deploy now: **Actions → Deploy to GitHub
    Pages → Run workflow**.
 

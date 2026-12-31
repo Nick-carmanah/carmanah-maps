@@ -6,8 +6,8 @@
  *    in BOTH builds and work with no signal in both: the website build, under
  *    the GitHub Pages base path, has them in its service worker's precache;
  *    the crew app build, under /maps/, lists them in precache-manifest.json.
- *  - Private packs in public/reference/local/ ship only in the crew app's
- *    build, never in the website build, even on a machine that has the folder.
+ *  - Nothing in public/reference/local/ ships in any build, website or crew
+ *    app, even on a machine that has the folder: only the dev server shows it.
  *  - The sample pack is only in a build that asks for it.
  *  - The website build is made with a bucket address for hosted maps
  *    (VITE_PACKS_URL, made up), as the deploy workflow passes the repository
@@ -15,24 +15,33 @@
  *
  * One real build is made here, once, and every check reads its output: the
  * website as CI builds it, from a temporary public folder that also holds a
- * private local pack. The crew app's build is made, once, by
- * test/embedded-build.test.ts, which checks the same packs in it. (A build is
- * the slow part: eight seconds or more on the PR check's runner.) What a
- * build with other choices has (the crew app's with a local folder, any with
- * the sample asked for) is checked on the functions that decide it, without
- * a build.
+ * made-up pack in local/. The crew app's build is made, once, by
+ * test/embedded-build.test.ts, from a public folder with the same made-up
+ * pack, and checks the same in it. (A build is the slow part: eight seconds
+ * or more on the PR check's runner.) What a build with other choices has (any
+ * with the sample asked for) is checked on the functions that decide it, and
+ * on the plugin's own steps, without a build.
  *
  * The temporary public folder also means the machine's own
- * public/reference/local/ (which may hold private packs) is never read here.
+ * public/reference/local/ is never read here.
  */
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { build } from 'vite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { ConfigEnv, Plugin, ResolvedConfig, UserConfig } from 'vite'
 import { EMBEDDED_MODE } from '../build/embedded'
-import { localWanted, referenceIndexes, SAMPLE_ENV, sampleWanted, trimReferenceOutput } from '../build/reference'
-import { COMMITTED, expectMedicalPacks, PACK_IDS, packsServed } from './helpers/reference-build'
+import { localWanted, referenceIndexes, referencePacks, SAMPLE_ENV, sampleWanted, trimReferenceOutput } from '../build/reference'
+import {
+  addMadeUpLocalPack,
+  COMMITTED,
+  expectMedicalPacks,
+  LOCAL_FILES,
+  localTraces,
+  PACK_IDS,
+  packsServed,
+} from './helpers/reference-build'
 
 const ROOT = resolve(import.meta.dirname, '..')
 /** A made-up address for the tile bucket (docs/hosting-r2.md §3.3). */
@@ -40,8 +49,7 @@ const BUCKET = 'https://pub-XXXX.r2.dev/'
 /** Where GitHub Pages serves the website (vite.config.ts). */
 const PAGES_BASE = '/carmanah-maps/'
 const SAMPLE = ['reference/sample/index.json', 'reference/sample/sample-medical-centres.kml']
-const LOCAL_FILE = 'Local pack .kml'
-const LOCAL = ['reference/local/index.json', `reference/local/${LOCAL_FILE}`]
+const LOCAL = LOCAL_FILES
 const temps: string[] = []
 
 function temp(prefix: string): string {
@@ -50,7 +58,7 @@ function temp(prefix: string): string {
   return dir
 }
 
-/** A public folder with the repo's reference files, and a private local pack folder if asked. */
+/** A public folder with the repo's reference files, and a made-up pack in local/ if asked. */
 function publicFolder(withLocal: boolean): string {
   const dir = temp('carmanah-reference-public-')
   cpSync(join(ROOT, 'public/reference'), join(dir, 'reference'), {
@@ -58,14 +66,7 @@ function publicFolder(withLocal: boolean): string {
     // Never the machine's own local packs.
     filter: (src) => !src.startsWith(join(ROOT, 'public/reference/local')),
   })
-  if (withLocal) {
-    mkdirSync(join(dir, 'reference/local'))
-    writeFileSync(
-      join(dir, 'reference/local/index.json'),
-      JSON.stringify({ version: 1, packs: [{ id: 'local-pack', title: 'Local pack', group: 'Private', file: LOCAL_FILE }] }),
-    )
-    cpSync(join(ROOT, 'public/reference/sample/sample-medical-centres.kml'), join(dir, 'reference/local', LOCAL_FILE))
-  }
+  if (withLocal) addMadeUpLocalPack(dir)
   return dir
 }
 
@@ -151,19 +152,38 @@ describe('which index files a build has', () => {
       'local/index.json',
       'sample/index.json',
     ])
-    // The website build: the folder is on the machine, and still not used.
+    // Every build: the folder is on the machine, and still not used.
     expect(referenceIndexes(withLocal, { local: false, sample: false })).toEqual(['index.json'])
     expect(referenceIndexes(withLocal, { local: false, sample: true })).toEqual(['index.json', 'sample/index.json'])
-    // The crew app build on a machine with no local folder (today's, and CI's).
+    // The dev server on a machine with no local folder (CI's).
     expect(referenceIndexes(without, { local: true, sample: false })).toEqual(['index.json'])
     expect(referenceIndexes(temp('carmanah-reference-empty-'), { local: true, sample: true })).toEqual([])
   })
 
-  it('uses private local packs on the dev server and in the crew app build only, never in the website build', () => {
-    expect(localWanted('serve', 'development')).toBe(true)
-    expect(localWanted('build', EMBEDDED_MODE)).toBe(true)
-    expect(localWanted('build', 'production')).toBe(false)
-    expect(localWanted('build', 'development')).toBe(false)
+  it('uses the local folder on the dev server only: no build has it, the crew app’s included', () => {
+    expect(localWanted('serve')).toBe(true)
+    expect(localWanted('build')).toBe(false)
+  })
+
+  it('runs its own steps that way in every mode: a build names no local index and keeps no local file', () => {
+    // The plugin as Vite calls it, on a machine that has a local folder: the
+    // index list it gives the app (config), then what it takes out of the
+    // output after Vite has copied public/ there (writeBundle).
+    const publicDir = publicFolder(true)
+    const steps = (command: 'serve' | 'build', mode: string) => {
+      const plugin: Plugin = referencePacks()
+      const config = plugin.config as (config: UserConfig, env: ConfigEnv) => UserConfig
+      const define = config({ root: ROOT, publicDir }, { command, mode }).define
+      const out = publicFolder(true)
+      ;(plugin.configResolved as (config: ResolvedConfig) => void)({ root: out, build: { outDir: out } } as ResolvedConfig)
+      if (command === 'build') (plugin.writeBundle as () => void)()
+      return { indexes: JSON.parse(define?.__REFERENCE_INDEXES__ as string), local: walk(out).filter((f) => f.startsWith('reference/local/')).sort() }
+    }
+    for (const mode of ['production', EMBEDDED_MODE, 'development']) {
+      expect(steps('build', mode), mode).toEqual({ indexes: ['index.json'], local: [] })
+    }
+    // The dev server serves public/ as it is, the local folder included.
+    expect(steps('serve', 'development')).toEqual({ indexes: ['index.json', 'local/index.json'], local: [...LOCAL].sort() })
   })
 
   it('leaves the invented sample pack out unless REFERENCE_SAMPLE=1 asks for it', () => {
@@ -194,7 +214,7 @@ describe('the website build (GitHub Pages path, service worker)', () => {
 
   beforeAll(async () => {
     // As CI builds the public site, with the repository variable VITE_PACKS_URL
-    // set (a made-up bucket address), on a machine that also has private local packs.
+    // set (a made-up bucket address), on a machine that also has a pack in local/.
     web = await runBuild('production', publicFolder(true), { pages: true, packsUrl: BUCKET })
   }, BUILD_LIMIT_MS)
 
@@ -203,6 +223,8 @@ describe('the website build (GitHub Pages path, service worker)', () => {
     expect(web.reference).toEqual(COMMITTED)
     expect(web.files.filter((f) => /\.kml$/i.test(f)).sort()).toEqual(COMMITTED.filter((f) => f.endsWith('.kml')))
     expect(web.files.filter((f) => f.includes('/local/') || f.includes('/sample/'))).toEqual([])
+    // Nor any name or pin from it, in any file: the page, the scripts, the service worker's list.
+    expect(localTraces(web.out)).toEqual([])
   })
 
   it('registers its service worker for the Pages path, and the service worker keeps every one of them', () => {
@@ -241,7 +263,7 @@ describe('the website build (GitHub Pages path, service worker)', () => {
     expect(web.has('sample/index.json')).toBe(false)
     const served = await expectMedicalPacks(web.out, PAGES_BASE, ['index.json'])
     expect(served.packs.map((p) => p.id)).toEqual(PACK_IDS)
-    // The private pack isn't there to be found, even by asking for it.
+    // The local pack isn't there to be found, even by asking for it.
     const local = await packsServed(web.out, PAGES_BASE, ['index.json', 'local/index.json'])
     expect(local.packs.map((p) => p.id)).toEqual(PACK_IDS)
     expect(local.problems).toEqual(['local/index.json: could not be read (HTTP 404)'])

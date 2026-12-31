@@ -284,7 +284,11 @@ export default function App() {
   const [searchNonce, setSearchNonce] = useState(0)
   // My Maps → Base map → Offline areas: opens the Offline maps sheet over the base map.
   const [offlineNonce, setOfflineNonce] = useState(0)
-  useGeofences(userFeatures, (m) => showToastRef.current(`⚠️ ${m}`, true))
+  useGeofences(
+    userFeatures,
+    (m) => showToastRef.current(`⚠️ ${m}`, true),
+    (m) => showToastRef.current(m),
+  )
   const [toast, setToast] = useState<Toast | null>(null)
   // Satellite heat detections (src/lib/heat): a layer under Live fires, the "heat" daily feed.
   const heat = useHeatDetections((m, e) => showToastRef.current(m, e))

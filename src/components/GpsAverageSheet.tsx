@@ -20,6 +20,7 @@ import { layerTree, type Layer } from '../lib/layers'
 import { formatDuration } from '../lib/track'
 import { formatDistance } from '../lib/units'
 import { subscribeFix, type GpsFix } from '../lib/position'
+import { holdScreen } from '../lib/keep-awake'
 import { useUnitSettings } from '../hooks/useUnitSettings'
 import { useNow } from '../hooks/useGpsFix'
 import './GpsTools.css'
@@ -78,6 +79,24 @@ export function averageNotes(r: AverageResult): string {
 
 type Phase = 'ready' | 'running' | 'done'
 
+/** The web's lock for one run of averaging: asked once, at the start; let
+ * go at the stop, or as soon as it is granted if the stop came first. */
+function webScreenLock(): () => void {
+  let lock: { release(): Promise<void> } | null = null
+  let ended = false
+  navigator.wakeLock?.request('screen').then(
+    (l) => {
+      if (ended) l.release().catch(() => {})
+      else lock = l
+    },
+    () => {},
+  )
+  return () => {
+    ended = true
+    lock?.release().catch(() => {})
+  }
+}
+
 /**
  * Plot GPS average: collect fixes until the stop rule (manual, a timer or a
  * number of fixes), discarding poor ones, then save one placemark at the
@@ -111,7 +130,7 @@ export default function GpsAverageSheet({
   const [error, setError] = useState<string | null>(null)
   const [startedAt, setStartedAt] = useState(0)
   const [endedAt, setEndedAt] = useState(0)
-  const wakeLockRef = useRef<{ release(): Promise<void> } | null>(null)
+  const letGoRef = useRef<(() => void) | null>(null)
   const centredRef = useRef(false)
   const sheetRef = useRef<HTMLDivElement>(null)
   const now = useNow(phase === 'running', 250)
@@ -142,8 +161,8 @@ export default function GpsAverageSheet({
   const elapsed = phase === 'ready' ? 0 : (phase === 'running' ? now : endedAt) - startedAt
 
   const releaseWakeLock = () => {
-    wakeLockRef.current?.release().catch(() => {})
-    wakeLockRef.current = null
+    letGoRef.current?.()
+    letGoRef.current = null
   }
   useEffect(() => releaseWakeLock, [])
 
@@ -155,12 +174,7 @@ export default function GpsAverageSheet({
     phaseRef.current = 'running'
     setPhase('running')
     // GPS in a browser stops when the screen sleeps.
-    navigator.wakeLock?.request('screen').then(
-      (lock) => {
-        wakeLockRef.current = lock
-      },
-      () => {},
-    )
+    letGoRef.current = holdScreen(webScreenLock)
   }
   const finish = () => {
     phaseRef.current = 'done'

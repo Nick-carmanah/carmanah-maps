@@ -56,6 +56,10 @@ export function packTransformRequest(url: string, _type?: ResourceType, registry
 
 let lastTileJson: unknown
 
+/** The street map's credit when the map starts offline and the tiles' own TileJSON isn't cached. */
+export const STREET_MAP_CREDIT =
+  '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> <a href="https://www.openmaptiles.org/" target="_blank">&copy; OpenMapTiles</a> <a href="https://www.openstreetmap.org/copyright" target="_blank">&copy; OpenStreetMap contributors</a>'
+
 /** A TileJSON for offline starts, built from the newest pack's planet build. */
 function tileJsonFromPacks(registry: PackRegistry): unknown {
   for (const pack of registry.packs) {
@@ -66,8 +70,7 @@ function tileJsonFromPacks(registry: PackRegistry): unknown {
         tiles: [`https://tiles.openfreemap.org/planet/${build}/{z}/{x}/{y}.pbf`],
         minzoom: 0,
         maxzoom: 14,
-        attribution:
-          '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> <a href="https://www.openmaptiles.org/" target="_blank">&copy; OpenMapTiles</a> <a href="https://www.openstreetmap.org/copyright" target="_blank">&copy; OpenStreetMap contributors</a>',
+        attribution: STREET_MAP_CREDIT,
       }
     }
   }

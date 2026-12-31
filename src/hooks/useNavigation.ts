@@ -36,6 +36,8 @@ export interface NavReadout {
   etaEndS: number | null
   /** Why there is no position, while there is none. */
   gpsError: string | null
+  /** Listening to the GPS: always while there is a session, but for a finished one brought back with the page. */
+  listening: boolean
 }
 
 /** How many recent fixes the speed is smoothed over. */
@@ -65,7 +67,12 @@ export function useNavigation(
   optionsRef.current = options
   const onAdvanceRef = useRef(onAdvance)
   onAdvanceRef.current = onAdvance
-  const active = session != null
+  // A navigation that had already finished when the page opened ("Arrived" still on screen)
+  // asks for no position: it listens again once Back or a new start changes it (a tap). One
+  // that finishes in this visit keeps listening until End: Mark, the "you" point, the Go to
+  // list and the panel's speed and pointer go on using its fixes.
+  const [broughtBackFinished] = useState(() => (session?.finished ? session : null))
+  const active = session != null && session !== broughtBackFinished
 
   useEffect(() => {
     if (!active) {
@@ -108,6 +115,7 @@ export function useNavigation(
     remainingM: null,
     etaEndS: null,
     gpsError,
+    listening: active,
   }
   if (!session) return empty
   const points = waypointPositions(session.waypoints, features)
@@ -129,5 +137,6 @@ export function useNavigation(
     remainingM: rest,
     etaEndS: rest != null ? etaSeconds(rest, speedMps) : null,
     gpsError,
+    listening: active,
   }
 }

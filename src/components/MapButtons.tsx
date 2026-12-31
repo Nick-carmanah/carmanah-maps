@@ -146,16 +146,24 @@ export default function MapButtons({
     // banner doesn't snap wider and narrower as the distance and time change.
     let refused = new WeakSet<Element>()
     const banners = () => [...page.querySelectorAll<HTMLElement>(BANNERS)]
+    const weigh = (banner: HTMLElement) => {
+      banner.style.removeProperty('--map-rail-room')
+      if (!room || banner.offsetWidth === 0 || refused.has(banner)) return
+      const without = bannerShape(banner)
+      banner.style.setProperty('--map-rail-room', room)
+      if (roomFits(without, bannerShape(banner))) return
+      banner.style.removeProperty('--map-rail-room')
+      refused.add(banner)
+    }
     const settle = () => {
       frame = 0
       for (const banner of banners()) {
-        banner.style.removeProperty('--map-rail-room')
-        if (!room || banner.offsetWidth === 0 || refused.has(banner)) continue
-        const without = bannerShape(banner)
-        banner.style.setProperty('--map-rail-room', room)
-        if (roomFits(without, bannerShape(banner))) continue
-        banner.style.removeProperty('--map-rail-room')
-        refused.add(banner)
+        // Weighing may move a banner the person had scrolled (to reach Resume): its contents
+        // may be shorter for a moment with the room or without, and the browser holds its
+        // scroll within them. It is put back after, as far as the banner now goes.
+        const scrolled = banner.scrollTop
+        weigh(banner)
+        if (banner.scrollTop !== scrolled) banner.scrollTop = scrolled
       }
     }
     const later = () => {
