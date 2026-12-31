@@ -30,6 +30,7 @@
 }
 
 import './lib/old-safari' // first: the packages below need it on iOS 15
+import { installAppGeolocation } from './lib/app-geolocation'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import 'maplibre-gl/dist/maplibre-gl.css'
@@ -49,6 +50,9 @@ installTheme()
 installFileReceiver()
 
 // If drawing the app ever fails, a plain screen with Reload, not a blank page.
+// Positions through the app's Geolocation plugin where it has one, before anything asks for one.
+installAppGeolocation()
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <SafetyScreen>

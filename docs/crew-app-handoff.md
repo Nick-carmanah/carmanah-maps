@@ -427,6 +427,7 @@ Capacitor package in its main bundle.
 | @capacitor/share | `share({ title, files: [uri] })` | Tested with 8.0.3 |
 | @capacitor/app | `addListener('appUrlOpen')`, for files opened in the app while the maps page is showing (§11), and only once the hand-off says `receivesFiles: true`. Until then the page doesn't touch the plugin, so the crew pages keep every link. Not needed for anything else. | 8.x. Not run yet. |
 | `CarmanahKeepAwake` (yours; optional) | `keepAwake()`, `allowSleep()`, to hold the screen on (below) | Not run yet. |
+| `Geolocation` (Capacitor's own, major 8; optional) | `checkPermissions()`, `requestPermissions()`, `watchPosition()`, `clearWatch()`, `getCurrentPosition()`, for positions ("Location", below) | Not run yet. |
 
 Send by QR needs no plugin, but it does need the camera permission. Its
 screen is held on through `CarmanahKeepAwake` where the app has it, else
@@ -520,7 +521,8 @@ the compass button or on Go/Start. To check in the store app:
 
 ### Location
 
-The page takes positions from the web Geolocation API (no plugin). It asks
+The page takes positions from your `Geolocation` plugin where the app has it
+(below), else from the web Geolocation API. It asks
 only after a tap that needs one, or by itself where the Permissions API
 already answers `granted` for geolocation (an answer that takes over a
 second counts as none). The taps: Locate; the compass button, to course-up;
@@ -529,6 +531,33 @@ track (starting it, resuming it, or carrying on one brought back); opening
 the GPS panel, GPS averaging, the route sheet or the project-a-point sheet;
 starting navigation, or Back on a finished navigation brought back with the
 page; switching on a mark's geofence alerts.
+
+**`Geolocation`: positions through the app (optional).** Not run yet. The
+terms:
+
+- Capacitor's own Geolocation plugin, major 8, registered as `Geolocation`
+  and listed in the app's plugin list with all five calls above. Without it,
+  or without one of the calls, the page uses the web API as before.
+- The page counts on no position while the app isn't in front or the phone
+  is locked, with the plugin or without; it holds the screen on where it
+  needs positions to go on (recording, navigation).
+
+What the page does with it (`src/lib/app-geolocation.ts`): every position the
+page uses (its one watch, Locate, Mark, recording, navigation, geofences)
+comes through the plugin, and the web API is not called while it serves.
+Whether location is allowed or refused is read with `checkPermissions()`,
+which never prompts. `requestPermissions()` is called only where the page
+would ask (the taps above, and the carry-overs below), with no time limit.
+A watch asks for a fix about once a second (`interval` and
+`minimumUpdateInterval` 1000 ms on Android) and passes a positive `timeout`
+(30 s where the page sets none). Either kind of location granted counts as
+allowed; precision is read from each fix's accuracy. A refusal or location
+off (`OS-PLUG-GLOC-0003`, `-0007`, `-0008`, `-0009`, `-0017`, or `denied`)
+is said as today, and the web API is not asked behind the person's back. No
+fix in time (`-0010`) is "no fix yet", and the watch carries on. Any other
+error, a call that throws or a watch that won't start hands over to the web
+API at once and quietly, for the rest of the visit, the watches running
+moving across.
 
 Three things ask with no tap in the visit:
 
