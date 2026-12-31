@@ -79,9 +79,10 @@ function makePlugin(start: State, answer: State = 'granted') {
 type Made = ReturnType<typeof makePlugin>
 
 /** The app's Capacitor, made up, with the plugin (and its list of calls) as given. */
-function inApp(plugin: Record<string, unknown>, calls: readonly string[] = CALLS) {
+function inApp(plugin: Record<string, unknown>, calls: readonly string[] = CALLS, platform?: string) {
   ;(window as unknown as Record<string, unknown>).Capacitor = {
     isNativePlatform: () => true,
+    ...(platform ? { getPlatform: () => platform } : {}),
     convertFileSrc: (s: string) => s,
     Plugins: { Geolocation: plugin },
     PluginHeaders: [{ name: 'Geolocation', methods: calls.map((name) => ({ name })) }],
@@ -99,9 +100,9 @@ beforeEach(() => {
 })
 
 /** A page load: fresh modules, the stand-in put in place as main.tsx does. */
-async function pageWith(made: Made | null) {
+async function pageWith(made: Made | null, platform?: string) {
   vi.resetModules()
-  if (made) inApp(made.plugin)
+  if (made) inApp(made.plugin, CALLS, platform)
   const { installAppGeolocation } = await import('../src/lib/app-geolocation')
   const installed = installAppGeolocation()
   const position = await import('../src/lib/position')
@@ -133,6 +134,10 @@ describe('where the app has no Geolocation plugin, nothing changes', () => {
 })
 
 describe('with the app’s plugin: one source of positions', () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true }))
+  afterEach(() => void vi.useRealTimers())
+  const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
+
   it('location allowed: one plugin watch for every subscriber, fixes as the web gives them, cleared with the last; the web never called', async () => {
     const made = makePlugin('granted')
     const { installed, position } = await pageWith(made)
@@ -207,6 +212,8 @@ describe('with the app’s plugin: one source of positions', () => {
     await flush()
     made.fail(Object.assign(new Error('Could not obtain location in time.'), { code: 'OS-PLUG-GLOC-0010' }))
     expect(errors).toEqual(['no fix yet. Step into the open, away from trees and walls.'])
+    await wait(2000)
+    await flush()
     made.fix(0)
     expect(fixes).toHaveLength(1)
     expect(webCalls()).toBe(0)
@@ -229,6 +236,10 @@ describe('with the app’s plugin: one source of positions', () => {
       await flush()
       expect(errors).toEqual(['no fix yet. Step into the open, away from trees and walls.'])
       expect(made.plugin.clearWatch).toHaveBeenCalledWith({ id: 'w1' })
+      // Started again 2 s on, not at once.
+      expect(made.plugin.watchPosition).toHaveBeenCalledTimes(1)
+      await wait(2000)
+      await flush()
       expect(made.plugin.watchPosition).toHaveBeenCalledTimes(2)
       expect(made.plugin.watchPosition.mock.calls[1][0]).toEqual(options)
       expect(made.plugin.checkPermissions).toHaveBeenCalledTimes(1)
@@ -249,6 +260,7 @@ describe('with the app’s plugin: one source of positions', () => {
     position.subscribeFix((f) => fixes.push(f))
     await flush()
     made.plugin.watchPosition.mock.calls[0][1](null, TIMEOUT())
+    await wait(2000)
     await flush()
     expect(made.watches.size).toBe(2)
     made.fix(10)
@@ -268,6 +280,8 @@ describe('with the app’s plugin: one source of positions', () => {
     const { position } = await pageWith(made)
     const fixes: unknown[] = []
     position.subscribeFix((f) => fixes.push(f))
+    await flush()
+    await wait(2000)
     await flush()
     await act(async () => answerFirst())
     await flush()
@@ -291,25 +305,31 @@ describe('with the app’s plugin: one source of positions', () => {
     expect(made.watches.size).toBe(0)
   })
 
-  it('a standing phone’s fix: no course, speed or heading where it has none, never the way it faces as the way it goes', async () => {
-    const made = makePlugin('granted')
-    const { position } = await pageWith(made)
-    const fixes: { speed: number | null; heading: number | null; altitude: number | null }[] = []
-    position.subscribeFix((f) => fixes.push(f))
-    await flush()
-    // iPhone standing: course and speed -1, a heading (the way it faces) given.
-    made.fix(0, { course: -1, speed: -1, heading: 270 })
-    // A course of its own (moving): that, not the heading.
-    made.fix(0, { course: 12, heading: 270 })
-    // No course field (Android): the heading is the bearing; below 0 is none.
-    made.fix(0, { course: undefined, heading: 45 })
-    made.fix(0, { course: undefined, heading: -1 })
-    // An altitude whose accuracy is negative is not one.
-    made.fix(0, { altitudeAccuracy: -1, altitude: 0 })
-    expect(fixes.map((f) => [f.speed, f.heading])).toEqual([[null, null], [1.2, 12], [1.2, 45], [1.2, null], [1.2, 10]])
-    expect(fixes[4].altitude).toBeNull()
-    expect(fixes[0].altitude).toBe(300)
-  })
+  for (const platform of ['ios', 'android', undefined] as const) {
+    it(`a standing phone’s fix (${platform ?? 'a platform the page can’t read, taken as iOS'}): none for what it hasn’t; the way it goes, never the way it faces`, async () => {
+      const made = makePlugin('granted')
+      const { position } = await pageWith(made, platform)
+      const fixes: { speed: number | null; heading: number | null; altitude: number | null; time: number }[] = []
+      position.subscribeFix((f) => fixes.push(f))
+      await flush()
+      // Standing: course and speed -1, the compass's heading given.
+      made.fix(0, { course: -1, speed: -1, heading: 270 })
+      // Moving: a course of its own.
+      made.fix(0, { course: 12, heading: 270 })
+      // No course: on iOS the heading is the compass (no direction); elsewhere it is the bearing.
+      made.fix(0, { course: null, heading: 45 })
+      made.fix(0, { course: undefined, heading: -1 })
+      // An altitude whose accuracy is negative is not one.
+      made.fix(0, { altitudeAccuracy: -1, altitude: 0 }, 1_700_000_000_123)
+      const ios = platform !== 'android'
+      // Android: the heading (null where it has none) when the course isn't 0 or more.
+      expect(fixes.map((f) => [f.speed, f.heading])).toEqual([[null, ios ? null : 270], [1.2, 12], [1.2, ios ? null : 45], [1.2, null], [1.2, 10]])
+      expect(fixes[4].altitude).toBeNull()
+      expect(fixes[0].altitude).toBe(300)
+      // The fix's own time stamp, as the plugin gives it.
+      expect(fixes[4].time).toBe(1_700_000_000_123)
+    })
+  }
 
   for (const [call, start] of [['checkPermissions', 'granted'], ['requestPermissions', 'prompt']] as const) {
     for (const [how, err, refused] of [
@@ -335,8 +355,254 @@ describe('with the app’s plugin: one source of positions', () => {
     }
   }
 
+  const NO_POSITION = () => Object.assign(new Error('There was en error trying to obtain the location.'), { code: 'OS-PLUG-GLOC-0002' })
+
+  it('"no position" (OS-PLUG-GLOC-0002) from a watch: the web’s code 2, the page watch kept, the plugin’s started again 2 s on; never the web', async () => {
+    const made = makePlugin('granted')
+    const { position } = await pageWith(made)
+    const fixes: unknown[] = []
+    const errors: string[] = []
+    position.subscribeFix((f) => fixes.push(f), (m) => errors.push(m))
+    await flush()
+    made.fix(0)
+    made.fail(NO_POSITION())
+    await flush()
+    expect(errors).toEqual(['no fix yet. Step into the open, away from trees and walls.'])
+    expect(position.positionDenied()).toBe(false)
+    await wait(2000)
+    await flush()
+    expect(made.plugin.watchPosition).toHaveBeenCalledTimes(2)
+    made.fix(10)
+    expect(fixes).toHaveLength(2)
+    expect(webCalls()).toBe(0)
+  })
+
+  it('a plugin that answers "no fix in time" at once, every time, never spins: one start every 2 s', async () => {
+    const made = makePlugin('granted')
+    made.plugin.watchPosition.mockImplementation(async (_o, cb) => {
+      cb(null, TIMEOUT())
+      return `w${made.plugin.watchPosition.mock.calls.length}`
+    })
+    const { position } = await pageWith(made)
+    position.subscribeFix(() => {})
+    await flush()
+    await wait(10_000)
+    await flush()
+    expect(made.plugin.watchPosition.mock.calls.length).toBeGreaterThanOrEqual(5)
+    expect(made.plugin.watchPosition.mock.calls.length).toBeLessThanOrEqual(7)
+    expect(webCalls()).toBe(0)
+  })
+
+  for (const [err, code] of [[() => TIMEOUT(), 3], [() => NO_POSITION(), 2]] as const) {
+    it(`one fix that fails with code ${code === 3 ? 'OS-PLUG-GLOC-0010' : 'OS-PLUG-GLOC-0002'}: the web’s code ${code}, and nothing moves to the web`, async () => {
+      const made = makePlugin('granted')
+      made.plugin.getCurrentPosition.mockRejectedValueOnce(err())
+      await pageWith(made)
+      const got = await new Promise<GeolocationPositionError>((_ok, fail) => navigator.geolocation.getCurrentPosition(() => {}, fail)).catch((e) => e)
+      expect(got.code).toBe(code)
+      expect(webCalls()).toBe(0)
+      navigator.geolocation.watchPosition(() => {})
+      await flush()
+      expect(made.plugin.watchPosition).toHaveBeenCalledTimes(1)
+    })
+  }
+
+  it('checkPermissions that never answers, asked for a watch: after 5 s a fault, and the web takes over with the fixes going on', async () => {
+    const made = makePlugin('granted')
+    made.plugin.checkPermissions.mockImplementation(() => new Promise(() => {}))
+    const { position } = await pageWith(made)
+    const fixes: unknown[] = []
+    position.subscribeFix((f) => fixes.push(f))
+    await flush()
+    await wait(4900)
+    expect(web.watchPosition).not.toHaveBeenCalled()
+    await wait(100)
+    await flush()
+    expect(web.watchPosition).toHaveBeenCalledTimes(1)
+    webFix(-120.2, 50.5)
+    expect(fixes).toHaveLength(1)
+  })
+
+  it('checkPermissions that never answers, asked by a check: "can’t tell" at 1 s; at 5 s the web answers instead', async () => {
+    const made = makePlugin('granted')
+    made.plugin.checkPermissions.mockImplementation(() => new Promise(() => {}))
+    const { help } = await pageWith(made)
+    const state = help.locationPermission()
+    await wait(1000)
+    expect(await state).toBe('unknown')
+    const later = navigator.permissions.query({ name: 'geolocation' })
+    await wait(5000)
+    expect((await later).state).toBe('prompt')
+    expect(webQuery).toHaveBeenCalledWith({ name: 'geolocation' })
+  })
+
+  it('a fix from the plugin after the page cleared its watch is not heard', async () => {
+    const made = makePlugin('granted')
+    made.plugin.clearWatch.mockImplementation(async () => {}) // its clear never takes
+    await pageWith(made)
+    const fixes: unknown[] = []
+    const id = navigator.geolocation.watchPosition((p) => fixes.push(p))
+    await flush()
+    navigator.geolocation.clearWatch(id)
+    made.fix(0)
+    expect(fixes).toHaveLength(0)
+  })
+
+  it('during the 2 s before a restart, the old plugin watch is not heard; after it, the new one once', async () => {
+    const made = makePlugin('granted')
+    made.plugin.clearWatch.mockImplementation(async () => {}) // the old watch goes on
+    await pageWith(made)
+    const fixes: unknown[] = []
+    navigator.geolocation.watchPosition((p) => fixes.push(p), () => {})
+    await flush()
+    made.fail(TIMEOUT())
+    made.fix(0)
+    expect(fixes).toHaveLength(0)
+    await wait(2000)
+    await flush()
+    made.fix(10)
+    expect(fixes).toHaveLength(1)
+  })
+
+  it('a refusal from a watch is not followed by a restart, even where the page keeps its watch', async () => {
+    const made = makePlugin('granted')
+    await pageWith(made)
+    const codes: number[] = []
+    navigator.geolocation.watchPosition(() => {}, (e) => codes.push(e.code))
+    await flush()
+    made.fail(Object.assign(new Error('Location permission request was denied.'), { code: 'OS-PLUG-GLOC-0003' }))
+    await wait(3000)
+    await flush()
+    expect(codes).toEqual([1])
+    expect(made.plugin.watchPosition).toHaveBeenCalledTimes(1)
+  })
+
+  for (const kind of ['gives an id and never calls back', 'stops calling back after some fixes, with no error'] as const) {
+    it(`a plugin watch that ${kind}: after its timeout and 15 s, a "no fix in time", and started again`, async () => {
+      const made = makePlugin('granted')
+      const { position } = await pageWith(made)
+      const errors: string[] = []
+      const fixes: unknown[] = []
+      position.subscribeFix((f) => fixes.push(f), (m) => errors.push(m))
+      await flush()
+      // Fixes 20 s apart (each puts the silence off), then none.
+      if (kind !== 'gives an id and never calls back') {
+        for (let i = 0; i < 3; i++) {
+          made.fix(i * 10)
+          await wait(20_000)
+        }
+        // 60 s since the start, but the last fix was 20 s ago: nothing said.
+        expect(errors).toEqual([])
+        await wait(24_000)
+      } else await wait(44_000)
+      // Silent: nothing until 45 s after the last word from it.
+      expect(errors).toEqual([])
+      await wait(1000)
+      expect(errors).toEqual(['no fix yet. Step into the open, away from trees and walls.'])
+      expect(made.plugin.clearWatch).toHaveBeenCalledWith({ id: 'w1' })
+      await wait(2000)
+      await flush()
+      expect(made.plugin.watchPosition).toHaveBeenCalledTimes(2)
+      made.fix(50)
+      expect(fixes.length).toBeGreaterThan(kind === 'gives an id and never calls back' ? 0 : 3)
+      expect(webCalls()).toBe(0)
+    })
+  }
+
+  for (const code of ['OS-PLUG-GLOC-0003', 'OS-PLUG-GLOC-0007', 'OS-PLUG-GLOC-0008', 'OS-PLUG-GLOC-0009', 'OS-PLUG-GLOC-0017']) {
+    it(`${code} from a watch: a refusal, said as today; not started again; the web not asked`, async () => {
+      const made = makePlugin('granted')
+      const { position } = await pageWith(made)
+      const errors: string[] = []
+      position.subscribeFix(() => {}, (m) => errors.push(m))
+      await flush()
+      made.fail(Object.assign(new Error('Refused.'), { code }))
+      await wait(3000)
+      await flush()
+      expect(errors).toEqual(['location is turned off for this app. Tap Locate on the map to see how to turn it on.'])
+      expect(made.plugin.watchPosition).toHaveBeenCalledTimes(1)
+      expect(webCalls()).toBe(0)
+    })
+  }
+
+  for (const how of ['cleared', 'moved to the web'] as const) {
+    it(`a watch ${how} while the plugin’s is still starting: that one is cleared when it answers`, async () => {
+      const made = makePlugin('granted')
+      const real = made.plugin.watchPosition.getMockImplementation()!
+      let answer: () => void = () => {}
+      made.plugin.watchPosition.mockImplementationOnce(async (o, cb) => {
+        await new Promise<void>((r) => (answer = r))
+        return real(o, cb)
+      })
+      await pageWith(made)
+      const id = navigator.geolocation.watchPosition(() => {})
+      await flush()
+      if (how === 'cleared') navigator.geolocation.clearWatch(id)
+      else {
+        // Another call's fault moves the page to the web.
+        made.plugin.getCurrentPosition.mockRejectedValueOnce(new Error('UNIMPLEMENTED'))
+        navigator.geolocation.getCurrentPosition(() => {})
+        await flush()
+        expect(web.watchPosition).toHaveBeenCalledTimes(1)
+      }
+      await act(async () => answer())
+      await flush()
+      expect(made.plugin.clearWatch).toHaveBeenCalledWith({ id: 'w1' })
+      expect(made.watches.size).toBe(0)
+    })
+  }
+
+  it('after the web takes over: a late plugin fix is not heard; a clear stops the web watch', async () => {
+    const made = makePlugin('granted')
+    made.plugin.clearWatch.mockImplementation(async () => {}) // its clear never takes
+    await pageWith(made)
+    const fixes: unknown[] = []
+    const id = navigator.geolocation.watchPosition((p) => fixes.push(p))
+    await flush()
+    made.fail(new Error('UNIMPLEMENTED'))
+    await flush()
+    expect(web.watchPosition).toHaveBeenCalledTimes(1)
+    made.fix(0)
+    expect(fixes).toHaveLength(0)
+    navigator.geolocation.clearWatch(id)
+    expect(web.clearWatch).toHaveBeenCalledWith(1)
+  })
+
+  it('after a clear: a plugin fix is not heard, and a restart waiting is dropped', async () => {
+    const made = makePlugin('granted')
+    made.plugin.clearWatch.mockImplementation(async () => {})
+    await pageWith(made)
+    const fixes: unknown[] = []
+    const id = navigator.geolocation.watchPosition((p) => fixes.push(p), () => {})
+    await flush()
+    made.fail(TIMEOUT())
+    navigator.geolocation.clearWatch(id)
+    made.fix(0)
+    await wait(3000)
+    await flush()
+    expect(fixes).toHaveLength(0)
+    expect(made.plugin.watchPosition).toHaveBeenCalledTimes(1)
+  })
+
+  it('GPS info with a standing phone: no speed shown where the phone has none (not "-3.6 km/h")', async () => {
+    const made = makePlugin('granted')
+    await pageWith(made)
+    const { default: GpsInfoPanel } = await import('../src/components/GpsInfoPanel')
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    await act(async () => root.render(createElement(GpsInfoPanel, { onClose() {}, onNotify() {} } as never)))
+    await flush()
+    await act(async () => made.fix(0, { speed: -1, course: -1 }))
+    await flush()
+    expect(host.textContent).toContain("50°30")
+    expect(host.textContent).not.toMatch(/-\s?\d+(\.\d+)?\s?(km\/h|mph|m\/s)/)
+    await act(async () => root.unmount())
+    host.remove()
+  })
+
   const FAULTS: [string, (m: Made) => void, boolean][] = [
-    ['the watch won’t start (an error from watchPosition)', (m) => m.plugin.watchPosition.mockRejectedValueOnce(Object.assign(new Error('There was en error trying to obtain the location.'), { code: 'OS-PLUG-GLOC-0002' })), false],
+    ['the watch won’t start (an error from watchPosition, a code that isn’t a refusal, a timeout or "no position")', (m) => m.plugin.watchPosition.mockRejectedValueOnce(Object.assign(new Error('Google Play Services error.'), { code: 'OS-PLUG-GLOC-0015' })), false],
     ['an error from the plugin while watching', () => {}, true],
     ['the permission check fails (not a refusal)', (m) => m.plugin.checkPermissions.mockRejectedValueOnce(new Error('UNIMPLEMENTED')), false],
     ['the plugin has gone (its calls throw)', (m) => {

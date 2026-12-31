@@ -542,26 +542,39 @@ terms:
   is locked, with the plugin or without; it holds the screen on where it
   needs positions to go on (recording, navigation).
 
-What the page does with it (`src/lib/app-geolocation.ts`): every position the
-page uses (its one watch, Locate, Mark, recording, navigation, geofences)
-comes through the plugin, and the web API is not called while it serves.
-Whether location is allowed or refused is read with `checkPermissions()`,
-which never prompts. `requestPermissions()` is called only where the page
-would ask (the taps above, and the carry-overs below), with no time limit.
-A watch asks for a fix about once a second (`interval` and
-`minimumUpdateInterval` 1000 ms on Android) and passes a positive `timeout`
-(30 s where the page sets none). Either kind of location granted counts as
-allowed; precision is read from each fix's accuracy. A refusal or location
-off (`OS-PLUG-GLOC-0003`, `-0007`, `-0008`, `-0009`, `-0017`, or `denied`)
-is said as today, and the web API is not asked behind the person's back. No
-fix in time (`-0010`) is "no fix yet", and the page starts that watch again
-(`clearWatch`, then `watchPosition` with the same options), not asking for
-the permission again; it doesn't count on a watch going on after one. A
-course, speed or heading below 0 is taken as none, and where a fix has a
-`course` the page never takes `heading` for the direction of travel. Any other
-error, a call that throws or a watch that won't start hands over to the web
-API at once and quietly, for the rest of the visit, the watches running
-moving across.
+What the page asks of it, and does with each answer
+(`src/lib/app-geolocation.ts`). Not run yet:
+
+- **Every position** the page uses (its one watch, Locate, Mark, recording,
+  navigation, geofences) comes through the plugin; the web API is not
+  called while it serves.
+- **Allowed or refused?** `checkPermissions()`, which never prompts, given
+  5 s; either kind of location granted counts as allowed, and precision is
+  read from each fix's accuracy. **Asking:** `requestPermissions()`, with no
+  time limit, only where the page would ask (the taps above, and the
+  carry-overs below).
+- **A watch:** `watchPosition()` with the page's own options, `timeout` 30 s
+  where the page sets none (always a positive number), and on Android
+  `interval` and `minimumUpdateInterval` 1000 ms. One fix:
+  `getCurrentPosition()` the same, with no interval.
+- **A fix:** a course, speed or heading below 0 is none, as is an altitude
+  whose accuracy is below 0. The direction of travel is `course`; on iOS
+  never `heading` (a compass value there); elsewhere `heading` where
+  `course` isn't 0 or more.
+- **Refused, or location off** (`OS-PLUG-GLOC-0003`, `-0007`, `-0008`,
+  `-0009`, `-0017`, the words "Location services are not enabled." with no
+  code, or `denied`): said as today; the web API is not asked behind the
+  person's back.
+- **No fix in time** (`-0010`) or **no position** (`-0002`) from a watch:
+  "no fix yet", the page's watch kept, and the plugin's watch started again
+  2 s later (`clearWatch`, then `watchPosition` with the same options; the
+  permission not asked again). So is a watch that has said nothing for its
+  `timeout` and 15 s more. From one fix, the same two are "no fix yet",
+  and nothing is started again.
+- **Anything else** (a rejection with another code or none, a call that
+  throws, `checkPermissions()` with no answer in 5 s, a watch that won't
+  start for such a reason): the web API at once and quietly, for the rest
+  of the visit, the watches running moving across.
 
 Three things ask with no tap in the visit:
 

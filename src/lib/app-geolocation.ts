@@ -1,7 +1,6 @@
 /**
- * Positions through the app's own Geolocation plugin, where the app has one
- * (Capacitor's, major 8: docs/crew-app-handoff.md §6), so the phone asks
- * with the app's own words and not the web view's.
+ * Positions come from the app's own Geolocation plugin where the app has one
+ * (Capacitor's, major 8: docs/crew-app-handoff.md §6).
  *
  * At start, and only where `Capacitor` offers a plugin registered as
  * `Geolocation` with every call the page uses, a stand-in takes the place of
@@ -10,46 +9,55 @@
  * page's one watcher (src/lib/position.ts), MapLibre's Locate control, and
  * every "is location allowed / refused?" check (src/lib/location-help.ts,
  * and MapLibre's own) use the plugin unchanged, and nothing calls the web
- * API while the plugin serves, so the phone never asks twice. Anywhere else
- * nothing is installed and the page is as it was.
+ * API while the plugin serves. Anywhere else nothing is installed and the
+ * page is as it was.
  *
  * - **Asking:** only where the page would have asked the web API, which is
- *   on a tap that needs location or a carry-over that says why (#97's rule).
- *   The plugin is asked first whether location is allowed
- *   (`checkPermissions`, which never prompts), and if not decided, it asks
- *   (`requestPermissions`), with no time limit: the person may be reading
- *   the prompt.
- * - **Refused** by the person, or location off for the app or the phone: told
- *   to the page as the web tells it (code 1), and the web API is not asked
- *   behind their back.
- * - **No fix in time:** the web's "timeout" (code 3); the watch carries on.
- * - **Anything else** (an error from a call, a call that throws, a watch that
- *   won't start, a plugin gone): the web API takes over at once and quietly,
- *   for the rest of the visit, every watch running moving across, so a
- *   recording, navigation, armed fences and Mark keep getting fixes.
+ *   on a tap that needs location or a carry-over that says why (#97's rule):
+ *   `checkPermissions` (never prompts; at most APP_CHECK_LIMIT_MS), and if
+ *   undecided, `requestPermissions` with no time limit, as the person may be
+ *   reading the prompt.
+ * - **Refused**, or location off for the app or the phone: the web's code 1,
+ *   said as today, and the web API is not asked behind the person's back.
+ * - **No fix in time** (0010) or **no position** (0002): the web's codes 3
+ *   and 2. The page watch goes on, and the plugin's watch is started again
+ *   after APP_RESTART_AFTER_MS (iOS ends its watches after a timeout). So is
+ *   a plugin watch that has said nothing for its timeout and
+ *   APP_QUIET_EXTRA_MS more.
+ * - **Anything else** (a rejection with another code or none, a call that
+ *   throws or doesn't answer): the web API takes over at once and quietly,
+ *   for the rest of the visit, every watch running moving across.
  */
 import { geolocationPlugin, nativeCapacitor, type AppPermissionStatus, type AppPosition, type AppPositionOptions, type GeolocationPlugin } from './storage/capacitor'
 
 /** The plugin's codes (major 8) for a refusal, or location off for the app or the phone. */
 const REFUSED_CODES = new Set(['OS-PLUG-GLOC-0003', 'OS-PLUG-GLOC-0007', 'OS-PLUG-GLOC-0008', 'OS-PLUG-GLOC-0009', 'OS-PLUG-GLOC-0017'])
-/** The plugin's code for "could not obtain location in time". */
+/** "Could not obtain location in time." */
 const TIMEOUT_CODE = 'OS-PLUG-GLOC-0010'
+/** "There was an error trying to obtain the location." (the plugin keeps the watch). */
+const NO_POSITION_CODE = 'OS-PLUG-GLOC-0002'
+/** The plugin's documented words for location off on the phone, for an error that comes with no code. */
+const LOCATION_OFF_WORDS = /location services are not enabled/i
 
 /** A wait for a fix where the page sets none (the web's is endless; the plugin's must be a positive number). */
 export const APP_FIX_WAIT_MS = 30_000
 /** A watch's fixes about once a second, as the web gives them (the plugin's own default on Android is its timeout, 10 s). */
 export const APP_WATCH_INTERVAL_MS = 1000
+/** How long after "no fix in time" or "no position" the plugin's watch is started again (never at once: no spinning). */
+export const APP_RESTART_AFTER_MS = 2000
+/** A plugin watch silent for its timeout and this long is taken as a "no fix in time" it never told. */
+export const APP_QUIET_EXTRA_MS = 15_000
+/** `checkPermissions` answers at once; one that doesn't by then is a fault. */
+export const APP_CHECK_LIMIT_MS = 5000
 
-type Outcome = 'refused' | 'timeout' | 'fault'
-
-/** The plugin's documented words for location off on the phone, for an error that comes with no code. */
-const LOCATION_OFF_WORDS = /location services are not enabled/i
+type Outcome = 'refused' | 'timeout' | 'no-position' | 'fault'
 
 function outcomeOf(err: unknown): Outcome {
   const e = err as { code?: unknown; message?: unknown } | null
   const code = typeof e?.code === 'string' ? e.code : ''
   if (REFUSED_CODES.has(code)) return 'refused'
   if (code === TIMEOUT_CODE) return 'timeout'
+  if (code === NO_POSITION_CODE) return 'no-position'
   if (!code && typeof e?.message === 'string' && LOCATION_OFF_WORDS.test(e.message)) return 'refused'
   return 'fault'
 }
@@ -65,18 +73,19 @@ function webError(code: 1 | 2 | 3, message: string): GeolocationPositionError {
   return { code, message, PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 } as GeolocationPositionError
 }
 const REFUSED = () => webError(1, 'User denied Geolocation')
-const TIMED_OUT = () => webError(3, 'Timeout expired')
+/** The web's error for an outcome other than a fault. */
+const errorFor = (outcome: Exclude<Outcome, 'fault'>) =>
+  outcome === 'refused' ? REFUSED() : outcome === 'timeout' ? webError(3, 'Timeout expired') : webError(2, 'Position unavailable')
 
-/** A number the phone has, or null: a negative course, speed or accuracy is the phone saying it has none. */
+/** A number the phone has, or null: below 0 is the phone saying it has none. */
 const known = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null)
 
 /**
- * A plugin fix in the web's shape, with null for what the phone doesn't have
- * (as the web gives it). The direction of travel is the course where the fix
- * has one at all (iOS: a standing phone's is -1, so none), never the way the
- * phone faces; otherwise the plugin's heading (Android: the bearing).
+ * A plugin fix in the web's shape, with null for what the phone doesn't have,
+ * as the web gives it. The direction of travel: on iOS only `course` (its
+ * `heading` is the compass), elsewhere `course`, else `heading`.
  */
-function webPosition(p: AppPosition): GeolocationPosition {
+function webPosition(p: AppPosition, ios: boolean): GeolocationPosition {
   const c = p.coords
   const altitudeAccuracy = c.altitudeAccuracy == null ? null : known(c.altitudeAccuracy)
   const coords = {
@@ -87,12 +96,12 @@ function webPosition(p: AppPosition): GeolocationPosition {
     altitude: c.altitudeAccuracy != null && altitudeAccuracy == null ? null : (c.altitude ?? null),
     altitudeAccuracy,
     speed: known(c.speed),
-    heading: typeof c.course === 'number' ? known(c.course) : known(c.heading),
+    heading: ios ? known(c.course) : (known(c.course) ?? known(c.heading)),
   }
   return { coords: { ...coords, toJSON: () => coords }, timestamp: p.timestamp, toJSON: () => ({ coords, timestamp: p.timestamp }) } as GeolocationPosition
 }
 
-function appOptions(o: PositionOptions | undefined, watch: boolean): AppPositionOptions {
+function appOptions(o: PositionOptions | undefined, watch: boolean): AppPositionOptions & { timeout: number } {
   const timeout = typeof o?.timeout === 'number' && o.timeout > 0 && Number.isFinite(o.timeout) ? o.timeout : APP_FIX_WAIT_MS
   return {
     enableHighAccuracy: o?.enableHighAccuracy ?? false,
@@ -113,6 +122,17 @@ function permissionStatus(state: PermissionState): PermissionStatus {
   } as unknown as PermissionStatus
 }
 
+/** The promise, or a fault (no code) if it hasn't answered within `ms`. */
+function within<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const limit = setTimeout(() => reject(new Error('No answer in time')), ms)
+    promise.then(
+      (v) => (clearTimeout(limit), resolve(v)),
+      (e) => (clearTimeout(limit), reject(e)),
+    )
+  })
+}
+
 interface Watch {
   ok: PositionCallback
   fail: PositionErrorCallback | null | undefined
@@ -122,6 +142,10 @@ interface Watch {
   cleared: boolean
   /** Which plugin watch is this page watch's now: a callback from an earlier one is not heard. */
   run: number
+  /** The plugin's watch is to be started again (APP_RESTART_AFTER_MS). */
+  again?: ReturnType<typeof setTimeout>
+  /** Nothing heard from the plugin's watch for its timeout and APP_QUIET_EXTRA_MS. */
+  quiet?: ReturnType<typeof setTimeout>
 }
 
 export class AppGeolocation {
@@ -134,13 +158,21 @@ export class AppGeolocation {
     private readonly plugin: GeolocationPlugin,
     private readonly web: Geolocation | undefined,
     private readonly webPermissions: Permissions | undefined,
+    /** iOS (or a platform the page can't tell): `heading` is the compass, never the direction of travel. */
+    private readonly ios: boolean,
   ) {}
 
   /** Allowed, or refused: asked where it isn't decided, on what needs a position now. */
   private async ask(): Promise<boolean> {
-    let status = await this.plugin.checkPermissions()
+    let status = await within(Promise.resolve().then(() => this.plugin.checkPermissions()), APP_CHECK_LIMIT_MS)
     if (stateOf(status) === 'prompt') status = await this.plugin.requestPermissions()
     return stateOf(status) === 'granted'
+  }
+
+  private stopTimers(w: Watch): void {
+    clearTimeout(w.again)
+    clearTimeout(w.quiet)
+    w.again = w.quiet = undefined
   }
 
   /** The web API from now on, quietly; every watch running moves across. */
@@ -148,6 +180,7 @@ export class AppGeolocation {
     if (this.onWeb) return
     this.onWeb = true
     for (const w of this.watches.values()) {
+      this.stopTimers(w)
       this.stopApp(w)
       if (!w.cleared) w.webId = this.web?.watchPosition(w.ok, w.fail ?? undefined, w.options)
     }
@@ -163,6 +196,15 @@ export class AppGeolocation {
     }
   }
 
+  /** An answer that isn't a fix, from a watch or from starting one. */
+  private failed(w: Watch, err: unknown): void {
+    const outcome = outcomeOf(err)
+    if (outcome === 'fault') return this.fallBack()
+    if (w.cleared || this.onWeb) return
+    w.fail?.(errorFor(outcome))
+    if (outcome !== 'refused') this.startAgain(w)
+  }
+
   private async startApp(w: Watch): Promise<void> {
     try {
       if (!(await this.ask())) {
@@ -172,15 +214,14 @@ export class AppGeolocation {
       if (w.cleared || this.onWeb) return
       await this.watchApp(w)
     } catch (err) {
-      const outcome = outcomeOf(err)
-      if (outcome === 'fault') return this.fallBack()
-      if (!w.cleared && !this.onWeb) w.fail?.(outcome === 'refused' ? REFUSED() : TIMED_OUT())
+      this.failed(w, err)
     }
   }
 
   /** The plugin's watch for this page watch: one at a time, each heard only while it is the latest. */
   private async watchApp(w: Watch): Promise<void> {
     const run = ++w.run
+    this.listenFor(w)
     const id = await this.plugin.watchPosition(appOptions(w.options, true), (position, err) => {
       if (w.run === run) this.heard(w, position, err)
     })
@@ -190,27 +231,36 @@ export class AppGeolocation {
     w.appId = id
   }
 
+  /** Silent for its timeout and APP_QUIET_EXTRA_MS: as a "no fix in time" it never told (iOS ends every watch on one's timeout). */
+  private listenFor(w: Watch): void {
+    clearTimeout(w.quiet)
+    w.quiet = setTimeout(() => this.failed(w, { code: TIMEOUT_CODE }), appOptions(w.options, true).timeout + APP_QUIET_EXTRA_MS)
+  }
+
   /**
-   * After "no fix in time" the plugin's watch is started again, the permission
-   * already given: its documentation doesn't say whether a watch goes on after
-   * reporting one. The old one is cleared first, so a page watch never has two.
+   * The plugin's watch started again, APP_RESTART_AFTER_MS after "no fix in
+   * time" or "no position": iOS ends its watches after a timeout, and an
+   * answer at once can't spin. The permission isn't asked again. Nothing for
+   * a page watch cleared, or moved to the web, meanwhile.
    */
-  private restart(w: Watch): void {
-    if (w.cleared || this.onWeb) return
+  private startAgain(w: Watch): void {
+    if (w.again || w.cleared || this.onWeb) return
+    w.run++ // the old watch is no longer heard
     this.stopApp(w)
-    void this.watchApp(w).catch((err) => {
-      if (outcomeOf(err) !== 'refused') return this.fallBack()
-      if (!w.cleared && !this.onWeb) w.fail?.(REFUSED())
-    })
+    clearTimeout(w.quiet)
+    w.quiet = undefined
+    w.again = setTimeout(() => {
+      w.again = undefined
+      if (w.cleared || this.onWeb) return
+      this.watchApp(w).catch((err) => this.failed(w, err))
+    }, APP_RESTART_AFTER_MS)
   }
 
   private heard(w: Watch, position: AppPosition | null, err: unknown): void {
     if (w.cleared || this.onWeb) return
-    if (position && err == null) return w.ok(webPosition(position))
-    const outcome = outcomeOf(err)
-    if (outcome === 'fault') return this.fallBack()
-    w.fail?.(outcome === 'refused' ? REFUSED() : TIMED_OUT())
-    if (outcome === 'timeout') this.restart(w)
+    this.listenFor(w)
+    if (position && err == null) return w.ok(webPosition(position, this.ios))
+    this.failed(w, err)
   }
 
   watchPosition = (ok: PositionCallback, fail?: PositionErrorCallback | null, options?: PositionOptions): number => {
@@ -227,6 +277,7 @@ export class AppGeolocation {
     if (!w) return
     this.watches.delete(id)
     w.cleared = true
+    this.stopTimers(w)
     if (w.webId !== undefined) this.web?.clearWatch(w.webId)
     this.stopApp(w)
   }
@@ -238,10 +289,10 @@ export class AppGeolocation {
       try {
         if (!(await this.ask())) return void fail?.(REFUSED())
         if (this.onWeb) return void onWeb()
-        ok(webPosition(await this.plugin.getCurrentPosition(appOptions(options, false))))
+        ok(webPosition(await this.plugin.getCurrentPosition(appOptions(options, false)), this.ios))
       } catch (err) {
         const outcome = outcomeOf(err)
-        if (outcome !== 'fault') return void fail?.(outcome === 'refused' ? REFUSED() : TIMED_OUT())
+        if (outcome !== 'fault') return void fail?.(errorFor(outcome))
         this.fallBack()
         onWeb()
       }
@@ -252,7 +303,8 @@ export class AppGeolocation {
   query = async (descriptor: PermissionDescriptor): Promise<PermissionStatus> => {
     if (descriptor?.name === 'geolocation' && !this.onWeb) {
       try {
-        return permissionStatus(stateOf(await this.plugin.checkPermissions()))
+        const status = await within(Promise.resolve().then(() => this.plugin.checkPermissions()), APP_CHECK_LIMIT_MS)
+        return permissionStatus(stateOf(status))
       } catch (err) {
         // Location off for the phone is a refusal; anything else, the web from now on.
         if (outcomeOf(err) === 'refused') return permissionStatus('denied')
@@ -264,22 +316,33 @@ export class AppGeolocation {
   }
 }
 
+/** iOS, or a platform the page can't tell (taken as iOS: no compass value as the direction of travel). */
+function isIos(cap: { getPlatform?(): string }): boolean {
+  try {
+    return cap.getPlatform?.() !== 'android'
+  } catch {
+    return true
+  }
+}
+
 /**
  * Put the stand-in in place, once, before anything asks for a position (main.tsx),
  * and only where the app has the plugin with every call. Returns it, or null.
  */
 export function installAppGeolocation(nav: Navigator = navigator): AppGeolocation | null {
   let plugin: GeolocationPlugin | null = null
+  let ios = true
   try {
     const cap = nativeCapacitor()
     plugin = cap ? geolocationPlugin(cap) : null
+    if (cap) ios = isIos(cap)
   } catch {
     return null
   }
   if (!plugin) return null
   const web = nav.geolocation
   const webPermissions = nav.permissions
-  const stand = new AppGeolocation(plugin, web, webPermissions)
+  const stand = new AppGeolocation(plugin, web, webPermissions, ios)
   try {
     Object.defineProperty(nav, 'permissions', { configurable: true, value: { query: stand.query } })
     try {
