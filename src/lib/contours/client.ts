@@ -92,12 +92,6 @@ export interface ContourMapLink {
   terrainInView(): Set<string>
   /** Ask the map for these tiles of lines again. */
   refresh(tiles: TileId[]): void
-  /**
-   * Is the map tilted and moving? Then no tile is made until it stops: in 3D
-   * each tile that comes makes MapLibre draw the ground under it again, which
-   * slowed turning the map (docs/contour-lines.md). Optional: never, without.
-   */
-  moving3d?(): boolean
 }
 
 export interface ContourDeps {
@@ -216,6 +210,8 @@ export class ContourClient {
   private asking = new Map<string, number>()
   private reading = new Map<string, AbortController>()
   private readFailed = new Map<string, number>()
+  /** Terrain whose last request by the map failed (or was let go of): the map doesn't hold it, so it is never read here. */
+  private mapLost = new Map<string, number>()
   /** Terrain tiles the engine holds, oldest first. */
   private engineHeld = new Map<string, true>()
   private jobs = new Set<Job>()
@@ -232,7 +228,6 @@ export class ContourClient {
     this.deps = { ...defaultDeps(), ...deps }
   }
 
-  /** Draw on this map: from now on, hear the terrain it loads. */
   /**
    * Draw on this map: from now on, hear the terrain it loads. What is heard
    * is only noted in the map's own tile request; tiles are planned and made a
@@ -250,14 +245,17 @@ export class ContourClient {
         if (this.watcher !== watcher) return // switched off while it loaded: not kept
         const key = tileKey(t)
         this.settle(key)
+        this.mapLost.delete(key)
         this.hold(key, png)
         this.soon(key)
       },
       lost: (t) => {
         if (this.watcher !== watcher) return
-        // Not read again here for a while: it would fail the same way, or the map let it go.
-        this.settle(tileKey(t))
-        this.noteFailed(tileKey(t))
+        // The map doesn't hold it: never read here (that would be a request the map didn't make).
+        const key = tileKey(t)
+        this.settle(key)
+        this.mapLost.set(key, this.deps.now())
+        if (this.mapLost.size > 1024) this.mapLost.delete(this.mapLost.keys().next().value!)
         this.soon(null)
       },
     }
@@ -357,6 +355,7 @@ export class ContourClient {
     this.pins.clear()
     this.asking.clear()
     this.readFailed.clear()
+    this.mapLost.clear()
     this.engineHeld.clear()
     this.built.clear()
     this.outcomes.clear()
@@ -396,15 +395,17 @@ export class ContourClient {
    * under this tile (grid.ts demZooms lists the zooms a tile can be read
    * from). The tile is made as soon as every one of those terrain tiles in
    * view is here, its neighbours in view included, so lines join; it waits
-   * while any is on its way, or while the map is still loading terrain. Once
-   * the map has stopped, what it holds for its view and isn't kept here is
-   * read again, and the tile is made from what there is. A tile with none of
-   * the map's terrain in view (a tilted view's edge) is made from any
-   * terrain here for it. With none at all, it is empty, and says so.
+   * while any is on its way, or while the map is still loading terrain, but
+   * no longer than WAIT_MAX_MS. Then, or once the map has stopped, what the
+   * map holds for its view and isn't kept here is read again, and the tile
+   * waits for those reads before it is made from what there is: it is never
+   * given up on while the map holds terrain for it that hasn't been read. A
+   * tile with none of the map's terrain in view (a tilted view's edge) is
+   * made from any terrain here for it. With none at all, it is empty, and
+   * says so; lookAgain() and terrain arriving bring it back.
    */
   private consider(job: Job, view = this.mapNow()): void {
     if (job.stage !== 'waiting' || !this.jobs.has(job)) return
-    if (view.moving3d && this.deps.now() - job.since < WAIT_MAX_MS) return // made when the tilted map stops
     const tile = job.req.tile
     const plans = demZooms(tile).map((zoom) => demPlan(tile, zoom))
     const { inView, settled } = view
@@ -414,14 +415,17 @@ export class ContourClient {
     if (current) {
       const wanted = [...current.cover, ...current.margin].map(tileKey).filter((k) => inView.has(k))
       if (wanted.every(held)) return this.make(job, current)
-      if (!waited && (!settled || wanted.some((k) => this.state(k) === 'coming'))) return
-      // The map has stopped loading terrain: what it holds for its view and isn't here is read again.
-      const toRead = wanted.filter((k) => !held(k) && !this.reading.has(k) && !this.failedLately(k))
-      if (toRead.length && !waited) {
+      const mapComing = (k: string) => (this.asking.get(k) ?? 0) > 0
+      if (!waited && (!settled || wanted.some(mapComing))) return
+      // The map has stopped loading terrain, or the tile has waited long enough: what the map holds for its
+      // view and isn't here is read again (after the wait, even what the map is still asking for), and
+      // waited for. Those reads end within the app's time limit for a tile.
+      const toRead = wanted.filter((k) => this.readable(k) && (waited || !mapComing(k)))
+      if (toRead.length) {
         for (const key of toRead) this.read(key)
         return
       }
-      if (!waited && wanted.some((k) => this.reading.has(k))) return
+      if (wanted.some((k) => this.reading.has(k))) return
       if (current.cover.some((t) => held(tileKey(t)))) return this.make(job, current)
     } else if (!waited && (!settled || plans.some((p) => p.cover.some((t) => this.state(tileKey(t)) === 'coming')))) return
     // None of the map's terrain for its view here: any terrain kept for this place, whole first.
@@ -432,12 +436,28 @@ export class ContourClient {
   }
 
   /** The map's terrain for its view, and whether it has stopped loading: asked once for all the tiles looked at together. */
-  private mapNow(): { inView: Set<string>; settled: boolean; moving3d: boolean } {
-    return {
-      inView: this.link?.terrainInView() ?? new Set<string>(),
-      settled: this.link?.terrainSettled() ?? true,
-      moving3d: this.link?.moving3d?.() ?? false,
-    }
+  private mapNow(): { inView: Set<string>; settled: boolean } {
+    return { inView: this.link?.terrainInView() ?? new Set<string>(), settled: this.link?.terrainSettled() ?? true }
+  }
+
+  /** Terrain to read here: not kept, not being read, not one the map failed to get, and not a read that failed lately. */
+  private readable(key: string): boolean {
+    return !this.terrain.has(key) && !this.reading.has(key) && !this.mapLost.has(key) && !this.failedLately(key)
+  }
+
+  /**
+   * The map has come to rest: tiles of lines made without some terrain the
+   * map holds for its view (it was let go of here, or a read of it failed a
+   * while ago) have it read now; when it comes, the map is asked for those
+   * tiles again. So a tile finished as "none" or "part" comes back on its
+   * own, without the switch being turned off and on.
+   */
+  lookAgain(): void {
+    if (!this.link) return
+    const inView = this.link.terrainInView()
+    const toRead = new Set<string>()
+    for (const o of this.outcomes.values()) for (const k of o.missing) if (inView.has(k) && this.readable(k)) toRead.add(k)
+    for (const key of toRead) this.read(key)
   }
 
   private reconsider(): void {
@@ -641,6 +661,8 @@ export class ContourClient {
     const missingMargin = plan.margin.map(tileKey).filter((k) => !job.pinned.includes(k))
     this.unpin(job)
     this.trimEngine()
+    // Something went wrong making it (a phone short of memory, say): its terrain was there, so not "none".
+    if (reply.failed) return this.finish(job, null, 'failed', new Set(plan.cover.map(tileKey)))
     if (!reply.data) return this.finish(job, null, 'none', new Set(plan.cover.map(tileKey)))
     // Part of the tile with no terrain counts against the view only where the map wanted terrain for it.
     const inView = this.link?.terrainInView() ?? new Set<string>()

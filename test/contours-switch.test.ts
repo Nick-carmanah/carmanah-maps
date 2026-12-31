@@ -467,7 +467,7 @@ describe('syncContours, switched on', () => {
   function start() {
     resetContourProtocol()
     const map = new FakeMap()
-    const client = { stop: vi.fn(), attach: vi.fn(), tile: vi.fn(async () => new ArrayBuffer(0)) }
+    const client = { stop: vi.fn(), attach: vi.fn(), lookAgain: vi.fn(), tile: vi.fn(async () => new ArrayBuffer(0)) }
     const deps = { addProtocol: vi.fn(), client: vi.fn(() => client as unknown as ContourClient), colours: () => CONTOUR_COLOURS_DEFAULT }
     const sync = (view: Partial<Parameters<typeof syncContours>[1]> = {}) => syncContours(map as unknown as MlMap, { on: true, unit: 'm', basemap: 'streets', ...view }, deps)
     return { map, client, deps, sync }
@@ -499,14 +499,8 @@ describe('syncContours, switched on', () => {
     expect(link.terrainSettled()).toBe(false)
     link.refresh([{ z: 12, x: 1, y: 2 }])
     expect(map.refreshed).toEqual([['contours', [{ z: 12, x: 1, y: 2 }]]])
-    // Tilted and moving: no tile is made meanwhile. Flat, or at rest: tiles are made.
-    const moving3d = (link as unknown as { moving3d(): boolean }).moving3d
-    map.moving = true
-    expect(moving3d()).toBe(false)
-    map.pitch = 55
-    expect(moving3d()).toBe(true)
-    map.moving = false
-    expect(moving3d()).toBe(false)
+    // Tiles are made whether the map moves or not, tilted or flat: nothing is held back while moving.
+    expect(Object.keys(link).sort()).toEqual(['refresh', 'terrainInView', 'terrainSettled'])
     sync({ basemap: 'satellite' })
     sync({ unit: 'ft' })
     syncContours(new FakeMap() as unknown as MlMap, { on: true, unit: 'm', basemap: 'streets' }, deps)
@@ -514,6 +508,17 @@ describe('syncContours, switched on', () => {
     expect(deps.addProtocol.mock.calls[0][0]).toBe('carmanah-contour')
     expect(client.tile).not.toHaveBeenCalled()
     expect(map.sources.has('contours')).toBe(true)
+  })
+
+  it('each time the map comes to rest, the client looks again for terrain the map holds that tiles lacked', () => {
+    const { map, client, sync } = start()
+    sync()
+    map.emit('moveend')
+    map.emit('moveend')
+    expect(client.lookAgain).toHaveBeenCalledTimes(2)
+    sync({ on: false })
+    map.emit('moveend')
+    expect(client.lookAgain).toHaveBeenCalledTimes(2)
   })
 
   it('asked again with nothing changed, changes nothing', () => {

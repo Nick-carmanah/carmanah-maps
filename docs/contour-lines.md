@@ -45,11 +45,8 @@ them. These two are at zoom 13.
   under the map's water, roads and names. **On Satellite** they are a light
   line on a dark casing, so they show over dark forest and over snow.
 - **In 3D** they lie on the ground like the rest of the base map, at the
-  same step as flat. While the tilted map is moving (turned, dragged or
-  flying to a place), no new tile of lines is made: ground that comes into
-  view gets its lines when the map stops, within a moment. Making them
-  during the move made turning the map in 3D noticeably slower (see
-  Measured). Tilted, MapLibre draws far ground from coarser tiles,
+  same step as flat. Turning the map in 3D costs more with the lines on
+  (see Measured). Tilted, MapLibre draws far ground from coarser tiles,
   where that step would run together into a solid mass: tiles more than one
   zoom coarser than the view's own get no lines, and the row adds "None on
   the far ground, where they would crowd."
@@ -94,7 +91,14 @@ unreachable, after one visit with signal to the place on the left.
 
 When terrain for a place arrives later (signal back and the base map's own
 retry, or the map moved there), the tiles of lines that lacked it are made
-again without the person doing anything.
+again without the person doing anything. A tile is never given up on while
+the map holds terrain for it that the lines haven't read: after waiting
+12 s for the map (a slow connection, a long flight), the map's terrain for
+the view is read again before the tile is made. And each time the map comes
+to rest, terrain the map holds that a tile lacked (let go of here, or a read
+of it that failed a while ago) is read, and the tile made again. The switch
+never needs turning off and on. Terrain the map itself failed to get is
+never read by the lines: it comes when the map gets it.
 
 ## Offline first: the map's own terrain
 
@@ -269,24 +273,26 @@ runs each way, medians:
 | Frames over 50 ms, all 7 runs | 0 of 5,554 | 0 of 5,667 | 2 of 5,692 |
 | Frames over 100 ms, all 7 runs | 0 | 0 | 0 |
 
-**Turning the map in 3D** at 6x slower CPU: 9 s of turning (90°, then 180°,
-then back), tilted 55° with the 3D button's terrain, 8 runs each way,
-medians, the same build and machine:
+**Turning the map in 3D costs more with the lines on.** At 6x slower CPU,
+tilted 55° with the 3D button's terrain, the reviewer's runs (12 or 8
+interleaved runs each way, medians):
 
-| View | Layer off | Layer on, tiles made while turning (before) | Layer on, none made while turning (now) |
-|---|---|---|---|
-| -122.5, 49.75, zoom 14.2 (steep, 20 m lines) | 28.9 to 29.2 ms of script a frame; 1 to 2% of frames over 50 ms | 34.9 ms; 14% | 32.1 ms; 3.8% |
-| -122.95, 50.06, zoom 13 | 22.3 ms; 0.3% | 29.0 ms (4 runs) | 25.0 ms; 0.8% |
+| Turn | Layer off | Layer on |
+|---|---|---|
+| ±40° over 4.5 s at Whistler, zoom 14.2 | 33.3 ms of script a frame; 7.4% of frames over 50 ms | 39.0 ms; 21.6% |
+| The same at -122.5, 49.75, zoom 14.2 | 24.9 ms; 2.4% | 29.8 ms; 7.1% |
+| 90°, 180° and back over 9 s, the same place | 24.7 ms; 4.2% | 29.6 ms; 6.6% |
 
-A profile of the turn showed no contour code among the costs: each tile of
-lines that comes makes MapLibre draw the 3D ground under it again, and while
-turning a tilted view about 30 new tiles came in 9 s. Hiding the lines or
-the heights changed nothing measurable; holding new tiles back until the map
-stops halved the cost. What is left (about 3 ms a frame, 10%) is MapLibre
-drawing one more source in 3D each frame. Taking it lower would mean fewer
-tiles of lines on screen when tilted (coarser tiles near the camera, so less
-detail), or drawing them into the 3D ground less often, which is MapLibre's
-own code.
+So 3.6 to 5.6 ms more script a frame, 15 to 20%, while turning in 3D; flat
+maps are unchanged (5.0 against 5.6 ms a frame panning and zooming, see
+above). That is the price of an optional layer, accepted. A profile shows no
+contour code among the costs: each tile of lines that arrives makes MapLibre
+draw the 3D ground under it again, and a turn brings about 30 new tiles in
+9 s. Hiding the lines or the heights changed nothing measurable. Holding new
+tiles back while the tilted map moved saved 0 to 1.3 ms, and left newly
+seen ground bare while a finger was down: it was taken out. Taking the cost
+lower would mean fewer tiles of lines when tilted (coarser near the camera,
+less detail), or MapLibre drawing them into the 3D ground less often.
 
 Making a tile took the worker 0.8 ms (median) and 3.8 ms at most, at full
 speed: Chrome won't slow a worker, so the last column, where the same work

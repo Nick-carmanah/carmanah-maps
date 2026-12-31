@@ -38,6 +38,8 @@ export interface FromEngine {
   part: boolean
   /** A neighbouring terrain tile was missing. */
   edge: boolean
+  /** Making it went wrong (out of memory, say): no tile, though its terrain was there. */
+  failed?: boolean
   lines: number
   points: number
   /** How long opening the terrain and making the tile took here. */
@@ -103,14 +105,16 @@ export class ContourEngine {
   private make(job: TileJob): void {
     const start = now()
     let made: ReturnType<typeof buildContourTile>
+    let failed = false
     try {
       made = buildContourTile(job.tile, job.zoom, job.steps, job.unit, this.heights)
     } catch {
-      // Never leave the page waiting for a tile: no lines is the answer to anything unforeseen.
+      // Never leave the page waiting for a tile: no lines, said as a failure, not as missing terrain.
       made = { data: null, part: true, edge: false, lines: 0, points: 0 }
+      failed = true
     }
     // A buffer of its own, exactly the tile's size, to hand over whole.
     const data = made.data ? (made.data.buffer.slice(made.data.byteOffset, made.data.byteOffset + made.data.byteLength) as ArrayBuffer) : null
-    this.reply({ type: 'tile', id: job.id, data, part: made.part, edge: made.edge, lines: made.lines, points: made.points, ms: now() - start }, data ? [data] : [])
+    this.reply({ type: 'tile', id: job.id, data, part: made.part, edge: made.edge, failed, lines: made.lines, points: made.points, ms: now() - start }, data ? [data] : [])
   }
 }

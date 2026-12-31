@@ -297,7 +297,6 @@ export function contourMapLink(map: MlMap): ContourMapLink {
     refresh: (tiles) => {
       if (map.getSource(CONTOUR_SOURCE)) map.refreshTiles(CONTOUR_SOURCE, tiles)
     },
-    moving3d: () => map.getPitch() > 0 && map.isMoving(),
   }
 }
 
@@ -341,7 +340,10 @@ export function syncContours(map: MlMap, view: ContourView, deps: ContourMapDeps
     // The steps follow the zoom: looked at again each time the map comes to rest.
     const rested = () => {
       const now = shown.get(map)
-      if (now) syncContours(map, now.view, deps)
+      if (!now) return
+      syncContours(map, now.view, deps)
+      // Terrain the map holds that tiles of lines lacked is read now (src/lib/contours/client.ts lookAgain).
+      deps.client().lookAgain()
     }
     // A tile still loading when the address changes is "reloaded" by MapLibre from the data it already
     // fetched, so it keeps the old step. Once every tile has come, all are asked for again at the new

@@ -73,9 +73,6 @@ class FakeWorker implements WorkerLike {
 class FakeMap implements ContourMapLink {
   watcher: MapTerrainWatcher | null = null
   settled = true
-  /** Tilted and moving (turning the map in 3D, say). */
-  turning = false
-  moving3d = () => this.turning
   inView = new Set<string>()
   refreshed: TileId[][] = []
   terrainSettled = () => this.settled
@@ -129,7 +126,7 @@ interface Setup {
   clock: { now: number }
 }
 
-function setup(options: { worker?: 'fake' | 'none' | 'dead'; readable?: (key: string) => boolean; attach?: boolean } = {}): Setup {
+function setup(options: { worker?: 'fake' | 'none' | 'dead'; readable?: (key: string) => boolean; attach?: boolean; readMs?: number } = {}): Setup {
   const reads: string[] = []
   const workers: FakeWorker[] = []
   const clock = { now: 1_000_000 }
@@ -138,6 +135,7 @@ function setup(options: { worker?: 'fake' | 'none' | 'dead'; readable?: (key: st
     readTerrain: async (tile) => {
       const key = tileKey(tile)
       reads.push(key)
+      if (options.readMs) await new Promise((r) => setTimeout(r, options.readMs))
       return options.readable && !options.readable(key) ? null : bufferOf(terrainFile(key))
     },
     startWorker: () => {
@@ -268,35 +266,97 @@ describe('a tile of lines', () => {
   })
 })
 
-describe('while the map is tilted and moving', () => {
-  it('no tile is made until it stops (each one that comes makes MapLibre draw the 3D ground again); then at once', async () => {
-    const { client, map, workers } = setup()
+describe('never given up on while the map holds its terrain', () => {
+  it('the map unsettled for longer than WAIT_MAX_MS (a slow connection, a long flight), its terrain held but never seen here, and no new tile asked for: read, and drawn', async () => {
+    const { client, map, clock, reads } = setup()
     const { all } = plan(TILE, 12)
-    map.view(...all)
-    map.give(...all)
-    map.turning = true
+    map.view(...all) // the map holds it (loaded before the switch was on): it asks for none of it
+    map.settled = false
     let done = false
-    const made = client.tile(req(TILE), never()).then((b) => ((done = true), b))
-    await tick(40)
+    void client.tile(req(TILE), never()).then(() => (done = true))
+    await tick(30)
     expect(done).toBe(false)
-    expect(workers.flatMap((w) => w.posted).some((m) => m.type === 'tile')).toBe(false)
-    map.turning = false
-    expect(new Uint8Array(await made)).toEqual(direct(req(TILE), 12, all).data)
+    expect(reads).toEqual([]) // nothing read while the map may be loading it
+    clock.now += WAIT_MAX_MS
+    await until(() => done)
+    expect([...reads].sort()).toEqual([...all].sort())
+    expect(client.outcome(req(TILE))).toBe('drawn')
   })
 
-  it('a turn that goes on and on: made all the same after WAIT_MAX_MS', async () => {
-    const { client, map, clock } = setup()
+  it('reads that take a while are waited for: the tile is not given up on meanwhile', async () => {
+    const { client, map, clock } = setup({ readMs: 60 })
     const { all } = plan(TILE, 12)
     map.view(...all)
-    map.give(...all)
-    map.turning = true
+    map.settled = false
+    void client.tile(req(TILE), never())
+    clock.now += WAIT_MAX_MS
+    await tick(20) // reads under way; the map is looked at again and again meanwhile
+    expect(client.outcome(req(TILE))).toBeUndefined()
+    await until(() => client.outcome(req(TILE)) !== undefined)
+    expect(client.outcome(req(TILE))).toBe('drawn')
+  })
+
+  it('after the wait, terrain the map is still asking for is read too, rather than given up on', async () => {
+    const { client, map, clock, reads } = setup()
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    map.settled = false
+    map.ask(...all) // asked, and hanging
     let done = false
     void client.tile(req(TILE), never()).then(() => (done = true))
     await tick(20)
-    expect(done).toBe(false)
     clock.now += WAIT_MAX_MS
     await until(() => done)
+    expect(reads.length).toBe(all.length)
     expect(client.outcome(req(TILE))).toBe('drawn')
+  })
+
+  it('terrain let go of here (more than TERRAIN_KEEP since) but still the map’s: read again, and drawn', async () => {
+    const { client, map, reads } = setup()
+    const { all } = plan(TILE, 12)
+    map.give(...all)
+    const filler = terrainPng(() => 300)
+    for (let i = 0; i < TERRAIN_KEEP + 10; i++) map.giveSame(filler, `12/${3000 + i}/1400`)
+    await tick(10)
+    expect(all.some((k) => reads.includes(k))).toBe(false)
+    map.view(...all)
+    await client.tile(req(TILE), never())
+    expect(client.outcome(req(TILE))).toBe('drawn')
+    expect(reads.length).toBeGreaterThan(0)
+  })
+
+  it('a tile that came out "none" (its read failed) comes back by itself when the map is next at rest and the read works', async () => {
+    let works = false
+    const { client, map, clock } = setup({ readable: () => works })
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    await client.tile(req(TILE), never())
+    expect(client.outcome(req(TILE))).toBe('none')
+    works = true
+    client.lookAgain() // too soon after the failed read: not tried again yet
+    await tick(10)
+    expect(map.refreshed).toEqual([])
+    clock.now += 20_000
+    client.lookAgain()
+    await until(() => map.refreshed.length > 0)
+    expect(map.refreshed.flat()).toEqual([TILE])
+    expect((await client.tile(req(TILE), never())).byteLength).toBeGreaterThan(1000)
+    expect(client.outcome(req(TILE))).toBe('drawn')
+  })
+
+  it('terrain the map failed to get is never read here, at rest either; the tile comes back when the map gets it', async () => {
+    const { client, map, clock, reads } = setup()
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    map.fail(...all)
+    await client.tile(req(TILE), never())
+    clock.now += 60_000
+    client.lookAgain()
+    await tick(10)
+    expect(reads).toEqual([])
+    map.give(...all)
+    await until(() => map.refreshed.length > 0)
+    expect(map.refreshed.flat()).toEqual([TILE])
   })
 })
 
@@ -394,8 +454,8 @@ describe('no terrain', () => {
     expect(client.outcome(req(TILE))).toBe('edge')
   })
 
-  it('waits no longer than WAIT_MAX_MS for terrain that never comes', async () => {
-    const { client, map, clock } = setup()
+  it('waits no longer than WAIT_MAX_MS for terrain that never comes: then it reads it, and without it if the read fails too', async () => {
+    const { client, map, clock } = setup({ readable: (key) => key !== plan(TILE, 12).all[8] })
     const { all } = plan(TILE, 12)
     map.view(...all)
     map.settled = false
@@ -469,6 +529,19 @@ describe('what is kept', () => {
     expect(client.stats.made).toBe(made + 1)
     expect(bytes).toEqual(direct(at50, 12, all).data)
     expect(bytes).not.toEqual(new Uint8Array(at100))
+  })
+
+  it('kept under its heavier step too: the same lines, other heavier ones, are another tile', async () => {
+    const { client, map } = setup()
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    map.give(...all)
+    const r1: ContourRequest = { tile: TILE, unit: 'ft', steps: { every: 500, heavy: 1000 } }
+    const r2: ContourRequest = { tile: TILE, unit: 'ft', steps: { every: 500, heavy: 2500 } }
+    const a = new Uint8Array(await client.tile(r1, never()))
+    const b = new Uint8Array(await client.tile(r2, never()))
+    expect(b).toEqual(direct(r2, 12, all).data)
+    expect(b).not.toEqual(a)
   })
 
   it('what it hands out is a copy: the map emptying it (MapLibre sends it to its worker) leaves the kept tile whole', async () => {
@@ -579,6 +652,7 @@ describe('the worker', () => {
     expect(client.outcome(req(a))).toBe('drawn')
     expect(client.outcome(req(b))).toBe('drawn')
     expect(client.stats.worker).toBe(false)
+    expect(workers[0].terminated).toBe(true)
     expect(workers).toHaveLength(1) // not tried again
   })
 
@@ -610,6 +684,49 @@ describe('the worker', () => {
     expect(workers[0].terminated).toBe(true)
     expect(map.watcher).toBeNull()
     expect(client.idle).toBe(true)
+  })
+
+  it('a watcher from before a stop changes nothing for the next one: its asked, got and lost are not heard', async () => {
+    const { client, map, reads } = setup()
+    const old = map.watcher!
+    client.stop()
+    client.attach(map)
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    old.asked({ z: 12, x: 646, y: 1400 }) // would hold the tile back as "coming"
+    old.lost({ z: 12, x: 647, y: 1400 }) // would stop it being read
+    old.got({ z: 12, x: 645, y: 1400 }, bufferOf(terrainFile('12/645/1400')))
+    await client.tile(req(TILE), never())
+    expect(client.outcome(req(TILE))).toBe('drawn')
+    expect([...reads].sort()).toEqual([...all].sort())
+  })
+
+  it('stopped with work waiting for its "moment later": none of it runs after the stop', async () => {
+    const { client, map, workers } = setup()
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    map.ask(...all)
+    void client.tile(req(TILE), never()).catch(() => {})
+    map.arrive(...all) // planned a moment later…
+    client.stop() // …but switched off first
+    await tick(20)
+    expect(workers).toHaveLength(0)
+    expect(client.idle).toBe(true)
+  })
+
+  it('a cancel the worker won’t take is no error: the tile is still cancelled', async () => {
+    const { client, map, workers } = setup()
+    const { all } = plan(TILE, 12)
+    map.view(...all)
+    map.give(...all)
+    const abort = new AbortController()
+    const asked = client.tile(req(TILE), abort.signal)
+    await until(() => workers.length === 1 && workers[0].posted.some((m) => m.type === 'tile'))
+    workers[0].postMessage = () => {
+      throw new DOMException('closed', 'InvalidStateError')
+    }
+    expect(() => abort.abort()).not.toThrow()
+    await expect(asked).rejects.toThrow(/cancelled/)
   })
 
   it('a new client is idle and hears nothing until it is given a map', () => {
