@@ -20,10 +20,10 @@
  * - **Refused**, or location off for the app or the phone: the web's code 1,
  *   said as today, and the web API is not asked behind the person's back.
  * - **No fix in time** (0010) or **no position** (0002): the web's codes 3
- *   and 2, said once until a fix comes. The page watch goes on, and the
- *   plugin's watch is started again after APP_RESTART_AFTER_MS (iOS ends its
- *   watches after a timeout). So is a plugin watch that has said nothing for
- *   its timeout and APP_QUIET_EXTRA_MS more while the page is in view.
+ *   and 2. The page watch goes on, and the plugin's watch is started again
+ *   after APP_RESTART_AFTER_MS (iOS ends its watches after a timeout). So is
+ *   a plugin watch that has said nothing for its timeout and
+ *   APP_QUIET_EXTRA_MS more while the page is in view.
  * - **Anything else** (a rejection with another code or none, a call that
  *   throws or doesn't answer): the web API takes over at once and quietly,
  *   for the rest of the visit, every watch running moving across.
@@ -154,8 +154,6 @@ interface Watch {
   dueAt?: number
   /** The silence net applies: its plugin watch is running or starting (not refused, waiting, cleared or on the web). */
   listening?: boolean
-  /** "No fix in time" or "no position" has been said, and no fix has come since: not said again. */
-  toldNoFix?: boolean
 }
 
 export class AppGeolocation {
@@ -231,11 +229,7 @@ export class AppGeolocation {
       w.listening = false
       return void w.fail?.(REFUSED())
     }
-    // "No fix in time" or "no position": said once until a fix comes; the restarts go on.
-    if (!w.toldNoFix) {
-      w.toldNoFix = true
-      w.fail?.(errorFor(outcome))
-    }
+    w.fail?.(errorFor(outcome))
     this.startAgain(w)
   }
 
@@ -308,10 +302,7 @@ export class AppGeolocation {
   private heard(w: Watch, position: AppPosition | null, err: unknown): void {
     if (w.cleared || this.onWeb) return
     this.listenFor(w)
-    if (position && err == null) {
-      w.toldNoFix = false
-      return w.ok(webPosition(position, this.ios))
-    }
+    if (position && err == null) return w.ok(webPosition(position, this.ios))
     this.failed(w, err)
   }
 

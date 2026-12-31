@@ -593,7 +593,7 @@ describe('with the app’s plugin: one source of positions', () => {
     expect(errors).toEqual([NO_FIX])
   })
 
-  it('"no fix in time" is said once to each page watch until a fix comes; the restarts go on; then said again', async () => {
+  it('every "no fix in time" and "no position" is passed on to each page watch, and the restarts go on', async () => {
     const made = makePlugin('granted')
     const { position } = await pageWith(made)
     const shared: string[] = []
@@ -606,22 +606,14 @@ describe('with the app’s plugin: one source of positions', () => {
       await wait(2000)
       await flush()
     }
-    expect(shared).toEqual([NO_FIX])
-    expect(locate).toEqual([3])
+    expect(shared).toEqual([NO_FIX, NO_FIX, NO_FIX])
+    expect(locate).toEqual([3, 2, 3])
     // Restarted every time underneath: two plugin watches, each started 1 + 3 times.
     expect(made.plugin.watchPosition).toHaveBeenCalledTimes(8)
     expect(made.watches.size).toBe(2)
-    // A fix, then another timeout: said again.
-    made.fix(0)
-    made.fail(TIMEOUT())
-    await flush()
-    expect(shared).toEqual([NO_FIX, NO_FIX])
-    expect(locate).toEqual([3, 3])
-    // A refusal is always said.
-    await wait(2000)
-    await flush()
+    // A refusal is passed on too.
     made.fail(Object.assign(new Error('Location permission request was denied.'), { code: 'OS-PLUG-GLOC-0003' }))
-    expect(locate).toEqual([3, 3, 1])
+    expect(locate).toEqual([3, 2, 3, 1])
   })
 
   it('a refused watch gets no silence net: nothing said or started 45 s on', async () => {
