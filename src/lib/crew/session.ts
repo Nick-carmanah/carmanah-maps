@@ -128,6 +128,9 @@ const TREE_KEPT = (withCrew: boolean) => `This isn’t shared any more. ${treeKe
 const TREE_GONE =
   'Nothing was taken off from here: this phone’s share of the tree is gone. The crew’s list is read again, so its row shows what the crew has.'
 
+/** A Stop that got only `gone` where a take-off was on its way, or asked again of a row with no note: this call took nothing off. */
+const TOOK_NOTHING = 'This Stop took nothing off. The crew’s list is read again, so its row shows what the crew has.'
+
 /** A row with no note here whose Stop was answered gone: nothing was taken off, and the list is read again. */
 const STALE_ROW = 'Nothing was taken off: this row is no longer what the crew has. The crew’s list is read again.'
 
@@ -623,6 +626,8 @@ export class CrewSession {
   private readonly wentAt = new Map<string, number>()
   /** Notes whose take-off waiting() shows refused: cleared as a refused take-off, not as a refused share (clearOne). */
   private readonly removalRefused = new Set<string>()
+  /** A pin whose take-off was refused: the ids of its share then, whose confirmed Stop ends the refusal's words (stopRefused). */
+  private readonly stopRefusedIds = new Map<string, Set<string>>()
   /** Earlier versions already asked to come off, this page. */
   private readonly replacing = new Set<string>()
   /** Shares whose share() is on its way. */
@@ -1916,9 +1921,9 @@ export class CrewSession {
       const onServer = server?.items.find((i) => i.id === rec.id)
       let next_: ShareRecord = rec
       let drop = false
+      // Held again (a new Stop, under its own id or another version's of its share): what left before says nothing of this.
+      if (queued || heldRemove.has(rec.id)) this.wentAt.delete(rec.id)
       if (queued) {
-        // Held again (a new Stop): what left before says nothing of this one.
-        this.wentAt.delete(rec.id)
         if (queued.action === 'share' && (rec.state === 'sending' || rec.state === 'waiting')) next_ = { ...rec, state: 'waiting' }
         if (queued.action === 'remove' && (rec.state === 'stopping' || rec.state === 'removing')) next_ = { ...rec, state: 'removing' }
       } else if (rec.state === 'sending' || rec.state === 'waiting') {
@@ -2301,6 +2306,10 @@ export class CrewSession {
       const said = new Map(this.snap.stopRefused)
       said.set(rec.featureId, rec.refused!.message)
       this.set({ stopRefused: said })
+      // Said until a Stop of that mark is confirmed (any version of the share then, its row's too), or it is shared anew.
+      const pin = this.snap.records.filter((r) => r.featureId === rec.featureId && recordIsMark(r))
+      const share = (sharesOf(pin, pin).find((g) => g.some((r) => r.id === rec.id)) ?? [rec]).map((r) => r.id)
+      this.stopRefusedIds.set(rec.featureId, new Set([...share, rec.id]))
     }
     this.setBusy(rec.id, true)
     try {
@@ -2417,6 +2426,14 @@ export class CrewSession {
    */
   private async confirmedStopped(id: string, rec: ShareRecord | undefined): Promise<void> {
     const listItem = this.snap.list?.items.find((i) => i.id === id)
+    // A refused take-off's words end once a Stop of that mark is confirmed.
+    for (const [featureId, ids] of this.stopRefusedIds)
+      if (ids.has(id)) {
+        this.stopRefusedIds.delete(featureId)
+        const said = new Map(this.snap.stopRefused)
+        said.delete(featureId)
+        this.set({ stopRefused: said })
+      }
     // The epoch the note's dropping is about to make: lists asked from then on are after the Stop.
     this.removedAt.set(id, this.epoch + 1)
     this.set({
@@ -2736,6 +2753,7 @@ export class CrewSession {
       if (this.snap.stopRefused.has(feature.id)) {
         const said = new Map(this.snap.stopRefused)
         said.delete(feature.id)
+        this.stopRefusedIds.delete(feature.id)
         this.set({ stopRefused: said })
       }
       // Stored: the wait after passing refusals starts again from the shortest.
@@ -2831,8 +2849,6 @@ export class CrewSession {
       return { ok: true, removed: true, gone: true }
     }
     if (opts.byPerson && found && recordIsMark(found) && found.featureId) await this.except(found.featureId)
-    // A new Stop: a take-off of it that left waiting() before says nothing of this one.
-    this.wentAt.delete(id)
     this.stoppingNow.add(id)
     this.setBusy(id, true)
     const rec = this.snap.records.find((r) => r.id === id)
@@ -2880,6 +2896,13 @@ export class CrewSession {
           await this.dropRecord(id, false)
           if (this.wantsList()) this.listSooner()
           return { ok: false, code: 'gone', message: STALE_ROW }
+        }
+        // The note made for an earlier Stop of such a row that got no answer: this call took nothing off (that one may have,
+        // or a newer version may be live in its place). Never said stopped; the note goes, and the list is asked again.
+        if (!rec.featureId) {
+          await this.dropRecord(id, false)
+          if (this.wantsList()) this.listSooner()
+          return { ok: false, code: 'gone', message: TOOK_NOTHING }
         }
         // Not there: nothing is shared under this id.
         await this.confirmedStopped(id, rec)
@@ -3006,6 +3029,8 @@ export class CrewSession {
       let shareFailed: StopOne | null = null
       // Every version asked answered `gone` (none `removed`, none on its way off, none unanswered).
       let onlyGone = true
+      // A take-off of the share was on its way before this Stop (its notes on their way off).
+      const wasOnItsWay = share.some((r) => r.state === 'removing')
       // A danger tree with the crew comes off only by a Stop through a danger tree's version of its own (§16.9 item 6). A
       // Stop of another type's version (the share's newest isn't a tree's, and its button didn't show the tree) never asks a
       // tree's version below it, however the versions above it answered: asked, it would be the live one, asked through
@@ -3082,10 +3107,20 @@ export class CrewSession {
         const asked = new Set(share.map((r) => r.id))
         this.set({ stopped: this.snap.stopped.filter((s) => !asked.has(s.id)) })
         if (this.wantsList()) this.listSooner()
+      } else if (onlyGone && removed && wasOnItsWay) {
+        // A take-off was on its way, and this Stop got only `gone` (that take-off refused and cleared now, or carried out):
+        // this call took nothing off (§16.9 item 6), and what the crew has is the list's word.
+        failed ??= { ok: false, code: 'took-nothing', message: TOOK_NOTHING }
+        const asked = new Set(share.map((r) => r.id))
+        this.set({ stopped: this.snap.stopped.filter((s) => !asked.has(s.id)) })
+        if (this.wantsList()) this.listSooner()
       } else if (onlyGone && removed) {
-        // Of a type that doesn't stay, only `gone`: off. A danger tree of the mark may be live in its place (stored from
-        // another phone), which the page holds no note of: the list is read again, so its row shows.
+        // Of a type that doesn't stay, only `gone`: off already, never said stopped by this Stop. A danger tree of the mark
+        // may be live in its place (stored from another phone), which the page holds no note of: the list is read again, so
+        // its row shows.
         out.gone = (out.gone ?? 0) + 1
+        const asked = new Set(share.map((r) => r.id))
+        this.set({ stopped: this.snap.stopped.filter((s) => !asked.has(s.id)) })
         if (this.wantsList()) this.listSooner()
       }
     }
@@ -3961,6 +3996,8 @@ export class CrewSession {
     /** Danger trees of these marks left with the crew below the version stopped (never asked), as their notes say. */
     treesKept?: number
     treesKeptPending?: number
+    /** Marks whose every version asked answered `gone`: not shared any more, never said stopped by this. */
+    gone?: number
     unsaved?: boolean
     elsewhere: number
   }> {
@@ -3993,6 +4030,7 @@ export class CrewSession {
         heldByTree?: number
         treesKept?: number
         treesKeptPending?: number
+        gone?: number
       } = {
         stopped: 0,
         waiting: 0,
@@ -4109,10 +4147,10 @@ export class CrewSession {
    */
   async deleted(
     featureIds: Iterable<string>,
-  ): Promise<{ stopped: number; waiting: number; notConfirmed: number; stayed: number; stayedPending: number; heldByTree?: number }> {
+  ): Promise<{ stopped: number; waiting: number; notConfirmed: number; stayed: number; stayedPending: number; heldByTree?: number; gone?: number }> {
     const ids = new Set(featureIds)
-    // heldByTree only when some share was held back (countStop).
-    const out: { stopped: number; waiting: number; notConfirmed: number; stayed: number; stayedPending: number; heldByTree?: number } = {
+    // heldByTree only when some share was held back, gone only when some answered only `gone` (countStop).
+    const out: { stopped: number; waiting: number; notConfirmed: number; stayed: number; stayedPending: number; heldByTree?: number; gone?: number } = {
       stopped: 0,
       waiting: 0,
       notConfirmed: 0,
@@ -4228,7 +4266,7 @@ export class CrewSession {
    */
   private async countStop(
     featureId: string,
-    out: { stopped: number; waiting: number; notConfirmed: number; heldByTree?: number },
+    out: { stopped: number; waiting: number; notConfirmed: number; heldByTree?: number; gone?: number },
   ): Promise<{ kept: number; pending: number }> {
     const versions = this.snap.records.filter((r) => r.featureId === featureId && recordIsMark(r) && !r.refused && this.onThisDeployment(r))
     if (versions.length && versions.every((r) => r.state === 'removing')) {
@@ -4238,8 +4276,10 @@ export class CrewSession {
     const one = await this.stopMark(featureId, { byPerson: false })
     // A share held back because the pin's danger tree is with the crew (only the tree's own Stop takes it off): said apart.
     if (one.held) out.heldByTree = (out.heldByTree ?? 0) + one.held
-    if (!one.ok && (one.others ?? 1) > 0) out.notConfirmed++
+    if (!one.ok && ((one.others ?? 1) > 0 || one.code === 'took-nothing')) out.notConfirmed++
     else if (one.waiting) out.waiting++
+    // Only `gone`: it wasn't shared any more, never said stopped by this (§16.9 item 6).
+    else if (one.ok && one.gone) out.gone = (out.gone ?? 0) + 1
     else if (one.ok || one.removed) out.stopped++
     return { kept: one.kept ?? 0, pending: one.keptPending ?? 0 }
   }

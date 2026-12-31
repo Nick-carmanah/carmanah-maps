@@ -1476,6 +1476,8 @@ What the script promises the page (answered by the crew app on 2026-12-29):
   `removed`, the script's kept list no longer holds the item; a crew-mate's
   phone drops it at its next fresh list, and with no signal may still draw
   its kept copy, whose "as of" says how old it is.
+- **For a mark**, what `remove(id)` answers, a refused entry's clearing
+  too, is as §16.9 item 6 says.
 - **`carmanahcrewchange`** on `window`: sent only when the list, the waiting
   set or `crewKey` really changed; never from inside `status()` or
   `waiting()`, nor on every answer. The page asks again then, and when a
@@ -1897,11 +1899,16 @@ none of them:
   cleared, then V1 asked and taken off, said stopped only then; a second
   Stop while a take-off is held still on its way; a take-off that left
   `waiting()` said as nothing until a list from the server comes (one
-  from the phone changes nothing), then its notes let go; a take-off
-  refused when carried out, its words on the sheet, cleared with
-  `remove(id)`, its notes not left on their way off, and a new Stop from
-  the row the list shows; a share of a type that doesn't stay answered
-  only `gone` said not shared any more, never stopped by this Stop;
+  from the phone changes nothing, nor one asked before it left, nor one for
+  another deployment; held again, what left before says nothing), then its
+  notes let go; a take-off refused when carried out, its words on the sheet
+  until a Stop of the mark is confirmed, cleared with `remove(id)` (kept
+  when that gets no answer), its notes not left on their way off, and a
+  new Stop from the row the list shows; a share of a type that doesn't
+  stay answered only `gone` said not shared any more, never stopped by
+  this Stop, on its sheet, its row, the kind's Stop and deleting the pin;
+  a take-off on its way, or a row with no note asked again after a Stop
+  with no answer, answered only `gone`: this Stop took nothing off;
   deleting the pin or the tree
   kind's Stop on that road asking nothing; a hotspot version held over a
   tree (older notes), stopped from its sheet with and without signal, and
@@ -2185,8 +2192,8 @@ page.
   *Share it as it is now*. A new name or note changes nothing the crew has,
   so nothing is sent.
 - **Stop on a mark's sheet**, and deleting a mark that doesn't stay, is one
-  `remove(id)` on its newest version (item 6): stopped is said only on
-  `removed` (or `gone` from every version), *Stopping* on `waiting`, and each
+  `remove(id)` on its newest version (item 6): taken off is said only on
+  `removed` (item 6 says what `gone` brings), *Stopping* on `waiting`, and each
   note keeps that the person asked to stop it, so nothing of it goes again
   by itself, across a reopen too.
 - **A shared mark that is deleted** stops being shared, said only as far as
@@ -2478,7 +2485,13 @@ page.
    named a stored version, and that version is asked next. For a type that
    doesn't stay, a share whose every version asked answered `gone` was off
    already: the page says it isn't shared any more, never that this Stop
-   took it off, and asks the crew's list again. For a danger tree's share, `gone` from every
+   took it off (on its sheet, its row, a kind's Stop and deleting the pin;
+   it shows in no "Stopped sharing" row), and asks the crew's list again.
+   A share whose take-off was on its way before the Stop (refused when
+   carried out, or carried out, and not yet read as such) that gets only
+   `gone`: the page says this Stop took nothing off, and asks the list
+   again; so too a row with no note asked again after a first Stop that
+   got no answer. For a danger tree's share, `gone` from every
    version is never said taken off: the page says nothing was taken off
    from here and this phone's share of the tree is gone, lets its notes go,
    and asks the crew's list again, so that the tree's row shows what the
@@ -2497,9 +2510,10 @@ page.
    the phone changes nothing. It never says taken off for a Stop that went
    later: the crew's list is the only word on what the crew has. A
    take-off refused when it was carried out: the page says the crew app's
-   words on the pin's sheet, clears the entry with `remove(id)`, lets go of
-   its notes of that mark on their way off as above, and a new Stop is
-   asked through the row the list then shows.
+   words on the pin's sheet until a Stop of that mark is confirmed (from
+   the row the list then shows) or the pin is shared anew, clears the entry
+   with `remove(id)`, and lets go of its notes of that mark on their way
+   off as above.
 
    **Stopping or deleting a pin never takes off a danger tree the crew has
    unless the person asked for the tree itself.** This holds for every note

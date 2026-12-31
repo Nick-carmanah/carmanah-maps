@@ -358,6 +358,13 @@ export function treesKeptWords(kept: number, pending: number, where: string): st
   return words ? `${words} Only a tree’s own Stop takes it off: ${where}.` : ''
 }
 
+/** Marks whose every version asked answered `gone` (§16.9 item 6): not shared any more, never said stopped by this. */
+function goneWords(gone: number, alone: boolean): string {
+  if (!gone) return ''
+  const who = alone && gone === 1 ? 'It isn’t' : gone === 1 ? 'One isn’t' : `${gone} aren’t`
+  return ` ${who} shared any more: what the crew has shows in Layers → Crew → Shared by you.`
+}
+
 /** What deleting shared marks came to, said only as far as it is known; null when none was shared. */
 export function deletedMarkWords(out: {
   stopped: number
@@ -366,12 +373,14 @@ export function deletedMarkWords(out: {
   stayed?: number
   stayedPending?: number
   heldByTree?: number
+  gone?: number
 }): string | null {
   const stopping = out.stopped + out.waiting + out.notConfirmed
   const stayed = out.stayed ?? 0
   const pending = out.stayedPending ?? 0
   const held = out.heldByTree ?? 0
-  if (!stopping && !stayed && !pending && !held) return null
+  const gone = out.gone ?? 0
+  if (!stopping && !stayed && !pending && !held && !gone) return null
   const it = stopping === 1 ? 'it' : 'them'
   let words: string
   if (!stopping) words = 'Deleted here.'
@@ -379,6 +388,7 @@ export function deletedMarkWords(out: {
     words = `Deleted here. Stopping sharing ${it} isn’t confirmed, so the crew may still have ${it}. Stop ${it} again: Layers → Crew → Shared by you.`
   else if (out.waiting) words = `Deleted. Stopping sharing ${it}: the crew app does it when it has signal.`
   else words = `Deleted, and stopped sharing ${it} with the crew.`
+  words += goneWords(gone, !stopping)
   if (stayed)
     words += ` ${stayed === 1 ? 'Its danger-tree mark stays' : `${stayed} danger-tree marks stay`} with the crew, ${STAYS_AFTER_ACCOUNT}. To take ${stayed === 1 ? 'it' : 'them'} off: Layers → Crew → Shared by you.`
   // On its way and never confirmed stored: not taken back, and not said to be with the crew.
@@ -401,10 +411,12 @@ export function stoppedKindWords(
     heldByTree?: number
     treesKept?: number
     treesKeptPending?: number
+    gone?: number
   },
   many = 'these',
 ): string {
   const held =
+    goneWords(out.gone ?? 0, false) +
     heldByTreeWords(out.heldByTree ?? 0, 'Layers → Crew → Shared by you') +
     treesKeptWords(out.treesKept ?? 0, out.treesKeptPending ?? 0, 'Layers → Crew → Shared by you')
   if (!held) return stoppedKindWordsOf(out, many)

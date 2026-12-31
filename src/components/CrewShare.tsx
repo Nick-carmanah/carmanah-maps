@@ -34,7 +34,7 @@ import {
   WHAT_IS_SENT,
   treeKeptLine,
 } from '../lib/crew/words'
-import { kindLabel, kindOf, kindSymbol, kindWords, markKind } from '../lib/crew/kinds'
+import { kindLabel, kindOf, kindSymbol, kindWord, kindWords, markKind } from '../lib/crew/kinds'
 import { isStayingType } from '../lib/crew/mark-item'
 import type { UserFeature } from '../lib/features'
 import SymbolIcon from './SymbolIcon'
@@ -133,7 +133,8 @@ export function CrewShareSection({ feature, view, session, status }: SectionProp
       else if (all.waiting) say(`Stopping: the crew app does it when it has signal.${tree}`, false)
       // Only `gone`: it was off already, or a newer version (a danger tree, from another phone) is live in its place; never
       // said taken off by this Stop (§16.9 item 6). The list is read again.
-      else if (!stays && all.gone) say('It isn’t shared any more.', false)
+      else if (!stays && all.gone)
+        say(`This ${kind ? kindWord(kind).toLowerCase() : 'mark'} isn’t shared any more. What the crew has shows in Layers → Crew → Shared by you.`, false)
       // Another share of this pin still shared (a first one not confirmed, the tree beside it): only this one is said stopped.
       else if (!stays && session.sharedBeside(feature.id, id)) say('Stopped sharing.', false)
       else say(stays ? 'Taken off for the crew. It stays on your map.' : 'Stopped sharing. The crew no longer gets this mark.', false)
